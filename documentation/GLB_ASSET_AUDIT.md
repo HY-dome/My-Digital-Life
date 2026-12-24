@@ -20,6 +20,14 @@ python tools/audit_human_glb.py path/to/candidate-motion.glb \
 
 The process exits with code 0 only when the container is valid and all requested structural checks pass. A failed check exits with code 1 and remains visible in the JSON report.
 
+Run the auditor's regression suite from the repository root with:
+
+```bash
+python -m unittest discover -s tools/tests -p "test_*.py" -v
+```
+
+The same test suite runs as the dedicated `human-asset-audit` job in GitHub Actions on pushes to `main` or `develop`.
+
 ## What it checks
 
 - GLB magic, version, declared container length, chunk boundaries and JSON payload.
