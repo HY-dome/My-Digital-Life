@@ -32,6 +32,22 @@ export default function App() {
     }
   }
 
+  async function resetLife() {
+    if (!life) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/v1/life/${life.entity_id}/reset`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Reset failed");
+      setLife(data as LifeState);
+      setMessage("实例已重置；自主模式仍然关闭");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "重置失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function command(action: string) {
     if (!life) return;
     setBusy(true);
@@ -106,7 +122,7 @@ export default function App() {
             <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
             <div className="safety-actions">
               <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED"}><Pause size={14}/> PAUSE</button>
-              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>
+              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>\n              <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
             </div>
           </>}
           <div className="console-message"><Waves size={14}/>{message}</div>
