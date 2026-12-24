@@ -102,7 +102,34 @@ export interface HumanModelAdapter {
     return { applied, missing };
   }
 
-  setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] };
+  setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] } {
+    const entries = Object.entries(weights);
+    for (const [name, weight] of entries) {
+      if (!Number.isFinite(weight)) {
+        throw new Error(`Morph weight for "${name}" must be finite`);
+      }
+    }
+
+    const applied: string[] = [];
+    const missing: string[] = [];
+    this.root.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
+      for (const [name, rawWeight] of entries) {
+        const index = mesh.morphTargetDictionary[name];
+        if (index === undefined) continue;
+        // glTF morph weights are finite scalar coefficients, not universally 0..1.
+        // MHR exports signed facial coefficients and identity coefficients outside that interval.
+        mesh.morphTargetInfluences[index] = rawWeight;
+        applied.push(`${mesh.name || mesh.uuid}:${name}`);
+      }
+    });
+    for (const [name] of entries) {
+      if (!applied.some((item) => item.endsWith(`:${name}`))) missing.push(name);
+    }
+    return { applied, missing };
+  }
+
   setCameraTarget(target: THREE.Vector3): void;
   setTimeScale(scale: number): void;
   stopAnimation(): void;
