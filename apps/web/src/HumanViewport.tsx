@@ -2,35 +2,26 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import rigManifest from "./human-rig-manifest.json";
 
 type Props = { modelUrl?: string; action?: string };
+type RigAction = { clip: string; loop: "repeat" | "once"; returnToIdle?: boolean };
+type RigManifest = {
+  schemaVersion: number;
+  model: { file: string; units: string; upAxis: string; forwardAxis: string };
+  actions: Record<string, RigAction>;
+};
+const manifest = rigManifest as RigManifest;
 
-function normalizeClipName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
-
-function findClip(clips: THREE.AnimationClip[], action: string): THREE.AnimationClip | undefined {
-  const target = normalizeClipName(action);
-  const aliases: Record<string, string[]> = {
-    IDLE: ["idle", "stand", "standing", "breathing"],
-    WALK: ["walk", "walking", "locomotion"],
-    TURN: ["turn", "rotate", "lookaround"],
-    SIT: ["sit", "sitting", "seated"],
-    STAND: ["stand", "standing", "getup"],
-    WAVE: ["wave", "waving", "hello"],
-    LOOK: ["look", "looking", "inspect", "headturn"]
-  };
-  const candidates = aliases[action] ?? [target];
-  return clips.find((clip) => {
-    const name = normalizeClipName(clip.name);
-    return candidates.some((candidate) => name === candidate || name.includes(candidate));
-  });
+function exactClip(clips: THREE.AnimationClip[], clipName: string): THREE.AnimationClip | undefined {
+  return clips.find((clip) => clip.name === clipName);
 }
 
 export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE" }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const clipsRef = useRef<THREE.AnimationClip[]>([]);
+  const activeActionRef = useRef<THREE.AnimationAction | null>(null);
   const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [animationStatus, setAnimationStatus] = useState("WAITING FOR MODEL");
 
@@ -74,6 +65,17 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     const clock = new THREE.Clock();
     mixerRef.current = null;
     clipsRef.current = [];
+    activeActionRef.current = null;
+
+    const disposeObject = (root: THREE.Object3D) => {
+      root.traverse((object) => {
+        if (object instanceof THREE.Mesh) {
+          object.geometry.dispose();
+          const materials = Array.isArray(object.material) ? object.material : [object.material];
+          materials.forEach((material) => material.dispose());
+        }
+      });
+    };
 
     const resize = () => {
       const width = Math.max(host.clientWidth, 1);
@@ -86,63 +88,58 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     observer.observe(host);
     resize();
 
+    // Load the GLB directly. Some static hosts/CDNs do not implement HEAD consistently.
     const loader = new GLTFLoader();
-    const abortController = new AbortController();
-    fetch(modelUrl, { method: "HEAD", signal: abortController.signal })
-      .then((response) => {
-        if (disposed) return;
-        if (response.status === 404) {
-          setModelStatus("missing");
-          setAnimationStatus("NO MODEL / ANIMATION UNAVAILABLE");
+    loader.load(
+      modelUrl,
+      (gltf) => {
+        if (disposed) {
+          disposeObject(gltf.scene);
           return;
         }
-        if (!response.ok) {
-          setModelStatus("error");
-          setAnimationStatus("MODEL REQUEST FAILED");
-          return;
-        }
-        loader.load(
-          modelUrl,
-          (gltf) => {
-            if (disposed) {
-              gltf.scene.traverse((object) => {
-                if (object instanceof THREE.Mesh) {
-                  object.geometry.dispose();
-                  const materials = Array.isArray(object.material) ? object.material : [object.material];
-                  materials.forEach((material) => material.dispose());
-                }
-              });
-              return;
-            }
-            model = gltf.scene;
-            const bounds = new THREE.Box3().setFromObject(model);
-            const size = bounds.getSize(new THREE.Vector3());
-            const center = bounds.getCenter(new THREE.Vector3());
-            const scale = 1.75 / Math.max(size.y, 0.001);
-            model.scale.setScalar(scale);
-            model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
-            scene.add(model);
-            controls.target.set(0, 0.9, 0);
-            controls.update();
-            clipsRef.current = gltf.animations;
-            mixerRef.current = new THREE.AnimationMixer(model);
-            setModelStatus("ready");
-            setAnimationStatus(gltf.animations.length ? `${gltf.animations.length} CLIPS AVAILABLE` : "MODEL HAS NO ANIMATION CLIPS");
-          },
-          undefined,
-          () => {
-            if (!disposed) {
-              setModelStatus("error");
-              setAnimationStatus("ANIMATION MODEL LOAD FAILED");
+        model = gltf.scene;
+        const bounds = new THREE.Box3().setFromObject(model);
+        const size = bounds.getSize(new THREE.Vector3());
+        const center = bounds.getCenter(new THREE.Vector3());
+        const scale = 1.75 / Math.max(size.y, 0.001);
+        model.scale.setScalar(scale);
+        model.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+        scene.add(model);
+        controls.target.set(0, 0.9, 0);
+        controls.update();
+        clipsRef.current = gltf.animations;
+        mixerRef.current = new THREE.AnimationMixer(model);
+        mixerRef.current.addEventListener("finished", (event) => {
+          if (activeActionRef.current !== event.action) return;
+          const finishedName = event.action.getClip().name;
+          activeActionRef.current = null;
+          const completed = Object.entries(manifest.actions).find(([, value]) => value.clip === finishedName);
+          if (completed?.[1].returnToIdle) {
+            const idle = manifest.actions.IDLE;
+            const idleClip = idle ? exactClip(clipsRef.current, idle.clip) : undefined;
+            if (idle && idleClip) {
+              const idleAction = mixerRef.current?.clipAction(idleClip);
+              if (idleAction) {
+                idleAction.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(0.15).play();
+                activeActionRef.current = idleAction;
+                setAnimationStatus(`RETURNED TO IDLE: ${idle.clip}`);
+                return;
+              }
             }
           }
-        );
-      })
-      .catch((error: unknown) => {
-        if (disposed || (error instanceof DOMException && error.name === "AbortError")) return;
-        setModelStatus("error");
-        setAnimationStatus("MODEL REQUEST FAILED");
-      });
+          setAnimationStatus(`COMPLETED: ${finishedName}`);
+        });
+        setModelStatus("ready");
+        setAnimationStatus(gltf.animations.length ? `${gltf.animations.length} CLIPS AVAILABLE` : "MODEL HAS NO ANIMATION CLIPS");
+      },
+      undefined,
+      () => {
+        if (!disposed) {
+          setModelStatus("error");
+          setAnimationStatus("MODEL LOAD FAILED");
+        }
+      }
+    );
 
     const animate = () => {
       animationFrame = window.requestAnimationFrame(animate);
@@ -154,22 +151,16 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
 
     return () => {
       disposed = true;
-      abortController.abort();
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.dispose();
       mixerRef.current?.stopAllAction();
       mixerRef.current = null;
       clipsRef.current = [];
+      activeActionRef.current = null;
       if (model) {
         scene.remove(model);
-        model.traverse((object) => {
-          if (object instanceof THREE.Mesh) {
-            object.geometry.dispose();
-            const materials = Array.isArray(object.material) ? object.material : [object.material];
-            materials.forEach((material) => material.dispose());
-          }
-        });
+        disposeObject(model);
       }
       renderer.dispose();
       renderer.domElement.remove();
@@ -177,24 +168,50 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
   }, [modelUrl]);
 
   useEffect(() => {
-    if (modelStatus !== "ready" || !mixerRef.current) return;
-    if (action === "PAUSE" || action === "STOP") {
-      mixerRef.current.stopAllAction();
-      setAnimationStatus(action === "PAUSE" ? "ANIMATION PAUSED" : "ANIMATION STOPPED");
+    const mixer = mixerRef.current;
+    if (modelStatus !== "ready" || !mixer) return;
+    if (action === "PAUSE") {
+      mixer.timeScale = 0;
+      setAnimationStatus("ANIMATION PAUSED");
       return;
     }
-    const clip = findClip(clipsRef.current, action);
-    mixerRef.current.stopAllAction();
-    if (!clip) {
-      setAnimationStatus(`NO CLIP FOR ${action}`);
+    if (action === "STOP") {
+      mixer.timeScale = 1;
+      mixer.stopAllAction();
+      activeActionRef.current = null;
+      setAnimationStatus("ANIMATION STOPPED");
       return;
     }
-    const animation = mixerRef.current.clipAction(clip);
-    animation.reset();
-    animation.setLoop(THREE.LoopRepeat, Infinity);
-    animation.clampWhenFinished = false;
-    animation.fadeIn(0.18).play();
-    setAnimationStatus(`PLAYING: ${clip.name}`);
+
+    mixer.timeScale = 1;
+    const mapping = manifest.actions[action];
+    const clip = mapping ? exactClip(clipsRef.current, mapping.clip) : undefined;
+    if (!mapping || !clip) {
+      mixer.stopAllAction();
+      activeActionRef.current = null;
+      setAnimationStatus(mapping ? `MANIFEST CLIP NOT FOUND: ${mapping.clip}` : `ACTION NOT MAPPED: ${action}`);
+      return;
+    }
+
+    const previous = activeActionRef.current;
+    const next = mixer.clipAction(clip);
+    next.reset();
+    if (mapping.loop === "once") {
+      next.setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+    } else {
+      next.setLoop(THREE.LoopRepeat, Infinity);
+      next.clampWhenFinished = false;
+    }
+    if (previous && previous !== next) {
+      next.crossFadeFrom(previous, 0.18, false);
+    } else {
+      mixer.stopAllAction();
+      next.fadeIn(0.18);
+    }
+    next.play();
+    activeActionRef.current = next;
+    setAnimationStatus(`PLAYING: ${clip.name} · ${mapping.loop.toUpperCase()}`);
   }, [action, modelStatus]);
 
   return (
@@ -202,7 +219,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       <div className="human-canvas" ref={hostRef} />
       <div className="model-overlay">
         <span className={modelStatus === "ready" ? "model-indicator ready" : "model-indicator"} />
-        {modelStatus === "ready" && "LICENSED HUMAN MODEL LOADED"}
+        {modelStatus === "ready" && "HUMAN GLTF MODEL LOADED"}
         {modelStatus === "loading" && "LOADING GLTF HUMAN MODEL"}
         {modelStatus === "missing" && "MODEL ASSET NOT INSTALLED"}
         {modelStatus === "error" && "MODEL LOAD FAILED"}
