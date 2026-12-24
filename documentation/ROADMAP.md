@@ -3,11 +3,11 @@
 ## v0.1.0 — Browser prototype and safe runtime
 - [x] Repository foundation and initial API/client scaffold
 - [x] Explicit autonomy-off default and synchronous pause/stop commands in prototype API
-- [ ] Install/build verification and automated CI
+- [x] Install/build verification and automated CI
 - [ ] Add a properly licensed rigged GLB/glTF human asset and record its provenance
 - [x] Three.js GLTF loader and orbit/zoom viewer integration (model asset still pending)
 - [ ] WebSocket event stream and persistent snapshots
-- [ ] Docker Compose smoke test
+- [x] Docker Compose smoke test
 
 ## v0.2.0 — Human representation
 - Skeleton and animation retargeting
