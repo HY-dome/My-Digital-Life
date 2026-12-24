@@ -61,7 +61,7 @@ describe("GltfHumanModelAdapter", () => {
     adapter.dispose();
   });
 
-  it("clamps discovered morph weights and reports unknown names", () => {
+  it("preserves signed morph coefficients and reports unknown names", () => {
     const root = new THREE.Object3D();
     const face = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial());
     face.name = "Face";
@@ -70,9 +70,9 @@ describe("GltfHumanModelAdapter", () => {
     root.add(face);
     const adapter = new GltfHumanModelAdapter(root, []);
 
-    const result = adapter.setExpression({ smile: 1.4, missingMorph: 0.3 });
+    const result = adapter.setExpression({ smile: -1.4, missingMorph: 0.3 });
 
-    expect(face.morphTargetInfluences?.[0]).toBe(1);
+    expect(face.morphTargetInfluences?.[0]).toBe(-1.4);
     expect(result.applied).toEqual(["Face:smile"]);
     expect(result.missing).toEqual(["missingMorph"]);
     expect(() => adapter.setExpression({ smile: Number.NaN })).toThrow(/must be finite/);
