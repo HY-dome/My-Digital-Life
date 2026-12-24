@@ -22,7 +22,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const clipsRef = useRef<THREE.AnimationClip[]>([]);
   const activeActionRef = useRef<THREE.AnimationAction | null>(null);
-  const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
+  const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "error">("loading");
   const [animationStatus, setAnimationStatus] = useState("WAITING FOR MODEL");
 
   useEffect(() => {
@@ -221,13 +221,11 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
         <span className={modelStatus === "ready" ? "model-indicator ready" : "model-indicator"} />
         {modelStatus === "ready" && "HUMAN GLTF MODEL LOADED"}
         {modelStatus === "loading" && "LOADING GLTF HUMAN MODEL"}
-        {modelStatus === "missing" && "MODEL ASSET NOT INSTALLED"}
         {modelStatus === "error" && "MODEL LOAD FAILED"}
       </div>
-      {modelStatus === "missing" && (
+      {modelStatus === "error" && (
         <div className="model-hint">
-          Add an authorized rigged GLB file at <code>apps/web/public/assets/human/human.glb</code>.
-          The viewer will load it automatically.
+          Could not load <code>apps/web/public/assets/human/human.glb</code>. Verify the file path, format and browser network response.
         </div>
       )}
       <div className="animation-overlay">{animationStatus}</div>
