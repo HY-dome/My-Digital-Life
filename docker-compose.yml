@@ -1,0 +1,46 @@
+services:
+  api:
+    build:
+      context: ./apps/api
+    environment:
+      APP_ENV: development
+      AUTONOMY_DEFAULT_ENABLED: "false"
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./apps/web
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: digital_life
+      POSTGRES_USER: digital_life
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-digital_life_dev_only}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U digital_life -d digital_life"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+volumes:
+  postgres_data:
+  redis_data:
