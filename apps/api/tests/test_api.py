@@ -48,3 +48,15 @@ def test_stopped_life_cannot_be_resumed_by_pause():
         json={"action": "PAUSE", "parameters": {}},
     )
     assert response.status_code == 409
+
+
+def test_reset_returns_stopped_life_to_idle_without_autonomy():
+    life = client.post("/api/v1/life").json()
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    response = client.post(f"/api/v1/life/{life['entity_id']}/reset")
+    assert response.status_code == 200
+    assert response.json()["status"] == "IDLE"
+    assert response.json()["autonomy_enabled"] is False
