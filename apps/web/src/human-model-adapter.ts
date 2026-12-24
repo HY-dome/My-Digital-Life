@@ -34,7 +34,74 @@ export interface HumanModelAdapter {
   readonly inventory: HumanModelInventory;
   playAnimation(name: string, loop?: "repeat" | "once", fadeSeconds?: number): boolean;
   setAnimationFinishedHandler(handler: ((clipName: string) => void) | null): void;
-  setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] };
+  setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] } {
+    if (!snapshot || snapshot.schemaVersion !== 1 ||
+        !snapshot.coordinateSystem ||
+        snapshot.coordinateSystem.units !== "meters" ||
+        snapshot.coordinateSystem.upAxis !== "+Y" ||
+        snapshot.coordinateSystem.handedness !== "right") {
+      throw new Error("Unsupported pose snapshot schema or coordinate system");
+    }
+    if (!Number.isFinite(snapshot.timestampMs) || !snapshot.joints ||
+        typeof snapshot.joints !== "object" || Array.isArray(snapshot.joints)) {
+      throw new Error("Pose snapshot timestamp and joints must be valid");
+    }
+
+    const validateTransform = (name: string, transform: JointTransform): void => {
+      if (!transform || typeof transform !== "object") {
+        throw new Error(`Transform for "${name}" must be an object`);
+      }
+      if (transform.position !== undefined) {
+        if (!Array.isArray(transform.position) || transform.position.length !== 3 ||
+            !transform.position.every(Number.isFinite)) {
+          throw new Error(`Joint position for "${name}" must contain three finite meter values`);
+        }
+      }
+      if (transform.quaternion !== undefined) {
+        if (!Array.isArray(transform.quaternion) || transform.quaternion.length !== 4 ||
+            !transform.quaternion.every(Number.isFinite) ||
+            Math.hypot(...transform.quaternion) < 1e-8) {
+          throw new Error(`Joint quaternion for "${name}" must contain four finite, non-zero values`);
+        }
+      }
+    };
+
+    // Validate the complete snapshot before mutating any scene object.
+    // A malformed later joint must not leave an earlier joint half-applied.
+    for (const [name, transform] of Object.entries(snapshot.joints)) {
+      validateTransform(name, transform);
+    }
+    if (snapshot.root) validateTransform("root", snapshot.root);
+
+    const applied: string[] = [];
+    const missing: string[] = [];
+    for (const [name, transform] of Object.entries(snapshot.joints)) {
+      const bone = this.root.getObjectByName(name);
+      if (!bone || !(bone as THREE.Bone).isBone) {
+        missing.push(name);
+        continue;
+      }
+      if (transform.position) {
+        const [x, y, z] = transform.position;
+        bone.position.set(
+          x / this.modelToWorldScale,
+          y / this.modelToWorldScale,
+          z / this.modelToWorldScale
+        );
+      }
+      if (transform.quaternion) {
+        bone.quaternion.fromArray(transform.quaternion).normalize();
+      }
+      applied.push(name);
+    }
+
+    if (snapshot.root) {
+      if (snapshot.root.position) this.root.position.fromArray(snapshot.root.position);
+      if (snapshot.root.quaternion) this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
+    }
+    return { applied, missing };
+  }
+
   setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] };
   setCameraTarget(target: THREE.Vector3): void;
   setTimeScale(scale: number): void;
