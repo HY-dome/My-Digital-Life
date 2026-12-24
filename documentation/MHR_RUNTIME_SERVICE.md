@@ -1,0 +1,80 @@
+# MHR runtime service
+
+Status: isolated service implementation added; **not yet built, launched, or verified with downloaded model assets**.
+
+## Why this is isolated
+
+The main API remains on Python 3.11. The MHR worker uses Python 3.12 and the pinned `mhr==1.2.2` package with CPU-only PyTorch. It is an optional Compose profile and does not change the main API's dependencies or life-control policy.
+
+Upstream references:
+- MHR source and model overview: https://github.com/facebookresearch/MHR
+- MHR Web Viewer API and coordinate handling: https://github.com/facebookresearch/MHR/blob/main/web-viewer/README.md
+- Pinned package release: https://pypi.org/project/mhr/1.2.2/
+
+The MHR repository's code is Apache-2.0. That does not automatically grant redistribution rights for model assets. Review the asset terms before downloading or sharing them.
+
+## Prepare model assets
+
+Use Python 3.12 or later on the host:
+
+```bash
+python -m pip install mhr==1.2.2
+```
+
+Download the official converted LOD 1 assets into a local-only directory:
+
+```bash
+MHR_ASSETS_DEST=./runtime-assets/mhr mhr-download-assets --lod 1
+```
+
+On PowerShell:
+
+```powershell
+$env:MHR_ASSETS_DEST = ".\\runtime-assets\\mhr"
+mhr-download-assets --lod 1
+Remove-Item Env:MHR_ASSETS_DEST
+```
+
+The expected mounted directory is `runtime-assets/mhr/assets`. It is ignored by Git and mounted read-only into the container. Do not commit model weights or downloaded assets.
+
+## Build and start the optional worker
+
+```bash
+docker compose --profile mhr build mhr-runtime
+docker compose --profile mhr up -d mhr-runtime
+```
+
+The service is published only on host loopback:
+
+- Health: http://127.0.0.1:8892/health
+- Metadata: http://127.0.0.1:8892/api/v1/metadata
+
+The health response reports `ready` only when model loading succeeded. Without assets, the process can start but its health check remains unhealthy and inference returns HTTP 503. This is intentional and prevents an empty service from appearing operational.
+
+## Deformation request
+
+`POST /api/v1/deform` accepts three finite arrays:
+
+- `identity_coeffs`: exactly 45 values
+- `model_parameters`: exactly 204 values
+- `face_expr_coeffs`: exactly 72 values
+
+The worker evaluates one character at a time under a process-local inference lock. It returns the vertex buffer as base64-encoded little-endian float32 XYZ values in meters. It rejects malformed dimensions and non-finite output. The current endpoint does not yet expose skeleton transforms, semantic parameter names, animation generation, streaming updates, GPU selection, or multi-character scheduling.
+
+## Network and safety boundary
+
+- The worker is an optional Compose profile.
+- Host publishing is bound to `127.0.0.1:8892`, not all interfaces.
+- Model files are mounted read-only.
+- No autonomous action or real-world device control is implemented here.
+- This worker is a geometry inference component only. The main simulation API remains the authority for lifecycle and PAUSE/STOP policy.
+- Do not expose this endpoint publicly. Authentication, API-proxy integration, request rate limits and browser streaming must be implemented before remote deployment.
+
+## Verification still required
+
+1. Build the image on the target machine and download the reviewed assets.
+2. Confirm `/health` reports `ready`.
+3. Compare a neutral inference with the official MHR viewer.
+4. Verify vertex count, finite values, coordinate scale and orientation.
+5. Exercise parameter changes and compare expression/pose deformation.
+6. Add skeleton-state serialization and a browser-side persistent BufferGeometry adapter only after the actual runtime output has been verified.
