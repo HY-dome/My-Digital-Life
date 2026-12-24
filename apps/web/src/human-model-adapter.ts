@@ -31,6 +31,8 @@ export interface HumanModelAdapter {
   setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] };
   setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] };
   setCameraTarget(target: THREE.Vector3): void;
+  setTimeScale(scale: number): void;
+  stopAnimation(): void;
   update(deltaSeconds: number): void;
   dispose(): void;
 }
@@ -156,6 +158,16 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
     // Camera ownership remains with the viewport; expose a validated target
     // point through the root's userData for the viewport controller.
     this.root.userData.cameraTarget = target.clone();
+  }
+
+  setTimeScale(scale: number): void {
+    this.mixer.timeScale = Math.max(0, scale);
+  }
+
+  stopAnimation(): void {
+    this.mixer.timeScale = 1;
+    this.mixer.stopAllAction();
+    this.activeAction = null;
   }
 
   update(deltaSeconds: number): void {
