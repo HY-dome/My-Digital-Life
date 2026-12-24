@@ -1,0 +1,133 @@
+import { useEffect, useState } from "react";
+import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
+
+type LifeState = {
+  entity_id: string;
+  status: string;
+  autonomy_enabled: boolean;
+  revision: number;
+  last_action: string;
+};
+
+const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
+
+export default function App() {
+  const [life, setLife] = useState<LifeState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("等待创建数字生命实例");
+
+  async function createLife() {
+    setBusy(true);
+    try {
+      const response = await fetch("/api/v1/life", { method: "POST" });
+      if (!response.ok) throw new Error("API unavailable");
+      const state = await response.json() as LifeState;
+      setLife(state);
+      setMessage("数字生命实例已创建；自主模式保持关闭");
+    } catch {
+      setMessage("无法连接 API。请先启动后端服务。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function command(action: string) {
+    if (!life) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/v1/life/${life.entity_id}/commands`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, parameters: {} })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Command failed");
+      setLife(data as LifeState);
+      setMessage(`指令已处理：${action}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "指令失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!life) return;
+    const timer = window.setInterval(async () => {
+      const response = await fetch(`/api/v1/life/${life.entity_id}`);
+      if (response.ok) setLife(await response.json() as LifeState);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [life?.entity_id]);
+
+  return (
+    <main className="shell">
+      <header className="topbar">
+        <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>VIRTUAL LIFE SIMULATION / 0.1.0</small></div></div>
+        <div className="connection"><span className="pulse" /> SIMULATION CORE <b>LOCAL</b></div>
+      </header>
+
+      <section className="hero">
+        <div className="eyebrow"><span /> DIGITAL ENTITY CONTROL SYSTEM</div>
+        <h1>数字生命 <em>控制中心</em></h1>
+        <p>一个持续演进的虚拟生命系统。身体、认知、记忆与世界，将在同一运行时中逐步连接。</p>
+      </section>
+
+      <section className="dashboard">
+        <div className="viewport panel">
+          <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
+          <div className="avatar-stage">
+            <div className="orbit orbit-a" /><div className="orbit orbit-b" />
+            <div className="human-silhouette"><div className="head" /><div className="torso" /><div className="arm left" /><div className="arm right" /><div className="leg left" /><div className="leg right" /></div>
+            <div className="scanline" />
+            <div className="stage-label">3D HUMAN MODEL / PLACEHOLDER</div>
+            <div className="axis">X <i/> Y <i/> Z</div>
+          </div>
+          <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
+        </div>
+
+        <aside className="side-stack">
+          <div className="panel status-panel">
+            <div className="panel-head"><span><HeartPulse size={15}/> 02 / LIFE STATUS</span><span className="dot-status" /></div>
+            <div className="status-value">{life?.status ?? "NOT INITIALIZED"}</div>
+            <div className="metrics">
+              <div><small>REVISION</small><strong>{life?.revision ?? "—"}</strong></div>
+              <div><small>AUTONOMY</small><strong className="warning">DISABLED</strong></div>
+              <div><small>LAST ACTION</small><strong>{life?.last_action ?? "—"}</strong></div>
+            </div>
+          </div>
+          <div className="panel brain-panel">
+            <div className="panel-head"><span><Brain size={15}/> 03 / COGNITIVE CORE</span></div>
+            <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI RUNTIME</span></div>
+            <p>多智能体认知、记忆检索与规划模块尚待接入。</p>
+          </div>
+        </aside>
+      </section>
+
+      <section className="lower-grid">
+        <div className="panel controls">
+          <div className="panel-head"><span><Radio size={15}/> 04 / COMMAND CONSOLE</span></div>
+          {!life ? <button className="primary wide" disabled={busy} onClick={createLife}><Play size={15}/> {busy ? "INITIALIZING..." : "创建数字生命实例"}</button> : <>
+            <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
+            <div className="safety-actions">
+              <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED"}><Pause size={14}/> PAUSE</button>
+              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>
+            </div>
+          </>}
+          <div className="console-message"><Waves size={14}/>{message}</div>
+        </div>
+        <div className="panel roadmap">
+          <div className="panel-head"><span><RotateCcw size={15}/> 05 / DEVELOPMENT TRACK</span></div>
+          <ol>
+            <li className="done"><b>01</b><span>仓库与系统基础</span><small>IN PROGRESS</small></li>
+            <li><b>02</b><span>真实 3D 人体与动作</span><small>PLANNED</small></li>
+            <li><b>03</b><span>AI 大脑与长期记忆</span><small>PLANNED</small></li>
+            <li><b>04</b><span>地球环境与物理交互</span><small>PLANNED</small></li>
+            <li><b>05</b><span>感知、学习与自主生活</span><small>PLANNED</small></li>
+          </ol>
+        </div>
+      </section>
+      <footer><span>MY DIGITAL LIFE © 2026</span><span>SAFE SIMULATION · HUMAN CONTROL · EVOLVING SYSTEM</span></footer>
+    </main>
+  );
+}
