@@ -33,7 +33,7 @@ This is a transport contract, not yet a MuJoCo retargeter. Partial snapshots cha
 
 ## Facial expression rules
 
-Morph targets are discovered at runtime per mesh. Names are not assumed to be universal. A future expression manifest must map semantic channels (for example, blink or smile) to exact asset-specific morph names and define conflict/blending behavior. Values are clamped to 0..1; non-finite values are rejected.
+Morph targets are discovered at runtime per mesh. Names are not assumed to be universal. A future expression manifest must map semantic channels (for example, blink or smile) to exact asset-specific morph names and define conflict/blending behavior. Finite morph coefficients are passed through unchanged; they are not clamped to 0..1. This is required for MHR, whose 72 expression coefficients are signed (typical range -1..1) and whose 45 identity coefficients may extend beyond that interval (typical range -3..3). A UI or model-specific controller must enforce its own reviewed ranges; the generic adapter preserves source coefficients. Non-finite values are rejected.
 
 ## Safety and correctness
 
