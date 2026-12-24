@@ -122,7 +122,8 @@ export default function App() {
             <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
             <div className="safety-actions">
               <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED"}><Pause size={14}/> PAUSE</button>
-              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>\n              <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
+              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>
+              <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
             </div>
           </>}
           <div className="console-message"><Waves size={14}/>{message}</div>
