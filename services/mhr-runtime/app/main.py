@@ -5,12 +5,11 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
 
 import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+
 from app.schemas import DeformRequest
 
 MODEL_DIR = Path(os.environ.get("MHR_MODEL_DIR", "/models"))
