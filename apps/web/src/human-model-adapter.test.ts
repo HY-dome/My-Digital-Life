@@ -91,7 +91,8 @@ describe("GltfHumanModelAdapter", () => {
     expect(adapter.playAnimation("Wave", "once", 0)).toBe(true);
     adapter.update(0.3);
 
-    expect(finished).toHaveBeenCalledExactlyOnceWith("Wave");
+    expect(finished).toHaveBeenCalledTimes(1);
+    expect(finished).toHaveBeenCalledWith("Wave");
     adapter.dispose();
   });
 
@@ -101,7 +102,7 @@ describe("GltfHumanModelAdapter", () => {
       new THREE.VectorKeyframeTrack(".position", [0, 0.25], [0, 0, 0, 1, 0, 0])
     ]);
     const idle = new THREE.AnimationClip("Idle", 1, [
-      new THREE.VectorKeyframeTrack(".rotation[y]", [0, 1], [0, 0])
+      new THREE.VectorKeyframeTrack(".position", [0, 1], [0, 0, 0, 0, 0, 0])
     ]);
     const adapter = new GltfHumanModelAdapter(root, [gesture, idle]);
     const finished = vi.fn();
