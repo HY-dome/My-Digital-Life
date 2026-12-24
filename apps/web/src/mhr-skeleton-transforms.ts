@@ -1,0 +1,129 @@
+import * as THREE from "three";
+
+export type MhrGlobalJoint = {
+  index: number;
+  name: string;
+  parent_index: number;
+  global_position_m: [number, number, number];
+  global_rotation_xyzw: [number, number, number, number];
+  global_scale: number;
+};
+
+export type MhrGlobalSkeleton = {
+  space: "global";
+  coordinate_units: "meters";
+  quaternion_order: "xyzw";
+  scale_semantics: "uniform_multiplicative";
+  joint_count: number;
+  joints: MhrGlobalJoint[];
+};
+
+export type MhrLocalJoint = {
+  index: number;
+  name: string;
+  parent_index: number;
+  local_position_m: [number, number, number];
+  local_rotation_xyzw: [number, number, number, number];
+  local_scale: number;
+};
+
+const finiteTuple = (values: number[], length: number): boolean =>
+  Array.isArray(values) && values.length === length && values.every(Number.isFinite);
+
+/**
+ * Converts MHR global joint transforms to transforms relative to each
+ * immediate parent. This preserves MHR's coordinate basis and hierarchy;
+ * it does not retarget to a different GLB rest pose or axis convention.
+ */
+export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJoint[] {
+  if (!skeleton || skeleton.space !== "global" ||
+      skeleton.coordinate_units !== "meters" ||
+      skeleton.quaternion_order !== "xyzw" ||
+      skeleton.scale_semantics !== "uniform_multiplicative" ||
+      !Array.isArray(skeleton.joints) ||
+      !Number.isInteger(skeleton.joint_count) ||
+      skeleton.joint_count !== skeleton.joints.length ||
+      skeleton.joint_count < 1) {
+    throw new Error("Unsupported or inconsistent MHR global skeleton metadata");
+  }
+
+  const joints = skeleton.joints;
+  const names = new Set<string>();
+  let rootCount = 0;
+  const globalPositions: THREE.Vector3[] = [];
+  const globalRotations: THREE.Quaternion[] = [];
+  const globalScales: number[] = [];
+
+  joints.forEach((joint, index) => {
+    if (!joint || joint.index !== index || typeof joint.name !== "string" ||
+        !joint.name.trim() || names.has(joint.name)) {
+      throw new Error(`Invalid or duplicate MHR joint identity at index ${index}`);
+    }
+    names.add(joint.name);
+    if (!Number.isInteger(joint.parent_index) ||
+        joint.parent_index < -1 || joint.parent_index >= joints.length ||
+        joint.parent_index === index) {
+      throw new Error(`Invalid parent index for MHR joint ${joint.name}`);
+    }
+    if (joint.parent_index === -1) rootCount += 1;
+    if (!finiteTuple(joint.global_position_m, 3) ||
+        !finiteTuple(joint.global_rotation_xyzw, 4) ||
+        !Number.isFinite(joint.global_scale) || joint.global_scale <= 0) {
+      throw new Error(`Invalid transform values for MHR joint ${joint.name}`);
+    }
+    const rotationLength = Math.hypot(...joint.global_rotation_xyzw);
+    if (rotationLength < 1e-8) {
+      throw new Error(`Zero quaternion for MHR joint ${joint.name}`);
+    }
+    globalPositions.push(new THREE.Vector3(...joint.global_position_m));
+    globalRotations.push(new THREE.Quaternion(...joint.global_rotation_xyzw).normalize());
+    globalScales.push(joint.global_scale);
+  });
+
+  if (rootCount !== 1) {
+    throw new Error(`MHR skeleton must have exactly one root; received ${rootCount}`);
+  }
+
+  // Detect cycles and disconnected parent chains without relying on joint order.
+  const visitState = new Array(joints.length).fill(0);
+  const visit = (index: number): void => {
+    if (visitState[index] === 1) throw new Error("MHR skeleton hierarchy contains a cycle");
+    if (visitState[index] === 2) return;
+    visitState[index] = 1;
+    const parent = joints[index].parent_index;
+    if (parent !== -1) visit(parent);
+    visitState[index] = 2;
+  };
+  joints.forEach((_, index) => visit(index));
+
+  return joints.map((joint, index) => {
+    const parentIndex = joint.parent_index;
+    if (parentIndex === -1) {
+      return {
+        index,
+        name: joint.name,
+        parent_index: -1,
+        local_position_m: globalPositions[index].toArray() as [number, number, number],
+        local_rotation_xyzw: globalRotations[index].toArray() as [number, number, number, number],
+        local_scale: globalScales[index]
+      };
+    }
+
+    const parentRotationInverse = globalRotations[parentIndex].clone().invert();
+    const localPosition = globalPositions[index].clone()
+      .sub(globalPositions[parentIndex])
+      .applyQuaternion(parentRotationInverse)
+      .multiplyScalar(1 / globalScales[parentIndex]);
+    const localRotation = parentRotationInverse.multiply(globalRotations[index]).normalize();
+    const localScale = globalScales[index] / globalScales[parentIndex];
+
+    return {
+      index,
+      name: joint.name,
+      parent_index: parentIndex,
+      local_position_m: localPosition.toArray() as [number, number, number],
+      local_rotation_xyzw: localRotation.toArray() as [number, number, number, number],
+      local_scale: localScale
+    };
+  });
+}
