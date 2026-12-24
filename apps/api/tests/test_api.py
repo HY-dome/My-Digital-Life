@@ -1,0 +1,37 @@
+from fastapi.testclient import TestClient
+from app.main import app
+
+client = TestClient(app)
+
+
+def test_health():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+def test_life_starts_with_autonomy_disabled():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    assert response.json()["status"] == "IDLE"
+    assert response.json()["autonomy_enabled"] is False
+
+
+def test_stop_disables_autonomy():
+    life = client.post("/api/v1/life").json()
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "STOPPED"
+    assert response.json()["autonomy_enabled"] is False
+
+
+def test_unknown_action_is_rejected():
+    life = client.post("/api/v1/life").json()
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "FLY", "parameters": {}},
+    )
+    assert response.status_code == 422
