@@ -184,11 +184,11 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       return;
     }
     const clip = findClip(clipsRef.current, action);
+    mixerRef.current.stopAllAction();
     if (!clip) {
       setAnimationStatus(`NO CLIP FOR ${action}`);
       return;
     }
-    mixerRef.current.stopAllAction();
     const animation = mixerRef.current.clipAction(clip);
     animation.reset();
     animation.setLoop(THREE.LoopRepeat, Infinity);
