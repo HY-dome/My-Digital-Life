@@ -78,3 +78,7 @@ The worker evaluates one character at a time under a process-local inference loc
 4. Verify vertex count, finite values, coordinate scale and orientation.
 5. Exercise parameter changes and compare expression/pose deformation.
 6. Verify skeleton joint count, parent hierarchy, quaternion orientation, and scale against the official viewer before using the data to drive a browser skeleton.\n7. Add a browser-side persistent BufferGeometry adapter and explicit retargeting only after the actual runtime output has been verified.
+
+## Browser vertex-buffer integration
+
+The web client includes `apps/web/src/mhr-vertex-buffer.ts`, a validated decoder for the runtime's little-endian float32 XYZ payload. It updates an existing Three.js position attribute in place and refreshes geometry bounds. The helper intentionally requires a pre-existing position attribute with the exact vertex count: this is a guardrail, not proof that two meshes share topology or vertex ordering. Do not apply MHR vertices to an arbitrary GLB mesh based on vertex count alone. A compatible MHR topology/index buffer or an explicit verified vertex correspondence is required before rendering the deformed surface. Unit tests live in `apps/web/src/mhr-vertex-buffer.test.ts`.
