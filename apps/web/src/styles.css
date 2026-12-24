@@ -71,3 +71,48 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .rig-inventory code { color: #8fb8c8; font: 8px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .rig-inventory em { display: block; color: #e2c98d; font: normal 8px ui-monospace, monospace; margin-top: 5px; }
 .rig-inventory small { color: #718ba6; font-size: 8px; }
+
+.morph-control {
+  position: absolute;
+  left: 16px;
+  bottom: 40px;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: auto minmax(100px, 170px) minmax(90px, 150px) 38px;
+  align-items: center;
+  gap: 8px;
+  max-width: min(94%, 520px);
+  padding: 8px 10px;
+  border: 1px solid rgba(91, 204, 224, 0.3);
+  border-radius: 6px;
+  background: rgba(4, 15, 29, 0.88);
+  color: #8fb8c8;
+  font: 8px 'IBM Plex Mono', monospace;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(8px);
+}
+.morph-control label { color: #79dcd6; white-space: nowrap; }
+.morph-control select {
+  min-width: 0;
+  max-width: 170px;
+  border: 1px solid #29465c;
+  border-radius: 4px;
+  padding: 5px 6px;
+  background: #10243a;
+  color: #c9d8ee;
+  font: 9px 'IBM Plex Mono', monospace;
+}
+.morph-control input { width: 100%; accent-color: #5ce6e1; }
+.morph-control output { color: #e2c98d; text-align: right; }
+@media (max-width: 560px) {
+  .morph-control {
+    left: 8px;
+    bottom: 38px;
+    grid-template-columns: auto minmax(80px, 1fr) 70px 32px;
+    gap: 5px;
+    max-width: calc(100% - 16px);
+    padding: 6px;
+  }
+  .morph-control label { font-size: 7px; }
+  .morph-control select { max-width: 100%; font-size: 8px; }
+}
