@@ -4,8 +4,8 @@
 - [x] Repository foundation and initial API/client scaffold
 - [x] Explicit autonomy-off default and synchronous pause/stop commands in prototype API
 - [ ] Install/build verification and automated CI
-- [ ] Replace visual placeholder with a properly licensed GLB/glTF human asset
-- [ ] Three.js camera orbit/zoom and animation adapter
+- [ ] Add a properly licensed rigged GLB/glTF human asset and record its provenance
+- [x] Three.js GLTF loader and orbit/zoom viewer integration (model asset still pending)
 - [ ] WebSocket event stream and persistent snapshots
 - [ ] Docker Compose smoke test
 
