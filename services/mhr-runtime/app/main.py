@@ -10,7 +10,8 @@ from typing import Annotated
 import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel
+from app.schemas import DeformRequest
 
 MODEL_DIR = Path(os.environ.get("MHR_MODEL_DIR", "/models"))
 DEVICE = torch.device("cpu")
@@ -18,19 +19,6 @@ MODEL_VERSION = "1.2.2"
 _inference_lock = threading.Lock()
 _model = None
 _model_error: str | None = None
-
-
-class DeformRequest(BaseModel):
-    identity_coeffs: Annotated[list[float], Field(min_length=45, max_length=45)]
-    model_parameters: Annotated[list[float], Field(min_length=204, max_length=204)]
-    face_expr_coeffs: Annotated[list[float], Field(min_length=72, max_length=72)]
-
-    @field_validator("identity_coeffs", "model_parameters", "face_expr_coeffs")
-    @classmethod
-    def values_must_be_finite(cls, values: list[float]) -> list[float]:
-        if not all(np.isfinite(value) for value in values):
-            raise ValueError("All model coefficients must be finite numbers")
-        return values
 
 
 @asynccontextmanager
