@@ -55,6 +55,9 @@ def send_command(entity_id: str, command: Command):
         raise HTTPException(status_code=422, detail="Unsupported action")
 
     # Control actions are handled synchronously and do not invoke an AI model.
+    if state.status == "STOPPED" and action != "STOP":
+        raise HTTPException(status_code=409, detail="Life is stopped; reset is required")
+
     if action == "PAUSE":
         state.status = "PAUSED"
     elif action == "STOP":
