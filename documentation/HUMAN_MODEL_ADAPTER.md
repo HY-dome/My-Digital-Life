@@ -31,6 +31,10 @@ The viewport scales the GLB root to a nominal 1.75 m presentation height. This v
 
 This is a transport contract, not yet a MuJoCo retargeter. Partial snapshots change only the joints included in the snapshot; unspecified joints retain their current transforms.
 
+## MHR compatibility notes
+
+The official [Meta MHR repository](https://github.com/facebookresearch/MHR) documents 45 identity coefficients and 72 facial-expression coefficients. The official [glTF exporter guide](https://github.com/facebookresearch/MHR/tree/main/tools/mhr_export) exports the skinned mesh, 127-joint skeleton and morph-target weights in meters with +Y up. MHR expression coefficients are signed (typical range -1..1), while identity coefficients may extend to -3..3. The generic adapter therefore preserves finite morph coefficients rather than imposing a generic 0..1 clamp. This does not replace per-asset inspection or license review.
+
 ## Facial expression rules
 
 Morph targets are discovered at runtime per mesh. Names are not assumed to be universal. A future expression manifest must map semantic channels (for example, blink or smile) to exact asset-specific morph names and define conflict/blending behavior. Finite morph coefficients are passed through unchanged; they are not clamped to 0..1. This is required for MHR, whose 72 expression coefficients are signed (typical range -1..1) and whose 45 identity coefficients may extend beyond that interval (typical range -3..3). A UI or model-specific controller must enforce its own reviewed ranges; the generic adapter preserves source coefficients. Non-finite values are rejected.
@@ -39,6 +43,7 @@ Morph targets are discovered at runtime per mesh. Names are not assumed to be un
 
 - Missing bones, morph targets and animation clips must be reported, not silently substituted.
 - Non-finite pose coordinates and morph weights are rejected.
+- Pose snapshots are validated completely before any bone or root transform is mutated, preventing partial application when a later field is invalid.
 - No arbitrary model-provided script execution.
 - No external device or real-world actuator control.
 - PAUSE and STOP remain owned by the simulation controller, not by an AI model.
