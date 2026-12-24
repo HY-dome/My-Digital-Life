@@ -54,7 +54,7 @@ tests/
 
 ## Quick start
 
-The development environment is being assembled in stages. See [Container Deployment](documentation/CONTAINER_DEPLOYMENT.md) for the Docker Compose stack, [Development](documentation/DEVELOPMENT.md) for current setup, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the isolated human-model export procedure.
+The development environment is being assembled in stages. See [MHR Runtime Service](documentation/MHR_RUNTIME_SERVICE.md) for the optional isolated CPU inference worker. See [Container Deployment](documentation/CONTAINER_DEPLOYMENT.md) for the Docker Compose stack, [Development](documentation/DEVELOPMENT.md) for current setup, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the isolated human-model export procedure.
 
 ## Safety
 
