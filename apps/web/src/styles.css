@@ -22,3 +22,32 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .viewport-help{position:absolute;right:15px;bottom:12px;color:#718ba6;font:9px 'IBM Plex Mono';letter-spacing:1px;pointer-events:none}
 
 .animation-overlay{position:absolute;left:16px;bottom:12px;max-width:65%;padding:6px 9px;border:1px solid #29465c;background:#071321cc;border-radius:4px;color:#79dcd6;font:9px 'IBM Plex Mono';letter-spacing:.8px;pointer-events:none}.viewport-help{bottom:12px}
+
+
+.rig-diagnostics {
+  position: absolute;
+  top: 48px;
+  right: 12px;
+  z-index: 3;
+  display: grid;
+  gap: 5px;
+  min-width: 142px;
+  padding: 10px 12px;
+  border: 1px solid rgba(91, 204, 224, 0.24);
+  border-radius: 8px;
+  background: rgba(4, 15, 29, 0.78);
+  color: #8fb8c8;
+  font: 9px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.08em;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.rig-diagnostics b {
+  color: #7fe7e8;
+  font-size: 9px;
+  margin-bottom: 2px;
+}
+.rig-diagnostics span {
+  display: flex;
+  justify-content: space-between;
+}
