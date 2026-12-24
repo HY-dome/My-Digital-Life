@@ -34,102 +34,8 @@ export interface HumanModelAdapter {
   readonly inventory: HumanModelInventory;
   playAnimation(name: string, loop?: "repeat" | "once", fadeSeconds?: number): boolean;
   setAnimationFinishedHandler(handler: ((clipName: string) => void) | null): void;
-  setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] } {
-    if (!snapshot || snapshot.schemaVersion !== 1 ||
-        !snapshot.coordinateSystem ||
-        snapshot.coordinateSystem.units !== "meters" ||
-        snapshot.coordinateSystem.upAxis !== "+Y" ||
-        snapshot.coordinateSystem.handedness !== "right") {
-      throw new Error("Unsupported pose snapshot schema or coordinate system");
-    }
-    if (!Number.isFinite(snapshot.timestampMs) || !snapshot.joints ||
-        typeof snapshot.joints !== "object" || Array.isArray(snapshot.joints)) {
-      throw new Error("Pose snapshot timestamp and joints must be valid");
-    }
-
-    const validateTransform = (name: string, transform: JointTransform): void => {
-      if (!transform || typeof transform !== "object") {
-        throw new Error(`Transform for "${name}" must be an object`);
-      }
-      if (transform.position !== undefined) {
-        if (!Array.isArray(transform.position) || transform.position.length !== 3 ||
-            !transform.position.every(Number.isFinite)) {
-          throw new Error(`Joint position for "${name}" must contain three finite meter values`);
-        }
-      }
-      if (transform.quaternion !== undefined) {
-        if (!Array.isArray(transform.quaternion) || transform.quaternion.length !== 4 ||
-            !transform.quaternion.every(Number.isFinite) ||
-            Math.hypot(...transform.quaternion) < 1e-8) {
-          throw new Error(`Joint quaternion for "${name}" must contain four finite, non-zero values`);
-        }
-      }
-    };
-
-    // Validate the complete snapshot before mutating any scene object.
-    // A malformed later joint must not leave an earlier joint half-applied.
-    for (const [name, transform] of Object.entries(snapshot.joints)) {
-      validateTransform(name, transform);
-    }
-    if (snapshot.root) validateTransform("root", snapshot.root);
-
-    const applied: string[] = [];
-    const missing: string[] = [];
-    for (const [name, transform] of Object.entries(snapshot.joints)) {
-      const bone = this.root.getObjectByName(name);
-      if (!bone || !(bone as THREE.Bone).isBone) {
-        missing.push(name);
-        continue;
-      }
-      if (transform.position) {
-        const [x, y, z] = transform.position;
-        bone.position.set(
-          x / this.modelToWorldScale,
-          y / this.modelToWorldScale,
-          z / this.modelToWorldScale
-        );
-      }
-      if (transform.quaternion) {
-        bone.quaternion.fromArray(transform.quaternion).normalize();
-      }
-      applied.push(name);
-    }
-
-    if (snapshot.root) {
-      if (snapshot.root.position) this.root.position.fromArray(snapshot.root.position);
-      if (snapshot.root.quaternion) this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
-    }
-    return { applied, missing };
-  }
-
-  setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] } {
-    const entries = Object.entries(weights);
-    for (const [name, weight] of entries) {
-      if (!Number.isFinite(weight)) {
-        throw new Error(`Morph weight for "${name}" must be finite`);
-      }
-    }
-
-    const applied: string[] = [];
-    const missing: string[] = [];
-    this.root.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
-      for (const [name, rawWeight] of entries) {
-        const index = mesh.morphTargetDictionary[name];
-        if (index === undefined) continue;
-        // glTF morph weights are finite scalar coefficients, not universally 0..1.
-        // MHR exports signed facial coefficients and identity coefficients outside that interval.
-        mesh.morphTargetInfluences[index] = rawWeight;
-        applied.push(`${mesh.name || mesh.uuid}:${name}`);
-      }
-    });
-    for (const [name] of entries) {
-      if (!applied.some((item) => item.endsWith(`:${name}`))) missing.push(name);
-    }
-    return { applied, missing };
-  }
-
+  setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] };
+  setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] };
   setCameraTarget(target: THREE.Vector3): void;
   setTimeScale(scale: number): void;
   stopAnimation(): void;
@@ -224,10 +130,38 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
   }
 
   setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] } {
-    if (snapshot.schemaVersion !== 1 || snapshot.coordinateSystem.units !== "meters" ||
-        snapshot.coordinateSystem.upAxis !== "+Y" || snapshot.coordinateSystem.handedness !== "right") {
+    if (!snapshot || snapshot.schemaVersion !== 1 ||
+        !snapshot.coordinateSystem ||
+        snapshot.coordinateSystem.units !== "meters" ||
+        snapshot.coordinateSystem.upAxis !== "+Y" ||
+        snapshot.coordinateSystem.handedness !== "right") {
       throw new Error("Unsupported pose snapshot schema or coordinate system");
     }
+    if (!Number.isFinite(snapshot.timestampMs) || !snapshot.joints ||
+        typeof snapshot.joints !== "object" || Array.isArray(snapshot.joints)) {
+      throw new Error("Pose snapshot timestamp and joints must be valid");
+    }
+
+    const validateTransform = (name: string, transform: JointTransform): void => {
+      if (!transform || typeof transform !== "object") {
+        throw new Error(`Transform for "${name}" must be an object`);
+      }
+      if (transform.position !== undefined &&
+          (!Array.isArray(transform.position) || transform.position.length !== 3 ||
+           !transform.position.every(Number.isFinite))) {
+        throw new Error(`Joint position for "${name}" must contain three finite meter values`);
+      }
+      if (transform.quaternion !== undefined &&
+          (!Array.isArray(transform.quaternion) || transform.quaternion.length !== 4 ||
+           !transform.quaternion.every(Number.isFinite) ||
+           Math.hypot(...transform.quaternion) < 1e-8)) {
+        throw new Error(`Joint quaternion for "${name}" must contain four finite, non-zero values`);
+      }
+    };
+
+    // Validate the complete snapshot before mutating any scene object.
+    for (const [name, transform] of Object.entries(snapshot.joints)) validateTransform(name, transform);
+    if (snapshot.root) validateTransform("root", snapshot.root);
 
     const applied: string[] = [];
     const missing: string[] = [];
@@ -239,37 +173,15 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
       }
       if (transform.position) {
         const [x, y, z] = transform.position;
-        if (![x, y, z].every(Number.isFinite)) {
-          throw new Error(`Joint position for "${name}" must contain finite meter values`);
-        }
-        bone.position.set(
-          x / this.modelToWorldScale,
-          y / this.modelToWorldScale,
-          z / this.modelToWorldScale
-        );
+        bone.position.set(x / this.modelToWorldScale, y / this.modelToWorldScale, z / this.modelToWorldScale);
       }
-      if (transform.quaternion) {
-        if (!transform.quaternion.every(Number.isFinite)) {
-          throw new Error(`Joint quaternion for "${name}" must contain finite values`);
-        }
-        bone.quaternion.fromArray(transform.quaternion).normalize();
-      }
+      if (transform.quaternion) bone.quaternion.fromArray(transform.quaternion).normalize();
       applied.push(name);
     }
 
     if (snapshot.root) {
-      if (snapshot.root.position) {
-        if (!snapshot.root.position.every(Number.isFinite)) {
-          throw new Error("Root position must contain finite world-space meter values");
-        }
-        this.root.position.fromArray(snapshot.root.position);
-      }
-      if (snapshot.root.quaternion) {
-        if (!snapshot.root.quaternion.every(Number.isFinite)) {
-          throw new Error("Root quaternion must contain finite values");
-        }
-        this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
-      }
+      if (snapshot.root.position) this.root.position.fromArray(snapshot.root.position);
+      if (snapshot.root.quaternion) this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
     }
     return { applied, missing };
   }
