@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
-import HumanViewport from "./HumanViewport";
+
+const HumanViewport = lazy(() => import("./HumanViewport"));
 
 type LifeState = {
   entity_id: string;
@@ -93,7 +94,9 @@ export default function App() {
       <section className="dashboard">
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
-          <HumanViewport action={life?.status === "PAUSED" ? "PAUSE" : life?.status === "STOPPED" ? "STOP" : life?.last_action ?? "IDLE"} />
+          <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
+            <HumanViewport action={life?.status === "PAUSED" ? "PAUSE" : life?.status === "STOPPED" ? "STOP" : life?.last_action ?? "IDLE"} />
+          </Suspense>
           <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
         </div>
 
