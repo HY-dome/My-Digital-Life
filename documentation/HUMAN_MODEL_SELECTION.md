@@ -1,0 +1,63 @@
+# Human Model Selection and Integration Decision
+
+Status: research decision for the prototype; no third-party model assets are bundled yet.
+
+## Decision
+
+Use a two-layer human stack rather than expecting one project to provide both a browser-ready character and a physically faithful human:
+
+1. **Visual identity, skeleton, skinning and facial expression:** evaluate Meta's Momentum Human Rig (MHR) as the primary visual-model source. Its repository describes a parametric full-body human with identity, pose and facial-expression controls, multiple LODs, and glTF export tooling. The repository declares Apache-2.0. The project must still record the exact release and the license of every downloaded/converted model asset before redistribution.
+2. **Biomechanics and muscle-driven motion:** evaluate MS-Human-700 in MuJoCo as a separate simulation backend. Its upstream project describes a full-body model with 206 joints and 700 muscle actuators, plus locomotion and manipulation variants. The upstream repository declares Apache-2.0. This is a physics model, not a drop-in Three.js character asset.
+3. **Browser rendering:** keep the current Three.js GLTF viewer as the rendering boundary. A conversion/export pipeline must produce a browser-tested GLB and a documented mapping from simulation joint/pose state to the visual rig.
+4. **Motor-control research and training:** evaluate MyoSuite as an optional environment/tooling layer, not a required runtime dependency in the first browser prototype.
+
+## Upstream references
+
+- Meta MHR: https://github.com/facebookresearch/MHR
+- MHR documentation and glTF export entry point: https://github.com/facebookresearch/MHR/tree/main/tools/mhr_export
+- MS-Human-700: https://github.com/LNSGroup/ms-human-700
+- Google DeepMind MuJoCo Menagerie MS-Human-700 adaptation: https://github.com/google-deepmind/mujoco_menagerie/tree/main/ms_human_700
+- MyoSuite: https://github.com/MyoHub/myosuite
+- MyoSim model library: https://github.com/MyoHub/myo_sim
+
+These are upstream project references, not a claim that any assets have been copied into this repository.
+
+## Compatibility findings
+
+- MHR's current package metadata requires Python 3.12 or newer. The current API container uses Python 3.11, so MHR should run in a separate model-build/export environment or a dedicated service; do not silently upgrade the API container as a side effect.
+- MHR supports model parameterization and glTF export, but the repository still needs an explicit export recipe, pinned release, and artifact validation before the result can be treated as the app's production human asset.
+- MS-Human-700 is an MJCF/MuJoCo model with detailed biomechanics. It cannot be loaded directly by Three.js GLTFLoader. A bridge is required to exchange poses, joint state, contacts and timing.
+- A visually rigged GLB and a biomechanical simulation model may have different skeleton hierarchies, coordinate conventions, units and joint limits. Retargeting must be explicit and tested; matching names alone is insufficient.
+- The existing frontend animation bridge plays named clips embedded in a GLB. It does not yet drive individual muscles, solve inverse kinematics, or stream MuJoCo state.
+
+## Asset acceptance checklist
+
+A candidate human asset is accepted only after all of the following are recorded:
+
+- Upstream repository URL, release/tag and immutable commit.
+- Exact asset download URL and checksum.
+- Copyright holder/author and the license applying to that specific asset, not just the repository source code.
+- Whether redistribution, modification and commercial use are permitted.
+- Required attribution and notices.
+- Skeleton hierarchy, rest pose, units, forward/up axes and root-motion convention.
+- Animation clip inventory and clip-to-command mapping.
+- Facial blendshape / expression inventory, if present.
+- GLB load test in the target browser and a documented visual review.
+- Performance measurements for file size, draw calls, texture memory and frame rate.
+
+Do not commit downloaded model weights, meshes, textures or motion data until their individual terms are verified. Do not label a model "licensed" in the UI until the exact asset and its license record have been approved for inclusion.
+
+## Integration sequence
+
+1. Pin upstream versions and complete the asset-level license review.
+2. Build a reproducible MHR export environment separate from the Python 3.11 API.
+3. Export a minimal GLB with skeleton and at least one known animation, then validate it in the browser viewer.
+4. Add a versioned rig manifest describing bone names, rest pose, axes, units and supported clips.
+5. Implement a retargeting adapter between the visual rig and the chosen simulation skeleton.
+6. Run MuJoCo as a separate service/process and exchange versioned pose snapshots over a bounded interface.
+7. Add deterministic safety validation before any motor command; PAUSE and STOP remain local, synchronous overrides.
+8. Add integration tests using a small, legally redistributable fixture model only after its license is confirmed.
+
+## Current repository state
+
+The application currently has a Three.js GLTF loader and a named-clip AnimationMixer bridge. It has no bundled human GLB, no MHR export pipeline, no MuJoCo runtime, and no validated rig-retargeting layer. This document records the selected research direction, not completed integration.
