@@ -95,7 +95,7 @@ class HumanGlbAuditTests(unittest.TestCase):
 
     def test_invalid_magic_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path = self.write_fixture(b"not-a-glb-container", directory)
+            path = self.write_fixture(b"BAD!" + struct.pack("<II", 2, 20) + b"12345678", directory)
             report = audit(path, min_joints=1, require_animation=False,
                            require_morph_targets=False)
         self.assertFalse(report["valid_glb"])
