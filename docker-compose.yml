@@ -33,6 +33,28 @@ services:
       retries: 5
     restart: unless-stopped
 
+  mhr-runtime:
+    profiles: ["mhr"]
+    build:
+      context: ./services/mhr-runtime
+    environment:
+      MHR_MODEL_DIR: /models
+    volumes:
+      - ./runtime-assets/mhr:/models:ro
+    ports:
+      - "127.0.0.1:8892:8892"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8892/health',timeout=3)); assert data['status']=='ready'"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    restart: unless-stopped
+
   db:
     image: postgres:16-alpine
     environment:
