@@ -10,7 +10,7 @@ Implemented in apps/web/src/human-model-adapter.ts:
 - playAnimation(name, loop, fadeSeconds) performs exact, case-sensitive clip lookup and returns false when absent.
 - setAnimationFinishedHandler(handler) reports the name of the active clip when its one-shot animation completes. The viewport uses this event to honor returnToIdle without estimating duration.
 - setPose(snapshot) applies named local bone transforms and an optional root transform; it reports applied and missing joints.
-- setExpression(weights) applies named morph weights in the range 0..1 and reports unknown names.
+- setExpression(weights) applies finite named morph coefficients unchanged and reports unknown names. All values are validated before any mesh is mutated.
 - setCameraTarget(target) records a target for the viewport controller; the adapter does not own the camera.
 - setTimeScale(scale) controls the mixer; zero pauses playback.
 - update(deltaSeconds) advances the animation mixer.
@@ -51,6 +51,6 @@ Morph targets are discovered at runtime per mesh. Names are not assumed to be un
 
 ## Remaining integration work
 
-1. Add automated tests for exact clip lookup, finished-event handling, missing bones, morph clamping and incompatible pose schemas.
+1. Extend automated tests for exact clip lookup, finished-event handling, missing bones, atomic morph validation and incompatible pose schemas.
 2. Add an asset-specific semantic expression manifest after a real licensed GLB is selected and inspected.
 3. Implement and validate explicit MuJoCo-to-GLB retargeting with rest-pose and coordinate conversions.
