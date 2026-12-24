@@ -65,3 +65,13 @@ jobs:
       - name: Stop services
         if: always()
         run: docker compose --env-file .env.example down --volumes --remove-orphans
+
+  human-asset-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run GLB auditor unit tests
+        run: python -m unittest discover -s tools/tests -p "test_*.py" -v
