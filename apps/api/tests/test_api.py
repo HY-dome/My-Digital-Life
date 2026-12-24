@@ -35,3 +35,16 @@ def test_unknown_action_is_rejected():
         json={"action": "FLY", "parameters": {}},
     )
     assert response.status_code == 422
+
+
+def test_stopped_life_cannot_be_resumed_by_pause():
+    life = client.post("/api/v1/life").json()
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "PAUSE", "parameters": {}},
+    )
+    assert response.status_code == 409
