@@ -54,7 +54,7 @@ tests/
 
 ## Quick start
 
-The development environment is being assembled in stages. See [Development](documentation/DEVELOPMENT.md) for current setup and [Roadmap](documentation/ROADMAP.md) for milestone boundaries.
+The development environment is being assembled in stages. See [Development](documentation/DEVELOPMENT.md) for current setup, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the isolated human-model export procedure.
 
 ## Safety
 
