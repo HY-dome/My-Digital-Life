@@ -119,6 +119,36 @@ class HumanGlbAuditTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unsupported GLB version"):
                 load_glb(path)
 
+    def test_malformed_nodes_array_returns_audit_error(self) -> None:
+        document = human_document()
+        document["nodes"] = {"not": "an array"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("nodes' must be an array", report["error"])
+
+    def test_malformed_skin_item_returns_audit_error(self) -> None:
+        document = human_document()
+        document["skins"] = ["not-an-object"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("Every item in glTF 'skins' must be an object", report["error"])
+
+    def test_malformed_morph_targets_returns_audit_error(self) -> None:
+        document = human_document()
+        document["meshes"][0]["primitives"][0]["targets"] = {"smile": 1}
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("targets must be an array", report["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
