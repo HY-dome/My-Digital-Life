@@ -25,7 +25,7 @@ These are upstream project references, not a claim that any assets have been cop
 ## Compatibility findings
 
 - MHR's current package metadata requires Python 3.12 or newer. The current API container uses Python 3.11, so MHR should run in a separate model-build/export environment or a dedicated service; do not silently upgrade the API container as a side effect.
-- MHR supports model parameterization and glTF export, but the repository still needs an explicit export recipe, pinned release, and artifact validation before the result can be treated as the app's production human asset.
+- MHR's official glTF exporter writes a skinned mesh with a 127-joint skeleton, 45 identity and 72 facial-expression morph targets, and per-frame joint/morph animation. It exports meters and Y-up. However, the exporter explicitly does not include MHR pose-corrective deformation; its own documentation reports visible differences around strongly bent joints. This limitation must be assessed before claiming anatomical fidelity in the browser. The exporter requires PyMomentum and downloaded MHR assets.\n- MHR's official example exports a rest-pose GLB directly, or exports animation when supplied an NPZ containing model parameters and identity coefficients. This is not an automatic library of named actions: WALK/WAVE/LOOK clips must be generated from licensed motion data or authored motion parameters, then named and mapped in the app manifest.\n- The MHR repository's Apache-2.0 source license does not by itself settle every model-asset or motion-data right. Record the exact asset release, asset-specific terms, source and checksum before committing or redistributing any generated GLB.
 - MS-Human-700 is an MJCF/MuJoCo model with detailed biomechanics. It cannot be loaded directly by Three.js GLTFLoader. A bridge is required to exchange poses, joint state, contacts and timing.
 - A visually rigged GLB and a biomechanical simulation model may have different skeleton hierarchies, coordinate conventions, units and joint limits. Retargeting must be explicit and tested; matching names alone is insufficient.
 - The existing frontend animation bridge plays named clips embedded in a GLB. It does not yet drive individual muscles, solve inverse kinematics, or stream MuJoCo state.
@@ -51,7 +51,7 @@ Do not commit downloaded model weights, meshes, textures or motion data until th
 
 1. Pin upstream versions and complete the asset-level license review.
 2. Build a reproducible MHR export environment separate from the Python 3.11 API.
-3. Export a minimal GLB with skeleton and at least one known animation, then validate it in the browser viewer.
+3. Export a rest-pose GLB first using the official exporter, then create a small motion NPZ for a known test motion and export a second GLB. Confirm exact clip names and inspect the 127-joint skeleton, morph targets, meter/Y-up convention and missing pose-corrective limitation. Validate both files in the browser viewer.
 4. Add a versioned rig manifest describing bone names, rest pose, axes, units and supported clips.
 5. Implement a retargeting adapter between the visual rig and the chosen simulation skeleton.
 6. Run MuJoCo as a separate service/process and exchange versioned pose snapshots over a bounded interface.
