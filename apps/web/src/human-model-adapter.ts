@@ -187,6 +187,7 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
   }
 
   setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] } {
+    // Validate every input before changing any mesh, so failures are atomic.
     for (const [name, weight] of Object.entries(weights)) {
       if (!Number.isFinite(weight)) {
         throw new Error(`Morph weight for "${name}" must be finite`);
@@ -198,13 +199,12 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
     this.root.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh || !mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
-      for (const [name, rawWeight] of Object.entries(weights)) {
+      for (const [name, weight] of Object.entries(weights)) {
         const index = mesh.morphTargetDictionary[name];
         if (index === undefined) continue;
-        if (!Number.isFinite(rawWeight)) {
-          throw new Error(`Morph weight for "${name}" must be finite`);
-        }
-        // glTF morph weights are finite scalar coefficients, not universally 0..1.\n        // MHR exports signed facial coefficients and identity coefficients outside that interval.\n        mesh.morphTargetInfluences[index] = rawWeight;
+        // glTF morph coefficients are not universally restricted to 0..1.
+        // MHR uses signed expression values and identity coefficients beyond that interval.
+        mesh.morphTargetInfluences[index] = weight;
         applied.push(`${mesh.name || mesh.uuid}:${name}`);
       }
     });
