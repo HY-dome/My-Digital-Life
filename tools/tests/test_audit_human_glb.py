@@ -1,0 +1,124 @@
+"""Unit tests for the dependency-free GLB human asset auditor."""
+from __future__ import annotations
+
+import json
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.audit_human_glb import audit, load_glb
+
+
+def make_glb(document: dict) -> bytes:
+    payload = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    payload += b" " * ((4 - len(payload) % 4) % 4)
+    total_length = 12 + 8 + len(payload)
+    return (
+        struct.pack("<4sII", b"glTF", 2, total_length)
+        + struct.pack("<II", len(payload), 0x4E4F534A)
+        + payload
+    )
+
+
+def human_document() -> dict:
+    joints = [{"name": f"joint_{index}"} for index in range(127)]
+    return {
+        "asset": {"version": "2.0", "generator": "My-Digital-Life test fixture"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "HumanRoot", "children": list(range(1, 128))}] + joints,
+        "skins": [{"name": "HumanRig", "joints": list(range(1, 128))}],
+        "meshes": [{
+            "name": "HumanMesh",
+            "extras": {"targetNames": ["smile", "blink_left", "blink_right"]},
+            "primitives": [{
+                "attributes": {"POSITION": 0},
+                "targets": [
+                    {"POSITION": 1},
+                    {"POSITION": 2},
+                    {"POSITION": 3},
+                ],
+            }],
+        }],
+        "animations": [{"name": "idle"}, {"name": "walk"}],
+    }
+
+
+class HumanGlbAuditTests(unittest.TestCase):
+    def write_fixture(self, data: bytes, directory: str, name: str = "human.glb") -> Path:
+        path = Path(directory) / name
+        path.write_bytes(data)
+        return path
+
+    def test_valid_human_glb_reports_rig_animation_and_morphs(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(human_document()), directory)
+            report = audit(path, min_joints=100, require_animation=True,
+                           require_morph_targets=True)
+
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["summary"]["max_joint_count"], 127)
+        self.assertEqual(report["summary"]["animation_names"], ["idle", "walk"])
+        self.assertEqual(report["summary"]["morph_target_count"], 3)
+        self.assertEqual(report["summary"]["morph_target_names"],
+                         ["smile", "blink_left", "blink_right"])
+
+    def test_rest_pose_can_pass_without_animation_requirement(self) -> None:
+        document = human_document()
+        document["animations"] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=100, require_animation=False,
+                           require_morph_targets=True)
+        self.assertTrue(report["passed"])
+
+    def test_missing_animation_fails_when_required(self) -> None:
+        document = human_document()
+        document["animations"] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=100, require_animation=True,
+                           require_morph_targets=False)
+        self.assertFalse(report["passed"])
+        self.assertFalse(next(item for item in report["checks"]
+                              if item["name"] == "has_animation")["passed"])
+
+    def test_missing_skin_fails(self) -> None:
+        document = human_document()
+        document["skins"] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["passed"])
+
+    def test_invalid_magic_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(b"not-a-glb-container", directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("Invalid GLB magic", report["error"])
+
+    def test_declared_length_mismatch_is_rejected(self) -> None:
+        data = bytearray(make_glb(human_document()))
+        struct.pack_into("<I", data, 8, len(data) + 4)
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(bytes(data), directory)
+            report = audit(path, min_joints=1, require_animation=False,
+                           require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("Container length mismatch", report["error"])
+
+    def test_loader_rejects_non_glb_version(self) -> None:
+        data = bytearray(make_glb(human_document()))
+        struct.pack_into("<I", data, 4, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(bytes(data), directory)
+            with self.assertRaisesRegex(ValueError, "Unsupported GLB version"):
+                load_glb(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
