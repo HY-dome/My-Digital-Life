@@ -59,7 +59,7 @@ The health response reports `ready` only when model loading succeeded. Without a
 - `model_parameters`: exactly 204 values
 - `face_expr_coeffs`: exactly 72 values
 
-The worker evaluates one character at a time under a process-local inference lock. It returns the vertex buffer as base64-encoded little-endian float32 XYZ values in meters. It rejects malformed dimensions and non-finite output. The current endpoint does not yet expose skeleton transforms, semantic parameter names, animation generation, streaming updates, GPU selection, or multi-character scheduling.
+The worker evaluates one character at a time under a process-local inference lock. It returns the vertex buffer as base64-encoded little-endian float32 XYZ values in meters. It rejects malformed dimensions and non-finite output. The endpoint also returns the MHR global skeleton state: per-joint names, parent indices, global positions in meters, normalized XYZW quaternions, and uniform scale. This is global rig state, not local glTF bone transforms; retargeting into an unrelated GLB skeleton still requires an explicit rest-pose and coordinate-system mapping. The endpoint does not generate animation clips, stream updates, select GPUs, or schedule multiple characters.
 
 ## Network and safety boundary
 
@@ -77,4 +77,4 @@ The worker evaluates one character at a time under a process-local inference loc
 3. Compare a neutral inference with the official MHR viewer.
 4. Verify vertex count, finite values, coordinate scale and orientation.
 5. Exercise parameter changes and compare expression/pose deformation.
-6. Add skeleton-state serialization and a browser-side persistent BufferGeometry adapter only after the actual runtime output has been verified.
+6. Verify skeleton joint count, parent hierarchy, quaternion orientation, and scale against the official viewer before using the data to drive a browser skeleton.\n7. Add a browser-side persistent BufferGeometry adapter and explicit retargeting only after the actual runtime output has been verified.
