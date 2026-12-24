@@ -17,6 +17,8 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
   const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "error">("loading");
   const [animationStatus, setAnimationStatus] = useState("WAITING FOR MODEL");
   const [inventory, setInventory] = useState<HumanModelInventory | null>(null);
+  const [selectedMorph, setSelectedMorph] = useState("");
+  const [morphValue, setMorphValue] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -176,7 +178,36 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     setAnimationStatus(`PLAYING: ${mapping.clip} · ${mapping.loop.toUpperCase()}`);
   }, [action, actionRevision, modelStatus]);
 
-  const morphCount = inventory ? Object.values(inventory.morphTargets).reduce((n, names) => n + names.length, 0) : 0;
+  const availableMorphs = inventory
+    ? [...new Set(Object.values(inventory.morphTargets).flat())].sort((a, b) => a.localeCompare(b))
+    : [];
+  const morphCount = availableMorphs.length;
+
+  useEffect(() => {
+    if (!availableMorphs.length) {
+      setSelectedMorph("");
+      setMorphValue(0);
+      return;
+    }
+    if (!availableMorphs.includes(selectedMorph)) {
+      setSelectedMorph(availableMorphs[0]);
+      setMorphValue(0);
+    }
+  }, [inventory, selectedMorph]);
+
+  const applyMorphValue = (value: number) => {
+    setMorphValue(value);
+    if (!selectedMorph) return;
+    const adapter = adapterRef.current;
+    if (!adapter) return;
+    const result = adapter.setExpression({ [selectedMorph]: value });
+    if (result.missing.length) {
+      setAnimationStatus(`MORPH TARGET NOT FOUND: ${selectedMorph}`);
+    } else {
+      setAnimationStatus(`EXPRESSION: ${selectedMorph} · ${value.toFixed(2)}`);
+    }
+  };
+
   return (
     <div className="human-viewport">
       <div className="human-canvas" ref={hostRef} />
@@ -188,6 +219,30 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       </div>
       {modelStatus === "error" && <div className="model-hint">Could not load <code>apps/web/public/assets/human/human.glb</code>. Verify the file path, format and browser network response.</div>}
       <div className="animation-overlay">{animationStatus}</div>
+      {modelStatus === "ready" && morphCount > 0 && <div className="morph-control">
+        <label htmlFor="human-morph-select">FACE / BODY MORPH</label>
+        <select
+          id="human-morph-select"
+          value={selectedMorph}
+          onChange={(event) => {
+            setSelectedMorph(event.target.value);
+            setMorphValue(0);
+            adapterRef.current?.setExpression({ [event.target.value]: 0 });
+          }}
+        >
+          {availableMorphs.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+        <input
+          aria-label="Morph coefficient"
+          type="range"
+          min="-1"
+          max="1"
+          step="0.01"
+          value={morphValue}
+          onChange={(event) => applyMorphValue(Number(event.target.value))}
+        />
+        <output>{morphValue.toFixed(2)}</output>
+      </div>}
       {inventory && <div className="rig-diagnostics"><b>RIG DIAGNOSTICS</b><span>{inventory.bones.length} BONES</span><span>{inventory.meshes.length} MESHES</span><span>{morphCount} MORPH TARGETS</span><span>{inventory.animationClips.length} CLIPS</span><details className="rig-inventory"><summary>INSPECT MODEL INVENTORY</summary><section><strong>ANIMATION CLIPS</strong>{inventory.animationClips.length ? inventory.animationClips.map((clip) => <code key={clip.name}>{clip.name} · {clip.durationSeconds.toFixed(2)}s</code>) : <small>None exported</small>}</section><section><strong>SKELETON BONES</strong>{inventory.bones.length ? inventory.bones.map((name, index) => <code key={`${name}-${index}`}>{name}</code>) : <small>No bones detected</small>}</section><section><strong>MESHES</strong>{inventory.meshes.length ? inventory.meshes.map((name, index) => <code key={`${name}-${index}`}>{name}</code>) : <small>No meshes detected</small>}</section><section><strong>MORPH TARGETS</strong>{Object.entries(inventory.morphTargets).map(([mesh, names]) => <div key={mesh}><em>{mesh}</em>{names.length ? names.map((name, index) => <code key={`${name}-${index}`}>{name}</code>) : <small>No morph targets</small>}</div>)}</section></details></div>}
       <div className="viewport-help">DRAG TO ORBIT · SCROLL TO ZOOM</div>
     </div>
