@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
+import HumanViewport from "./HumanViewport";
 
 type LifeState = {
   entity_id: string;
@@ -76,13 +77,7 @@ export default function App() {
       <section className="dashboard">
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
-          <div className="avatar-stage">
-            <div className="orbit orbit-a" /><div className="orbit orbit-b" />
-            <div className="human-silhouette"><div className="head" /><div className="torso" /><div className="arm left" /><div className="arm right" /><div className="leg left" /><div className="leg right" /></div>
-            <div className="scanline" />
-            <div className="stage-label">3D HUMAN MODEL / PLACEHOLDER</div>
-            <div className="axis">X <i/> Y <i/> Z</div>
-          </div>
+          <HumanViewport />
           <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
         </div>
 
