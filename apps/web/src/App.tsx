@@ -93,7 +93,7 @@ export default function App() {
       <section className="dashboard">
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
-          <HumanViewport />
+          <HumanViewport action={life?.last_action ?? "IDLE"} />
           <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
         </div>
 
