@@ -61,8 +61,21 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb" }: 
     observer.observe(host);
     resize();
 
-    new GLTFLoader().load(
-      modelUrl,
+    const loader = new GLTFLoader();
+    const abortController = new AbortController();
+    fetch(modelUrl, { method: "HEAD", signal: abortController.signal })
+      .then((response) => {
+        if (disposed) return;
+        if (response.status === 404) {
+          setModelStatus("missing");
+          return;
+        }
+        if (!response.ok) {
+          setModelStatus("error");
+          return;
+        }
+        loader.load(
+          modelUrl,
       (gltf) => {
         if (disposed) {
           gltf.scene.traverse((object) => {
@@ -88,12 +101,15 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb" }: 
         setModelStatus("ready");
       },
       undefined,
-      (error) => {
-        if (disposed) return;
-        const isMissing = error instanceof ProgressEvent && error.target instanceof XMLHttpRequest && error.target.status === 404;
-        setModelStatus(isMissing ? "missing" : "error");
-      }
-    );
+          () => {
+            if (!disposed) setModelStatus("error");
+          }
+        );
+      })
+      .catch((error: unknown) => {
+        if (disposed || (error instanceof DOMException && error.name === "AbortError")) return;
+        setModelStatus("error");
+      });
 
     const animate = () => {
       animationFrame = window.requestAnimationFrame(animate);
@@ -104,6 +120,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb" }: 
 
     return () => {
       disposed = true;
+      abortController.abort();
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.dispose();
