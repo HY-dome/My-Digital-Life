@@ -1,0 +1,50 @@
+# Roadmap
+
+## v0.1.0 — Browser prototype and safe runtime
+- [x] Repository foundation and initial API/client scaffold
+- [x] Explicit autonomy-off default and synchronous pause/stop commands in prototype API
+- [ ] Install/build verification and automated CI
+- [ ] Replace visual placeholder with a properly licensed GLB/glTF human asset
+- [ ] Three.js camera orbit/zoom and animation adapter
+- [ ] WebSocket event stream and persistent snapshots
+- [ ] Docker Compose smoke test
+
+## v0.2.0 — Human representation
+- Skeleton and animation retargeting
+- Facial expression interface
+- Model LOD and asset provenance
+
+## v0.3.0 — Cognition and memory
+- Provider-neutral multi-model adapters
+- Agent coordinator, perception, planning, memory, reflection
+- PostgreSQL and pgvector persistence
+
+## v0.4.0 — World
+- Local scene, objects, collision and navigation
+- Optional CesiumJS Earth view
+- Weather, lighting, and time interfaces
+
+## v0.5.0 — Body dynamics
+- Physics adapter and validated joint/action mapping
+- Balance, contact, and manipulation experiments
+
+## v0.6.0 — Perception and speech
+- Voice input/output and perception interfaces
+- User-visible permission and recording controls
+
+## v0.7.0 — Learning
+- Skill library, episodic recall, evaluation and rollback
+
+## v0.8.0 — Bounded autonomy
+- Sandbox-only routines
+- Explicit autonomy switch, budgets, audit trail, pause/stop guarantees
+
+## v0.9.0 — Integration
+- End-to-end scenarios, resilience, performance, security
+
+## v1.0.0 — Release
+- Verified install/deploy documentation
+- License and asset audit
+- Reproducible release build and test report
+
+Roadmap checkboxes represent verified work only. Planned items remain unchecked.
