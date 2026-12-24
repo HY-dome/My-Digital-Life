@@ -82,3 +82,9 @@ The worker evaluates one character at a time under a process-local inference loc
 ## Browser vertex-buffer integration
 
 The web client includes `apps/web/src/mhr-vertex-buffer.ts`, a validated decoder for the runtime's little-endian float32 XYZ payload. It updates an existing Three.js position attribute in place and refreshes geometry bounds. The helper intentionally requires a pre-existing position attribute with the exact vertex count: this is a guardrail, not proof that two meshes share topology or vertex ordering. Do not apply MHR vertices to an arbitrary GLB mesh based on vertex count alone. A compatible MHR topology/index buffer or an explicit verified vertex correspondence is required before rendering the deformed surface. Unit tests live in `apps/web/src/mhr-vertex-buffer.test.ts`.
+
+## Global-to-local skeleton transform utility
+
+The web client also includes `apps/web/src/mhr-skeleton-transforms.ts`. It validates the MHR global skeleton metadata, unique joint identities, parent indices, single-root hierarchy, cycles, finite positions, non-zero quaternions and positive uniform scales. It derives each non-root joint's parent-relative translation, quaternion and scale while preserving MHR's coordinate basis. Tests cover parent rotation, parent scale, non-topologically ordered parent indices and malformed hierarchies.
+
+This is a hierarchy conversion only. It is **not** a retargeter for an arbitrary GLB: target bone rest transforms, joint-name correspondence, axis conversion and translation scaling must still be supplied and validated before driving a different rig. Do not feed these transforms directly into `GltfHumanModelAdapter.setPose` unless the target GLB is proven to share the same skeleton rest pose and coordinate basis.
