@@ -13,6 +13,11 @@ export type PoseSnapshot = {
     upAxis: "+Y";
     handedness: "right";
   };
+  /**
+   * Root translation is expressed in the viewport's world-space meters.
+   * Joint translations are local meters and are converted to the GLB's
+   * native units using modelToWorldScale before being applied.
+   */
   root?: JointTransform;
   joints: Record<string, JointTransform>;
 };
@@ -28,6 +33,7 @@ export interface HumanModelAdapter {
   readonly root: THREE.Object3D;
   readonly inventory: HumanModelInventory;
   playAnimation(name: string, loop?: "repeat" | "once", fadeSeconds?: number): boolean;
+  setAnimationFinishedHandler(handler: ((clipName: string) => void) | null): void;
   setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] };
   setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] };
   setCameraTarget(target: THREE.Vector3): void;
@@ -40,23 +46,34 @@ export interface HumanModelAdapter {
 /**
  * Runtime adapter for a loaded glTF scene.
  *
- * Bone and morph names are discovered from the actual asset. No rig naming
- * convention is assumed; callers must use names from inventory or an explicit
- * retargeting manifest.
+ * modelToWorldScale is the uniform scale applied to the GLB root by the
+ * viewport. PoseSnapshot joint positions are supplied in meters and divided
+ * by this value before they are written into model-native local coordinates.
  */
 export class GltfHumanModelAdapter implements HumanModelAdapter {
   readonly root: THREE.Object3D;
   readonly inventory: HumanModelInventory;
   private readonly mixer: THREE.AnimationMixer;
   private readonly clips: Map<string, THREE.AnimationClip>;
+  private readonly modelToWorldScale: number;
   private activeAction: THREE.AnimationAction | null = null;
-  private readonly originalTransforms = new Map<string, {
-    position: THREE.Vector3;
-    quaternion: THREE.Quaternion;
-  }>();
+  private animationFinishedHandler: ((clipName: string) => void) | null = null;
 
-  constructor(root: THREE.Object3D, clips: THREE.AnimationClip[]) {
+  private readonly handleMixerFinished = (event: {
+    type: string;
+    action?: THREE.AnimationAction;
+  }): void => {
+    const finishedAction = event.action;
+    if (!finishedAction || finishedAction !== this.activeAction) return;
+    this.animationFinishedHandler?.(finishedAction.getClip().name);
+  };
+
+  constructor(root: THREE.Object3D, clips: THREE.AnimationClip[], modelToWorldScale = 1) {
+    if (!Number.isFinite(modelToWorldScale) || modelToWorldScale <= 0) {
+      throw new Error("modelToWorldScale must be a finite positive number");
+    }
     this.root = root;
+    this.modelToWorldScale = modelToWorldScale;
     this.mixer = new THREE.AnimationMixer(root);
     this.clips = new Map(clips.map((clip) => [clip.name, clip]));
     const bones: string[] = [];
@@ -64,13 +81,7 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
     const morphTargets: Record<string, string[]> = {};
 
     root.traverse((object) => {
-      if ((object as THREE.Bone).isBone) {
-        bones.push(object.name);
-        this.originalTransforms.set(object.name, {
-          position: object.position.clone(),
-          quaternion: object.quaternion.clone()
-        });
-      }
+      if ((object as THREE.Bone).isBone) bones.push(object.name);
       if ((object as THREE.Mesh).isMesh) {
         const mesh = object as THREE.Mesh;
         meshes.push(mesh.name || mesh.uuid);
@@ -89,25 +100,33 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
         durationSeconds: clip.duration
       }))
     };
+    this.mixer.addEventListener("finished", this.handleMixerFinished);
   }
 
   playAnimation(name: string, loop: "repeat" | "once" = "repeat", fadeSeconds = 0.18): boolean {
     const clip = this.clips.get(name);
     if (!clip) return false;
+
+    const fade = Number.isFinite(fadeSeconds) ? Math.max(0, fadeSeconds) : 0;
     const next = this.mixer.clipAction(clip);
     const previous = this.activeAction;
     next.reset();
     next.setLoop(loop === "once" ? THREE.LoopOnce : THREE.LoopRepeat, loop === "once" ? 1 : Infinity);
     next.clampWhenFinished = loop === "once";
-    next.play();
+
     if (previous && previous !== next) {
-      next.crossFadeFrom(previous, Math.max(0, fadeSeconds), false);
+      next.crossFadeFrom(previous, fade, false).play();
     } else {
       this.mixer.stopAllAction();
-      next.reset().fadeIn(Math.max(0, fadeSeconds)).play();
+      next.reset().fadeIn(fade).play();
     }
+
     this.activeAction = next;
     return true;
+  }
+
+  setAnimationFinishedHandler(handler: ((clipName: string) => void) | null): void {
+    this.animationFinishedHandler = handler;
   }
 
   setPose(snapshot: PoseSnapshot): { applied: string[]; missing: string[] } {
@@ -115,22 +134,48 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
         snapshot.coordinateSystem.upAxis !== "+Y" || snapshot.coordinateSystem.handedness !== "right") {
       throw new Error("Unsupported pose snapshot schema or coordinate system");
     }
+
     const applied: string[] = [];
     const missing: string[] = [];
-    const entries = Object.entries(snapshot.joints);
-    for (const [name, transform] of entries) {
+    for (const [name, transform] of Object.entries(snapshot.joints)) {
       const bone = this.root.getObjectByName(name);
       if (!bone || !(bone as THREE.Bone).isBone) {
         missing.push(name);
         continue;
       }
-      if (transform.position) bone.position.fromArray(transform.position);
-      if (transform.quaternion) bone.quaternion.fromArray(transform.quaternion).normalize();
+      if (transform.position) {
+        const [x, y, z] = transform.position;
+        if (![x, y, z].every(Number.isFinite)) {
+          throw new Error(`Joint position for "${name}" must contain finite meter values`);
+        }
+        bone.position.set(
+          x / this.modelToWorldScale,
+          y / this.modelToWorldScale,
+          z / this.modelToWorldScale
+        );
+      }
+      if (transform.quaternion) {
+        if (!transform.quaternion.every(Number.isFinite)) {
+          throw new Error(`Joint quaternion for "${name}" must contain finite values`);
+        }
+        bone.quaternion.fromArray(transform.quaternion).normalize();
+      }
       applied.push(name);
     }
+
     if (snapshot.root) {
-      if (snapshot.root.position) this.root.position.fromArray(snapshot.root.position);
-      if (snapshot.root.quaternion) this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
+      if (snapshot.root.position) {
+        if (!snapshot.root.position.every(Number.isFinite)) {
+          throw new Error("Root position must contain finite world-space meter values");
+        }
+        this.root.position.fromArray(snapshot.root.position);
+      }
+      if (snapshot.root.quaternion) {
+        if (!snapshot.root.quaternion.every(Number.isFinite)) {
+          throw new Error("Root quaternion must contain finite values");
+        }
+        this.root.quaternion.fromArray(snapshot.root.quaternion).normalize();
+      }
     }
     return { applied, missing };
   }
@@ -144,6 +189,9 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
       for (const [name, rawWeight] of Object.entries(weights)) {
         const index = mesh.morphTargetDictionary[name];
         if (index === undefined) continue;
+        if (!Number.isFinite(rawWeight)) {
+          throw new Error(`Morph weight for "${name}" must be finite`);
+        }
         mesh.morphTargetInfluences[index] = THREE.MathUtils.clamp(rawWeight, 0, 1);
         applied.push(`${mesh.name || mesh.uuid}:${name}`);
       }
@@ -155,13 +203,11 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
   }
 
   setCameraTarget(target: THREE.Vector3): void {
-    // Camera ownership remains with the viewport; expose a validated target
-    // point through the root's userData for the viewport controller.
     this.root.userData.cameraTarget = target.clone();
   }
 
   setTimeScale(scale: number): void {
-    this.mixer.timeScale = Math.max(0, scale);
+    this.mixer.timeScale = Number.isFinite(scale) ? Math.max(0, scale) : 1;
   }
 
   stopAnimation(): void {
@@ -171,13 +217,14 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
   }
 
   update(deltaSeconds: number): void {
-    this.mixer.update(Math.max(0, deltaSeconds));
+    this.mixer.update(Number.isFinite(deltaSeconds) ? Math.max(0, deltaSeconds) : 0);
   }
 
   dispose(): void {
+    this.mixer.removeEventListener("finished", this.handleMixerFinished);
     this.mixer.stopAllAction();
     this.activeAction = null;
+    this.animationFinishedHandler = null;
     this.clips.clear();
-    this.originalTransforms.clear();
   }
 }
