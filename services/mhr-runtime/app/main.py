@@ -1,0 +1,121 @@
+from __future__ import annotations
+
+import base64
+import os
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated
+
+import numpy as np
+import torch
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
+MODEL_DIR = Path(os.environ.get("MHR_MODEL_DIR", "/models"))
+DEVICE = torch.device("cpu")
+MODEL_VERSION = "1.2.2"
+_inference_lock = threading.Lock()
+_model = None
+_model_error: str | None = None
+
+
+class DeformRequest(BaseModel):
+    identity_coeffs: Annotated[list[float], Field(min_length=45, max_length=45)]
+    model_parameters: Annotated[list[float], Field(min_length=204, max_length=204)]
+    face_expr_coeffs: Annotated[list[float], Field(min_length=72, max_length=72)]
+
+    @field_validator("identity_coeffs", "model_parameters", "face_expr_coeffs")
+    @classmethod
+    def values_must_be_finite(cls, values: list[float]) -> list[float]:
+        if not all(np.isfinite(value) for value in values):
+            raise ValueError("All model coefficients must be finite numbers")
+        return values
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    global _model, _model_error
+    if MODEL_DIR.is_dir() and any(MODEL_DIR.iterdir()):
+        try:
+            from mhr import MHR
+
+            _model = MHR.from_files(device=DEVICE, lod=1, folder=str(MODEL_DIR))
+            _model_error = None
+        except Exception as exc:  # surfaced through health, never silently masked
+            _model = None
+            _model_error = f"{type(exc).__name__}: {exc}"
+    else:
+        _model_error = "MHR assets are not mounted; place the reviewed LOD 1 assets in MHR_MODEL_DIR."
+    yield
+    _model = None
+
+
+app = FastAPI(title="My Digital Life MHR Runtime", version="0.1.0", lifespan=lifespan)
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "status": "ready" if _model is not None else "unavailable",
+        "service": "my-digital-life-mhr-runtime",
+        "runtime_version": "0.1.0",
+        "mhr_package_version": MODEL_VERSION,
+        "device": str(DEVICE),
+        "lod": 1,
+        "assets_mounted": MODEL_DIR.is_dir() and any(MODEL_DIR.iterdir()),
+        "model_loaded": _model is not None,
+        "detail": _model_error,
+    }
+
+
+@app.get("/api/v1/metadata")
+def metadata() -> dict:
+    return {
+        "model": "Meta Momentum Human Rig",
+        "package_version": MODEL_VERSION,
+        "device": str(DEVICE),
+        "lod": 1,
+        "identity_coefficient_count": 45,
+        "pose_parameter_count": 204,
+        "face_expression_coefficient_count": 72,
+        "coordinate_units": "meters",
+        "geometry_encoding": "base64-float32-little-endian",
+        "geometry_components": 3,
+        "model_loaded": _model is not None,
+        "semantic_parameter_names": None,
+        "note": "Parameter names and ranges are not fabricated; this endpoint exposes only verified vector dimensions.",
+    }
+
+
+@app.post("/api/v1/deform")
+def deform(request: DeformRequest) -> dict:
+    if _model is None:
+        raise HTTPException(status_code=503, detail="MHR model is not loaded; check /health and mount reviewed assets.")
+
+    identity = torch.tensor([request.identity_coeffs], dtype=torch.float32, device=DEVICE)
+    pose = torch.tensor([request.model_parameters], dtype=torch.float32, device=DEVICE)
+    expression = torch.tensor([request.face_expr_coeffs], dtype=torch.float32, device=DEVICE)
+
+    try:
+        with _inference_lock, torch.inference_mode():
+            vertices, _skeleton_state = _model(identity, pose, expression)
+        vertices_np = vertices.detach().cpu().numpy()
+        if vertices_np.ndim != 3 or vertices_np.shape[0] != 1 or vertices_np.shape[2] != 3:
+            raise ValueError(f"Unexpected MHR vertex tensor shape: {vertices_np.shape}")
+        if not np.isfinite(vertices_np).all():
+            raise ValueError("MHR returned non-finite vertex coordinates")
+
+        # MHR's runtime geometry is centimeter-based; the browser contract is meters.
+        vertices_m = np.asarray(vertices_np[0] / 100.0, dtype="<f4", order="C")
+        return {
+            "coordinate_units": "meters",
+            "vertex_count": int(vertices_m.shape[0]),
+            "components_per_vertex": 3,
+            "encoding": "base64-float32-little-endian",
+            "vertices": base64.b64encode(vertices_m.tobytes()).decode("ascii"),
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"MHR inference failed: {type(exc).__name__}: {exc}") from exc
