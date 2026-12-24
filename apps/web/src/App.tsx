@@ -95,7 +95,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <HumanViewport action={life?.status === "PAUSED" ? "PAUSE" : life?.status === "STOPPED" ? "STOP" : life?.last_action ?? "IDLE"} />
+            <HumanViewport action={life?.status === "PAUSED" ? "PAUSE" : life?.status === "STOPPED" ? "STOP" : life?.last_action ?? "IDLE"} actionRevision={life?.revision ?? 0} />
           </Suspense>
           <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
         </div>
