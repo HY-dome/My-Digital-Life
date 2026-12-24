@@ -192,7 +192,7 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
         if (!Number.isFinite(rawWeight)) {
           throw new Error(`Morph weight for "${name}" must be finite`);
         }
-        mesh.morphTargetInfluences[index] = THREE.MathUtils.clamp(rawWeight, 0, 1);
+        // glTF morph weights are finite scalar coefficients, not universally 0..1.\n        // MHR exports signed facial coefficients and identity coefficients outside that interval.\n        mesh.morphTargetInfluences[index] = rawWeight;
         applied.push(`${mesh.name || mesh.uuid}:${name}`);
       }
     });
