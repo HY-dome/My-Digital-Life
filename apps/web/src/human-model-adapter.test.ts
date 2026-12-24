@@ -36,6 +36,26 @@ describe("GltfHumanModelAdapter", () => {
     adapter.dispose();
   });
 
+  it("validates the full pose before mutating any bone", () => {
+    const root = new THREE.Object3D();
+    const hip = new THREE.Bone();
+    hip.name = "Hip";
+    const spine = new THREE.Bone();
+    spine.name = "Spine";
+    root.add(hip, spine);
+    const adapter = new GltfHumanModelAdapter(root, []);
+    hip.position.set(9, 8, 7);
+
+    const invalid = makeSnapshot({
+      Hip: { position: [1, 2, 3] },
+      Spine: { quaternion: [0, 0, 0, 0] }
+    });
+
+    expect(() => adapter.setPose(invalid)).toThrow(/non-zero values/);
+    expect(hip.position.toArray()).toEqual([9, 8, 7]);
+    adapter.dispose();
+  });
+
   it("reports missing bones without applying them", () => {
     const adapter = new GltfHumanModelAdapter(new THREE.Object3D(), []);
     const result = adapter.setPose(makeSnapshot({
