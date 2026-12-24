@@ -13,6 +13,7 @@ const manifest = rigManifest as RigManifest;
 export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE" }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const adapterRef = useRef<GltfHumanModelAdapter | null>(null);
+  const requestedActionRef = useRef(action);
   const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "error">("loading");
   const [animationStatus, setAnimationStatus] = useState("WAITING FOR MODEL");
   const [inventory, setInventory] = useState<HumanModelInventory | null>(null);
@@ -96,7 +97,27 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       scene.add(model);
       controls.target.set(0, 0.9, 0);
       controls.update();
-      const adapter = new GltfHumanModelAdapter(model, gltf.animations);
+
+      const adapter = new GltfHumanModelAdapter(model, gltf.animations, scale);
+      adapter.setAnimationFinishedHandler((finishedClipName) => {
+        const completedActionId = requestedActionRef.current;
+        const completedMapping = manifest.actions[completedActionId];
+        if (!completedMapping || completedMapping.clip !== finishedClipName ||
+            completedMapping.loop !== "once") return;
+
+        if (!completedMapping.returnToIdle) {
+          setAnimationStatus(`FINISHED: ${finishedClipName}`);
+          return;
+        }
+
+        const idle = manifest.actions.IDLE;
+        if (idle && adapter.playAnimation(idle.clip, idle.loop, 0.22)) {
+          requestedActionRef.current = "IDLE";
+          setAnimationStatus(`RETURNED TO IDLE: ${idle.clip}`);
+        } else {
+          setAnimationStatus(`FINISHED: ${finishedClipName} · IDLE CLIP UNAVAILABLE`);
+        }
+      });
       adapterRef.current = adapter;
       setInventory(adapter.inventory);
       setModelStatus("ready");
@@ -127,6 +148,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
   }, [modelUrl]);
 
   useEffect(() => {
+    requestedActionRef.current = action;
     const adapter = adapterRef.current;
     if (modelStatus !== "ready" || !adapter) return;
     if (action === "PAUSE") {
