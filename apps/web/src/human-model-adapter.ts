@@ -187,6 +187,12 @@ export class GltfHumanModelAdapter implements HumanModelAdapter {
   }
 
   setExpression(weights: Record<string, number>): { applied: string[]; missing: string[] } {
+    for (const [name, weight] of Object.entries(weights)) {
+      if (!Number.isFinite(weight)) {
+        throw new Error(`Morph weight for "${name}" must be finite`);
+      }
+    }
+
     const applied: string[] = [];
     const missing: string[] = [];
     this.root.traverse((object) => {
