@@ -30,7 +30,7 @@ MHR_ASSETS_DEST=./runtime-assets/mhr mhr-download-assets --lod 1
 On PowerShell:
 
 ```powershell
-$env:MHR_ASSETS_DEST = ".\\runtime-assets\\mhr"
+$env:MHR_ASSETS_DEST = ".\runtime-assets\mhr"
 mhr-download-assets --lod 1
 Remove-Item Env:MHR_ASSETS_DEST
 ```
