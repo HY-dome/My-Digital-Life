@@ -61,3 +61,13 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
   font: 10px 'IBM Plex Mono', monospace;
   letter-spacing: 0.08em;
 }
+
+
+.rig-inventory { margin-top: 5px; border-top: 1px solid rgba(91, 204, 224, 0.2); padding-top: 7px; pointer-events: auto; }
+.rig-inventory summary { cursor: pointer; color: #79dcd6; font-size: 8px; }
+.rig-inventory[open] { width: min(260px, 68vw); max-height: min(48vh, 360px); overflow: auto; padding-right: 4px; }
+.rig-inventory section { display: grid; gap: 3px; margin-top: 10px; }
+.rig-inventory strong { color: #c0d9e5; font-size: 8px; margin-bottom: 2px; }
+.rig-inventory code { color: #8fb8c8; font: 8px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.rig-inventory em { display: block; color: #e2c98d; font: normal 8px ui-monospace, monospace; margin-top: 5px; }
+.rig-inventory small { color: #718ba6; font-size: 8px; }
