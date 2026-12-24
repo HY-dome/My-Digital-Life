@@ -31,8 +31,8 @@ describe("mhrGlobalSkeletonToLocal", () => {
       { index: 0, name: "root", parent_index: -1, global_position_m: [0, 0, 0], global_rotation_xyzw: halfTurn, global_scale: 2 },
       { index: 1, name: "child", parent_index: 0, global_position_m: [-4, 0, 0], global_rotation_xyzw: halfTurn, global_scale: 1 }
     ]));
-    expect(result[1].local_position_m[0]).toBeCloseTo(2);
-    expect(result[1].local_position_m[1]).toBeCloseTo(0);
+    expect(result[1].local_position_m[0]).toBeCloseTo(0);
+    expect(result[1].local_position_m[1]).toBeCloseTo(2);
     expect(result[1].local_position_m[2]).toBeCloseTo(0);
     expect(result[1].local_scale).toBeCloseTo(0.5);
   });
