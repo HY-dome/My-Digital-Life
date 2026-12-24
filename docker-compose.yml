@@ -38,7 +38,7 @@ services:
     build:
       context: ./services/mhr-runtime
     environment:
-      MHR_MODEL_DIR: /models
+      MHR_MODEL_DIR: /models/assets
     volumes:
       - ./runtime-assets/mhr:/models:ro
     ports:
