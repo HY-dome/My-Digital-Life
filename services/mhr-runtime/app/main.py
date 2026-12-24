@@ -11,6 +11,7 @@ import torch
 from fastapi import FastAPI, HTTPException
 
 from app.schemas import DeformRequest
+from app.skeleton import serialize_skeleton_state
 
 MODEL_DIR = Path(os.environ.get("MHR_MODEL_DIR", "/models"))
 DEVICE = torch.device("cpu")
@@ -86,7 +87,10 @@ def deform(request: DeformRequest) -> dict:
 
     try:
         with _inference_lock, torch.inference_mode():
-            vertices, _skeleton_state = _model(identity, pose, expression)
+            vertices, skeleton_state = _model(identity, pose, expression)
+            skeleton = _model.character_torch.skeleton
+            joint_names = list(skeleton.joint_names)
+            joint_parents = skeleton.joint_parents.detach().cpu().numpy()
         vertices_np = vertices.detach().cpu().numpy()
         if vertices_np.ndim != 3 or vertices_np.shape[0] != 1 or vertices_np.shape[2] != 3:
             raise ValueError(f"Unexpected MHR vertex tensor shape: {vertices_np.shape}")
@@ -101,6 +105,9 @@ def deform(request: DeformRequest) -> dict:
             "components_per_vertex": 3,
             "encoding": "base64-float32-little-endian",
             "vertices": base64.b64encode(vertices_m.tobytes()).decode("ascii"),
+            "skeleton": serialize_skeleton_state(
+                skeleton_state.detach().cpu().numpy(), joint_names, joint_parents
+            ),
         }
     except HTTPException:
         raise
