@@ -5,12 +5,12 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GltfHumanModelAdapter, type HumanModelInventory } from "./human-model-adapter";
 import rigManifest from "./human-rig-manifest.json";
 
-type Props = { modelUrl?: string; action?: string };
+type Props = { modelUrl?: string; action?: string; actionRevision?: number };
 type RigAction = { clip: string; loop: "repeat" | "once"; returnToIdle?: boolean };
 type RigManifest = { schemaVersion: number; model: { file: string; units: string; upAxis: string; forwardAxis: string }; actions: Record<string, RigAction> };
 const manifest = rigManifest as RigManifest;
 
-export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE" }: Props) {
+export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE", actionRevision = 0 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const adapterRef = useRef<GltfHumanModelAdapter | null>(null);
   const requestedActionRef = useRef(action);
@@ -174,7 +174,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       return;
     }
     setAnimationStatus(`PLAYING: ${mapping.clip} · ${mapping.loop.toUpperCase()}`);
-  }, [action, modelStatus]);
+  }, [action, actionRevision, modelStatus]);
 
   const morphCount = inventory ? Object.values(inventory.morphTargets).reduce((n, names) => n + names.length, 0) : 0;
   return (
