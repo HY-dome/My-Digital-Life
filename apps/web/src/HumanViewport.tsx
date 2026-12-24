@@ -178,6 +178,11 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
 
   useEffect(() => {
     if (modelStatus !== "ready" || !mixerRef.current) return;
+    if (action === "PAUSE" || action === "STOP") {
+      mixerRef.current.stopAllAction();
+      setAnimationStatus(action === "PAUSE" ? "ANIMATION PAUSED" : "ANIMATION STOPPED");
+      return;
+    }
     const clip = findClip(clipsRef.current, action);
     if (!clip) {
       setAnimationStatus(`NO CLIP FOR ${action}`);
