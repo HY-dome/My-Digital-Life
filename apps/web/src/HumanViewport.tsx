@@ -181,7 +181,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
   const availableMorphs = inventory
     ? [...new Set(Object.values(inventory.morphTargets).flat())].sort((a, b) => a.localeCompare(b))
     : [];
-  const morphCount = availableMorphs.length;
+  const morphCount = inventory ? Object.values(inventory.morphTargets).reduce((n, names) => n + names.length, 0) : 0;
 
   useEffect(() => {
     if (!availableMorphs.length) {
@@ -225,6 +225,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
           id="human-morph-select"
           value={selectedMorph}
           onChange={(event) => {
+            if (selectedMorph) adapterRef.current?.setExpression({ [selectedMorph]: 0 });
             setSelectedMorph(event.target.value);
             setMorphValue(0);
             adapterRef.current?.setExpression({ [event.target.value]: 0 });
