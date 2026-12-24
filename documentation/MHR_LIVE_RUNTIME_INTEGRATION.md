@@ -1,0 +1,77 @@
+# MHR live runtime integration plan
+
+## Decision
+
+Use Meta's official MHR Web Viewer as the technical reference for the first live parametric-human runtime, while keeping the existing React/Three.js control center as the product shell. Do not copy the viewer wholesale or replace the current API.
+
+Official upstream:
+- MHR: https://github.com/facebookresearch/MHR
+- Web Viewer guide: https://github.com/facebookresearch/MHR/blob/main/web-viewer/README.md
+
+The upstream viewer already combines a Three.js browser renderer with a local Flask service that evaluates the TorchScript MHR model. Its documented controls cover pose, identity and facial expression parameters; it supports LOD selection, pose-corrective deformation, geometry/joint inspection, and GLB/USD/OBJ export. It uses a persistent mesh and updates its position buffer rather than rebuilding the scene for every parameter edit.
+
+## Service boundary
+
+Keep the current API container on Python 3.11. The current MHR project requires Python 3.12 or later for its supported toolchain, so the MHR runtime must be an isolated optional service with its own pinned environment. Do not mix its dependencies into apps/api/requirements.txt.
+
+Planned topology:
+
+```text
+React control center (existing)
+  | REST commands / runtime state
+  | MHR parameter controls and streamed geometry
+  v
+MHR runtime service (isolated Python 3.12+)
+  | official TorchScript MHR inference
+  | pose / identity / expression / LOD / correctives
+  v
+licensed MHR model assets
+
+Existing FastAPI simulation API (Python 3.11)
+  | life instance, command policy, PAUSE / STOP
+  v
+PostgreSQL + Redis (future persistence / jobs)
+```
+
+The MHR runtime is a model-evaluation service, not the authority for life autonomy or safety. PAUSE and STOP remain enforced by the simulation controller and must be able to suspend or reject incoming parameter updates. The MHR process must bind to loopback/private Compose networking and must not expose an unauthenticated public inference endpoint.
+
+## Integration stages
+
+1. **Asset and license gate**
+   - Pin an exact upstream MHR release or commit.
+   - Record code license, model-weight terms, mesh/FBX terms, topology mappings and redistribution conditions separately.
+   - Download model assets only through the official documented mechanism after terms are reviewed.
+   - Do not commit model weights or generated human assets into this repository until redistribution permission is confirmed.
+
+2. **Isolated runtime**
+   - Add an optional `mhr-runtime` service and dedicated Python 3.12+ environment.
+   - Expose health, metadata, parameter update, reset, geometry/joint and export operations only on the private Compose network.
+   - Add request validation, bounded parameter ranges, payload limits, request timeouts and single-character state ownership.
+   - Keep API and MHR service dependencies independent.
+
+3. **Browser integration**
+   - Keep Three.js as the rendering boundary.
+   - Reuse the existing viewport lifecycle and diagnostics; do not mount two competing renderers into the same canvas.
+   - Replace the placeholder GLB-only loading path with an MHR geometry adapter once the service protocol is implemented and tested.
+   - Use a persistent mesh with updated vertex buffers; update skinning/skeleton and morph state coherently.
+   - Display the actual model metadata and parameter definitions returned by the service. Do not invent semantic names for coefficients.
+
+4. **Verification**
+   - Unit-test parameter validation, reset behavior, finite geometry, topology/index bounds, coordinate units and pause/stop behavior.
+   - Integration-test the service with official model assets in an opt-in CI job; do not make normal CI download large or license-gated assets.
+   - Browser-test camera controls, mesh updates, LOD changes, expression changes and recovery after service disconnect.
+   - Keep a static GLB fallback for offline preview, but label it clearly as fallback rather than live parametric simulation.
+
+## Current implementation status
+
+- The existing GLTF adapter and viewport diagnostics are implemented in the main Web app.
+- The collapsible rig inventory now displays actual bone names, mesh names, morph target names and animation clip durations after a GLB loads.
+- The current API remains an in-memory simulation prototype. PostgreSQL and Redis are provisioned but not integrated for persistence or jobs.
+- The MHR live runtime described above is a design decision and integration plan only; it has not yet been implemented or launched.
+- No human GLB, MHR weights or third-party human asset is bundled in this repository.
+
+## Upstream facts and compatibility
+
+The official MHR repository describes 45 identity coefficients, 204 pose/model parameters and 72 facial-expression coefficients. The documented typical ranges are approximately -3..3 for identity and -1..1 for expression. These are model parameter ranges, not generic glTF morph-target constraints.
+
+The official Web Viewer README documents Python 3.12+, Node/npm, a local Flask server, official MHR model assets and a Three.js browser client. It binds to 127.0.0.1 by default. The upstream repository declares Apache-2.0 for its code, but each model asset and downloadable release component still requires its own terms review.
