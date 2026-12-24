@@ -63,27 +63,60 @@ def load_glb(path: Path) -> dict[str, Any]:
     return document
 
 
-def inspect_document(document: dict[str, Any]) -> dict[str, Any]:
-    nodes = document.get("nodes") or []
-    meshes = document.get("meshes") or []
-    skins = document.get("skins") or []
-    animations = document.get("animations") or []
+def _object_array(document: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    value = document.get(key, [])
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise GlbAuditError(f"glTF '{key}' must be an array.")
+    if any(not isinstance(item, dict) for item in value):
+        raise GlbAuditError(f"Every item in glTF '{key}' must be an object.")
+    return value
 
-    joint_counts = [len(skin.get("joints") or []) for skin in skins]
+
+def _list_value(value: Any, label: str) -> list[Any]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise GlbAuditError(f"{label} must be an array.")
+    return value
+
+
+def inspect_document(document: dict[str, Any]) -> dict[str, Any]:
+    nodes = _object_array(document, "nodes")
+    meshes = _object_array(document, "meshes")
+    skins = _object_array(document, "skins")
+    animations = _object_array(document, "animations")
+    scenes = _object_array(document, "scenes")
+
+    joint_counts = []
+    for index, skin in enumerate(skins):
+        joints = _list_value(skin.get("joints"), f"skins[{index}].joints")
+        joint_counts.append(len(joints))
+
     morph_count = 0
     morph_names: list[str] = []
-    for mesh in meshes:
-        names = (mesh.get("extras") or {}).get("targetNames") or []
+    for mesh_index, mesh in enumerate(meshes):
+        extras = mesh.get("extras") or {}
+        if not isinstance(extras, dict):
+            raise GlbAuditError(f"meshes[{mesh_index}].extras must be an object.")
+        names = _list_value(extras.get("targetNames"),
+                            f"meshes[{mesh_index}].extras.targetNames")
         if names and not morph_names:
             morph_names = [str(name) for name in names]
-        for primitive in mesh.get("primitives") or []:
-            morph_count = max(morph_count, len(primitive.get("targets") or []))
+        primitives = _object_array(mesh, "primitives")
+        for primitive_index, primitive in enumerate(primitives):
+            targets = _list_value(primitive.get("targets"),
+                                  f"meshes[{mesh_index}].primitives[{primitive_index}].targets")
+            morph_count = max(morph_count, len(targets))
 
     animation_names = [
         str(animation.get("name") or f"animation_{index}")
         for index, animation in enumerate(animations)
     ]
     named_nodes = [str(node.get("name")) for node in nodes if node.get("name")]
+    extensions_used = _list_value(document.get("extensionsUsed"), "extensionsUsed")
+    extensions_required = _list_value(document.get("extensionsRequired"), "extensionsRequired")
     return {
         "asset_version": document["asset"]["version"],
         "generator": document["asset"].get("generator"),
@@ -97,9 +130,9 @@ def inspect_document(document: dict[str, Any]) -> dict[str, Any]:
         "animation_names": animation_names,
         "morph_target_count": morph_count,
         "morph_target_names": morph_names,
-        "scene_count": len(document.get("scenes") or []),
-        "extensions_used": document.get("extensionsUsed") or [],
-        "extensions_required": document.get("extensionsRequired") or [],
+        "scene_count": len(scenes),
+        "extensions_used": extensions_used,
+        "extensions_required": extensions_required,
     }
 
 
