@@ -8,20 +8,21 @@ The browser viewer uses `src/human-rig-manifest.json` as the explicit contract b
 - The `clip` value must exactly match a name in the GLB animation array. No fuzzy matching or substring matching is performed.
 - `loop: "repeat"` is for sustained states such as idle and walking.
 - `loop: "once"` is for finite gestures or transitions. The final pose is held when the clip completes.
-- `returnToIdle: true` requests a transition back to the configured IDLE clip after the one-shot clip finishes. Use it only when the clip ends in a pose compatible with the idle animation.
+- `returnToIdle: true` transitions to the configured IDLE clip after the one-shot clip's real `finished` event. It is not implemented by a guessed timer.
+- A one-shot clip without `returnToIdle` holds its final pose until another command arrives.
 - If a clip is absent or misspelled, the viewer reports the exact missing mapping and does not pretend the action played.
 - `PAUSE` freezes the animation mixer; `STOP` deactivates all animation actions. Both bypass the manifest.
 
 ## Model coordinate contract
 
-The manifest records the intended asset units and axes. The current viewer normalizes model height for presentation, but this does not retarget skeletons or convert physics coordinates. Before connecting a physics engine, verify the GLB's actual units, up/forward axes, root-motion behavior, rest pose, bone hierarchy and joint conventions against the source asset.
+The manifest records the intended asset units and axes. The current viewer normalizes model height for presentation, but this does not retarget skeletons or convert physics coordinates. The adapter separately tracks that uniform scale so pose positions in meters can be converted to the GLB's native local units. Before connecting a physics engine, verify the GLB's actual units, up/forward axes, root-motion behavior, rest pose, bone hierarchy and joint conventions against the source asset.
 
 ## Asset-specific configuration
 
 The committed manifest is a template, not a claim that a particular human asset or its clips are bundled. When a licensed GLB is selected:
 
 1. Inspect its animation names in the GLTF asset.
-2. Change each `clip` field to the exact, case-sensitive name.
+2. Change each `clip` field to an exact, case-sensitive name.
 3. Remove unsupported action mappings rather than inventing clips.
 4. Record asset URL, immutable version/commit, checksum, creator, asset-level license and attribution in the compliance registers.
 5. Test each mapped action in the target browser, including pause, stop, interruption and return-to-idle.
