@@ -95,7 +95,8 @@ describe("GltfHumanModelAdapter", () => {
     expect(face.morphTargetInfluences?.[0]).toBe(-1.4);
     expect(result.applied).toEqual(["Face:smile"]);
     expect(result.missing).toEqual(["missingMorph"]);
-    expect(() => adapter.setExpression({ smile: Number.NaN })).toThrow(/must be finite/);
+    expect(() => adapter.setExpression({ smile: 0.2, invalid: Number.NaN })).toThrow(/must be finite/);
+    expect(face.morphTargetInfluences?.[0]).toBe(-1.4);
     adapter.dispose();
   });
 
