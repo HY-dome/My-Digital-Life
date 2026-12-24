@@ -1,0 +1,73 @@
+# My Digital Life
+
+An immersive, browser-based digital-life simulation platform: a persistent virtual character with a 3D body, cognition, memory, perception, action, and a simulated world.
+
+> **Project status:** foundation repository. The first milestone is a working browser prototype and a safe, deterministic simulation runtime. Advanced anatomy, autonomous behavior, and high-fidelity physiology are roadmap items, not completed features.
+
+## Principles
+
+- **Simulation first:** all autonomous actions initially occur inside a sandboxed virtual world.
+- **Human control:** autonomy is off by default; pause and emergency stop take priority over all ordinary actions.
+- **Honest fidelity:** simulated physiology is illustrative and is not medical measurement or diagnosis.
+- **Modular integration:** third-party body models, physics engines, speech systems, and world data are integrated through adapters after their licenses and technical compatibility are checked.
+- **Reproducibility:** pinned dependencies, tests, versioned schemas, and documented builds.
+
+## Planned architecture
+
+| Layer | Initial technology | Responsibility |
+|---|---|---|
+| Web client | React, TypeScript, Vite | Control room, 3D viewport, state panels |
+| 3D | Three.js | Character, objects, local scene |
+| API | Python, FastAPI | Lifecycle, commands, snapshots |
+| Realtime | WebSocket | State and event stream |
+| Persistence | PostgreSQL, pgvector (later milestone) | Identity, events, memories, embeddings |
+| Cache / jobs | Redis (later milestone) | Scheduling and transient state |
+| Physics | MuJoCo adapter (later milestone) | Dynamics and contact simulation |
+| Global world | CesiumJS adapter (later milestone) | Earth-scale geography |
+
+## Repository layout
+
+```text
+apps/
+  web/                 React + TypeScript browser client
+  api/                 FastAPI service
+packages/
+  shared-schemas/      Versioned cross-service contracts
+  action-protocol/     Validated action protocol
+  ai-adapters/         Provider-neutral model interfaces
+services/
+  physics-engine/      Optional physics integration
+  speech-service/      Optional speech integration
+database/
+  migrations/
+deployment/
+  docker/
+documentation/
+  architecture/
+  decisions/
+  operations/
+compliance/
+  model-attribution/
+  data-attribution/
+tests/
+```
+
+## Quick start
+
+The development environment is being assembled in stages. See [Development](documentation/DEVELOPMENT.md) for current setup and [Roadmap](documentation/ROADMAP.md) for milestone boundaries.
+
+## Safety
+
+- Autonomy defaults to disabled.
+- Commands pass through validation before execution.
+- `PAUSE` and `STOP` are control-plane operations and must not depend on an AI model response.
+- No real-world device control is included in the initial scope.
+- Do not put API keys, passwords, tokens, or personal credentials in Git.
+
+## Licensing and third-party assets
+
+No blanket license is granted to third-party models, weights, datasets, maps, sounds, or 3D assets by this repository. Their licenses must be reviewed individually before download, redistribution, or bundling. See [Third-party notices](THIRD_PARTY_NOTICES.md) and [Asset attribution](ASSET_ATTRIBUTION.md).
+
+## Current milestone
+
+See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
