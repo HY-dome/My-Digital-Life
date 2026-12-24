@@ -83,3 +83,15 @@ def set_autonomy(entity_id: str, enabled: bool = False):
     state.autonomy_enabled = False
     state.revision += 1
     return state
+
+
+@app.post("/api/v1/life/{entity_id}/reset", response_model=LifeState)
+def reset_life(entity_id: str):
+    state = _lives.get(entity_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Digital life not found")
+    state.status = "IDLE"
+    state.autonomy_enabled = False
+    state.last_action = "IDLE"
+    state.revision += 1
+    return state
