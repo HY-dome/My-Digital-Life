@@ -51,3 +51,13 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
   display: flex;
   justify-content: space-between;
 }
+
+.viewport-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #8fb8c8;
+  font: 10px 'IBM Plex Mono', monospace;
+  letter-spacing: 0.08em;
+}
