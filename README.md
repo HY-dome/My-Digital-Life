@@ -36,6 +36,7 @@ packages/
   action-protocol/     Validated action protocol
   ai-adapters/         Provider-neutral model interfaces
 services/
+  mhr-runtime/        Optional Python 3.12+ MHR inference worker
   physics-engine/      Optional physics integration
   speech-service/      Optional speech integration
 database/
