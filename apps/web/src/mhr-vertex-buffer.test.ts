@@ -1,0 +1,61 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { updateMhrVertexPositions, type MhrVertexPayload } from "./mhr-vertex-buffer";
+
+function payload(values: number[]): MhrVertexPayload {
+  const bytes = new ArrayBuffer(values.length * 4);
+  const view = new DataView(bytes);
+  values.forEach((value, index) => view.setFloat32(index * 4, value, true));
+  const binary = Array.from(new Uint8Array(bytes), (value) => String.fromCharCode(value)).join("");
+  return {
+    vertex_count: values.length / 3,
+    vertices_f32_le_base64: btoa(binary),
+    coordinate_units: "meters",
+    vertex_components: 3
+  };
+}
+
+describe("updateMhrVertexPositions", () => {
+  it("updates a verified position attribute in place and refreshes bounds", () => {
+    const geometry = new THREE.BufferGeometry();
+    const attribute = new THREE.BufferAttribute(new Float32Array(9), 3);
+    geometry.setAttribute("position", attribute);
+
+    const result = updateMhrVertexPositions(geometry, payload([1, 2, 3, -1, 0, 2, 0, 4, 1]));
+
+    expect(result).toEqual({ vertexCount: 3, updatedExistingAttribute: true });
+    expect(geometry.getAttribute("position")).toBe(attribute);
+    expect(Array.from(attribute.array)).toEqual([1, 2, 3, -1, 0, 2, 0, 4, 1]);
+    expect(geometry.boundingBox?.min.toArray()).toEqual([-1, 0, 1]);
+    expect(geometry.boundingBox?.max.toArray()).toEqual([1, 4, 3]);
+  });
+
+  it("rejects a vertex count mismatch instead of corrupting unrelated topology", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+    expect(() => updateMhrVertexPositions(geometry, payload([0, 0, 0, 1, 1, 1, 2, 2, 2])))
+      .toThrow(/topology-verified/);
+  });
+
+  it("rejects malformed byte lengths and non-finite vertices", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+    expect(() => updateMhrVertexPositions(geometry, {
+      ...payload([0, 0, 0]),
+      vertices_f32_le_base64: btoa("short")
+    })).toThrow(/byte length mismatch/);
+    expect(() => updateMhrVertexPositions(geometry, payload([Number.NaN, 0, 0])))
+      .toThrow(/non-finite/);
+  });
+
+  it("rejects unsupported units and invalid base64", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+    expect(() => updateMhrVertexPositions(geometry, {
+      ...payload([0, 0, 0]), coordinate_units: "centimeters"
+    } as unknown as MhrVertexPayload)).toThrow(/coordinate metadata/);
+    expect(() => updateMhrVertexPositions(geometry, {
+      ...payload([0, 0, 0]), vertices_f32_le_base64: "%%%!"
+    })).toThrow(/valid base64/);
+  });
+});
