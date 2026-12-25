@@ -1189,6 +1189,79 @@ def review_plan(entity_id: str, plan_id: str, payload: PlanReviewCreate):
         }
 
 
+@app.get("/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight")
+def plan_execution_preflight(entity_id: str, plan_id: str):
+    """Report whether a reviewed plan fits the current simulated MHR executor contract; never dispatches actions."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect execution readiness")
+        plan = db.scalar(
+            select(PlanRecord)
+            .options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        review = db.scalar(
+            select(PlanReviewRecord).where(
+                PlanReviewRecord.plan_id == plan_id,
+                PlanReviewRecord.entity_id == entity_id,
+            )
+        )
+
+        blockers: list[str] = []
+        if plan.status != "approved" or plan.approval_required:
+            blockers.append("plan_not_owner_approved")
+        if review is None or review.decision != "approved" or review.reviewer_id != reviewer_id:
+            blockers.append("owner_approval_audit_missing")
+        if life.status in {"PAUSED", "STOPPED"}:
+            blockers.append(f"life_state_{life.status.lower()}")
+        if life.execution_status in {"queued", "running", "paused"}:
+            blockers.append("another_execution_is_active")
+        if life.autonomy_enabled:
+            blockers.append("autonomy_must_remain_disabled")
+        if not plan.steps:
+            blockers.append("plan_has_no_steps")
+
+        step_results = []
+        for step in plan.steps:
+            step_blockers = []
+            if step.action not in _ALLOWED_ACTIONS:
+                step_blockers.append("action_not_supported_by_mhr_runtime")
+            if step.parameters:
+                step_blockers.append("action_parameters_not_supported_by_current_runtime")
+            if step.requires_approval:
+                step_blockers.append("step_approval_required")
+            if step.status != "pending":
+                step_blockers.append("step_not_pending")
+            step_results.append({
+                "step_id": step.step_id,
+                "ordinal": step.ordinal,
+                "action": step.action,
+                "ready": not step_blockers,
+                "blockers": step_blockers,
+            })
+            blockers.extend(f"step_{step.ordinal}:{reason}" for reason in step_blockers)
+
+        return {
+            "entity_id": entity_id,
+            "plan_id": plan_id,
+            "plan_status": plan.status,
+            "ready": not blockers,
+            "execution_started": False,
+            "side_effects_performed": False,
+            "autonomy_enabled": life.autonomy_enabled,
+            "blockers": blockers,
+            "steps": step_results,
+            "executor_contract": "simulated_mhr_actions_v1",
+        }
+
+
 @app.post("/api/v1/life/{entity_id}/cognition/cycles")
 async def run_cognition_cycle(entity_id: str, payload: CognitionCycleCreate):
     """Run a proposal-only cognition cycle for the authenticated life owner."""
