@@ -382,7 +382,7 @@ def test_openai_compatible_provider_transcribes_and_analyzes_audio():
 
     requests = []
     async def handler(request):
-        requests.append((request.url.path, request.headers.get("content-type", "")))
+        requests.append((request.url.path, request.content))
         if request.url.path.endswith("/audio/transcriptions"):
             assert b"capture.wav" in request.content
             return httpx.Response(200, json={"text":"A person says hello."})
@@ -391,6 +391,7 @@ def test_openai_compatible_provider_transcribes_and_analyzes_audio():
     provider = OpenAICompatibleProvider(
         base_url="https://models.example.test/v1", api_key="audio-secret",
         transport=httpx.MockTransport(handler), modalities=["text", "audio"],
+        audio_transcription_model="whisper-fixture",
     )
     wav = b"RIFF" + bytes(40)
     payload = PerceptionInput(
@@ -402,3 +403,12 @@ def test_openai_compatible_provider_transcribes_and_analyzes_audio():
     assert result.modality == "audio"
     assert result.findings[0].evidence_status == "unverified_observation"
     assert [path for path, _ in requests] == ["/v1/audio/transcriptions", "/v1/chat/completions"]
+    assert b"whisper-fixture" in requests[0][1]
+
+
+def test_openai_compatible_provider_does_not_enable_audio_by_default():
+    provider = OpenAICompatibleProvider(
+        base_url="https://models.example.test/v1", api_key="text-secret",
+    )
+    assert provider.capabilities.supports("text")
+    assert not provider.capabilities.supports("audio")
