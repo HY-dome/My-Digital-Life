@@ -600,3 +600,49 @@ class JointDynamicsFrameRecord(Base):
     angle_xyz_rad: Mapped[list] = mapped_column(JSON, nullable=False)
     angular_velocity_xyz_rad_s: Mapped[list] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class RigidBodyProfileRecord(Base):
+    __tablename__ = "rigid_body_profiles"
+    __table_args__ = (
+        UniqueConstraint("rig_id", name="uq_rigid_body_profile_rig"),
+        CheckConstraint("mass_kg > 0 AND mass_kg <= 10000", name="ck_rigid_body_mass"),
+        CheckConstraint("collision_radius_m > 0 AND collision_radius_m <= 10", name="ck_rigid_body_radius"),
+        CheckConstraint("restitution >= 0 AND restitution <= 1", name="ck_rigid_body_restitution"),
+        CheckConstraint("friction >= 0 AND friction <= 2", name="ck_rigid_body_friction"),
+        Index("ix_rigid_body_profiles_entity_sim", "entity_id", "simulation_id"),
+    )
+
+    profile_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    mass_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    collision_radius_m: Mapped[float] = mapped_column(Float, nullable=False)
+    restitution: Mapped[float] = mapped_column(Float, nullable=False)
+    friction: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class RigidBodyFrameRecord(Base):
+    __tablename__ = "rigid_body_frames"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "revision", name="uq_rigid_body_frame_revision"),
+        CheckConstraint("revision >= 1", name="ck_rigid_body_frame_revision"),
+        Index("ix_rigid_body_frames_entity_created", "entity_id", "created_at"),
+    )
+
+    frame_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("rigid_body_profiles.profile_id", ondelete="CASCADE"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    position_xyz_m: Mapped[list] = mapped_column(JSON, nullable=False)
+    velocity_xyz_m_s: Mapped[list] = mapped_column(JSON, nullable=False)
+    acceleration_xyz_m_s2: Mapped[list] = mapped_column(JSON, nullable=False)
+    contact_ground: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    normal_impulse_ns: Mapped[float] = mapped_column(Float, nullable=False)
+    friction_impulse_ns: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
