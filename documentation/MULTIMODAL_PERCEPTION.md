@@ -41,7 +41,7 @@ Example:
 }
 ```
 
-Set `AI_TASK_ROUTES_JSON={"perception":"audio"}` and configure `AI_AGENT_MODELS_JSON={"perception":"your-chat-analysis-model"}`. Audio is transmitted to the configured remote provider only after the user explicitly requests analysis. Transcription errors remain possible; transcript-derived findings are never verified facts.
+Keep the image route as `{"perception":"vision"}` and add the modality-specific route `{"perception:audio":"audio"}` in the same `AI_TASK_ROUTES_JSON` object. Configure `AI_AGENT_MODELS_JSON={"perception":"your-chat-analysis-model"}` for the shared analysis model name. The router prefers `perception:image` or `perception:audio` when a modality-specific route exists, then falls back to `perception`. Audio is transmitted to the configured remote provider only after the user explicitly requests analysis. Transcription errors remain possible; transcript-derived findings are never verified facts.
 
 ## Vision analysis and memory
 
