@@ -33,6 +33,10 @@ import {
   parseMhrActionRegistry,
   serializeMhrActionRegistry
 } from "./mhr-action-registry-document";
+import {
+  loadMhrActionRegistryLocally,
+  saveMhrActionRegistryLocally
+} from "./mhr-action-registry-storage";
 
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
@@ -57,11 +61,13 @@ export type MhrViewportActionRequest = { requestId: string; action: string } | n
 export type MhrNativeViewportProps = {
   actionRequest?: MhrViewportActionRequest;
   onActionExecution?: (execution: MhrActionExecution) => void;
+  storageNamespace?: string;
 };
 
 export default function MhrNativeViewport({
   actionRequest = null,
-  onActionExecution
+  onActionExecution,
+  storageNamespace = "local"
 }: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
@@ -104,6 +110,7 @@ export default function MhrNativeViewport({
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
   const [motionClipRevision, setMotionClipRevision] = useState(0);
   const [actionBindings, setActionBindings] = useState<Partial<Record<MhrClipAction, MhrActionBinding>>>({});
+  const [registryStorageStatus, setRegistryStorageStatus] = useState("LOCAL REGISTRY NOT LOADED");
   const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
   const [bindingReviewer, setBindingReviewer] = useState("");
   const [bindingNotes, setBindingNotes] = useState("");
@@ -241,6 +248,35 @@ export default function MhrNativeViewport({
             max: parameter.max
           })));
           setSelectedPoseIndex(0);
+        }
+        if (metadata.pose_metadata_available === true) {
+          const runtimePoseLimits = (poses as MhrPoseParameter[]).map((parameter) => ({
+            bounded: parameter.bounded,
+            min: parameter.min,
+            max: parameter.max
+          }));
+          try {
+            const stored = await loadMhrActionRegistryLocally(storageNamespace, metadata.model_family, window.indexedDB);
+            if (stored) {
+              const restored = parseMhrActionRegistry(stored, {
+                modelFamily: metadata.model_family,
+                identityMin: identityRange.min as number,
+                identityMax: identityRange.max as number,
+                poseLimits: runtimePoseLimits
+              });
+              if (!disposed) {
+                setActionBindings(restored);
+                setRegistryStorageStatus(`LOCAL REGISTRY RESTORED · ${Object.keys(restored).length} BINDINGS`);
+              }
+            } else if (!disposed) {
+              setRegistryStorageStatus("NO SAVED LOCAL ACTION REGISTRY");
+            }
+          } catch (storageError) {
+            if (!disposed) {
+              setRegistryStorageStatus("LOCAL REGISTRY RESTORE FAILED · IMPORT BACKUP JSON");
+              setError(storageError instanceof Error ? storageError.message : "Local action registry restore failed");
+            }
+          }
         }
         const geometry = surface.mesh.geometry;
         geometry.computeBoundingBox();
@@ -566,6 +602,19 @@ export default function MhrNativeViewport({
       playbackControllerRef.current?.dispose();
       playbackControllerRef.current = null;
       setActionBindings(bindings);
+      try {
+        const json = serializeMhrActionRegistry(bindings, {
+          modelFamily,
+          identityMin: identityRange.min,
+          identityMax: identityRange.max,
+          poseLimits
+        });
+        await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
+        setRegistryStorageStatus(`LOCAL REGISTRY SAVED · ${Object.keys(bindings).length} BINDINGS`);
+      } catch (storageError) {
+        setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
+        setError(storageError instanceof Error ? storageError.message : "Local action registry save failed");
+      }
       setError("");
       setStatus(`MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
     } catch (cause) {
@@ -752,7 +801,7 @@ export default function MhrNativeViewport({
     controller.play();
   }, [actionRequest, actionBindings, modelFamily, identityRange, poseLimits, surfaceReady, safetyState, motionInferenceBusy, activeExecution, onActionExecution]);
 
-  const registerCurrentClip = () => {
+  const registerCurrentClip = async () => {
     if (safetyState !== "ready" || surfaceRef.current?.state !== "ready" || !modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
         !bindingReviewer.trim() || !bindingNotes.trim() || playbackState === "playing") {
       setError("A valid clip, complete MHR metadata, reviewer and semantic review notes are required.");
@@ -784,9 +833,24 @@ export default function MhrNativeViewport({
       setError(result.detail);
       return;
     }
-    setActionBindings((existing) => ({ ...existing, [bindingAction]: binding }));
-    setError("");
-    setStatus(`ACTION CLIP REGISTERED · ${bindingAction}`);
+    const nextBindings = { ...actionBindings, [bindingAction]: binding };
+    setActionBindings(nextBindings);
+    try {
+      const json = serializeMhrActionRegistry(nextBindings, {
+        modelFamily,
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+      await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
+      setRegistryStorageStatus(`LOCAL REGISTRY SAVED · ${Object.keys(nextBindings).length} BINDINGS`);
+      setError("");
+      setStatus(`ACTION CLIP REGISTERED AND SAVED · ${bindingAction}`);
+    } catch (storageError) {
+      setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
+      setError(storageError instanceof Error ? storageError.message : "Local action registry save failed");
+      setStatus(`ACTION CLIP REGISTERED IN SESSION · ${bindingAction}`);
+    }
   };
 
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
@@ -843,7 +907,7 @@ export default function MhrNativeViewport({
           <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
           <small>Playback mode: one-shot. Looping is not enabled until repeat scheduling is implemented.</small>
           <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
-          <small>{Object.keys(actionBindings).length} ACTION BINDINGS LOADED IN THIS VIEWPORT SESSION</small>
+          <small>{Object.keys(actionBindings).length} ACTION BINDINGS · {registryStorageStatus} · BROWSER-LOCAL, ACCOUNT-NAMESPACED</small>
           <div className="mhr-motion-buttons">
             <button type="button" onClick={exportActionRegistry} disabled={safetyState !== "ready" || !modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>EXPORT REGISTRY</button>
             <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT REGISTRY</button>
