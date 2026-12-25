@@ -1,0 +1,118 @@
+import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { MhrRigFrameIngestor, type MhrRigIngestResult } from "./mhr-rig-frame-ingestor";
+
+export type MhrDeformRequest = {
+  identity_coeffs: number[];
+  model_parameters: number[];
+  face_expr_coeffs: number[];
+};
+
+export type MhrDeformResponse = {
+  coordinate_units: "meters";
+  vertex_count: number;
+  components_per_vertex: 3;
+  encoding: "base64-float32-little-endian";
+  vertices: string;
+  skeleton: MhrGlobalSkeleton;
+};
+
+export type MhrDeformClientOptions = {
+  endpoint?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+};
+
+export type MhrFrameRequestResult =
+  | { accepted: true; sequence: number; bufferedFrames: number; vertexPayload: MhrDeformResponse }
+  | { accepted: false; reason: string; detail?: string };
+
+function validateRequest(request: MhrDeformRequest): void {
+  const fields: [keyof MhrDeformRequest, number][] = [
+    ["identity_coeffs", 45], ["model_parameters", 204], ["face_expr_coeffs", 72]
+  ];
+  for (const [field, length] of fields) {
+    const values = request?.[field];
+    if (!Array.isArray(values) || values.length !== length || !values.every(Number.isFinite)) {
+      throw new Error(`MHR ${field} must contain exactly ${length} finite numbers`);
+    }
+  }
+}
+
+function validateResponse(value: unknown): MhrDeformResponse {
+  if (!value || typeof value !== "object") throw new Error("MHR response must be an object");
+  const data = value as Record<string, unknown>;
+  if (data.coordinate_units !== "meters" || data.components_per_vertex !== 3 ||
+      data.encoding !== "base64-float32-little-endian" ||
+      !Number.isSafeInteger(data.vertex_count) || (data.vertex_count as number) <= 0 ||
+      typeof data.vertices !== "string" || !data.vertices) {
+    throw new Error("MHR response has invalid vertex metadata");
+  }
+  if (!data.skeleton || typeof data.skeleton !== "object") {
+    throw new Error("MHR response is missing its skeleton");
+  }
+  mhrGlobalSkeletonToLocal(data.skeleton as MhrGlobalSkeleton);
+  return data as unknown as MhrDeformResponse;
+}
+
+/** One-shot HTTP inference client. It does not create a polling or streaming loop. */
+export class MhrDeformClient {
+  private readonly endpoint: string;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+  private sequence = 0;
+
+  constructor(options: MhrDeformClientOptions = {}) {
+    this.endpoint = options.endpoint ?? "http://127.0.0.1:8892/api/v1/deform";
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
+      throw new Error("MHR request timeout must be a positive finite number");
+    }
+  }
+
+  async deform(request: MhrDeformRequest, options: { signal?: AbortSignal } = {}): Promise<MhrDeformResponse> {
+    validateRequest(request);
+    if (options.signal?.aborted) throw new DOMException("MHR request aborted", "AbortError");
+    const controller = new AbortController();
+    const abortFromCaller = () => controller.abort();
+    options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const response = await this.fetchImpl(this.endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Accept": "application/json" },
+        body: JSON.stringify(request),
+        signal: controller.signal
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error(`MHR inference failed with HTTP ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
+      }
+      return validateResponse(await response.json());
+    } finally {
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", abortFromCaller);
+    }
+  }
+
+  async requestAndIngest(
+    request: MhrDeformRequest,
+    ingestor: MhrRigFrameIngestor,
+    timestampMs: number,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<MhrFrameRequestResult> {
+    if (!Number.isFinite(timestampMs)) throw new Error("MHR frame timestamp must be finite");
+    const response = await this.deform(request, options);
+    const nextSequence = this.sequence + 1;
+    const result: MhrRigIngestResult = ingestor.ingest({
+      sequence: nextSequence,
+      timestampMs,
+      skeleton: response.skeleton
+    });
+    if (!result.accepted) return { accepted: false, reason: result.reason, detail: result.detail };
+    this.sequence = nextSequence;
+    return { accepted: true, sequence: nextSequence, bufferedFrames: result.bufferedFrames, vertexPayload: response };
+  }
+
+  resetSequence(): void { this.sequence = 0; }
+}
