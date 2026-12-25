@@ -27,11 +27,15 @@ The coordinator does not write to the database, approve plans, call body control
 
 Each role is passed to the provider-neutral `ModelRouter` using the role name as the task key. Model names are configured per role by the internal caller. Provider credentials remain server-side environment configuration. No public API endpoint exposes agent runs at this milestone.
 
+## Context assembly
+
+A read-only context builder now assembles one entity-scoped snapshot for agent tasks. It includes life safety/runtime status, current motivational drives, proposed/active goals, and relevant non-archived, non-expired memories. Memory selection uses a bounded lexical-overlap + importance + confidence score; English tokens and Chinese character bigrams are supported. The builder reads at most 100 recent eligible memories and returns a bounded top set with provenance metadata. It does not update recall counters or mutate stored state. This is a deterministic lexical baseline, not semantic/vector retrieval.
+
 ## Remaining work
 
 - Persist agent run metadata, input/output provenance, latency, token usage, and failure state.
 - Add authenticated, permission-checked API entry points.
-- Add explicit memory retrieval and goal-ranking context builders.
+- Add vector/semantic memory retrieval, richer time-aware relevance, and evidence-linked goal-ranking context builders.
 - Add independent safety review over plan steps.
 - Add user approval and sandbox execution only after the STOP/PAUSE interlock is proven end-to-end.
 - Evaluate model quality and prompt-injection resistance with adversarial fixtures.
