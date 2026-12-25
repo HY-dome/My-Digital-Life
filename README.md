@@ -80,3 +80,6 @@ The primary browser viewport now uses the native MHR LOD 1 mesh path. It expects
 
 
 The browser viewport also loads the official MHR v1.x semantic face-expression names from `GET /api/v1/metadata`. Select one of the 72 facial controls, adjust its coefficient in the documented [-1, 1] range, and apply it to request a new evaluated surface. This is a manual one-shot expression preview, not yet speech-driven or continuous facial animation.
+
+
+When the optional MHR assets are installed, the runtime also exposes all 204 asset-derived pose parameter names, limits, anatomical categories and affected-joint lists. The viewport provides an explicit one-parameter pose editor alongside the facial-expression editor. These controls issue one inference per Apply action and preserve the other parameter group; they do not yet provide semantic actions such as WALK/SIT/WAVE or continuous animation.
