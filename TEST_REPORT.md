@@ -111,3 +111,13 @@ A verification record must include the exact commit, command, environment, date,
 - At the latest inspection, all five jobs (API, web, containers, MHR contract, and human-asset audit) had concluded failure, but every job returned an empty step list and no log URL.
 - This is consistent with the earlier runner/provisioning issue: there is no readable evidence that migration, pytest, TypeScript build, or container smoke-test commands executed.
 - The new account-authentication, ownership migration, frontend login, and test changes therefore remain unverified. Do not interpret this run as a source-level test failure or a pass.
+
+
+## Revocable account sessions
+
+- Added a persisted `user_sessions` table with unique session IDs, user ownership, expiry timestamps, and a revocation flag.
+- Signed account tokens now carry a session ID (`jti`). Each authenticated API request verifies the token signature/expiry and checks the corresponding active server-side session and user record.
+- Added `POST /api/v1/auth/logout` to revoke the current session immediately. The browser control center now calls this endpoint before clearing its in-memory token.
+- Added a test for immediate server-side revocation. The token-expiry test was updated for the session identifier.
+- Session lifetime remains eight hours. Password reset, email verification, login rate limiting, MFA, bulk revocation, and expired-session cleanup remain unimplemented.
+- Migration `0008_user_sessions` follows `0007_user_ownership`.
