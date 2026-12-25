@@ -67,3 +67,6 @@
 - Supply joint angles, angular velocities and applied torque to cognition as entity-scoped proprioceptive context.
 
 - Connect muscle activation, muscle force estimation, bounded joint torque integration and persisted body pose updates through one deterministic sandbox control step.
+
+- Add sandbox rigid-body translation with gravity, static ground contact, bounded normal/friction impulses and root translation propagated into articulated joint transforms.
+- Expose rigid-body position, velocity and ground-contact state to cognition as proprioceptive context.
