@@ -72,3 +72,8 @@ No blanket license is granted to third-party models, weights, datasets, maps, so
 ## Current milestone
 
 See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
+
+
+### Native MHR browser viewport
+
+The primary browser viewport now uses the native MHR LOD 1 mesh path. It expects the optional MHR runtime service at `http://127.0.0.1:8892` by default; set `VITE_MHR_API_URL` at web build time to override it. The viewport fetches topology, performs one neutral inference, and displays the evaluated MHR surface. Install the separately licensed runtime assets and start the Compose `mhr` profile before expecting a real model to appear. This first integration is a static neutral-pose preview; continuous motion and AI control are still under development.
