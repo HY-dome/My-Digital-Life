@@ -227,6 +227,7 @@ class PlanStepRecord(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    result_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     plan: Mapped[PlanRecord] = relationship(back_populates="steps")
 
