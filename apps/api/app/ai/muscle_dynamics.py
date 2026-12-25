@@ -125,7 +125,7 @@ def configure_muscle_profile(
 
 def step_muscle_activation(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
-    excitations: dict[str, float], delta_seconds: float,
+    excitations: dict[str, float], delta_seconds: float, commit: bool = True,
 ) -> dict:
     dt = _bounded_number(delta_seconds, "delta_seconds", 0.001, 0.25)
     if not isinstance(excitations, dict) or len(excitations) > 256:
@@ -204,7 +204,8 @@ def step_muscle_activation(
             "force_n": force, "torque_nm": torque,
             "target_joint": profile.target_joint,
         })
-    db.commit()
+    if commit:
+        db.commit()
     return {
         "rig_id": rig_id, "simulation_id": simulation_id,
         "body_pose_revision": latest_pose.revision,
