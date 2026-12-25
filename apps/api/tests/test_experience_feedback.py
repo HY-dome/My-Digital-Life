@@ -99,6 +99,18 @@ def test_goal_step_requires_active_goal_and_caps_each_progress_increment():
                 event_type="goal_step_completed", evidence=evidence(f"obs-step-{index}"),
                 goal_id=goal_id, progress_delta=0.25,
             )
+        replay = apply_simulated_experience(
+            db, entity_id=entity_id, external_event_id="goal-step-3",
+            event_type="goal_step_completed", evidence=evidence("obs-step-3"),
+            goal_id=goal_id, progress_delta=0.25,
+        )
+        assert replay["duplicate"] is True
+        with pytest.raises(ExperienceFeedbackError, match="different event"):
+            apply_simulated_experience(
+                db, entity_id=entity_id, external_event_id="goal-step-3",
+                event_type="goal_step_completed", evidence=evidence("obs-step-3"),
+                goal_id=goal_id, progress_delta=0.2,
+            )
         goal = db.get(GoalRecord, goal_id)
 
     assert result["goal_progress_before"] == pytest.approx(0.75)
