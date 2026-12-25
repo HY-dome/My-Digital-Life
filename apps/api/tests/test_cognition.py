@@ -1,6 +1,9 @@
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.ai.auth import create_access_token
+from app.database import SessionLocal
+from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, UserRecord, UserSessionRecord
 
 client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
@@ -305,3 +308,87 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
     assert audit.status_code == 200
     assert len(audit.json()["proposals"]) == 5
     assert all(item["review_status"] == "pending" for item in audit.json()["proposals"])
+
+
+
+def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
+    with SessionLocal() as db:
+        owner = UserRecord(
+            user_id="review-owner-000000000000000000000000000000",
+            username="review-owner",
+            password_hash="test-only",
+            is_active=True,
+        )
+        life = LifeRecord(
+            entity_id="review-life-000000000000000000000000000000",
+            owner_user_id=owner.user_id,
+        )
+        cycle = AgentCycleRecord(
+            cycle_id="review-cycle-000000000000000000000000000000",
+            entity_id=life.entity_id,
+            objective="Review a proposed action",
+            status="completed",
+            context_snapshot={},
+            observations={},
+            outcome={},
+        )
+        proposal = AgentProposalRecord(
+            proposal_id="review-proposal-000000000000000000000000000",
+            cycle_id=cycle.cycle_id,
+            entity_id=life.entity_id,
+            ordinal=0,
+            role="planner",
+            status="completed",
+            proposal={
+                "role": "planner",
+                "summary": "Suggest a harmless observation.",
+                "plan_steps": [],
+                "requires_human_review": True,
+                "side_effects_allowed": False,
+            },
+            review_status="pending",
+        )
+        db.add_all([owner, life, cycle, proposal])
+        db.commit()
+        token, expires_at, session_id = create_access_token(owner.user_id)
+        db.add(UserSessionRecord(
+            session_id=session_id,
+            user_id=owner.user_id,
+            expires_at=expires_at,
+            revoked=False,
+        ))
+        db.commit()
+
+    from fastapi.testclient import TestClient
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    entity_id = life.entity_id
+    proposal_id = proposal.proposal_id
+    cycle_id = cycle.cycle_id
+
+    approved = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
+        json={"decision": "approved", "note": "Reviewed by the owner."},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["decision"] == "approved"
+    assert approved.json()["side_effects_performed"] is False
+    assert approved.json()["plan_created"] is False
+
+    duplicate = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
+        json={"decision": "rejected"},
+    )
+    assert duplicate.status_code == 409
+
+    audit = owner_client.get(
+        f"/api/v1/life/{entity_id}/cognition/cycles/{cycle_id}"
+    )
+    assert audit.status_code == 200
+    assert audit.json()["proposals"][0]["review_status"] == "approved"
+    assert len(audit.json()["reviews"]) == 1
+
+    with SessionLocal() as db:
+        stored = db.get(AgentProposalRecord, proposal_id)
+        assert stored.review_status == "approved"
+        assert stored.executed_at is None
+        assert db.query(AgentProposalReviewRecord).filter_by(proposal_id=proposal_id).count() == 1
