@@ -9,4 +9,6 @@
 - Persist execution lifecycle events with per-execution revision uniqueness and retain history across life resets.
 - Run database migrations before the API container starts and gate API startup on PostgreSQL health.
 - Add an API persistence test and make CI validate the migration before running API tests.
-- Document database setup, migration workflow, and the remaining memory/cognition roadmap boundaries.\n- Add durable episodic, semantic, procedural, and autobiographical memory records with working/short-term/long-term tiers, optional expiry, confidence/importance, searchable content, recall tracking, and archive controls.\n- Add memory API tests and document the current deterministic retrieval limits and future consolidation/vector-search milestones.
+- Document database setup, migration workflow, and the remaining memory/cognition roadmap boundaries.
+- Add durable episodic, semantic, procedural, and autobiographical memory records with working/short-term/long-term tiers, optional expiry, confidence/importance, searchable content, recall tracking, and archive controls.
+- Add memory API tests and document the current deterministic retrieval limits and future consolidation/vector-search milestones.
