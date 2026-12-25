@@ -64,6 +64,23 @@ describe("MhrDeformClient", () => {
     await expect(nonFinite.deform(request)).rejects.toThrow(/non-finite vertex component/);
   });
 
+  it("rejects oversized vertex payloads before base64 decoding", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      ...response, vertex_count: 11
+    }));
+    const client = new MhrDeformClient({
+      maxVertexCount: 10,
+      fetchImpl: fetchImpl as unknown as typeof fetch
+    });
+    await expect(client.deform(request)).rejects.toThrow(/vertex count exceeds configured limit: 11 > 10/);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("rejects an invalid configured vertex limit", () => {
+    expect(() => new MhrDeformClient({ maxVertexCount: 0 })).toThrow(/maxVertexCount/);
+    expect(() => new MhrDeformClient({ maxVertexCount: 1.5 })).toThrow(/maxVertexCount/);
+  });
+
   it("surfaces HTTP failures and supports caller cancellation", async () => {
     const failed = new MhrDeformClient({ fetchImpl: (async () => jsonResponse({ detail: "model unavailable" }, 503)) as typeof fetch });
     await expect(failed.deform(request)).rejects.toThrow(/HTTP 503/);
