@@ -167,11 +167,44 @@ def _estimate_geometric_moment_arm(
 
 
 
+def _estimate_polyline_geometric_moment_arm(
+    points_m: list[list[float]], axis_world: list[float], pivot_m: list[float],
+    moving_flags: list[bool], *, epsilon_rad: float = 1e-5,
+) -> float:
+    """Estimate -d(total polyline length)/d(theta) for articulated guide points."""
+    if not isinstance(points_m, list) or len(points_m) < 2 or len(points_m) > 32:
+        raise MuscleDynamicsError("A muscle path must contain 2 to 32 points")
+    if not isinstance(moving_flags, list) or len(moving_flags) != len(points_m):
+        raise MuscleDynamicsError("Every muscle path point needs one movement flag")
+    if any(not isinstance(flag, bool) for flag in moving_flags):
+        raise MuscleDynamicsError("Muscle path movement flags must be booleans")
+    points = [_vector(point, "muscle path point", maximum=100000.0) for point in points_m]
+    pivot = _vector(pivot_m, "target pivot", maximum=100000.0)
+    axis = _vector(axis_world, "world rotation axis")
+    norm = math.sqrt(sum(value * value for value in axis))
+    if norm < 1e-8:
+        raise MuscleDynamicsError("axis_world cannot be a zero vector")
+    axis = [value / norm for value in axis]
+    epsilon = _bounded_number(epsilon_rad, "epsilon_rad", 1e-7, 1e-2)
+
+    def path_length(angle: float) -> float:
+        posed = [
+            _rotate_about_axis(point, pivot, axis, angle) if moves else point
+            for point, moves in zip(points, moving_flags)
+        ]
+        return sum(
+            math.sqrt(sum((posed[index + 1][axis_i] - posed[index][axis_i]) ** 2 for axis_i in range(3)))
+            for index in range(len(posed) - 1)
+        )
+
+    return -(path_length(epsilon) - path_length(-epsilon)) / (2.0 * epsilon)
+
+
 def _estimate_profile_geometric_moment_arm(
     hierarchy: list[dict], global_transforms: list[dict], *,
     origin_joint: str, insertion_joint: str, target_joint: str,
     origin_offset_m: list[float], insertion_offset_m: list[float],
-    torque_axis_xyz: list[float],
+    torque_axis_xyz: list[float], via_points: list[dict] | None = None,
 ) -> float:
     """Estimate signed moment arm from a posed rig in the target joint axis basis.
 
@@ -202,14 +235,29 @@ def _estimate_profile_geometric_moment_arm(
     if not isinstance(rotation, (list, tuple)) or len(rotation) != 4:
         raise MuscleDynamicsError("Target joint must provide a valid global quaternion")
     axis_world = _rotate(list(rotation), axis_local)
-    origin = _attachment(transforms[origin_joint], _vector(origin_offset_m, "origin_offset_m"))
-    insertion = _attachment(transforms[insertion_joint], _vector(insertion_offset_m, "insertion_offset_m"))
+    points = [
+        _attachment(transforms[origin_joint], _vector(origin_offset_m, "origin_offset_m"))
+    ]
+    moving_flags = [_joint_moves_with_target(hierarchy, origin_joint, target_joint)]
+    if via_points is None:
+        via_points = []
+    if not isinstance(via_points, list) or len(via_points) > 30:
+        raise MuscleDynamicsError("via_points must contain at most 30 guide points")
+    for index, guide in enumerate(via_points):
+        if not isinstance(guide, dict):
+            raise MuscleDynamicsError("Each muscle guide point must be an object")
+        joint_name = guide.get("joint_name")
+        if not isinstance(joint_name, str) or joint_name not in transforms:
+            raise MuscleDynamicsError("Each muscle guide point must reference a posed rig joint")
+        offset = _vector(guide.get("offset_m"), f"via_points[{index}].offset_m")
+        points.append(_attachment(transforms[joint_name], offset))
+        moving_flags.append(_joint_moves_with_target(hierarchy, joint_name, target_joint))
+    points.append(_attachment(
+        transforms[insertion_joint], _vector(insertion_offset_m, "insertion_offset_m"),
+    ))
+    moving_flags.append(_joint_moves_with_target(hierarchy, insertion_joint, target_joint))
     pivot = _vector(target_transform.get("global_position_m"), "target pivot", maximum=100000.0)
-    return _estimate_geometric_moment_arm(
-        origin, insertion, pivot, axis_world,
-        origin_moves=_joint_moves_with_target(hierarchy, origin_joint, target_joint),
-        insertion_moves=_joint_moves_with_target(hierarchy, insertion_joint, target_joint),
-    )
+    return _estimate_polyline_geometric_moment_arm(points, axis_world, pivot, moving_flags)
 
 def _force_velocity_factor(
     fiber_velocity_m_s: float,
@@ -248,6 +296,7 @@ def configure_muscle_profile(
     insertion_offset_m: list[float] | None = None,
     activation_tau_s: float = 0.04,
     moment_arm_mode: str = "fixed",
+    via_points: list[dict] | None = None,
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -284,6 +333,21 @@ def configure_muscle_profile(
     tau = _bounded_number(activation_tau_s, "activation_tau_s", 0.01, 2)
     origin_offset = _vector(origin_offset_m or [0, 0, 0], "origin_offset_m")
     insertion_offset = _vector(insertion_offset_m or [0, 0, 0], "insertion_offset_m")
+    if via_points is None:
+        via_points = []
+    if not isinstance(via_points, list) or len(via_points) > 30:
+        raise MuscleDynamicsError("via_points must contain at most 30 guide points")
+    normalized_via_points = []
+    for index, guide in enumerate(via_points):
+        if not isinstance(guide, dict):
+            raise MuscleDynamicsError("Each muscle guide point must be an object")
+        joint_name = guide.get("joint_name")
+        if not isinstance(joint_name, str) or joint_name not in joint_names:
+            raise MuscleDynamicsError(f"via_points[{index}] references an unknown rig joint")
+        normalized_via_points.append({
+            "joint_name": joint_name,
+            "offset_m": _vector(guide.get("offset_m"), f"via_points[{index}].offset_m"),
+        })
     existing = db.scalar(select(MuscleProfileRecord).where(
         MuscleProfileRecord.rig_id == rig_id, MuscleProfileRecord.name == name.strip(),
     ))
@@ -297,6 +361,7 @@ def configure_muscle_profile(
         max_isometric_force_n=maximum_force, optimal_fiber_length_m=optimal_length,
         tendon_slack_length_m=slack_length, pennation_angle_rad=pennation,
         moment_arm_m=moment_arm, moment_arm_mode=moment_arm_mode,
+        via_points=normalized_via_points,
         activation_tau_s=tau, created_at=datetime.now(timezone.utc),
     )
     db.add(record)
@@ -306,6 +371,7 @@ def configure_muscle_profile(
         "name": record.name, "origin_joint": origin_joint,
         "insertion_joint": insertion_joint, "target_joint": target_joint,
         "moment_arm_mode": record.moment_arm_mode,
+        "via_points": record.via_points,
     }
 
 
@@ -387,6 +453,7 @@ def step_muscle_activation(
                 origin_offset_m=profile.origin_offset_m,
                 insertion_offset_m=profile.insertion_offset_m,
                 torque_axis_xyz=profile.torque_axis_xyz,
+                via_points=profile.via_points,
             )
         else:
             moment_arm = profile.moment_arm_m
