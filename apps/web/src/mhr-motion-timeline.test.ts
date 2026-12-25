@@ -189,4 +189,77 @@ describe("MHR motion timeline", () => {
     expect(playback.elapsedMs).toBe(clip.durationMs);
   });
 
+  it("still dispatches the final sample when an earlier inference crosses the clip end", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let finishFirst!: () => void;
+    let finishFinal!: () => void;
+    const appliedTimes: number[] = [];
+    let completed = false;
+    const playback = new MhrMotionPlaybackController(
+      clip,
+      async (sample) => {
+        appliedTimes.push(sample.timeMs);
+        if (appliedTimes.length === 1) {
+          await new Promise<void>((resolve) => { finishFirst = resolve; });
+        } else if (sample.timeMs === clip.durationMs) {
+          await new Promise<void>((resolve) => { finishFinal = resolve; });
+        }
+      },
+      scheduler,
+      { minDispatchIntervalMs: 0, onComplete: () => { completed = true; } }
+    );
+
+    playback.play();
+    now = 100;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    now = clip.durationMs;
+    finishFirst();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(completed).toBe(false);
+    expect(callbacks.length).toBeGreaterThan(0);
+
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(appliedTimes).toEqual([100, clip.durationMs]);
+    expect(completed).toBe(false);
+    finishFinal();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(completed).toBe(true);
+  });
+
+  it("does not report completion when applying the final sample fails", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let failed = false;
+    let completed = false;
+    const playback = new MhrMotionPlaybackController(
+      clip,
+      async () => { throw new Error("final deform failed"); },
+      scheduler,
+      { minDispatchIntervalMs: 0, onError: () => { failed = true; }, onComplete: () => { completed = true; } }
+    );
+    playback.play();
+    now = clip.durationMs;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(failed).toBe(true);
+    expect(completed).toBe(false);
+    expect(playback.state).toBe("stopped");
+  });
+
 });
