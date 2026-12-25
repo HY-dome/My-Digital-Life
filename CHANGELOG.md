@@ -18,3 +18,4 @@
 - Add a deterministic, explainable goal recommender that ranks proposed and active goals using weighted motivational-drive alignment; recommendations never execute plans.
 - Add provider-neutral AI request/response contracts, mock and OpenAI-compatible providers, explicit task routing, and environment-based named provider configuration; no public model endpoint is exposed.
 - Add typed perception, memory, planner, safety, and reflection agents with bounded sequential coordination; outputs require human review and cannot trigger side effects.
+- Add a read-only, entity-scoped cognition context builder that selects relevant unexpired memories and supplies current drives and active goals with provenance.
