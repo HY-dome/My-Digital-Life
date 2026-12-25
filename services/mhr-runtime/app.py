@@ -94,8 +94,8 @@ class MHRInference:
         perturbed_value = baseline_value + float(request.delta)
         if perturbed_value < parameter["min"] or perturbed_value > parameter["max"]:
             raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
-        if request.delta == 0:
-            raise ValueError("Pose sensitivity delta must be non-zero")
+        if abs(float(request.delta)) < 1e-8:
+            raise ValueError("Pose sensitivity delta magnitude must be at least 1e-8 for numerical stability")
 
         identity = torch.tensor([request.baseline.identity_coeffs], dtype=torch.float32)
         expression = torch.tensor([request.baseline.face_expr_coeffs], dtype=torch.float32)
