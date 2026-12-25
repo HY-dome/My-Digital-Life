@@ -72,6 +72,28 @@ def _stability_margin(point: list[float], hull: list[list[float]], support_radiu
     return nearest if inside else -nearest
 
 
+def _closest_point_on_hull(point: list[float], hull: list[list[float]]) -> list[float]:
+    if len(hull) == 1:
+        return list(hull[0])
+    candidates = []
+    edge_count = len(hull) if len(hull) > 2 else 1
+    for index in range(edge_count):
+        start = hull[index]
+        end = hull[(index + 1) % len(hull)]
+        dx, dz = end[0] - start[0], end[1] - start[1]
+        length_sq = dx * dx + dz * dz
+        t = 0.0 if length_sq <= 1e-16 else max(
+            0.0, min(1.0, (
+                (point[0] - start[0]) * dx + (point[1] - start[1]) * dz
+            ) / length_sq)
+        )
+        candidates.append([start[0] + t * dx, start[1] + t * dz])
+    return min(
+        candidates,
+        key=lambda candidate: math.hypot(candidate[0] - point[0], candidate[1] - point[1]),
+    )
+
+
 def configure_body_balance(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     segments: list[dict], support_joint_names: list[str],
@@ -290,27 +312,7 @@ def propose_balance_correction(
         raise BodyBalanceError("No support contacts are available for a correction proposal")
     com = balance.center_of_mass_xyz_m
     point = [float(com[0]), float(com[2])]
-    if len(hull) == 1:
-        target = list(hull[0])
-    elif len(hull) == 2:
-        a, b = hull
-        dx, dz = b[0] - a[0], b[1] - a[1]
-        denom = dx * dx + dz * dz
-        t = 0.0 if denom <= 1e-16 else max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / denom))
-        target = [a[0] + t * dx, a[1] + t * dz]
-    else:
-        candidates = [
-            [hull[i][0] + max(0.0, min(1.0, (
-                (point[0] - hull[i][0]) * (hull[(i + 1) % len(hull)][0] - hull[i][0])
-                + (point[1] - hull[i][1]) * (hull[(i + 1) % len(hull)][1] - hull[i][1])
-            ) / max(1e-16, (hull[(i + 1) % len(hull)][0] - hull[i][0]) ** 2 + (hull[(i + 1) % len(hull)][1] - hull[i][1]) ** 2))) * (hull[(i + 1) % len(hull)][0] - hull[i][0]),
-             hull[i][1] + max(0.0, min(1.0, (
-                (point[0] - hull[i][0]) * (hull[(i + 1) % len(hull)][0] - hull[i][0])
-                + (point[1] - hull[i][1]) * (hull[(i + 1) % len(hull)][1] - hull[i][1])
-            ) / max(1e-16, (hull[(i + 1) % len(hull)][0] - hull[i][0]) ** 2 + (hull[(i + 1) % len(hull)][1] - hull[i][1]) ** 2))) * (hull[(i + 1) % len(hull)][1] - hull[i][1])]
-            for i in range(len(hull))
-        ]
-        target = min(candidates, key=lambda candidate: math.hypot(candidate[0] - point[0], candidate[1] - point[1]))
+    target = _closest_point_on_hull(point, hull)
     dx_to_support = target[0] - point[0]
     dz_to_support = target[1] - point[1]
     world = session.world_state or {}
