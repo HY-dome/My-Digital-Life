@@ -70,3 +70,5 @@
 
 - Add sandbox rigid-body translation with gravity, static ground contact, bounded normal/friction impulses and root translation propagated into articulated joint transforms.
 - Expose rigid-body position, velocity and ground-contact state to cognition as proprioceptive context.
+
+- Add explicit segment-mass center-of-mass estimation, support-joint contact detection and signed support-polygon stability margin for cognition.
