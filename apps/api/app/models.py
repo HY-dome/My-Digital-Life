@@ -598,6 +598,7 @@ class MuscleProfileRecord(Base):
     torque_axis_xyz: Mapped[list] = mapped_column(JSON, nullable=False)
     origin_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
     insertion_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
+    via_points: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     max_isometric_force_n: Mapped[float] = mapped_column(Float, nullable=False)
     optimal_fiber_length_m: Mapped[float] = mapped_column(Float, nullable=False)
     tendon_slack_length_m: Mapped[float] = mapped_column(Float, nullable=False)
