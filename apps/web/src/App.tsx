@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
@@ -43,7 +43,7 @@ export default function App() {
     return response;
   }
 
-  async function loginAccount(event: React.FormEvent) {
+  async function loginAccount(event: FormEvent) {
     event.preventDefault();
     setAuthBusy(true);
     try {
@@ -64,7 +64,7 @@ export default function App() {
     }
   }
 
-  async function registerAccount(event: React.FormEvent) {
+  async function registerAccount(event: FormEvent) {
     event.preventDefault();
     setAuthBusy(true);
     try {
