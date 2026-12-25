@@ -113,8 +113,7 @@ export function inspectThreeRigBindPose(
     return inverse.clone().invert();
   });
 
-  const inverseRoot = modelRoot.matrixWorld.clone().invert();
-  if (!inverseRoot.elements.every(Number.isFinite) ||
+  if (!modelRoot.matrixWorld.elements.every(Number.isFinite) ||
       Math.abs(modelRoot.matrixWorld.determinant()) < 1e-12) {
     throw new Error("Model root has a non-invertible world transform");
   }
