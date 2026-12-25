@@ -86,3 +86,8 @@ When the optional MHR assets are installed, the runtime also exposes all 204 ass
 
 
 The native MHR viewport now includes a 45-coefficient identity/body-shape editor in addition to the 204-dimensional pose parameter editor and 72 semantic facial-expression controls. Identity values use the official [-3, 3] range and are latent shape coefficients, not direct anatomical measurements. Applying one parameter group preserves the other two.
+
+
+
+
+A validated MHR keyframe timeline engine is now available in the browser codebase. It interpolates complete identity/pose/expression coefficient vectors and refuses out-of-range or unbounded pose edits. Playback scheduling prevents overlapping inference callbacks and drops late samples. The engine is tested but is not yet wired into the viewport UI; no pre-authored semantic action clips are claimed.
