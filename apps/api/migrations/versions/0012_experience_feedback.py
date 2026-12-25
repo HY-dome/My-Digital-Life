@@ -23,6 +23,7 @@ def upgrade() -> None:
         sa.Column("drive_after", sa.JSON(), nullable=False),
         sa.Column("goal_progress_before", sa.Float(), nullable=True),
         sa.Column("goal_progress_after", sa.Float(), nullable=True),
+        sa.Column("goal_progress_delta", sa.Float(), nullable=True),
         sa.Column("rules_applied", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("entity_id", "external_event_id", name="uq_experience_feedback_external_event"),
