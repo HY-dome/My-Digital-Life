@@ -210,6 +210,10 @@ def build_cognition_context(
                     "correction_rad_xyz": balance_proposal.correction_rad_xyz,
                     "source_balance_revision": balance_proposal.source_balance_revision,
                     "source_pose_revision": balance_proposal.source_pose_revision,
+                    "reviewed_by": balance_proposal.reviewed_by,
+                    "reviewed_at": balance_proposal.reviewed_at.isoformat() if balance_proposal.reviewed_at else None,
+                    "executed_pose_revision": balance_proposal.executed_pose_revision,
+                    "executed_at": balance_proposal.executed_at.isoformat() if balance_proposal.executed_at else None,
                 }
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
