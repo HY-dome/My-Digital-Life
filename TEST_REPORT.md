@@ -30,10 +30,10 @@ These are test definitions and implementation claims, not a statement that the l
 
 ## Latest CI evidence
 
-- Latest reviewed commit before this report update: `c976b7beae5b7f30dfdad03a89d98c2f1d382a76`.
-- GitHub Actions run #473: all five jobs (`api`, `web`, `human-asset-audit`, `mhr-contract`, `containers`) concluded `failure`.
-- The jobs API returned no step summaries; fetching the API job steps returned an empty array. No test command output or job logs were available.
-- Earlier run #463 also returned empty steps, `runner_id: 0`, and an empty runner name, which is strong evidence of runner provisioning failure for that run.
+- Latest reviewed commit before this report update: `543e718b5f370075f9b95df2d9cd4fbf02e59568`.
+- GitHub Actions run #476: all five jobs (`api`, `web`, `human-asset-audit`, `mhr-contract`, `containers`) concluded `failure`.
+- The jobs API returned no step summaries; fetching a job's steps returned an empty array. No test command output or job logs were available.
+- Earlier run #463 also returned empty steps, `runner_id: 0`, and an empty runner name, which is strong evidence of runner provisioning failure for that run. The same no-step pattern persists through run #476.
 - Therefore, run #473 is **not a valid code-test verdict**. It does not establish that the code passed or failed.
 - No independent local test execution has been performed in this review session.
 
