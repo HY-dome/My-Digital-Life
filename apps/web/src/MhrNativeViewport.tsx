@@ -802,7 +802,7 @@ export default function MhrNativeViewport({
 
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <label>ACTION BINDING REGISTRY</label>
-          <small>Current captured timeline only. A human semantic review is required; this record is a curator attestation, not automated proof of action meaning.</small>
+          <small>Register captured clips or import a versioned registry. A human semantic review is required; this record is a curator attestation, not automated proof of action meaning.</small>
           <select aria-label="Action label" value={bindingAction} onChange={(event) => setBindingAction(event.target.value as MhrClipAction)}>
             {MHR_CLIP_ACTIONS.map((action) => <option key={action} value={action}>{action}</option>)}
           </select>
