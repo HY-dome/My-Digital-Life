@@ -76,7 +76,7 @@ describe("updateMhrVertexPositions", () => {
       ...payload([0, 0, 0]), coordinate_units: "centimeters"
     } as unknown as MhrVertexPayload)).toThrow(/coordinate metadata/);
     expect(() => updateMhrVertexPositions(geometry, {
-      ...payload([0, 0, 0]), vertices_f32_le_base64: "%%%!"
+      ...payload([0, 0, 0]), vertices_f32_le_base64: "%%%%%%%%%%%%%%%%"
     })).toThrow(/valid base64/);
   });
 });
