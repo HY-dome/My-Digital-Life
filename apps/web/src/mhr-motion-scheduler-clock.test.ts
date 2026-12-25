@@ -82,6 +82,35 @@ describe("MHR motion scheduler clock", () => {
     }));
   });
 
+  it("stops rather than storing an invalid elapsed time when the clock fails during pause", () => {
+    let now = 100;
+    const callbacks: Array<(timestampMs: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (callback) => {
+        callbacks.push(callback);
+        return callbacks.length;
+      },
+      cancelFrame: () => {
+        callbacks.length = 0;
+      }
+    };
+    const onError = vi.fn();
+    const onFrame = vi.fn(async () => undefined);
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { onError });
+
+    expect(playback.play()).toBe(true);
+    now = Number.NaN;
+    playback.pause();
+
+    expect(playback.state).toBe("stopped");
+    expect(playback.elapsedMs).toBe(0);
+    expect(callbacks).toHaveLength(0);
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      message: "MHR scheduler clock must return a finite timestamp"
+    }));
+  });
+
   it("stops safely and reports an invalid scheduler clock", async () => {
     const callbacks: Array<(timestampMs: number) => void> = [];
     const scheduler: MhrMotionScheduler = {
