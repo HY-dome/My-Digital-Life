@@ -90,3 +90,32 @@ def test_bvh_refit_rejects_topology_changes():
     )
     with pytest.raises(SurfaceGeometryError, match="topology"):
         refit_triangle_mesh_bvh(bvh, changed)
+
+
+def overlapping_triangle_surface():
+    return build_triangle_mesh_surface(
+        [
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+        ],
+        [[0, 1, 2], [3, 4, 5]],
+    )
+
+
+def test_bvh_tie_breaking_matches_brute_force_face_order():
+    surface = overlapping_triangle_surface()
+    bvh = build_triangle_mesh_bvh(surface, leaf_size=1)
+    expected_closest = closest_point_on_surface(surface, [0.2, 0.2, 2])
+    actual_closest = closest_point_on_bvh(bvh, [0.2, 0.2, 2])
+    assert actual_closest["face_index"] == expected_closest["face_index"] == 0
+
+    expected_hit = segment_surface_intersection(surface, [0.2, 0.2, 1], [0.2, 0.2, -1])
+    actual_hit = segment_bvh_intersection(bvh, [0.2, 0.2, 1], [0.2, 0.2, -1])
+    assert actual_hit["face_index"] == expected_hit["face_index"] == 0
+
+
+def test_bvh_cannot_be_constructed_without_validated_builder():
+    surface = multi_triangle_surface()
+    from app.ai.surface_bvh import TriangleMeshBVH
+    with pytest.raises(TypeError):
+        TriangleMeshBVH(surface, None, 8)
