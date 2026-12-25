@@ -93,3 +93,23 @@ export function updateMhrVertexPositions(
     updatedExistingAttribute: target.array instanceof Float32Array && target.array.length === values.length
   };
 }
+export type MhrDeformVertexResponse = {
+  vertex_count: number;
+  vertices: string;
+  coordinate_units: "meters";
+  components_per_vertex: 3;
+};
+
+/** Adapter for the HTTP deform response; caller must verify MHR topology/order. */
+export function updateMhrVertexPositionsFromResponse(
+  geometry: THREE.BufferGeometry,
+  response: MhrDeformVertexResponse,
+  maxVertexCount = 1_000_000
+): MhrVertexUpdate {
+  return updateMhrVertexPositions(geometry, {
+    vertex_count: response.vertex_count,
+    vertices_f32_le_base64: response.vertices,
+    coordinate_units: response.coordinate_units,
+    vertex_components: response.components_per_vertex
+  }, maxVertexCount);
+}
