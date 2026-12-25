@@ -173,3 +173,13 @@ A verification record must include the exact commit, command, environment, date,
 - There is no readable evidence that migration 0010, API tests, or other CI commands executed. The review service and migration remain unverified; this run is neither a test pass nor evidence of a source-level failure.
 - The memory decision log is append-only by application contract only. Direct database modification is not prevented; database triggers and cryptographic tamper evidence remain future work.
 - At inspection, `develop` was 776 commits ahead of `main` and 0 behind. `main` remains unchanged.
+
+
+## Embedding and hybrid retrieval foundation — implementation update
+
+- Added a provider-neutral embedding protocol, explicit OpenAI-compatible embeddings adapter, and deterministic mock provider for tests.
+- Added portable JSON-vector persistence with provider/model/dimension metadata and entity-scoped indexes. No pgvector extension or database capability is assumed.
+- Added bounded hybrid retrieval: lexical relevance remains the fallback; semantic cosine similarity is used only when a caller supplies a query vector and matching provider/model vectors exist.
+- Archived and expired memories are excluded, and vector lookup is scoped to the requested entity/provider/model.
+- This foundation does not automatically send memories to an external embedding provider, does not add an HTTP endpoint, and does not yet index memory content automatically. Provider invocation requires an explicit caller and configuration.
+- Tests cover adapter parsing, invalid vector rejection, deterministic mock behavior, hybrid ranking, and lexical fallback. They are committed but remain unverified until CI provides readable execution logs.
