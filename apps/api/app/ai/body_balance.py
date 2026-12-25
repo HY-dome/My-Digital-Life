@@ -1,0 +1,233 @@
+"""Explicit-mass center-of-mass and support-polygon balance estimation."""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    BodyBalanceFrameRecord, BodyBalanceProfileRecord, BodyPoseRecord,
+    BodyRigRecord, SimulationSessionRecord,
+)
+from .body_kinematics import _finite_vector, _qrotate
+
+
+class BodyBalanceError(ValueError):
+    """Raised when balance profiles or evaluations are invalid."""
+
+
+def _convex_hull(points: list[tuple[float, float]]) -> list[list[float]]:
+    unique = sorted(set((float(x), float(z)) for x, z in points))
+    if len(unique) <= 1:
+        return [[x, z] for x, z in unique]
+
+    def cross(origin, a, b):
+        return (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
+
+    lower = []
+    for point in unique:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
+            lower.pop()
+        lower.append(point)
+    upper = []
+    for point in reversed(unique):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
+            upper.pop()
+        upper.append(point)
+    return [[x, z] for x, z in lower[:-1] + upper[:-1]]
+
+
+def _distance_to_segment(point, start, end) -> float:
+    dx, dz = end[0] - start[0], end[1] - start[1]
+    length_sq = dx * dx + dz * dz
+    if length_sq <= 1e-16:
+        return math.hypot(point[0] - start[0], point[1] - start[1])
+    t = max(0.0, min(1.0, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dz) / length_sq))
+    closest = [start[0] + t * dx, start[1] + t * dz]
+    return math.hypot(point[0] - closest[0], point[1] - closest[1])
+
+
+def _stability_margin(point: list[float], hull: list[list[float]], support_radius: float) -> float:
+    if not hull:
+        return -support_radius
+    if len(hull) == 1:
+        return support_radius - math.hypot(point[0] - hull[0][0], point[1] - hull[0][1])
+    if len(hull) == 2:
+        return support_radius - _distance_to_segment(point, hull[0], hull[1])
+    distances = [
+        _distance_to_segment(point, hull[index], hull[(index + 1) % len(hull)])
+        for index in range(len(hull))
+    ]
+    inside = True
+    for index in range(len(hull)):
+        a, b = hull[index], hull[(index + 1) % len(hull)]
+        cross = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0])
+        if cross < -1e-9:
+            inside = False
+            break
+    nearest = min(distances)
+    return nearest if inside else -nearest
+
+
+def configure_body_balance(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    segments: list[dict], support_joint_names: list[str],
+    contact_tolerance_m: float = 0.04, support_radius_m: float = 0.05,
+) -> dict:
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyBalanceError("A running simulation owned by this life is required")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.rig_id == rig_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.entity_id == entity_id,
+    ))
+    if rig is None:
+        raise BodyBalanceError("Body rig not found for this life and simulation")
+    joint_names = {joint["name"] for joint in rig.hierarchy}
+    if not isinstance(segments, list) or not 1 <= len(segments) <= rig.joint_count:
+        raise BodyBalanceError("segments must contain 1 to joint_count mass entries")
+    normalized_segments = []
+    seen = set()
+    total_mass = 0.0
+    for segment in segments:
+        if not isinstance(segment, dict):
+            raise BodyBalanceError("Each mass segment must be an object")
+        name = segment.get("joint_name")
+        if not isinstance(name, str) or name not in joint_names or name in seen:
+            raise BodyBalanceError("Mass segments must reference unique joints in this rig")
+        mass = segment.get("mass_kg")
+        if isinstance(mass, bool) or not isinstance(mass, (int, float)) or not math.isfinite(float(mass)) or not 0.001 <= float(mass) <= 1000:
+            raise BodyBalanceError("Segment mass must be finite and between 0.001 and 1000 kg")
+        offset = _finite_vector(segment.get("local_com_offset_m", [0, 0, 0]), 3, f"{name}.local_com_offset_m")
+        if any(abs(value) > 5 for value in offset):
+            raise BodyBalanceError("Segment center-of-mass offset exceeds 5 meters")
+        seen.add(name)
+        total_mass += float(mass)
+        normalized_segments.append({
+            "joint_name": name, "mass_kg": float(mass),
+            "local_com_offset_m": offset,
+        })
+    if total_mass > 10000:
+        raise BodyBalanceError("Total configured body mass exceeds 10000 kg")
+    if not isinstance(support_joint_names, list) or not 1 <= len(support_joint_names) <= 16:
+        raise BodyBalanceError("One to sixteen support joint names are required")
+    if any(not isinstance(name, str) or name not in joint_names for name in support_joint_names):
+        raise BodyBalanceError("Every support joint must exist in this rig")
+    if len(set(support_joint_names)) != len(support_joint_names):
+        raise BodyBalanceError("Support joint names must be unique")
+    tolerance = contact_tolerance_m
+    radius = support_radius_m
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(float(tolerance)) or not 0 <= tolerance <= 0.5:
+        raise BodyBalanceError("contact_tolerance_m must be between 0 and 0.5")
+    if isinstance(radius, bool) or not isinstance(radius, (int, float)) or not math.isfinite(float(radius)) or not 0.001 <= radius <= 2:
+        raise BodyBalanceError("support_radius_m must be between 0.001 and 2")
+    existing = db.scalar(select(BodyBalanceProfileRecord).where(
+        BodyBalanceProfileRecord.rig_id == rig_id,
+    ))
+    if existing is not None:
+        raise BodyBalanceError("Body balance profile already exists for this rig")
+    profile = BodyBalanceProfileRecord(
+        profile_id=str(uuid4()), rig_id=rig_id, simulation_id=simulation_id,
+        entity_id=entity_id, segments=normalized_segments,
+        support_joint_names=support_joint_names,
+        contact_tolerance_m=float(tolerance), support_radius_m=float(radius),
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(profile)
+    db.commit()
+    return {
+        "profile_id": profile.profile_id, "rig_id": rig_id,
+        "total_mass_kg": total_mass,
+        "segment_count": len(normalized_segments),
+        "support_joint_names": support_joint_names,
+    }
+
+
+def evaluate_body_balance(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+) -> dict:
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ))
+    if session is None or session.status != "running":
+        raise BodyBalanceError("A running simulation owned by this life is required")
+    profile = db.scalar(select(BodyBalanceProfileRecord).where(
+        BodyBalanceProfileRecord.entity_id == entity_id,
+        BodyBalanceProfileRecord.simulation_id == simulation_id,
+        BodyBalanceProfileRecord.rig_id == rig_id,
+    ))
+    if profile is None:
+        raise BodyBalanceError("Body balance profile is not configured for this rig")
+    pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    if pose is None:
+        raise BodyBalanceError("A persisted body pose is required for balance evaluation")
+    transforms = {item["name"]: item for item in pose.global_transforms}
+    total_mass = 0.0
+    weighted = [0.0, 0.0, 0.0]
+    for segment in profile.segments:
+        transform = transforms.get(segment["joint_name"])
+        if transform is None:
+            raise BodyBalanceError("A configured mass segment is missing from the latest pose")
+        offset = _qrotate(transform["global_rotation_xyzw"], segment["local_com_offset_m"])
+        center = [
+            transform["global_position_m"][axis] + offset[axis]
+            for axis in range(3)
+        ]
+        mass = segment["mass_kg"]
+        total_mass += mass
+        for axis in range(3):
+            weighted[axis] += center[axis] * mass
+    center_of_mass = [value / total_mass for value in weighted]
+    world = session.world_state or {}
+    ground_y = world.get("ground_plane_y_m", 0.0)
+    if isinstance(ground_y, bool) or not isinstance(ground_y, (int, float)) or not math.isfinite(float(ground_y)):
+        raise BodyBalanceError("ground_plane_y_m must be finite")
+    contacts = []
+    support_points = []
+    for name in profile.support_joint_names:
+        transform = transforms.get(name)
+        if transform is None:
+            continue
+        position = transform["global_position_m"]
+        if position[1] <= float(ground_y) + profile.contact_tolerance_m:
+            point = [float(position[0]), float(position[2])]
+            contacts.append({"joint_name": name, "position_xyz_m": position})
+            support_points.append(point)
+    hull = _convex_hull(support_points)
+    margin = _stability_margin(
+        [center_of_mass[0], center_of_mass[2]], hull, profile.support_radius_m,
+    )
+    stable = bool(contacts) and margin >= 0.0
+    revision = int(db.scalar(select(func.max(BodyBalanceFrameRecord.revision)).where(
+        BodyBalanceFrameRecord.profile_id == profile.profile_id,
+    )) or 0) + 1
+    frame = BodyBalanceFrameRecord(
+        frame_id=str(uuid4()), profile_id=profile.profile_id, rig_id=rig_id,
+        simulation_id=simulation_id, entity_id=entity_id, revision=revision,
+        pose_revision=pose.revision, total_mass_kg=total_mass,
+        center_of_mass_xyz_m=center_of_mass, support_contacts=contacts,
+        support_hull_xz_m=hull, stability_margin_m=margin,
+        stable=stable, created_at=datetime.now(timezone.utc),
+    )
+    db.add(frame)
+    db.commit()
+    return {
+        "rig_id": rig_id, "revision": revision,
+        "pose_revision": pose.revision, "total_mass_kg": total_mass,
+        "center_of_mass_xyz_m": center_of_mass,
+        "support_contacts": contacts, "support_hull_xz_m": hull,
+        "stability_margin_m": margin, "stable": stable,
+        "balance_status": "sandbox_estimate_only",
+    }
