@@ -105,7 +105,9 @@ export class MhrNativeSurfaceController {
 
   /** Reset is the only operation that reopens a stopped surface. */
   reset(): void {
-    if (this.currentState !== "stopped") return;
+    if (this.currentState !== "stopped" && this.currentState !== "paused") return;
+    this.inFlightController?.abort(new DOMException("MHR surface reset", "AbortError"));
+    this.inFlightController = null;
     this.currentState = "ready";
     this.mesh.visible = true;
   }
