@@ -1,0 +1,83 @@
+"""Runtime adapter tests using a deterministic fake MHR model."""
+import base64
+import unittest
+from types import SimpleNamespace
+
+import numpy as np
+import torch
+
+from app import MHRInference
+from schemas import DeformRequest
+
+
+class FakeMHR:
+    def __init__(self):
+        parents = [-1] + [0] * 126
+        self.character_torch = SimpleNamespace(
+            skeleton=SimpleNamespace(
+                joint_names=[f"joint_{i}" for i in range(127)],
+                joint_parents=torch.tensor(parents, dtype=torch.int32),
+            ),
+            mesh=SimpleNamespace(rest_vertices=torch.zeros((3, 3))),
+        )
+
+    def eval(self):
+        return self
+
+    def __call__(self, **kwargs):
+        vertices = torch.tensor(
+            [[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]]],
+            dtype=torch.float32,
+        )
+        skeleton = torch.zeros((1, 127, 8), dtype=torch.float32)
+        skeleton[:, :, 6] = 1.0  # XYZW identity quaternion.
+        skeleton[:, :, 7] = 1.0  # Uniform multiplicative scale.
+        skeleton[:, 1:, 0] = 10.0
+        return vertices, skeleton
+
+
+class MHRInferenceTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = MHRInference(FakeMHR(), max_vertex_count=10)
+        self.request = DeformRequest(
+            identity_coeffs=[0.0] * 45,
+            model_parameters=[0.0] * 204,
+            face_expr_coeffs=[0.0] * 72,
+        )
+
+    def test_returns_frontend_contract_and_meter_vertices(self):
+        result = self.engine.deform(self.request)
+        self.assertEqual(result["coordinate_units"], "meters")
+        self.assertEqual(result["components_per_vertex"], 3)
+        self.assertEqual(result["encoding"], "base64-float32-little-endian")
+        self.assertEqual(result["vertex_count"], 3)
+        vertices = np.frombuffer(base64.b64decode(result["vertices"]), dtype="<f4")
+        np.testing.assert_allclose(
+            vertices.reshape(3, 3),
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        )
+
+    def test_returns_127_global_joints_with_parent_metadata(self):
+        result = self.engine.deform(self.request)
+        skeleton = result["skeleton"]
+        self.assertEqual(skeleton["space"], "global")
+        self.assertEqual(skeleton["joint_count"], 127)
+        self.assertEqual(len(skeleton["joints"]), 127)
+        self.assertEqual(skeleton["joints"][0]["parent_index"], -1)
+        self.assertEqual(skeleton["joints"][1]["parent_index"], 0)
+        self.assertEqual(skeleton["joints"][1]["global_position_m"], [0.1, 0.0, 0.0])
+        self.assertEqual(skeleton["joints"][0]["global_rotation_xyzw"], [0.0, 0.0, 0.0, 1.0])
+
+    def test_rejects_model_with_duplicate_joint_names(self):
+        model = FakeMHR()
+        model.character_torch.skeleton.joint_names[1] = "joint_0"
+        with self.assertRaisesRegex(RuntimeError, "unique"):
+            MHRInference(model)
+
+    def test_rejects_model_over_vertex_limit(self):
+        with self.assertRaisesRegex(RuntimeError, "vertex count"):
+            MHRInference(FakeMHR(), max_vertex_count=2)
+
+
+if __name__ == "__main__":
+    unittest.main()
