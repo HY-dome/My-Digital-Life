@@ -464,3 +464,13 @@ def test_uploaded_audio_perception_stores_unverified_transcript_evidence(monkeyp
     assert perceived.status_code == 200
     assert perceived.json()["findings"][0]["evidence_status"] == "unverified_observation"
     assert perceived.json()["raw_media_persisted"] is False
+
+
+def test_audio_upload_rejects_actual_duration_over_ten_seconds():
+    life = client.post("/api/v1/life").json()
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/audio",
+        files={"file": ("too-long.wav", make_test_wav(10_001), "audio/wav")},
+        data={"source":"microphone","captured_at":"2026-12-26T12:00:00+00:00","consent_granted":"true"},
+    )
+    assert uploaded.status_code == 422
