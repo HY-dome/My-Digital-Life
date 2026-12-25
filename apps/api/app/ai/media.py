@@ -130,6 +130,11 @@ async def read_validated_audio(upload: UploadFile) -> tuple[bytes, str]:
     return bytes(data), "audio/wav"
 
 
+def validated_audio_duration_ms(content: bytes) -> int:
+    with wave.open(BytesIO(content), "rb") as audio:
+        return round(audio.getnframes() * 1000 / audio.getframerate())
+
+
 def store_temporary_media(
     *,
     entity_id: str,
