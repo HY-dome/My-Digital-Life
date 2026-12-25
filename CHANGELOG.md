@@ -62,3 +62,6 @@
 
 - Add persisted muscle actuator profiles, first-order activation dynamics, force-length force estimates, pennation scaling and auditable joint torque proposals.
 - Include latest entity-scoped muscle activation and force state in cognitive context while keeping actuator output sandbox-only.
+
+- Add bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angular state and validated body-pose updates.
+- Supply joint angles, angular velocities and applied torque to cognition as entity-scoped proprioceptive context.
