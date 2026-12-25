@@ -190,6 +190,24 @@ class PlanReviewRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class MhrActionRegistryRecord(Base):
+    __tablename__ = "mhr_action_registries"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "model_family", name="uq_mhr_registry_entity_model"),
+        CheckConstraint("revision >= 1", name="ck_mhr_registry_revision"),
+        Index("ix_mhr_registries_entity_updated", "entity_id", "updated_at"),
+    )
+
+    registry_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    model_family: Mapped[str] = mapped_column(String(256), nullable=False)
+    document: Mapped[str] = mapped_column(Text, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
 class PlanExecutionRecord(Base):
     __tablename__ = "plan_executions"
     __table_args__ = (
