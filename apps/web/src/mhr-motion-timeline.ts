@@ -198,7 +198,13 @@ export class MhrMotionPlaybackController {
   play(): boolean {
     if (this.currentState === "playing") return false;
     if (this.elapsedBeforeStart >= this.clip.durationMs) this.elapsedBeforeStart = 0;
-    this.startedAt = this.scheduler.now();
+    const startTimestamp = this.scheduler.now();
+    if (!Number.isFinite(startTimestamp)) {
+      this.stop();
+      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      return false;
+    }
+    this.startedAt = startTimestamp;
     this.currentState = "playing";
     this.generation += 1;
     this.schedule(this.generation);
