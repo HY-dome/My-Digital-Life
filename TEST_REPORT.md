@@ -392,3 +392,10 @@ A verification record must include the exact commit, command, environment, date,
 - Added outcome persistence: post-balance revision, stability margin after execution, improvement flag and evaluation note. The outcome evaluator reuses the fresh execution-time measurement rather than creating duplicate balance frames, and is idempotent.
 - Added tests for approval/rejection, unchanged pose during review, sandbox-only execution, stale-state rejection, cross-entity isolation, duplicate-execution prevention, measured margin comparison and cognition visibility. CI remains unverified until a run exposes readable job steps/logs.
 - Review and execution are internal service functions only; no public HTTP review/apply endpoint has been introduced. The reviewer identifier is an audit label, not an authentication mechanism.
+
+
+## CI run #956
+
+- Run #956 completed with all five jobs marked `failure`.
+- The API, web, containers, MHR-contract and human-asset-audit jobs all returned `steps: null` and `logs_url: null` again.
+- This run predates the final model-field reconciliation for post-correction outcomes. It provides no evidence that the migrations or new tests executed. CI verification remains pending; no passing status is claimed.
