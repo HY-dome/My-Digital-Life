@@ -1,0 +1,110 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+
+def create_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    return response.json()["entity_id"]
+
+
+def test_goal_lifecycle_and_terminal_state():
+    entity_id = create_life()
+    created = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={
+            "title": "Explore the nearby forest",
+            "description": "Map safe paths and notable locations.",
+            "category": "exploration",
+            "priority": 0.8,
+        },
+    )
+    assert created.status_code == 200
+    goal = created.json()
+    assert goal["status"] == "proposed"
+    assert goal["progress"] == 0.0
+
+    activated = client.patch(
+        f"/api/v1/life/{entity_id}/goals/{goal['goal_id']}",
+        json={"status": "active", "progress": 0.25},
+    )
+    assert activated.status_code == 200
+    assert activated.json()["status"] == "active"
+
+    completed = client.patch(
+        f"/api/v1/life/{entity_id}/goals/{goal['goal_id']}",
+        json={"status": "completed"},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["progress"] == 1.0
+
+    invalid = client.patch(
+        f"/api/v1/life/{entity_id}/goals/{goal['goal_id']}",
+        json={"status": "active"},
+    )
+    assert invalid.status_code == 409
+
+
+def test_plan_is_persisted_as_draft_and_requires_approval():
+    entity_id = create_life()
+    goal = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Learn the local environment", "category": "learning"},
+    ).json()
+
+    created = client.post(
+        f"/api/v1/life/{entity_id}/plans",
+        json={
+            "title": "Initial exploration plan",
+            "rationale": "Gather basic environmental knowledge.",
+            "goal_id": goal["goal_id"],
+            "confidence": 0.7,
+            "steps": [
+                {"action": "OBSERVE", "description": "Inspect the surrounding area."},
+                {"action": "WALK", "description": "Move along a safe path."},
+                {"action": "RECALL_MEMORY", "description": "Review prior observations."},
+            ],
+        },
+    )
+    assert created.status_code == 200
+    plan = created.json()
+    assert plan["status"] == "draft"
+    assert plan["approval_required"] is True
+    assert all(step["requires_approval"] is True for step in plan["steps"])
+    assert [step["ordinal"] for step in plan["steps"]] == [0, 1, 2]
+    assert all(step["status"] == "pending" for step in plan["steps"])
+
+    listed = client.get(f"/api/v1/life/{entity_id}/plans", params={"status": "draft"})
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+
+
+def test_plan_rejects_foreign_goal_and_unsupported_action():
+    first_life = create_life()
+    second_life = create_life()
+    goal = client.post(
+        f"/api/v1/life/{first_life}/goals",
+        json={"title": "Private goal"},
+    ).json()
+
+    foreign_goal = client.post(
+        f"/api/v1/life/{second_life}/plans",
+        json={
+            "title": "Invalid plan",
+            "goal_id": goal["goal_id"],
+            "steps": [{"action": "WALK"}],
+        },
+    )
+    assert foreign_goal.status_code == 404
+
+    unsupported = client.post(
+        f"/api/v1/life/{second_life}/plans",
+        json={
+            "title": "Unsupported plan",
+            "steps": [{"action": "REMOTE_DEVICE_CONTROL"}],
+        },
+    )
+    assert unsupported.status_code == 422
