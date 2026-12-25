@@ -128,6 +128,10 @@ class CognitionService:
                 db.commit()
                 runs.append(run)
         except Exception as exc:
+            db.rollback()
+            cycle_record = db.get(AgentCycleRecord, cycle_id)
+            if cycle_record is None:
+                raise RuntimeError("Cognition audit cycle disappeared during failure handling") from exc
             cycle_record.status = "failed"
             cycle_record.error = f"role={active_role}; error_type={type(exc).__name__}; details_redacted=true"
             cycle_record.finished_at = _utc_now()
