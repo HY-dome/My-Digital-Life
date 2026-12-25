@@ -110,6 +110,13 @@ def test_explicit_indexer_persists_and_refreshes_embedding_only_for_eligible_mem
         second = asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=provider))
         assert first.embedding_id == second.embedding_id
         assert provider.calls == 1
+        memory = db.get(MemoryRecord, memory_id)
+        memory.content = "A revised stable memory."
+        db.commit()
+        refreshed = asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=provider))
+        assert refreshed.embedding_id == first.embedding_id
+        assert refreshed.content_sha256 == memory_content_fingerprint(memory.content)
+        assert provider.calls == 2
         assert db.query(MemoryEmbeddingRecord).filter_by(memory_id=memory_id).count() == 1
 
 
@@ -138,3 +145,35 @@ def test_indexer_refuses_archived_memories():
         db.commit()
         with pytest.raises(ValueError, match="Archived"):
             asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=Provider()))
+
+
+
+def test_stale_embedding_is_ignored_and_lexical_fallback_is_used():
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import LifeRecord, MemoryRecord, MemoryEmbeddingRecord
+    from app.ai.memory_retrieval import memory_content_fingerprint
+
+    with SessionLocal() as db:
+        entity_id, memory_id = str(uuid4()), str(uuid4())
+        db.add(LifeRecord(entity_id=entity_id))
+        db.flush()
+        memory = MemoryRecord(
+            memory_id=memory_id, entity_id=entity_id, memory_type="episodic",
+            memory_tier="long_term", content="Updated content.", importance=0.5,
+            confidence=0.8, source="test", context={},
+        )
+        db.add(memory)
+        db.flush()
+        db.add(MemoryEmbeddingRecord(
+            embedding_id=str(uuid4()), memory_id=memory_id, entity_id=entity_id,
+            provider="test", model="v1", dimensions=2,
+            content_sha256=memory_content_fingerprint("Old content."), vector=[1.0, 0.0],
+        ))
+        db.commit()
+        result = retrieve_hybrid_memories(
+            db, entity_id=entity_id, objective="updated content",
+            query_embedding=[1.0, 0.0], provider="test", model="v1",
+        )
+        assert result["retrieval"]["mode"] == "lexical"
+        assert result["memories"][0]["semantic_score"] is None
