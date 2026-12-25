@@ -53,6 +53,17 @@ describe("MhrDeformClient", () => {
     await expect(client.deform(request)).rejects.toThrow(/skeleton/);
   });
 
+  it("rejects truncated vertex buffers and non-finite vertex values", async () => {
+    const truncated = new MhrDeformClient({
+      fetchImpl: (async () => jsonResponse({ ...response, vertices: "AA==" })) as typeof fetch
+    });
+    await expect(truncated.deform(request)).rejects.toThrow(/byte length mismatch/);
+    const nonFinite = new MhrDeformClient({
+      fetchImpl: (async () => jsonResponse({ ...response, vertices: "AADAfw==" })) as typeof fetch
+    });
+    await expect(nonFinite.deform(request)).rejects.toThrow(/non-finite vertex component/);
+  });
+
   it("surfaces HTTP failures and supports caller cancellation", async () => {
     const failed = new MhrDeformClient({ fetchImpl: (async () => jsonResponse({ detail: "model unavailable" }, 503)) as typeof fetch });
     await expect(failed.deform(request)).rejects.toThrow(/HTTP 503/);
@@ -62,17 +73,20 @@ describe("MhrDeformClient", () => {
     await expect(client.deform(request, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("sends valid skeletons through the explicit ingestor lifecycle", async () => {
-    const client = new MhrDeformClient({ fetchImpl: (async () => jsonResponse(response)) as typeof fetch });
+  it("checks ingestor lifecycle before inference and ingests only when running", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(response));
+    const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
     const buffer = new TimestampedRigPoseBuffer();
     const ingestor = new MhrRigFrameIngestor(buffer);
     await expect(client.requestAndIngest(request, ingestor, 10)).resolves.toMatchObject({
       accepted: false, reason: "not-running"
     });
+    expect(fetchImpl).not.toHaveBeenCalled();
     ingestor.start();
     await expect(client.requestAndIngest(request, ingestor, 20)).resolves.toMatchObject({
       accepted: true, sequence: 1, bufferedFrames: 1
     });
+    expect(fetchImpl).toHaveBeenCalledOnce();
     expect(buffer.sample(20)?.skeleton.joints[0].name).toBe("root");
   });
 });
