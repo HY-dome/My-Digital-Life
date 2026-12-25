@@ -75,3 +75,66 @@ def test_hybrid_retrieval_rejects_invalid_query_vector():
     with SessionLocal() as db:
         with pytest.raises(ValueError):
             retrieve_hybrid_memories(db, entity_id="not-used", objective="search", query_embedding=[float("inf")], provider="p", model="m")
+
+
+
+def test_explicit_indexer_persists_and_refreshes_embedding_only_for_eligible_memory():
+    import asyncio
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import LifeRecord, MemoryRecord, MemoryEmbeddingRecord
+
+    class Provider:
+        name = "unit-test"
+        model = "embedding-v1"
+        def __init__(self):
+            self.calls = 0
+        async def embed(self, text):
+            self.calls += 1
+            return [1.0, 0.0]
+
+    from app.ai.memory_retrieval import index_memory_embedding
+    with SessionLocal() as db:
+        entity_id = str(uuid4())
+        memory_id = str(uuid4())
+        db.add(LifeRecord(entity_id=entity_id))
+        db.flush()
+        db.add(MemoryRecord(
+            memory_id=memory_id, entity_id=entity_id, memory_type="episodic",
+            memory_tier="long_term", content="A stable memory.", importance=0.5,
+            confidence=0.8, source="test", context={}, is_archived=False,
+        ))
+        db.commit()
+        provider = Provider()
+        first = asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=provider))
+        second = asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=provider))
+        assert first.embedding_id == second.embedding_id
+        assert provider.calls == 1
+        assert db.query(MemoryEmbeddingRecord).filter_by(memory_id=memory_id).count() == 1
+
+
+def test_indexer_refuses_archived_memories():
+    import asyncio
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import LifeRecord, MemoryRecord
+    from app.ai.memory_retrieval import index_memory_embedding
+
+    class Provider:
+        name = "test"
+        model = "v1"
+        async def embed(self, text):
+            return [1.0, 0.0]
+
+    with SessionLocal() as db:
+        entity_id, memory_id = str(uuid4()), str(uuid4())
+        db.add(LifeRecord(entity_id=entity_id))
+        db.flush()
+        db.add(MemoryRecord(
+            memory_id=memory_id, entity_id=entity_id, memory_type="episodic",
+            memory_tier="short_term", content="Archived.", importance=0.5,
+            confidence=0.8, source="test", context={}, is_archived=True,
+        ))
+        db.commit()
+        with pytest.raises(ValueError, match="Archived"):
+            asyncio.run(index_memory_embedding(db, memory_id=memory_id, provider=Provider()))
