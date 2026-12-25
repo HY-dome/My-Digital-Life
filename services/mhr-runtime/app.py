@@ -197,8 +197,8 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
         raise RuntimeError("MHR pose parameter limits are invalid")
 
     matrix = parameter_transform.parameter_transform.detach().cpu().numpy()
-    if matrix.ndim != 2 or matrix.shape[1] < 204 or matrix.shape[0] != 127 * 7:
-        raise RuntimeError("MHR parameter transform has an unexpected shape")
+    if matrix.ndim != 2 or matrix.shape[1] != len(all_names) or matrix.shape[0] != 127 * 7:
+        raise RuntimeError("MHR parameter transform dimensions do not match the asset parameter names and 127-joint rig")
     influence = matrix[:, :204].T.reshape(204, 127, 7)
     pose_parameters = []
     for index, name in enumerate(pose_names):
