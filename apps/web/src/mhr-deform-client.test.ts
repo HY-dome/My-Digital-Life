@@ -57,7 +57,7 @@ describe("MhrDeformClient", () => {
     const truncated = new MhrDeformClient({
       fetchImpl: (async () => jsonResponse({ ...response, vertices: "AA==" })) as typeof fetch
     });
-    await expect(truncated.deform(request)).rejects.toThrow(/byte length mismatch/);
+    await expect(truncated.deform(request)).rejects.toThrow(/encoded vertex payload length mismatch|byte length mismatch/);
     const nonFinite = new MhrDeformClient({
       fetchImpl: (async () => jsonResponse({ ...response, vertices: "AACAfwAAAAAAAAAA" })) as typeof fetch
     });
