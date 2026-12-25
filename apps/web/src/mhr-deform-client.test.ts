@@ -14,7 +14,7 @@ const response = {
   vertex_count: 1,
   components_per_vertex: 3,
   encoding: "base64-float32-little-endian",
-  vertices: "AAAAAA==",
+  vertices: "AAAAAAAAAAAAAAAA",
   skeleton: {
     space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
     scale_semantics: "uniform_multiplicative", joint_count: 1,
@@ -59,7 +59,7 @@ describe("MhrDeformClient", () => {
     });
     await expect(truncated.deform(request)).rejects.toThrow(/byte length mismatch/);
     const nonFinite = new MhrDeformClient({
-      fetchImpl: (async () => jsonResponse({ ...response, vertices: "AADAfw==" })) as typeof fetch
+      fetchImpl: (async () => jsonResponse({ ...response, vertices: "AACAfwAAAAAAAAAA" })) as typeof fetch
     });
     await expect(nonFinite.deform(request)).rejects.toThrow(/non-finite vertex component/);
   });
