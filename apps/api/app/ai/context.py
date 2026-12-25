@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DriveStateRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord
+from ..models import DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -60,6 +60,11 @@ def build_cognition_context(
             MemoryConsolidationCandidateRecord.status == "pending",
         ).order_by(MemoryConsolidationCandidateRecord.created_at.desc()).limit(8)
     ).all()
+    recent_experiences = db.scalars(
+        select(ExperienceFeedbackRecord).where(
+            ExperienceFeedbackRecord.entity_id == entity_id,
+        ).order_by(ExperienceFeedbackRecord.created_at.desc()).limit(8)
+    ).all()
     drives = db.get(DriveStateRecord, entity_id)
     drive_snapshot = {
         "energy_need": float(drives.energy_need) if drives else 0.2,
@@ -80,6 +85,21 @@ def build_cognition_context(
             "revision": life.revision,
         },
         "drives": drive_snapshot,
+        "recent_simulated_experiences": [
+            {
+                "feedback_id": item.feedback_id,
+                "event_type": item.event_type,
+                "source": item.source,
+                "evidence": item.evidence,
+                "drive_before": item.drive_before,
+                "drive_after": item.drive_after,
+                "goal_id": item.goal_id,
+                "goal_progress_before": item.goal_progress_before,
+                "goal_progress_after": item.goal_progress_after,
+                "rules_applied": item.rules_applied,
+            }
+            for item in recent_experiences
+        ],
         "relevant_memories": relevant_memories,
         "candidate_goals": [
             {
@@ -109,6 +129,7 @@ def build_cognition_context(
             "memory_candidate_limit": 100,
             "expired_and_archived_memories_excluded": True,
             "goal_statuses_included": ["proposed", "active"],
+            "recent_experience_limit": 8,
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
         },
