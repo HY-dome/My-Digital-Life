@@ -33,6 +33,10 @@ export default function MhrNativeViewport() {
   const [retryRevision, setRetryRevision] = useState(0);
   const [expressions, setExpressions] = useState<string[]>([]);
   const [selectedExpression, setSelectedExpression] = useState("");
+  const [identityCoefficients, setIdentityCoefficients] = useState<number[]>(Array(45).fill(0));
+  const [selectedIdentityIndex, setSelectedIdentityIndex] = useState(0);
+  const [identityValue, setIdentityValue] = useState(0);
+  const [identityRange, setIdentityRange] = useState({ min: -3, max: 3 });
   const [expressionValue, setExpressionValue] = useState(0);
   const [expressionCoefficients, setExpressionCoefficients] = useState<number[]>(Array(72).fill(0));
   const [poseParameters, setPoseParameters] = useState<MhrPoseParameter[]>([]);
@@ -42,6 +46,7 @@ export default function MhrNativeViewport() {
   const [surfaceReady, setSurfaceReady] = useState(false);
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
+  const [applyingIdentity, setApplyingIdentity] = useState(false);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
 
   useEffect(() => {
@@ -100,6 +105,7 @@ export default function MhrNativeViewport() {
     setPoseParameters([]);
     setPoseCoefficients(Array(204).fill(0));
     setExpressionCoefficients(Array(72).fill(0));
+    setIdentityCoefficients(Array(45).fill(0));
     setError("");
 
     const animate = () => {
@@ -119,12 +125,21 @@ export default function MhrNativeViewport() {
         if (!metadataResponse.ok) throw new Error(`MHR metadata request failed with HTTP ${metadataResponse.status}`);
         const metadata = await metadataResponse.json() as {
           face_expression_names?: unknown;
+          identity_coefficient_count?: unknown;
+          identity_coefficient_range?: unknown;
           pose_metadata_available?: unknown;
           pose_parameters?: unknown;
         };
         if (!Array.isArray(metadata.face_expression_names) || metadata.face_expression_names.length !== 72 ||
             !metadata.face_expression_names.every((name) => typeof name === "string")) {
           throw new Error("MHR runtime returned invalid facial expression metadata");
+        }
+        const identityRange = metadata.identity_coefficient_range as { min?: unknown; max?: unknown } | undefined;
+        if (metadata.identity_coefficient_count !== 45 || !identityRange ||
+            typeof identityRange.min !== "number" || typeof identityRange.max !== "number" ||
+            !Number.isFinite(identityRange.min) || !Number.isFinite(identityRange.max) ||
+            identityRange.min >= identityRange.max) {
+          throw new Error("MHR runtime returned invalid identity coefficient metadata");
         }
         const poses = metadata.pose_parameters;
         if (metadata.pose_metadata_available === true &&
@@ -144,6 +159,7 @@ export default function MhrNativeViewport() {
         if (disposed || !response) return;
         setExpressions(metadata.face_expression_names as string[]);
         setSelectedExpression((metadata.face_expression_names as string[])[0]);
+        setIdentityRange(identityRange as { min: number; max: number });
         if (metadata.pose_metadata_available === true) {
           setPoseParameters(poses as MhrPoseParameter[]);
           setSelectedPoseIndex(0);
@@ -187,7 +203,7 @@ export default function MhrNativeViewport() {
   const applyExpression = async () => {
     const surface = surfaceRef.current;
     const index = expressions.indexOf(selectedExpression);
-    if (!surface || !surfaceReady || index < 0 || applyingExpression || applyingPose) return;
+    if (!surface || !surfaceReady || index < 0 || applyingExpression || applyingPose || applyingIdentity) return;
     const coefficients = [...expressionCoefficients];
     coefficients[index] = expressionValue;
     setApplyingExpression(true);
@@ -213,7 +229,7 @@ export default function MhrNativeViewport() {
   const applyPoseParameter = async () => {
     const surface = surfaceRef.current;
     const parameter = poseParameters[selectedPoseIndex];
-    if (!surface || !surfaceReady || !parameter || !parameter.bounded || applyingPose || applyingExpression) return;
+    if (!surface || !surfaceReady || !parameter || !parameter.bounded || applyingPose || applyingExpression || applyingIdentity) return;
     const coefficients = [...poseCoefficients];
     coefficients[selectedPoseIndex] = poseValue;
     setApplyingPose(true);
@@ -236,6 +252,32 @@ export default function MhrNativeViewport() {
     }
   };
 
+  const applyIdentity = async () => {
+    const surface = surfaceRef.current;
+    if (!surface || !surfaceReady || applyingIdentity || applyingExpression || applyingPose) return;
+    const coefficients = [...identityCoefficients];
+    coefficients[selectedIdentityIndex] = identityValue;
+    setApplyingIdentity(true);
+    try {
+      const result = await surface.deform({
+        ...NEUTRAL_REQUEST,
+        identity_coeffs: coefficients,
+        model_parameters: poseCoefficients,
+        face_expr_coeffs: expressionCoefficients
+      });
+      if (result) {
+        setIdentityCoefficients(coefficients);
+        setStatus(`IDENTITY COEFFICIENT · ${selectedIdentityIndex + 1} · ${identityValue.toFixed(2)}`);
+      }
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "Identity inference failed";
+      setError(detail);
+      setStatus("IDENTITY UPDATE FAILED");
+    } finally {
+      setApplyingIdentity(false);
+    }
+  };
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
 
   return (
@@ -247,23 +289,37 @@ export default function MhrNativeViewport() {
       </div>
       {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("RECONNECTING TO MHR RUNTIME"); setRetryRevision((value) => value + 1); }}>RETRY CONNECTION</button></div>}
       {surfaceReady && expressions.length === 72 && <div className="mhr-controls">
+        <section className="mhr-pose-control mhr-identity-control">
+          <label htmlFor="mhr-identity">IDENTITY / BODY SHAPE COEFFICIENT</label>
+          <select id="mhr-identity" value={selectedIdentityIndex} onChange={(event) => {
+            const index = Number(event.target.value);
+            setSelectedIdentityIndex(index);
+            setIdentityValue(identityCoefficients[index] ?? 0);
+          }} disabled={applyingIdentity || applyingExpression || applyingPose}>
+            {Array.from({ length: 45 }, (_, index) => <option key={index} value={index}>IDENTITY {String(index + 1).padStart(2, "0")}</option>)}
+          </select>
+          <input aria-label="MHR identity coefficient value" type="range" min={identityRange.min} max={identityRange.max} step="0.01" value={identityValue} onChange={(event) => setIdentityValue(Number(event.target.value))} disabled={applyingIdentity || applyingExpression || applyingPose}/>
+          <output>{identityValue.toFixed(2)} · [{identityRange.min.toFixed(1)}, {identityRange.max.toFixed(1)}]</output>
+          <small>Latent body-shape coefficient; not a named anatomical measurement.</small>
+          <button className="mhr-retry" onClick={() => void applyIdentity()} disabled={applyingIdentity || applyingExpression || applyingPose}>{applyingIdentity ? "EVALUATING..." : "APPLY IDENTITY"}</button>
+        </section>
         {poseParameters.length === 204 && selectedPoseParameter && <section className="mhr-pose-control">
           <label htmlFor="mhr-pose">BODY / RIG PARAMETER</label>
           <select id="mhr-pose" value={selectedPoseIndex} onChange={(event) => {
             const index = Number(event.target.value);
             setSelectedPoseIndex(index);
             setPoseValue(poseCoefficients[index] ?? 0);
-          }} disabled={applyingPose || applyingExpression}>
+          }} disabled={applyingPose || applyingExpression || applyingIdentity}>
             {poseParameters.map((parameter) => <option key={parameter.index} value={parameter.index}>{String(parameter.index + 1).padStart(3, "0")} · {parameter.name} · {parameter.category}</option>)}
           </select>
           {selectedPoseParameter.bounded && selectedPoseParameter.min !== null && selectedPoseParameter.max !== null ? <>
             <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
               setPoseValue(Number(event.target.value));
-            }} disabled={applyingPose || applyingExpression}/>
+            }} disabled={applyingPose || applyingExpression || applyingIdentity}/>
             <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
           </> : <small>NO EXPLICIT MHR MIN/MAX LIMIT · EDITING DISABLED</small>}
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
         </section>}
         <section className="mhr-expression-control">
           <label htmlFor="mhr-expression">FACIAL EXPRESSION</label>
@@ -271,10 +327,10 @@ export default function MhrNativeViewport() {
             const index = expressions.indexOf(event.target.value);
             setSelectedExpression(event.target.value);
             setExpressionValue(expressionCoefficients[index] ?? 0);
-          }} disabled={applyingExpression || applyingPose}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
-          <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={applyingExpression || applyingPose}/>
+          }} disabled={applyingExpression || applyingPose || applyingIdentity}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={applyingExpression || applyingPose || applyingIdentity}/>
           <output>{expressionValue.toFixed(2)}</output>
-          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression || applyingPose}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
+          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
         </section>
       </div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT NEUTRAL INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
