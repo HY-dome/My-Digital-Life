@@ -91,3 +91,7 @@ The native MHR viewport now includes a 45-coefficient identity/body-shape editor
 
 
 A validated MHR keyframe timeline is now integrated into the native browser viewport. Capture the current identity/pose/expression values at selected times, then PLAY, PAUSE or STOP the clip. Playback validates against active model metadata and drops late frames rather than building an inference queue. It is a low-level manual keyframe editor, not a library of pre-authored semantic actions; actual movement quality requires separately installed MHR assets and visual validation.
+
+
+
+Motion timeline editing now includes a timestamp-ordered keyframe strip, keyframe selection, deletion (the required time-zero start keyframe is protected), and JSON import/export. The portable format is versioned as `mhr-motion-clip/v1` and records the MHR model family plus the 45/204/72 coefficient layout. Imports are capped at 8 MiB and validated against the active MHR metadata before replacing the current clip; malformed data, model mismatches, invalid ranges and unbounded pose edits are rejected. JSON clips contain parameters only, never model weights or licensed mesh assets.
