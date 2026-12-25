@@ -109,3 +109,20 @@ def test_expired_memories_are_hidden_and_naive_timestamps_are_rejected():
         },
     )
     assert naive.status_code == 422
+
+
+def test_archived_memory_cannot_be_recalled():
+    entity_id = create_life()
+    memory = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={"memory_type": "semantic", "content": "An archived fact."},
+    ).json()
+    archived = client.post(
+        f"/api/v1/life/{entity_id}/memories/{memory['memory_id']}/archive"
+    )
+    assert archived.status_code == 200
+
+    recalled = client.post(
+        f"/api/v1/life/{entity_id}/memories/{memory['memory_id']}/recall"
+    )
+    assert recalled.status_code == 409
