@@ -167,11 +167,12 @@ def randomized_triangle_surface(seed=7319, face_count=72):
     return build_triangle_mesh_surface(vertices, faces)
 
 
-def assert_bvh_queries_match_brute_force(surface, seed):
+def assert_bvh_queries_match_brute_force(surface, seed, bvh=None):
     import random
 
     rng = random.Random(seed)
-    bvh = build_triangle_mesh_bvh(surface, leaf_size=3)
+    if bvh is None:
+        bvh = build_triangle_mesh_bvh(surface, leaf_size=3)
     for _ in range(40):
         point = [rng.uniform(-6.0, 6.0) for _ in range(3)]
         actual = closest_point_on_bvh(bvh, point)
@@ -208,4 +209,4 @@ def test_bvh_randomized_queries_match_brute_force_before_and_after_refit():
         build_triangle_mesh_bvh(original, leaf_size=3),
         deformed,
     )
-    assert_bvh_queries_match_brute_force(deformed, seed=1991)
+    assert_bvh_queries_match_brute_force(deformed, seed=1991, bvh=refitted)
