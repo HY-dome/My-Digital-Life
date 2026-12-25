@@ -35,7 +35,7 @@ async def require_api_bearer_token(request: Request, call_next):
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
         return await call_next(request)
-    if request.url.path.endswith("/media"):
+    if request.url.path.endswith("/media") or request.url.path.endswith("/media/audio"):
         # Multipart parsing happens before the endpoint receives UploadFile.
         # Require a bounded Content-Length to prevent unbounded parser spooling.
         raw_length = request.headers.get("content-length")
