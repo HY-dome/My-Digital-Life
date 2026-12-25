@@ -45,6 +45,19 @@ def run_export(
     if not exporter.is_file():
         raise FileNotFoundError(f"MHR exporter not found: {exporter}")
 
+    remote_url = subprocess.run(
+        ["git", "remote", "get-url", "origin"], cwd=checkout, check=True,
+        capture_output=True, text=True
+    ).stdout.strip()
+    accepted_remotes = {
+        "https://github.com/facebookresearch/MHR",
+        "https://github.com/facebookresearch/MHR.git",
+        "git@github.com:facebookresearch/MHR.git",
+        "ssh://git@github.com/facebookresearch/MHR.git",
+    }
+    if remote_url not in accepted_remotes:
+        raise ValueError(f"Unexpected MHR origin remote: {remote_url}")
+
     actual_commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=checkout, check=True,
         capture_output=True, text=True
