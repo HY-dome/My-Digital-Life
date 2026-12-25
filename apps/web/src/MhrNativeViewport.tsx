@@ -83,6 +83,7 @@ export default function MhrNativeViewport({
   const [poseValue, setPoseValue] = useState(0);
   const [poseCoefficients, setPoseCoefficients] = useState<number[]>(Array(204).fill(0));
   const [surfaceReady, setSurfaceReady] = useState(false);
+  const [safetyState, setSafetyState] = useState<"ready" | "paused" | "stopped">("ready");
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
   const [applyingIdentity, setApplyingIdentity] = useState(false);
@@ -165,6 +166,7 @@ export default function MhrNativeViewport({
     const surface = new MhrNativeSurfaceController(scene, topology, deform);
     surfaceRef.current = surface;
     setSurfaceReady(false);
+    setSafetyState("ready");
     setExpressions([]);
     setModelFamily("");
     setPoseParameters([]);
@@ -253,6 +255,7 @@ export default function MhrNativeViewport({
         controls.update();
         setVertexCount(response.vertex_count);
         setSurfaceReady(true);
+        setSafetyState("ready");
         setStatus("NATIVE MHR SURFACE READY · NEUTRAL POSE");
       } catch (cause) {
         if (disposed || abort.signal.aborted) return;
@@ -281,7 +284,7 @@ export default function MhrNativeViewport({
   const applyExpression = async () => {
     const surface = surfaceRef.current;
     const index = expressions.indexOf(selectedExpression);
-    if (!surface || !surfaceReady || index < 0 || applyingExpression || applyingPose || applyingIdentity) return;
+    if (!surface || surface.state !== "ready" || safetyState !== "ready" || !surfaceReady || index < 0 || applyingExpression || applyingPose || applyingIdentity) return;
     const coefficients = [...expressionCoefficients];
     coefficients[index] = expressionValue;
     setApplyingExpression(true);
@@ -308,7 +311,7 @@ export default function MhrNativeViewport({
   const applyPoseParameter = async () => {
     const surface = surfaceRef.current;
     const parameter = poseParameters[selectedPoseIndex];
-    if (!surface || !surfaceReady || !parameter || !parameter.bounded || applyingPose || applyingExpression || applyingIdentity) return;
+    if (!surface || surface.state !== "ready" || safetyState !== "ready" || !surfaceReady || !parameter || !parameter.bounded || applyingPose || applyingExpression || applyingIdentity) return;
     const coefficients = [...poseCoefficients];
     coefficients[selectedPoseIndex] = poseValue;
     setApplyingPose(true);
@@ -334,7 +337,7 @@ export default function MhrNativeViewport({
 
   const applyIdentity = async () => {
     const surface = surfaceRef.current;
-    if (!surface || !surfaceReady || applyingIdentity || applyingExpression || applyingPose) return;
+    if (!surface || surface.state !== "ready" || safetyState !== "ready" || !surfaceReady || applyingIdentity || applyingExpression || applyingPose) return;
     const coefficients = [...identityCoefficients];
     coefficients[selectedIdentityIndex] = identityValue;
     setApplyingIdentity(true);
@@ -383,7 +386,7 @@ export default function MhrNativeViewport({
 
   const playMotion = () => {
     const surface = surfaceRef.current;
-    if (motionInferenceBusy) return;
+    if (motionInferenceBusy || safetyState !== "ready" || surfaceRef.current?.state !== "ready") return;
     if (playbackControllerRef.current && playbackClipRevisionRef.current === motionClipRevision) {
       setError("");
       setPlaybackState("playing");
@@ -626,17 +629,23 @@ export default function MhrNativeViewport({
     };
     if (actionRequest.action === "PAUSE") {
       const controller = playbackControllerRef.current;
-      if (!controller || controller.state !== "playing") return;
-      controller.pause();
-      setTimelinePositionMs(controller.elapsedMs);
-      setPlaybackState("paused");
+      controller?.pause();
+      surfaceRef.current?.pause();
+      setSafetyState("paused");
+      if (controller) {
+        setTimelinePositionMs(controller.elapsedMs);
+        setPlaybackState("paused");
+      }
       if (activeExecution?.status === "running") {
         publish(transitionMhrActionExecution(activeExecution, "paused", "Paused by user safety command."));
       }
+      setStatus("MHR SURFACE PAUSED · ALL DEFORMATION INPUTS BLOCKED");
       return;
     }
     if (actionRequest.action === "STOP") {
       playbackControllerRef.current?.stop();
+      surfaceRef.current?.stop();
+      setSafetyState("stopped");
       setTimelinePositionMs(0);
       setPlaybackState("stopped");
       if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
@@ -644,6 +653,16 @@ export default function MhrNativeViewport({
           publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
         } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
       }
+      setStatus("EMERGENCY STOP · MHR DEFORMATION LOCKED");
+      return;
+    }
+    if (actionRequest.action === "RESET") {
+      playbackControllerRef.current?.stop();
+      surfaceRef.current?.reset();
+      setSafetyState("ready");
+      setTimelinePositionMs(0);
+      setPlaybackState("stopped");
+      setStatus("MHR SURFACE RESET · MANUAL CONTROL RESTORED");
       return;
     }
     if (!MHR_CLIP_ACTIONS.includes(actionRequest.action as MhrClipAction)) return;
@@ -661,9 +680,9 @@ export default function MhrNativeViewport({
       return;
     }
     const surface = surfaceRef.current;
-    if (!surface || !surfaceReady || motionInferenceBusy) {
+    if (!surface || surface.state !== "ready" || safetyState !== "ready" || !surfaceReady || motionInferenceBusy) {
       const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
-      publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable or busy."));
+      publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable, safety-locked, or busy."));
       return;
     }
     if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
@@ -717,10 +736,10 @@ export default function MhrNativeViewport({
     );
     playbackControllerRef.current = controller;
     controller.play();
-  }, [actionRequest, actionBindings, modelFamily, identityRange, poseLimits, surfaceReady, motionInferenceBusy, activeExecution, onActionExecution]);
+  }, [actionRequest, actionBindings, modelFamily, identityRange, poseLimits, surfaceReady, safetyState, motionInferenceBusy, activeExecution, onActionExecution]);
 
   const registerCurrentClip = () => {
-    if (!modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
+    if (safetyState !== "ready" || surfaceRef.current?.state !== "ready" || !modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
         !bindingReviewer.trim() || !bindingNotes.trim() || playbackState === "playing") {
       setError("A valid clip, complete MHR metadata, reviewer and semantic review notes are required.");
       return;
