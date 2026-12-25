@@ -2,15 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { GltfHumanModelAdapter, type HumanModelInventory } from "./human-model-adapter";
+import { GltfHumanModelAdapter, type HumanModelAdapter, type HumanModelInventory } from "./human-model-adapter";
+import { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
+import { advanceHumanViewportFrame } from "./human-viewport-runtime";
 import rigManifest from "./human-rig-manifest.json";
 
-type Props = { modelUrl?: string; action?: string; actionRevision?: number };
+type Props = {
+  modelUrl?: string;
+  action?: string;
+  actionRevision?: number;
+  createRuntimeController?: (adapter: HumanModelAdapter) => MhrRigRuntimeController | null;
+  onRuntimeControllerReady?: (controller: MhrRigRuntimeController | null) => void;
+};
 type RigAction = { clip: string; loop: "repeat" | "once"; returnToIdle?: boolean };
 type RigManifest = { schemaVersion: number; model: { file: string; units: string; upAxis: string; forwardAxis: string }; actions: Record<string, RigAction> };
 const manifest = rigManifest as RigManifest;
 
-export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE", actionRevision = 0 }: Props) {
+export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE", actionRevision = 0, createRuntimeController, onRuntimeControllerReady }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const adapterRef = useRef<GltfHumanModelAdapter | null>(null);
   const requestedActionRef = useRef(action);
@@ -54,6 +62,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     controls.maxPolarAngle = Math.PI * 0.88;
 
     let model: THREE.Object3D | undefined;
+    let runtimeController: MhrRigRuntimeController | null = null;
     let animationFrame = 0;
     let disposed = false;
     const clock = new THREE.Clock();
@@ -121,6 +130,14 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
         }
       });
       adapterRef.current = adapter;
+      try {
+        runtimeController = createRuntimeController?.(adapter) ?? null;
+        onRuntimeControllerReady?.(runtimeController);
+      } catch (error) {
+        runtimeController = null;
+        onRuntimeControllerReady?.(null);
+        setAnimationStatus(`MHR RUNTIME NOT ATTACHED: ${error instanceof Error ? error.message : "INITIALIZATION FAILED"}`);
+      }
       setInventory(adapter.inventory);
       setModelStatus("ready");
       setAnimationStatus(`${gltf.animations.length} CLIPS · ${adapter.inventory.bones.length} BONES · ${Object.values(adapter.inventory.morphTargets).reduce((n, names) => n + names.length, 0)} MORPHS`);
@@ -130,7 +147,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
 
     const animate = () => {
       animationFrame = window.requestAnimationFrame(animate);
-      adapterRef.current?.update(clock.getDelta());
+      advanceHumanViewportFrame(adapterRef.current as HumanModelAdapter, runtimeController, clock.getDelta(), performance.now());
       controls.update();
       renderer.render(scene, camera);
     };
@@ -141,13 +158,16 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.dispose();
+      runtimeController?.stop();
+      runtimeController = null;
+      onRuntimeControllerReady?.(null);
       adapterRef.current?.dispose();
       adapterRef.current = null;
       if (model) { scene.remove(model); disposeObject(model); }
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [modelUrl]);
+  }, [modelUrl, createRuntimeController, onRuntimeControllerReady]);
 
   useEffect(() => {
     requestedActionRef.current = action;
