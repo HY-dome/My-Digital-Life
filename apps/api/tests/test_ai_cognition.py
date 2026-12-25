@@ -2,6 +2,8 @@ import asyncio
 import json
 
 from app.ai.cognition import CognitionService, read_cycle_audit
+from app.ai.agents import AgentProposal
+from pydantic import ValidationError
 from app.ai.contracts import ModelResponse
 from app.ai.router import ModelRouter
 from app.database import SessionLocal
@@ -186,3 +188,27 @@ def test_failed_cognition_cycle_keeps_completed_proposals_and_failure_reason():
         assert [item.status for item in proposals] == ["completed", "failed"]
         assert proposals[1].review_status == "not_applicable"
         assert proposals[0].review_status == "pending"
+
+
+def test_agent_proposals_accept_only_supported_planning_actions():
+    base = {
+        "role": "planner",
+        "summary": "A bounded proposal.",
+        "requires_human_review": True,
+        "side_effects_allowed": False,
+    }
+    valid = AgentProposal.model_validate({
+        **base,
+        "plan_steps": [{"action": "WALK", "description": "Move one step."}],
+    })
+    assert valid.plan_steps[0].action == "WALK"
+
+    try:
+        AgentProposal.model_validate({
+            **base,
+            "plan_steps": [{"action": "DELETE_DATABASE", "description": "Unsafe action."}],
+        })
+    except ValidationError as error:
+        assert "action" in str(error)
+    else:
+        raise AssertionError("unsupported agent actions must be rejected")
