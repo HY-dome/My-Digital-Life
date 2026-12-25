@@ -45,3 +45,8 @@ The normal LLM cognition cycle does not call this service and cannot supply arbi
 The internal simulation_world service stores sandbox sessions, typed world objects, bounded JSON observations, and allowlisted events. An event is accepted only when every observation ID resolves to a persisted observation in the same simulation and entity. Events are stored before feedback application and exact retries are idempotent. Session transitions are explicit; observations and objects can only be added while the session is running.
 
 The cognition context reads only the latest active simulation for the requested entity, with hard limits of 20 objects, 12 observations, and 12 events. No HTTP endpoint, public event ingestion, real-world sensor, or actuator is exposed. This is a persistent world-state/event foundation, not yet a 3D renderer or physics engine.
+
+
+## Deterministic world stepping
+
+The sandbox supports a deterministic kinematic tick service. Each tick is bounded to at most one second and 100 active objects; objects with an explicit velocity vector are advanced in stable object-ID order. Bounded collision radii are checked pairwise, and overlaps create persisted collision observations plus a tick audit record. This is a kinematic prototype only: it does not yet model forces, mass, friction, articulated bodies, muscle actuation, or continuous collision detection.
