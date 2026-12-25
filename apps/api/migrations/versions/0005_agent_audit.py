@@ -49,7 +49,7 @@ def upgrade() -> None:
         sa.UniqueConstraint("cycle_id", "ordinal", name="uq_agent_proposal_cycle_ordinal"),
         sa.CheckConstraint("ordinal >= 0", name="ck_agent_proposal_ordinal"),
         sa.CheckConstraint("status IN ('completed', 'failed')", name="ck_agent_proposal_status"),
-        sa.CheckConstraint("review_status IN ('pending', 'approved', 'rejected')", name="ck_agent_proposal_review_status"),
+        sa.CheckConstraint("review_status IN ('pending', 'approved', 'rejected', 'not_applicable')", name="ck_agent_proposal_review_status"),
     )
     op.create_index("ix_agent_proposals_entity_review", "agent_proposals", ["entity_id", "review_status"])
 
