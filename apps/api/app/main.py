@@ -150,5 +150,8 @@ def reset_life(entity_id: str):
     state.status = "IDLE"
     state.autonomy_enabled = False
     state.last_action = "IDLE"
+    state.execution_id = None
+    state.execution_status = "idle"
+    state.execution_revision = 0
     state.revision += 1
     return state
