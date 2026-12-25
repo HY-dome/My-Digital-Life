@@ -236,3 +236,9 @@ A verification record must include the exact commit, command, environment, date,
 - Cognition context now includes the latest eight simulated feedback records with evidence and state transitions.
 - Added focused tests for drive adaptation, replay idempotency, payload collision rejection, goal completion, provenance validation, and cognition-context visibility.
 - These tests and the PostgreSQL migration have not been executed in a readable CI environment; implementation status is not a test-pass claim.
+
+
+## CI run #809
+
+- The push workflow for the experience-feedback implementation completed with all five jobs marked `failure`.
+- The GitHub Jobs API returned `steps: null` and `logs_url: null` for every job. This provides no evidence that any test, migration, build, or audit command ran; it is neither a verified pass nor a source-level failure diagnosis.
