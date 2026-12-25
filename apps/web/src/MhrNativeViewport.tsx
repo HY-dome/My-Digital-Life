@@ -602,6 +602,7 @@ export default function MhrNativeViewport({
       playbackControllerRef.current?.dispose();
       playbackControllerRef.current = null;
       setActionBindings(bindings);
+      let persistenceError: string | null = null;
       try {
         const json = serializeMhrActionRegistry(bindings, {
           modelFamily,
@@ -613,10 +614,12 @@ export default function MhrNativeViewport({
         setRegistryStorageStatus(`LOCAL REGISTRY SAVED · ${Object.keys(bindings).length} BINDINGS`);
       } catch (storageError) {
         setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
-        setError(storageError instanceof Error ? storageError.message : "Local action registry save failed");
+        persistenceError = storageError instanceof Error ? storageError.message : "Local action registry save failed";
       }
-      setError("");
-      setStatus(`MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
+      setError(persistenceError ?? "");
+      setStatus(persistenceError
+        ? `REGISTRY IMPORTED · SAVE FAILED · ${Object.keys(bindings).length} BINDINGS`
+        : `MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Action registry import failed");
     } finally {
