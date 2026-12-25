@@ -201,6 +201,7 @@ def register_body_rig(
 def apply_body_pose(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     rotations: dict[str, list[float]], root_position_m: list[float] | None = None,
+    commit: bool = True,
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -301,7 +302,8 @@ def apply_body_pose(
         limit_hits=limit_hits, created_at=now,
     )
     db.add(pose)
-    db.commit()
+    if commit:
+        db.commit()
     return {
         "pose_id": pose.pose_id, "rig_id": rig_id, "revision": revision,
         "root_position_m": root_translation, "joint_count": rig.joint_count, "local_transforms": local_transforms,
