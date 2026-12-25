@@ -117,6 +117,34 @@ def _estimate_geometric_moment_arm(
     derivative = (path_length(epsilon) - path_length(-epsilon)) / (2.0 * epsilon)
     return -derivative
 
+
+def _force_velocity_factor(
+    fiber_velocity_m_s: float,
+    optimal_fiber_length_m: float,
+    *,
+    max_shortening_velocity_l0_s: float = 10.0,
+    eccentric_gain_scale_l0_s: float = 0.25,
+    max_eccentric_factor: float = 1.5,
+) -> float:
+    """Return a bounded phenomenological force-velocity multiplier.
+
+    Negative velocity denotes fiber shortening; positive velocity denotes
+    lengthening. This deliberately simple, bounded curve is not a calibrated
+    Hill-type muscle model and must not be interpreted as clinical physiology.
+    """
+    velocity = _bounded_number(fiber_velocity_m_s, "fiber_velocity_m_s", -100.0, 100.0)
+    optimal = _bounded_number(optimal_fiber_length_m, "optimal_fiber_length_m", 1e-4, 1.0)
+    shortening_limit = _bounded_number(max_shortening_velocity_l0_s, "max_shortening_velocity_l0_s", 0.1, 20.0)
+    eccentric_scale = _bounded_number(eccentric_gain_scale_l0_s, "eccentric_gain_scale_l0_s", 0.01, 2.0)
+    eccentric_cap = _bounded_number(max_eccentric_factor, "max_eccentric_factor", 1.0, 2.0)
+    normalized_velocity = velocity / optimal
+    if normalized_velocity < 0.0:
+        return max(0.0, min(1.0, 1.0 + normalized_velocity / shortening_limit))
+    return min(
+        eccentric_cap,
+        1.0 + (eccentric_cap - 1.0) * (1.0 - math.exp(-normalized_velocity / eccentric_scale)),
+    )
+
 def configure_muscle_profile(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     name: str, origin_joint: str, insertion_joint: str, target_joint: str,
@@ -238,8 +266,19 @@ def step_muscle_activation(
         mt_length = math.sqrt(sum((insertion[i] - origin[i]) ** 2 for i in range(3)))
         fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
         normalized_length = fiber_length / profile.optimal_fiber_length_m
+        previous_fiber_length = (
+            previous.normalized_fiber_length * profile.optimal_fiber_length_m
+            if previous is not None else fiber_length
+        )
+        fiber_velocity = (fiber_length - previous_fiber_length) / dt
         force_length = math.exp(-((normalized_length - 1.0) / 0.45) ** 2)
-        force = activation * profile.max_isometric_force_n * force_length * math.cos(profile.pennation_angle_rad)
+        force_velocity = _force_velocity_factor(
+            fiber_velocity, profile.optimal_fiber_length_m,
+        )
+        force = (
+            activation * profile.max_isometric_force_n * force_length
+            * force_velocity * math.cos(profile.pennation_angle_rad)
+        )
         torque = force * profile.moment_arm_m
         torque_vector = [component * torque for component in profile.torque_axis_xyz]
         joint_torque = torque_by_joint.setdefault(profile.target_joint, [0.0, 0.0, 0.0])
@@ -262,6 +301,9 @@ def step_muscle_activation(
             "excitation": excitation, "activation": activation,
             "musculotendon_length_m": mt_length,
             "normalized_fiber_length": normalized_length,
+            "fiber_velocity_m_s": fiber_velocity,
+            "force_length_factor": force_length,
+            "force_velocity_factor": force_velocity,
             "force_n": force, "torque_nm": torque,
             "target_joint": profile.target_joint,
         })
