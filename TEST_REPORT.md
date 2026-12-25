@@ -31,7 +31,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 - No real MHR model assets are bundled; real-asset loading, mesh quality, anatomy, and motion have not been validated.
 - Redis is not yet used by the application.
-- Semantic/episodic memory, cognition, goals, motivations, AI model routing, multi-agent collaboration, visual/audio perception, physics, and autonomous life loops are not implemented.
+- Typed memory records and deterministic retrieval APIs are implemented but not yet validated by a functioning test runner. Automatic memory formation, consolidation, embeddings/vector retrieval, cognition, goals, motivations, AI model routing, multi-agent collaboration, visual/audio perception, physics, and autonomous life loops are not implemented.
 - API user authentication is not implemented. Compose services remain loopback-bound; do not expose them publicly.
 - Autonomy remains disabled and activation is explicitly rejected.
 - The MHR action registry remains session-scoped.
