@@ -19,6 +19,12 @@ export default function MhrNativeViewport() {
   const [error, setError] = useState("");
   const [vertexCount, setVertexCount] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
+  const [expressions, setExpressions] = useState<string[]>([]);
+  const [selectedExpression, setSelectedExpression] = useState("");
+  const [expressionValue, setExpressionValue] = useState(0);
+  const [surfaceReady, setSurfaceReady] = useState(false);
+  const [applyingExpression, setApplyingExpression] = useState(false);
+  const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -70,6 +76,10 @@ export default function MhrNativeViewport() {
     const topology = new MhrTopologyClient({ endpoint: `${MHR_API_BASE}/api/v1/topology` });
     const deform = new MhrDeformClient({ endpoint: `${MHR_API_BASE}/api/v1/deform` });
     const surface = new MhrNativeSurfaceController(scene, topology, deform);
+    surfaceRef.current = surface;
+    setSurfaceReady(false);
+    setExpressions([]);
+    setError("");
 
     const animate = () => {
       animationFrame = window.requestAnimationFrame(animate);
@@ -81,8 +91,19 @@ export default function MhrNativeViewport() {
     void (async () => {
       try {
         await surface.initialize({ signal: abort.signal });
-        const response = await surface.deform(NEUTRAL_REQUEST, { signal: abort.signal });
+        const [metadataResponse, response] = await Promise.all([
+          fetch(`${MHR_API_BASE}/api/v1/metadata`, { signal: abort.signal, headers: { Accept: "application/json" } }),
+          surface.deform(NEUTRAL_REQUEST, { signal: abort.signal })
+        ]);
+        if (!metadataResponse.ok) throw new Error(`MHR metadata request failed with HTTP ${metadataResponse.status}`);
+        const metadata = await metadataResponse.json() as { face_expression_names?: unknown };
+        if (!Array.isArray(metadata.face_expression_names) || metadata.face_expression_names.length !== 72 ||
+            !metadata.face_expression_names.every((name) => typeof name === "string")) {
+          throw new Error("MHR runtime returned invalid facial expression metadata");
+        }
         if (disposed || !response) return;
+        setExpressions(metadata.face_expression_names as string[]);
+        setSelectedExpression((metadata.face_expression_names as string[])[0]);
         const geometry = surface.mesh.geometry;
         geometry.computeBoundingBox();
         const bounds = geometry.boundingBox;
@@ -95,6 +116,7 @@ export default function MhrNativeViewport() {
         controls.target.set(0, 0.9, 0);
         controls.update();
         setVertexCount(response.vertex_count);
+        setSurfaceReady(true);
         setStatus("NATIVE MHR SURFACE READY · NEUTRAL POSE");
       } catch (cause) {
         if (disposed || abort.signal.aborted) return;
@@ -110,11 +132,35 @@ export default function MhrNativeViewport() {
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.dispose();
+      if (surfaceRef.current === surface) surfaceRef.current = null;
       surface.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     };
   }, [retryRevision]);
+
+
+  const applyExpression = async () => {
+    const surface = surfaceRef.current;
+    const index = expressions.indexOf(selectedExpression);
+    if (!surface || !surfaceReady || index < 0 || applyingExpression) return;
+    const coefficients = Array(72).fill(0) as number[];
+    coefficients[index] = expressionValue;
+    setApplyingExpression(true);
+    try {
+      const result = await surface.deform({
+        ...NEUTRAL_REQUEST,
+        face_expr_coeffs: coefficients
+      });
+      if (result) setStatus(`FACIAL EXPRESSION · ${selectedExpression} · ${expressionValue.toFixed(2)}`);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "Expression inference failed";
+      setError(detail);
+      setStatus("FACIAL EXPRESSION UPDATE FAILED");
+    } finally {
+      setApplyingExpression(false);
+    }
+  };
 
   return (
     <div className="human-viewport">
@@ -123,7 +169,8 @@ export default function MhrNativeViewport() {
         <span className={status.includes("READY") ? "model-indicator ready" : "model-indicator"} />
         {status}
       </div>
-      {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setStatus("RECONNECTING TO MHR RUNTIME"); setRetryRevision((value) => value + 1); }}>RETRY CONNECTION</button></div>}
+      {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("RECONNECTING TO MHR RUNTIME"); setRetryRevision((value) => value + 1); }}>RETRY CONNECTION</button></div>}
+      {surfaceReady && expressions.length === 72 && <div className="mhr-expression-control"><label htmlFor="mhr-expression">FACIAL EXPRESSION</label><select id="mhr-expression" value={selectedExpression} onChange={(event) => { setSelectedExpression(event.target.value); setExpressionValue(0); }} disabled={applyingExpression}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select><input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={applyingExpression}/><output>{expressionValue.toFixed(2)}</output><button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button></div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT NEUTRAL INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
       <div className="viewport-help">DRAG TO ORBIT · SCROLL TO ZOOM</div>
     </div>
