@@ -57,6 +57,41 @@ describe("MHR motion scheduler clock", () => {
     playback.stop();
   });
 
+  it("aborts in-flight inference even when cancelling the scheduled frame throws", async () => {
+    const failure = new Error("cancelAnimationFrame failed");
+    const callbacks: Array<(timestampMs: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => 100,
+      requestFrame: (callback) => {
+        callbacks.push(callback);
+        return callbacks.length;
+      },
+      cancelFrame: () => {
+        throw failure;
+      }
+    };
+    let activeSignal: AbortSignal | null = null;
+    const onFrame = vi.fn((_sample, signal: AbortSignal) => {
+      activeSignal = signal;
+      return new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+    });
+    const onError = vi.fn();
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { onError });
+
+    expect(playback.play()).toBe(true);
+    callbacks.shift()?.(0);
+    await Promise.resolve();
+    expect(activeSignal).not.toBeNull();
+
+    playback.pause();
+
+    expect(playback.state).toBe("paused");
+    expect(activeSignal?.aborted).toBe(true);
+    expect(onError).toHaveBeenCalledWith(failure);
+  });
+
   it("stops and reports an error when requesting the first animation frame throws", () => {
     const failure = new Error("requestAnimationFrame unavailable");
     const scheduler: MhrMotionScheduler = {
