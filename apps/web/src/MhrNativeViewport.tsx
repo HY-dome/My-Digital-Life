@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
@@ -473,7 +473,7 @@ export default function MhrNativeViewport() {
     }
   };
 
-  const importMotionClip = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const importMotionClip = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
