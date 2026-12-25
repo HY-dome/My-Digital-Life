@@ -108,3 +108,47 @@ def test_plan_rejects_foreign_goal_and_unsupported_action():
         },
     )
     assert unsupported.status_code == 422
+
+
+def test_drive_state_updates_are_bounded_and_auditable():
+    entity_id = create_life()
+    initial = client.get(f"/api/v1/life/{entity_id}/drives")
+    assert initial.status_code == 200
+    assert initial.json()["energy_need"] == 0.2
+    assert initial.json()["curiosity_drive"] == 0.5
+    assert initial.json()["revision"] == 0
+
+    updated = client.patch(
+        f"/api/v1/life/{entity_id}/drives",
+        json={
+            "energy_need": 0.7,
+            "curiosity_drive": 0.9,
+            "reason": "A simulated exploration event increased fatigue and curiosity.",
+            "source": "simulation",
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["energy_need"] == 0.7
+    assert updated.json()["curiosity_drive"] == 0.9
+    assert updated.json()["revision"] == 1
+
+    events = client.get(f"/api/v1/life/{entity_id}/drives/events")
+    assert events.status_code == 200
+    assert len(events.json()) == 1
+    assert events.json()[0]["source"] == "simulation"
+    assert events.json()[0]["changes"] == {"energy_need": 0.7, "curiosity_drive": 0.9}
+
+
+def test_drive_state_rejects_out_of_range_and_null_values():
+    entity_id = create_life()
+    outside = client.patch(
+        f"/api/v1/life/{entity_id}/drives",
+        json={"safety_need": 1.5, "reason": "invalid range"},
+    )
+    assert outside.status_code == 422
+
+    null_value = client.patch(
+        f"/api/v1/life/{entity_id}/drives",
+        json={"safety_need": None, "reason": "null is not a drive update"},
+    )
+    assert null_value.status_code == 422
