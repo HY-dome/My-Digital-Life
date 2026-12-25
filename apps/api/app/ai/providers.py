@@ -1,14 +1,19 @@
 """Mock and OpenAI-compatible HTTP providers."""
 
-from urllib.parse import urlparse
 import base64
 import json
-
-from .contracts import ModelCapabilities, PerceptionInput, PerceptionResult
+from urllib.parse import urlparse
 
 import httpx
 
-from .contracts import ModelRequest, ModelResponse, ModelProviderError
+from .contracts import (
+    ModelCapabilities,
+    ModelProviderError,
+    ModelRequest,
+    ModelResponse,
+    PerceptionInput,
+    PerceptionResult,
+)
 
 
 class MockProvider:
