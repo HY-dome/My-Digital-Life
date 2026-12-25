@@ -5,6 +5,13 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
+import {
+  MhrMotionPlaybackController,
+  validateMhrMotionClip,
+  type MhrMotionFrame,
+  type MhrMotionPlaybackState,
+  type MhrPoseParameterLimit
+} from "./mhr-motion-timeline";
 
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
@@ -40,6 +47,7 @@ export default function MhrNativeViewport() {
   const [expressionValue, setExpressionValue] = useState(0);
   const [expressionCoefficients, setExpressionCoefficients] = useState<number[]>(Array(72).fill(0));
   const [poseParameters, setPoseParameters] = useState<MhrPoseParameter[]>([]);
+  const [poseLimits, setPoseLimits] = useState<MhrPoseParameterLimit[]>([]);
   const [selectedPoseIndex, setSelectedPoseIndex] = useState(0);
   const [poseValue, setPoseValue] = useState(0);
   const [poseCoefficients, setPoseCoefficients] = useState<number[]>(Array(204).fill(0));
@@ -47,6 +55,17 @@ export default function MhrNativeViewport() {
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
   const [applyingIdentity, setApplyingIdentity] = useState(false);
+  const [motionFrames, setMotionFrames] = useState<MhrMotionFrame[]>([{
+    timeMs: 0,
+    identityCoeffs: Array(45).fill(0),
+    modelParameters: Array(204).fill(0),
+    faceExpressionCoeffs: Array(72).fill(0)
+  }]);
+  const [motionDurationMs, setMotionDurationMs] = useState(2000);
+  const [captureTimeMs, setCaptureTimeMs] = useState(1000);
+  const [timelinePositionMs, setTimelinePositionMs] = useState(0);
+  const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
+  const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
 
   useEffect(() => {
@@ -103,6 +122,7 @@ export default function MhrNativeViewport() {
     setSurfaceReady(false);
     setExpressions([]);
     setPoseParameters([]);
+    setPoseLimits([]);
     setPoseCoefficients(Array(204).fill(0));
     setExpressionCoefficients(Array(72).fill(0));
     setIdentityCoefficients(Array(45).fill(0));
@@ -162,6 +182,11 @@ export default function MhrNativeViewport() {
         setIdentityRange(identityRange as { min: number; max: number });
         if (metadata.pose_metadata_available === true) {
           setPoseParameters(poses as MhrPoseParameter[]);
+          setPoseLimits((poses as MhrPoseParameter[]).map((parameter) => ({
+            bounded: parameter.bounded,
+            min: parameter.min,
+            max: parameter.max
+          })));
           setSelectedPoseIndex(0);
         }
         const geometry = surface.mesh.geometry;
@@ -188,6 +213,8 @@ export default function MhrNativeViewport() {
 
     return () => {
       disposed = true;
+      playbackControllerRef.current?.dispose();
+      playbackControllerRef.current = null;
       abort.abort();
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
@@ -280,6 +307,97 @@ export default function MhrNativeViewport() {
     }
   };
 
+
+  const captureMotionKeyframe = () => {
+    if (!surfaceReady || playbackState === "playing" || applyingIdentity || applyingPose || applyingExpression) return;
+    const frame: MhrMotionFrame = {
+      timeMs: captureTimeMs,
+      identityCoeffs: [...identityCoefficients],
+      modelParameters: [...poseCoefficients],
+      faceExpressionCoeffs: [...expressionCoefficients]
+    };
+    setMotionFrames((existing) => {
+      const next = [...existing.filter((item) => item.timeMs !== frame.timeMs), frame]
+        .sort((left, right) => left.timeMs - right.timeMs);
+      return next;
+    });
+    setTimelinePositionMs(captureTimeMs);
+    setStatus(`MOTION KEYFRAME CAPTURED · ${(captureTimeMs / 1000).toFixed(2)} S`);
+  };
+
+  const playMotion = () => {
+    const surface = surfaceRef.current;
+    if (!surface || !surfaceReady || poseLimits.length !== 204 || motionFrames.length < 2) {
+      setError("Capture at least two keyframes and load complete MHR pose metadata before playback");
+      return;
+    }
+    const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
+    try {
+      validateMhrMotionClip(clip, {
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Motion clip validation failed");
+      return;
+    }
+    playbackControllerRef.current?.dispose();
+    const controller = new MhrMotionPlaybackController(
+      clip,
+      async (sample, signal) => {
+        const result = await surface.deform({
+          identity_coeffs: sample.identity_coeffs,
+          model_parameters: sample.model_parameters,
+          face_expr_coeffs: sample.face_expr_coeffs
+        }, { signal });
+        if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
+        if (signal.aborted || !result) return;
+        setIdentityCoefficients(sample.identity_coeffs);
+        setPoseCoefficients(sample.model_parameters);
+        setExpressionCoefficients(sample.face_expr_coeffs);
+        setIdentityValue(sample.identity_coeffs[selectedIdentityIndex] ?? 0);
+        setPoseValue(sample.model_parameters[selectedPoseIndex] ?? 0);
+        const expressionIndex = expressions.indexOf(selectedExpression);
+        setExpressionValue(expressionIndex >= 0 ? sample.face_expr_coeffs[expressionIndex] ?? 0 : 0);
+        setTimelinePositionMs(sample.timeMs);
+        if (sample.timeMs >= clip.durationMs) setPlaybackState("stopped");
+      },
+      {
+        requestFrame: (callback) => window.requestAnimationFrame(callback),
+        cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+        now: () => performance.now()
+      },
+      {
+        minDispatchIntervalMs: 80,
+        onError: (cause) => {
+          setError(cause instanceof Error ? cause.message : "MHR motion playback failed");
+          playbackControllerRef.current?.stop();
+          setPlaybackState("stopped");
+        }
+      }
+    );
+    playbackControllerRef.current = controller;
+    setError("");
+    setTimelinePositionMs(0);
+    setPlaybackState("playing");
+    controller.play();
+  };
+
+  const pauseMotion = () => {
+    const controller = playbackControllerRef.current;
+    if (!controller) return;
+    controller.pause();
+    setTimelinePositionMs(controller.elapsedMs);
+    setPlaybackState("paused");
+  };
+
+  const stopMotion = () => {
+    playbackControllerRef.current?.stop();
+    setTimelinePositionMs(0);
+    setPlaybackState("stopped");
+  };
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
 
   return (
@@ -322,6 +440,30 @@ export default function MhrNativeViewport() {
           </> : <small>NO EXPLICIT MHR MIN/MAX LIMIT · EDITING DISABLED</small>}
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
           <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
+        </section>}
+
+        {poseParameters.length === 204 && <section className="mhr-motion-control">
+          <div className="mhr-motion-heading">
+            <label>MOTION TIMELINE</label>
+            <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} S</output>
+          </div>
+          <input aria-label="MHR motion clip duration" type="range" min="1000" max="10000" step="250" value={motionDurationMs} onChange={(event) => {
+            const duration = Number(event.target.value);
+            setMotionDurationMs(duration);
+            setCaptureTimeMs((value) => Math.min(value, duration));
+            setMotionFrames((frames) => frames.filter((frame) => frame.timeMs <= duration));
+          }} disabled={playbackState === "playing"}/>
+          <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
+          <label className="mhr-motion-time-label">CAPTURE AT {(captureTimeMs / 1000).toFixed(2)} S</label>
+          <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing"}/>
+          <small>{motionFrames.length} KEYFRAMES · {poseLimits.filter((limit) => limit.bounded).length}/204 POSE RANGES VERIFIED</small>
+          <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
+          <div className="mhr-motion-buttons">
+            <button onClick={playMotion} disabled={playbackState === "playing" || motionFrames.length < 2}>PLAY</button>
+            <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
+            <button onClick={stopMotion} disabled={playbackState === "stopped"}>STOP</button>
+          </div>
+          <small>Only captured, metadata-validated keyframes are played. Unbounded pose parameters remain zero.</small>
         </section>}
         <section className="mhr-expression-control">
           <label htmlFor="mhr-expression">FACIAL EXPRESSION</label>
