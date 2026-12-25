@@ -207,3 +207,19 @@ The callback receives `null` during cleanup. The runtime remains opt-in; no coef
 source, automatic request loop, GLB/MHR vertex correspondence, reviewed joint mapping,
 or production model weights are supplied by this bridge. Callers must construct the
 controller with a validated, reviewed retarget configuration and valid MHR inputs.
+
+
+## GLTF skinned-rig bind-pose preflight
+
+`apps/web/src/human-rig-preflight.ts` inspects every `SkinnedMesh` independently and
+reports its mesh name, bound skeleton joint count, and whether its stored bind pose can
+be reconstructed with `inspectThreeRigBindPose()`. A scene with multiple skinned meshes
+therefore exposes separate candidate skeletons instead of silently selecting one.
+The viewport displays these per-mesh diagnostics alongside the general bone inventory.
+
+The preflight is diagnostic only. It does not decide which mesh is the intended body,
+infer anatomical correspondence, approve joint pairs, calibrate coordinate bases, or
+create a runtime controller. A valid bind pose means the stored Three.js skeleton
+metadata is structurally readable; it does not prove that the rig is anatomically
+suitable or compatible with MHR. Tests use synthetic Three.js rigs and do not replace
+inspection of the actual production GLB.
