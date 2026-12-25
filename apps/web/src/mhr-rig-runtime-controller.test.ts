@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HumanModelAdapter, PoseSnapshot } from "./human-model-adapter";
-import { MhrDeformClient, type MhrDeformRequest } from "./mhr-deform-client";
+import { MhrDeformClient, type MhrDeformRequest, type MhrDeformResponse } from "./mhr-deform-client";
 import { MhrRigFrameIngestor } from "./mhr-rig-frame-ingestor";
 import { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
 import { RigPosePlaybackController } from "./rig-pose-playback-controller";
@@ -37,7 +37,7 @@ function makeController(
   fetchImpl = vi.fn(async () => ({
     ok: true, status: 200, json: async () => response, text: async () => ""
   }) as Response),
-  applyVertexPayload?: (payload: typeof response) => void
+  applyVertexPayload?: (payload: MhrDeformResponse) => void
 ) {
   const buffer = new TimestampedRigPoseBuffer();
   const ingestor = new MhrRigFrameIngestor(buffer);
