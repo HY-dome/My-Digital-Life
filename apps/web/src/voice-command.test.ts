@@ -4,6 +4,7 @@ import { parseLifeCommand } from "./voice-command";
 describe("parseLifeCommand", () => {
   it.each([
     ["请站起来", "STAND"],
+    ["请你站起来", "STAND"],
     ["麻烦你坐下吧", "SIT"],
     ["帮我挥挥手", "WAVE"],
     ["向前走。", "WALK"],
