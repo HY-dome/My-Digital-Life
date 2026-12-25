@@ -66,9 +66,10 @@ describe("MhrNativeSurfaceController", () => {
     expect(await controller.deform(request)).toBeNull();
     controller.resume();
     expect(controller.state).toBe("ready");
+    expect(await controller.deform(request)).not.toBeNull();
     controller.stop();
     expect(await controller.deform(request)).toBeNull();
-    expect(deform).not.toHaveBeenCalled();
+    expect(deform).toHaveBeenCalledTimes(1);
     expect(controller.mesh.visible).toBe(false);
   });
 
@@ -110,6 +111,26 @@ describe("MhrNativeSurfaceController", () => {
     controller.reset();
     expect(controller.state).toBe("ready");
     expect(controller.mesh.visible).toBe(true);
+  });
+
+
+  it("allows a fresh request after resume while an aborted request is still unwinding", async () => {
+    await controller.initialize();
+    let finishOld!: (value: MhrDeformResponse) => void;
+    deform.mockImplementationOnce(() => new Promise((resolve) => { finishOld = resolve; }));
+    const oldRequest = controller.deform(request);
+    await Promise.resolve();
+    controller.pause();
+    controller.resume();
+
+    const freshResponse = response();
+    deform.mockResolvedValueOnce(freshResponse);
+    expect(await controller.deform(request)).toBe(freshResponse);
+
+    finishOld(response([7, 7, 7, 7, 7, 7, 7, 7, 7]));
+    expect(await oldRequest).toBeNull();
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   });
 
   it("rejects a deformation whose vertex count differs from topology", async () => {
