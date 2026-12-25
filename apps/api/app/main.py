@@ -719,7 +719,7 @@ async def perceive_temporary_image(entity_id: str, media_ref: str):
                 content=finding.statement,
                 importance=0.6,
                 confidence=finding.confidence,
-                source=f"perception:{result.provider}:{media.source}",
+                source=f"perception:{result.provider}"[:128],
                 occurred_at=media.captured_at,
                 expires_at=None,
                 context={
