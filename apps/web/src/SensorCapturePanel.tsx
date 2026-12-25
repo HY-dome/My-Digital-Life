@@ -15,6 +15,40 @@ const MAX_AUDIO_MS = 10_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 
+
+async function encodePcmWav16kMono(source: Blob): Promise<Blob> {
+  const context = new AudioContext();
+  try {
+    const decoded = await context.decodeAudioData(await source.arrayBuffer());
+    const input = decoded.getChannelData(0);
+    const outputLength = Math.max(1, Math.floor(input.length * 16000 / decoded.sampleRate));
+    const pcm = new Int16Array(outputLength);
+    for (let i = 0; i < outputLength; i++) {
+      const position = i * decoded.sampleRate / 16000;
+      const left = Math.floor(position);
+      const fraction = position - left;
+      const a = input[Math.min(left, input.length - 1)] ?? 0;
+      const b = input[Math.min(left + 1, input.length - 1)] ?? a;
+      const sample = Math.max(-1, Math.min(1, a + (b - a) * fraction));
+      pcm[i] = sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767);
+    }
+    const buffer = new ArrayBuffer(44 + pcm.byteLength);
+    const view = new DataView(buffer);
+    const write = (offset: number, value: string) => {
+      for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
+    };
+    write(0, "RIFF"); view.setUint32(4, 36 + pcm.byteLength, true); write(8, "WAVE");
+    write(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true); view.setUint32(24, 16000, true); view.setUint32(28, 32000, true);
+    view.setUint16(32, 2, true); view.setUint16(34, 16, true); write(36, "data");
+    view.setUint32(40, pcm.byteLength, true);
+    new Int16Array(buffer, 44).set(pcm);
+    return new Blob([buffer], { type: "audio/wav" });
+  } finally {
+    await context.close();
+  }
+}
+
 function stopStream(stream: MediaStream | null) {
   stream?.getTracks().forEach(track => track.stop());
 }
@@ -218,6 +252,29 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
     }
   }
 
+  async function uploadAudio() {
+    if (!capture || capture.kind !== "audio") return;
+    setUploading(true);
+    try {
+      const wav = await encodePcmWav16kMono(capture.blob);
+      if (!wav.size || wav.size > MAX_AUDIO_BYTES) throw new Error("转换后的 WAV 音频超过 5 MB 限制。");
+      const form = new FormData();
+      form.append("file", wav, "microphone-capture.wav");
+      form.append("source", "microphone");
+      form.append("captured_at", capture.capturedAt);
+      form.append("consent_granted", "true");
+      const response = await apiFetch("/api/v1/life/" + encodeURIComponent(entityId) + "/media/audio", { method: "POST", body: form });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "音频上传失败");
+      setUploadedMediaRef(data.media_ref as string);
+      setStatus("音频已通过服务端 WAV 解码校验 · " + data.duration_ms + " ms · 60 秒临时缓冲 · 尚未调用 AI");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "音频上传失败");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   async function perceiveImage() {
     if (!uploadedMediaRef) return;
     setPerceiving(true);
@@ -249,7 +306,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   return (
     <section className="sensor-capture panel" aria-label="主动传感器采集">
       <div className="panel-head"><span><Camera size={15}/> 06 / SENSOR INPUT</span><span className="live-tag">USER CONTROLLED</span></div>
-      <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像可单独上传到本服务的 60 秒临时缓冲区；只有再点击“分析图像并写入记忆”才会发送给已配置的视觉模型，并保存带来源和不确定性的观察记录。音频目前仅本地预览，不上传、不分析。</p>
+      <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像或音频可分别上传到本服务的 60 秒临时缓冲区；只有再点击分析按钮才会发送给已配置的模型并保存带来源和不确定性的观察记录。音频上传前会转换为单声道 16 kHz、16-bit PCM WAV，服务端重新核验真实编码与时长。</p>
       <div className="sensor-actions">
         <button type="button" disabled={busy || mode !== "idle"} onClick={startCamera}><Camera size={14}/> 开启摄像头</button>
         <button type="button" disabled={busy || mode !== "idle"} onClick={startRecording}><Mic size={14}/> 录制短音频</button>
@@ -262,7 +319,8 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
         {capture.kind === "image" ? <img src={capture.url} alt="本地捕获的单帧图像"/> : <audio src={capture.url} controls />}
         <div><small>{capture.kind.toUpperCase()} · {capture.mimeType} · {(capture.size / 1024).toFixed(1)} KB</small><small>{capture.capturedAt}</small></div>
         {capture.kind === "image" && <button type="button" disabled={uploading || perceiving} onClick={uploadImage}>{uploading ? "正在上传..." : "主动上传图像"}</button>}
-        {uploadedMediaRef && <button type="button" disabled={perceiving} onClick={perceiveImage}>{perceiving ? "视觉分析中..." : "分析图像并写入记忆"}</button>}
+        {capture.kind === "audio" && <button type="button" disabled={uploading || perceiving} onClick={uploadAudio}>{uploading ? "正在转换并上传..." : "主动上传音频"}</button>}
+        {uploadedMediaRef && <button type="button" disabled={perceiving} onClick={perceiveImage}>{perceiving ? "模型分析中..." : "分析媒体并写入记忆"}</button>}
         <button type="button" onClick={clearCapture}>清除本地采集</button>
       </div>}
       <p className={mode === "recording" ? "sensor-status recording" : "sensor-status"} role="status">{status}</p>
