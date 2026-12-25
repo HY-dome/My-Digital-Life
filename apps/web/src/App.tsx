@@ -49,6 +49,7 @@ export default function App() {
   const [activePlanExecution, setActivePlanExecution] = useState<ActivePlanExecution | null>(null);
   const activePlanExecutionRef = useRef<ActivePlanExecution | null>(null);
   const executionSyncRef = useRef<Promise<void>>(Promise.resolve());
+  const registryRevisionRef = useRef<Record<string, number>>({});
 
   function updateActivePlanExecution(value: ActivePlanExecution | null) {
     activePlanExecutionRef.current = value;
@@ -116,6 +117,34 @@ export default function App() {
     } finally {
       setAuthBusy(false);
     }
+  }
+
+  async function loadMhrActionRegistry(modelFamily: string) {
+    if (!life) return null;
+    const query = new URLSearchParams({ model_family: modelFamily });
+    const response = await apiFetch(`/api/v1/life/${life.entity_id}/action-registries?${query.toString()}`);
+    if (response.status === 404) {
+      registryRevisionRef.current[modelFamily] = 0;
+      return null;
+    }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail ?? "无法读取云端动作注册表");
+    registryRevisionRef.current[modelFamily] = data.revision as number;
+    return { document: data.document as string, revision: data.revision as number };
+  }
+
+  async function saveMhrActionRegistry(modelFamily: string, document: string) {
+    if (!life) throw new Error("请先创建数字生命实例");
+    const expectedRevision = registryRevisionRef.current[modelFamily] ?? 0;
+    const response = await apiFetch(`/api/v1/life/${life.entity_id}/action-registries`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document, expected_revision: expectedRevision })
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail ?? "云端动作注册表保存失败");
+    registryRevisionRef.current[modelFamily] = data.revision as number;
+    return data.revision as number;
   }
 
   async function logoutAccount() {
@@ -368,7 +397,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} />
           </Suspense>
           <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
         </div>
