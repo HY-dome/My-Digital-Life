@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Normalize finite-difference joint and mesh response magnitudes per parameter unit and validate every asset-bounded baseline pose coefficient before running either inference.
+- Add regression coverage for unrelated out-of-range baseline coefficients and normalized sensitivity metrics.
+
+
 - Add a bounded single-parameter finite-difference endpoint comparing baseline and perturbed MHR skeleton/mesh outputs, including joint transform deltas and vertex displacement metrics.
 - Restrict experiments to asset-bounded pose parameters and explicitly label results as model-response evidence rather than anatomical or action verification.
 
