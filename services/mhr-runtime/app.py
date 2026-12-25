@@ -123,6 +123,22 @@ class MHRInference:
             },
         }
 
+def runtime_metadata() -> dict[str, object]:
+    """Expose the official MHR v1.x semantic expression names and dimensions."""
+    from mhr import FACE_EXPRESSION_NAMES
+    names = list(FACE_EXPRESSION_NAMES)
+    if len(names) != 72 or len(set(names)) != 72:
+        raise RuntimeError("MHR package must expose 72 unique facial expression names")
+    return {
+        "model_family": "MHR v1.x",
+        "identity_coefficient_count": 45,
+        "model_parameter_count": 204,
+        "face_expression_count": len(names),
+        "face_expression_names": names,
+        "face_expression_range": {"min": -1.0, "max": 1.0},
+    }
+
+
 def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) -> FastAPI:
     model_dir = Path(os.getenv("MHR_MODEL_DIR", "/models/assets"))
     max_vertices = int(os.getenv("MHR_MAX_VERTEX_COUNT", "1000000"))
@@ -154,6 +170,12 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
         return {"status": "ready", "service": "mhr-runtime",
                 "joint_count": len(engine.joint_names), "vertex_count": engine.vertex_count,
                 "triangle_count": int(engine.faces.shape[0])}
+    @application.get("/api/v1/metadata")
+    def metadata():
+        try:
+            return runtime_metadata()
+        except (ImportError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="MHR expression metadata is unavailable") from exc
     @application.get("/api/v1/topology")
     def topology():
         engine = state["engine"]
