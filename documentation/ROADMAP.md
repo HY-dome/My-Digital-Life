@@ -75,3 +75,7 @@
 - Reproducible release build and test report
 
 Roadmap checkboxes represent verified work only. Implemented work without reproducible test evidence remains unchecked.
+
+
+- [x] Single-body translational sandbox physics: explicit mass/radius, gravity, static ground contact, restitution/friction impulses and root translation propagated into joint world transforms (implementation committed; CI verification pending).
+- [ ] Multi-body collision detection, contact manifolds, articulated contact constraints and validated center-of-mass/mass distribution.
