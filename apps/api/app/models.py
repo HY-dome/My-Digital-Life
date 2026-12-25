@@ -504,3 +504,60 @@ class UserSessionRecord(Base):
     expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
     revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MuscleProfileRecord(Base):
+    __tablename__ = "muscle_profiles"
+    __table_args__ = (
+        UniqueConstraint("rig_id", "name", name="uq_muscle_profile_rig_name"),
+        CheckConstraint("max_isometric_force_n > 0 AND max_isometric_force_n <= 10000", name="ck_muscle_force"),
+        CheckConstraint("optimal_fiber_length_m > 0 AND optimal_fiber_length_m <= 1", name="ck_muscle_fiber_length"),
+        CheckConstraint("tendon_slack_length_m >= 0 AND tendon_slack_length_m <= 2", name="ck_muscle_tendon_length"),
+        CheckConstraint("pennation_angle_rad >= 0 AND pennation_angle_rad < 1.5", name="ck_muscle_pennation"),
+        CheckConstraint("moment_arm_m >= 0.001 AND moment_arm_m <= 0.2", name="ck_muscle_moment_arm"),
+        Index("ix_muscle_profiles_entity_rig", "entity_id", "rig_id"),
+    )
+
+    muscle_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    origin_joint: Mapped[str] = mapped_column(String(120), nullable=False)
+    insertion_joint: Mapped[str] = mapped_column(String(120), nullable=False)
+    target_joint: Mapped[str] = mapped_column(String(120), nullable=False)
+    torque_axis_xyz: Mapped[list] = mapped_column(JSON, nullable=False)
+    origin_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
+    insertion_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
+    max_isometric_force_n: Mapped[float] = mapped_column(Float, nullable=False)
+    optimal_fiber_length_m: Mapped[float] = mapped_column(Float, nullable=False)
+    tendon_slack_length_m: Mapped[float] = mapped_column(Float, nullable=False)
+    pennation_angle_rad: Mapped[float] = mapped_column(Float, nullable=False)
+    moment_arm_m: Mapped[float] = mapped_column(Float, nullable=False)
+    activation_tau_s: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleActivationFrameRecord(Base):
+    __tablename__ = "muscle_activation_frames"
+    __table_args__ = (
+        UniqueConstraint("muscle_id", "revision", name="uq_muscle_frame_revision"),
+        CheckConstraint("revision >= 1", name="ck_muscle_frame_revision"),
+        CheckConstraint("activation >= 0 AND activation <= 1", name="ck_muscle_frame_activation"),
+        CheckConstraint("excitation >= 0 AND excitation <= 1", name="ck_muscle_frame_excitation"),
+        Index("ix_muscle_frames_entity_created", "entity_id", "created_at"),
+    )
+
+    frame_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    muscle_id: Mapped[str] = mapped_column(ForeignKey("muscle_profiles.muscle_id", ondelete="CASCADE"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    excitation: Mapped[float] = mapped_column(Float, nullable=False)
+    activation: Mapped[float] = mapped_column(Float, nullable=False)
+    musculotendon_length_m: Mapped[float] = mapped_column(Float, nullable=False)
+    normalized_fiber_length: Mapped[float] = mapped_column(Float, nullable=False)
+    force_n: Mapped[float] = mapped_column(Float, nullable=False)
+    torque_nm: Mapped[float] = mapped_column(Float, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
