@@ -1,6 +1,6 @@
 # MHR runtime service
 
-Status: isolated service implementation added; **not yet built, launched, or verified with downloaded model assets**.
+Status: isolated service implemented; MHR runtime image build, Compose validation, service startup and Web/API smoke checks pass in CI. **Actual licensed model assets are not installed in this repository, so real MHR inference and visual fidelity remain unverified.**
 
 ## Why this is isolated
 
@@ -77,7 +77,7 @@ The worker evaluates one character at a time under a process-local inference loc
 3. Compare a neutral inference with the official MHR viewer.
 4. Verify vertex count, finite values, coordinate scale and orientation.
 5. Exercise parameter changes and compare expression/pose deformation.
-6. Verify skeleton joint count, parent hierarchy, quaternion orientation, and scale against the official viewer before using the data to drive a browser skeleton.\n7. Add a browser-side persistent BufferGeometry adapter and explicit retargeting only after the actual runtime output has been verified.
+6. Verify skeleton joint count, parent hierarchy, quaternion orientation, and scale against the official viewer before using the data to drive a browser skeleton.\n7. Install the reviewed assets locally, compare actual browser rendering with the official MHR viewer, and verify coordinate orientation and facial/pose deformation. The native topology BufferGeometry adapter is implemented; GLTF retargeting remains separately gated by a reviewed mapping.
 
 ## Browser vertex-buffer integration
 
@@ -261,3 +261,14 @@ The viewport is not yet a real-time animated character. It intentionally does no
 ## Facial expression metadata endpoint
 
 `GET /api/v1/metadata` returns MHR v1.x coefficient dimensions and the official 72 semantic facial expression names from `mhr.FACE_EXPRESSION_NAMES`. The facial expression UI uses the upstream viewer's documented [-1, 1] coefficient range and submits one selected expression per explicit inference request. This route does not require model weight files, but it does require the MHR Python package to be installed.
+
+
+## Asset-derived pose parameter metadata and controls
+
+When the model assets are loaded, `GET /api/v1/metadata` now returns all 204 official pose parameter names, each parameter's effective minimum/maximum, an anatomical category, and the joints influenced by that parameter. These values are read from the pinned MHR model's `character_torch.parameter_transform`, `parameter_limits`, and 127-joint skeleton. The anatomical categories follow the official MHR Web Viewer naming convention. No 204-dimensional names or ranges are hardcoded.
+
+Without model assets, the endpoint still returns the package-provided 72 face-expression names and coefficient dimensions, but marks `pose_metadata_available=false` and returns an empty pose list. This keeps the expression metadata available without pretending that the rig parameterization can be inspected without the model assets.
+
+The browser exposes a one-parameter-at-a-time pose editor when the full metadata is available. The user selects one named parameter, adjusts it within the asset-derived limits, and explicitly applies one inference. Previously applied pose and facial-expression coefficients are preserved when changing the other control group. This is a low-level parameter editor, not a semantic WALK/SIT/WAVE action system; action presets, temporal interpolation and continuous frame scheduling remain future work.
+
+The 204 model inputs are not treated as 204 independently named joint Euler angles. MHR maps the input vector through its official parameter-transform matrix into the rig's local joint parameter representation. Parameter-to-joint influence metadata is derived from that matrix and is informational; it does not itself constitute a natural-language action mapping.
