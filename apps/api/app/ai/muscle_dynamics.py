@@ -58,6 +58,65 @@ def _attachment(transform: dict, offset: list[float]) -> list[float]:
     return [transform["global_position_m"][i] + rotated[i] for i in range(3)]
 
 
+
+def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float], angle: float) -> list[float]:
+    """Rotate a world-space point around a normalized world-space axis."""
+    offset = [point[i] - pivot[i] for i in range(3)]
+    cosine = math.cos(angle)
+    sine = math.sin(angle)
+    cross = [
+        axis[1] * offset[2] - axis[2] * offset[1],
+        axis[2] * offset[0] - axis[0] * offset[2],
+        axis[0] * offset[1] - axis[1] * offset[0],
+    ]
+    projection = sum(axis[i] * offset[i] for i in range(3))
+    return [
+        pivot[i] + offset[i] * cosine + cross[i] * sine
+        + axis[i] * projection * (1.0 - cosine)
+        for i in range(3)
+    ]
+
+
+def _estimate_geometric_moment_arm(
+    origin_m: list[float], insertion_m: list[float], pivot_m: list[float],
+    axis_world: list[float], *, origin_moves: bool, insertion_moves: bool,
+    epsilon_rad: float = 1e-5,
+) -> float:
+    """Estimate signed moment arm as -d(musculotendon path length)/d(theta).
+
+    Endpoint movement flags must be derived from the articulated hierarchy:
+    an endpoint attached to the rotated joint or one of its descendants moves
+    about that joint's pivot. The result is signed in the supplied axis basis.
+    """
+    vectors = (origin_m, insertion_m, pivot_m, axis_world)
+    labels = ("origin_m", "insertion_m", "pivot_m", "axis_world")
+    normalized = []
+    for value, label in zip(vectors, labels):
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise MuscleDynamicsError(f"{label} must contain exactly three numbers")
+        row = []
+        for component in value:
+            if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(float(component)):
+                raise MuscleDynamicsError(f"{label} must contain finite numbers")
+            row.append(float(component))
+        normalized.append(row)
+    origin, insertion, pivot, axis = normalized
+    axis_norm = math.sqrt(sum(component * component for component in axis))
+    if axis_norm < 1e-8:
+        raise MuscleDynamicsError("axis_world cannot be a zero vector")
+    axis = [component / axis_norm for component in axis]
+    if not isinstance(origin_moves, bool) or not isinstance(insertion_moves, bool):
+        raise MuscleDynamicsError("Endpoint movement flags must be booleans")
+    epsilon = _bounded_number(epsilon_rad, "epsilon_rad", 1e-7, 1e-2)
+
+    def path_length(angle: float) -> float:
+        moved_origin = _rotate_about_axis(origin, pivot, axis, angle) if origin_moves else origin
+        moved_insertion = _rotate_about_axis(insertion, pivot, axis, angle) if insertion_moves else insertion
+        return math.sqrt(sum((moved_insertion[i] - moved_origin[i]) ** 2 for i in range(3)))
+
+    derivative = (path_length(epsilon) - path_length(-epsilon)) / (2.0 * epsilon)
+    return -derivative
+
 def configure_muscle_profile(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     name: str, origin_joint: str, insertion_joint: str, target_joint: str,
