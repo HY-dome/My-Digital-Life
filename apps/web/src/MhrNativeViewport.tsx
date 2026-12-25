@@ -254,9 +254,7 @@ export default function MhrNativeViewport() {
             {poseParameters.map((parameter) => <option key={parameter.index} value={parameter.index}>{String(parameter.index + 1).padStart(3, "0")} · {parameter.name} · {parameter.category}</option>)}
           </select>
           <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
-            const value = Number(event.target.value);
-            setPoseValue(value);
-            setPoseCoefficients((current) => current.map((entry, index) => index === selectedPoseIndex ? value : entry));
+            setPoseValue(Number(event.target.value));
           }} disabled={applyingPose || applyingExpression}/>
           <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
@@ -264,7 +262,11 @@ export default function MhrNativeViewport() {
         </section>}
         <section className="mhr-expression-control">
           <label htmlFor="mhr-expression">FACIAL EXPRESSION</label>
-          <select id="mhr-expression" value={selectedExpression} onChange={(event) => { setSelectedExpression(event.target.value); setExpressionValue(0); }} disabled={applyingExpression || applyingPose}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <select id="mhr-expression" value={selectedExpression} onChange={(event) => {
+            const index = expressions.indexOf(event.target.value);
+            setSelectedExpression(event.target.value);
+            setExpressionValue(expressionCoefficients[index] ?? 0);
+          }} disabled={applyingExpression || applyingPose}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
           <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={applyingExpression || applyingPose}/>
           <output>{expressionValue.toFixed(2)}</output>
           <button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression || applyingPose}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
