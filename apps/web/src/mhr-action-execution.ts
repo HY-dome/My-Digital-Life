@@ -1,6 +1,6 @@
 import type { MhrClipAction } from "./mhr-action-contract";
 
-export type MhrActionExecutionStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type MhrActionExecutionStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
 
 export type MhrActionExecution = {
   requestId: string;
@@ -39,7 +39,8 @@ export function transitionMhrActionExecution(
   }
   const allowed =
     (current.status === "queued" && ["running", "failed", "cancelled"].includes(next)) ||
-    (current.status === "running" && ["completed", "failed", "cancelled"].includes(next));
+    (current.status === "running" && ["paused", "completed", "failed", "cancelled"].includes(next)) ||
+    (current.status === "paused" && ["running", "failed", "cancelled"].includes(next));
   if (!allowed) throw new Error(`Invalid MHR action transition: ${current.status} -> ${next}`);
   if ((next === "failed" || next === "cancelled") &&
       (typeof detail !== "string" || !detail.trim())) {
