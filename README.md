@@ -77,3 +77,6 @@ See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build i
 ### Native MHR browser viewport
 
 The primary browser viewport now uses the native MHR LOD 1 mesh path. It expects the optional MHR runtime service at `http://127.0.0.1:8892` by default; set `VITE_MHR_API_URL` at web build time to override it. The viewport fetches topology, performs one neutral inference, and displays the evaluated MHR surface. Install the separately licensed runtime assets and start the Compose `mhr` profile before expecting a real model to appear. This first integration is a static neutral-pose preview; continuous motion and AI control are still under development.
+
+
+The browser viewport also loads the official MHR v1.x semantic face-expression names from `GET /api/v1/metadata`. Select one of the 72 facial controls, adjust its coefficient in the documented [-1, 1] range, and apply it to request a new evaluated surface. This is a manual one-shot expression preview, not yet speech-driven or continuous facial animation.
