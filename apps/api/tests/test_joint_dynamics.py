@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile
+from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -220,3 +220,32 @@ def test_joint_torque_and_speed_are_clamped_to_profile_limits():
     assert joint["applied_torque_nm"][2] == pytest.approx(0.5)
     assert joint["angular_velocity_xyz_rad_s"][2] == pytest.approx(0.01)
     assert joint["angle_xyz_rad"][2] == pytest.approx(0.0005)
+
+
+def test_geometric_moment_arm_matches_finite_difference_path_derivative():
+    moment_arm = _estimate_geometric_moment_arm(
+        origin_m=[0, 1, 0], insertion_m=[1, 0, 0],
+        pivot_m=[0, 0, 0], axis_world=[0, 0, 1],
+        origin_moves=False, insertion_moves=True,
+    )
+    assert moment_arm == pytest.approx(1 / math.sqrt(2), rel=1e-6)
+
+
+def test_geometric_moment_arm_is_zero_when_both_attachments_rotate_together():
+    moment_arm = _estimate_geometric_moment_arm(
+        origin_m=[0, 1, 0], insertion_m=[1, 0, 0],
+        pivot_m=[0, 0, 0], axis_world=[0, 0, 4],
+        origin_moves=True, insertion_moves=True,
+    )
+    assert moment_arm == pytest.approx(0.0, abs=1e-9)
+
+
+def test_geometric_moment_arm_rejects_zero_rotation_axis():
+    from app.ai.muscle_dynamics import MuscleDynamicsError
+
+    with pytest.raises(MuscleDynamicsError, match="cannot be a zero vector"):
+        _estimate_geometric_moment_arm(
+            origin_m=[0, 1, 0], insertion_m=[1, 0, 0],
+            pivot_m=[0, 0, 0], axis_world=[0, 0, 0],
+            origin_moves=False, insertion_moves=True,
+        )
