@@ -265,7 +265,7 @@ The viewport is not yet a real-time animated character. It intentionally does no
 
 ## Asset-derived pose parameter metadata and controls
 
-When the model assets are loaded, `GET /api/v1/metadata` now returns all 204 official pose parameter names, each parameter's effective minimum/maximum, an anatomical category, and the joints influenced by that parameter. These values are read from the pinned MHR model's `character_torch.parameter_transform`, `parameter_limits`, and 127-joint skeleton. The anatomical categories follow the official MHR Web Viewer naming convention. No 204-dimensional names or ranges are hardcoded.
+When the model assets are loaded, `GET /api/v1/metadata` now returns all 204 official pose parameter names, each parameter's explicit MHR minimum/maximum when one exists, an anatomical category, and the joints influenced by that parameter. Parameters without an explicit finite MHR min/max are marked unbounded and cannot be edited in the current slider UI; no generic fallback range is invented. These values are read from the pinned MHR model's `character_torch.parameter_transform`, `parameter_limits`, and 127-joint skeleton. The anatomical categories follow the official MHR Web Viewer naming convention. No 204-dimensional names or ranges are hardcoded.
 
 Without model assets, the endpoint still returns the package-provided 72 face-expression names and coefficient dimensions, but marks `pose_metadata_available=false` and returns an empty pose list. This keeps the expression metadata available without pretending that the rig parameterization can be inspected without the model assets.
 
