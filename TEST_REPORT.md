@@ -252,3 +252,12 @@ A verification record must include the exact commit, command, environment, date,
 - Cognition context now includes a bounded snapshot of the latest active simulation: up to 20 objects, 12 observations, and 12 events, scoped to the current life entity.
 - Added tests for persistence, cross-simulation provenance rejection, event replay, drive feedback, state transitions, and entity-scoped world context.
 - These tests and migration 0013 have not yet been verified by readable CI or a controlled local test run.
+
+
+## Deterministic world stepping
+
+- Added migration `0014_simulation_ticks` and durable per-simulation tick records.
+- Added a fixed-step kinematic update service with a maximum 1-second delta, maximum 100 active objects, bounded velocity and coordinate values, and deterministic object ordering.
+- Moving objects use an explicit velocity vector in object properties. Overlapping collision radii generate persisted collision observations and tick audit records.
+- Cognition context includes the latest five world ticks, including object position changes and collision summaries.
+- Added tests for movement, collision observation creation, and invalid time-step/velocity bounds. Runtime execution remains unverified because CI jobs still provide no step logs.
