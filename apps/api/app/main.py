@@ -11,11 +11,28 @@ class LifeState(BaseModel):
     autonomy_enabled: bool = False
     revision: int = 0
     last_action: str = "IDLE"
+    execution_id: str | None = None
+    execution_status: str = "idle"
+    execution_revision: int = 0
 
 
 class Command(BaseModel):
     action: str = Field(min_length=1, max_length=32)
     parameters: dict = Field(default_factory=dict)
+    request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+class ExecutionUpdate(BaseModel):
+    status: str = Field(min_length=1, max_length=16)
+    revision: int = Field(ge=1)
+    detail: str | None = Field(default=None, max_length=1000)
+
+
+_EXECUTION_TRANSITIONS = {
+    "queued": {"running", "failed", "cancelled"},
+    "running": {"paused", "completed", "failed", "cancelled"},
+    "paused": {"running", "failed", "cancelled"},
+}
 
 
 _lives: dict[str, LifeState] = {}
@@ -72,9 +89,43 @@ def send_command(entity_id: str, command: Command):
     else:
         if state.status in {"PAUSED", "STOPPED"}:
             raise HTTPException(status_code=409, detail="Life is paused or stopped")
+        request_id = command.request_id or str(uuid4())
+        state.execution_id = request_id
+        state.execution_status = "queued"
+        state.execution_revision = 0
         state.status = "ACTING" if action != "IDLE" else "IDLE"
         state.last_action = action
 
+    state.revision += 1
+    return state
+
+
+@app.post("/api/v1/life/{entity_id}/executions/{request_id}", response_model=LifeState)
+def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
+    state = _lives.get(entity_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Digital life not found")
+    if state.execution_id != request_id:
+        raise HTTPException(status_code=409, detail="Execution request is stale or unknown")
+    if update.status not in {"queued", "running", "paused", "completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=422, detail="Unsupported execution status")
+    if update.revision <= state.execution_revision:
+        return state  # Idempotent replay of an already accepted event.
+    if update.revision != state.execution_revision + 1:
+        raise HTTPException(status_code=409, detail="Execution revision is out of sequence")
+    allowed = _EXECUTION_TRANSITIONS.get(state.execution_status, set())
+    if update.status not in allowed:
+        raise HTTPException(status_code=409, detail="Invalid execution state transition")
+
+    state.execution_status = update.status
+    state.execution_revision = update.revision
+    if state.status != "STOPPED":
+        if update.status == "paused":
+            state.status = "PAUSED"
+        elif update.status == "running":
+            state.status = "ACTING"
+        elif update.status in {"completed", "failed", "cancelled"}:
+            state.status = "IDLE"
     state.revision += 1
     return state
 
