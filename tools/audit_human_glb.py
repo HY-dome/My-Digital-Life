@@ -146,6 +146,7 @@ def _is_ancestor(ancestor: int, node: int, parents: list[int | None]) -> bool:
 
 
 def _validate_references(document: dict[str, Any]) -> dict[str, Any]:
+    """Validate glTF cross-references and hierarchy before reporting an asset as valid."""
     nodes = _object_array(document, "nodes")
     meshes = _object_array(document, "meshes")
     skins = _object_array(document, "skins")
