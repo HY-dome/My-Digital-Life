@@ -81,6 +81,7 @@ class MHRInferenceTests(unittest.TestCase):
 
     def test_exposes_official_semantic_face_expression_metadata(self):
         metadata = runtime_metadata()
+        self.assertEqual(metadata["model_family"], "MHR v1.2.2")
         self.assertEqual(metadata["identity_coefficient_count"], 45)
         self.assertEqual(metadata["identity_coefficient_range"], {"min": -3.0, "max": 3.0})
         self.assertEqual(metadata["model_parameter_count"], 204)
