@@ -145,3 +145,67 @@ def test_bvh_segment_bounds_preserve_narrow_phase_edge_tolerance():
     assert actual is not None
     assert actual["face_index"] == expected["face_index"] == 0
     assert actual["fraction"] == pytest.approx(expected["fraction"])
+
+
+def randomized_triangle_surface(seed=7319, face_count=72):
+    import random
+
+    rng = random.Random(seed)
+    vertices = []
+    faces = []
+    for _ in range(face_count):
+        x, y, z = (rng.uniform(-4.0, 4.0) for _ in range(3))
+        width = rng.uniform(0.1, 1.2)
+        height = rng.uniform(0.1, 1.2)
+        base = len(vertices)
+        vertices.extend([
+            [x, y, z],
+            [x + width, y, z],
+            [x, y + height, z],
+        ])
+        faces.append([base, base + 1, base + 2])
+    return build_triangle_mesh_surface(vertices, faces)
+
+
+def assert_bvh_queries_match_brute_force(surface, seed):
+    import random
+
+    rng = random.Random(seed)
+    bvh = build_triangle_mesh_bvh(surface, leaf_size=3)
+    for _ in range(40):
+        point = [rng.uniform(-6.0, 6.0) for _ in range(3)]
+        actual = closest_point_on_bvh(bvh, point)
+        expected = closest_point_on_surface(surface, point)
+        assert actual["face_index"] == expected["face_index"]
+        assert actual["point_m"] == pytest.approx(expected["point_m"])
+        assert actual["distance_m"] == pytest.approx(expected["distance_m"])
+        assert actual["barycentric"] == pytest.approx(expected["barycentric"])
+
+        start = [rng.uniform(-6.0, 6.0) for _ in range(3)]
+        end = [rng.uniform(-6.0, 6.0) for _ in range(3)]
+        expected_hit = segment_surface_intersection(surface, start, end)
+        actual_hit = segment_bvh_intersection(bvh, start, end)
+        assert (actual_hit is None) == (expected_hit is None)
+        if expected_hit is not None:
+            assert actual_hit["face_index"] == expected_hit["face_index"]
+            assert actual_hit["fraction"] == pytest.approx(expected_hit["fraction"])
+            assert actual_hit["point_m"] == pytest.approx(expected_hit["point_m"])
+
+
+def test_bvh_randomized_queries_match_brute_force_before_and_after_refit():
+    original = randomized_triangle_surface()
+    assert_bvh_queries_match_brute_force(original, seed=991)
+
+    moved_vertices = [
+        [x + 0.15 * (index % 3), y - 0.08 * (index % 5), z + 0.12 * (index % 7)]
+        for index, (x, y, z) in enumerate(original.vertices_m)
+    ]
+    deformed = build_triangle_mesh_surface(
+        moved_vertices,
+        [list(face) for face in original.triangles],
+    )
+    refitted = refit_triangle_mesh_bvh(
+        build_triangle_mesh_bvh(original, leaf_size=3),
+        deformed,
+    )
+    assert_bvh_queries_match_brute_force(deformed, seed=1991)
