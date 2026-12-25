@@ -1,0 +1,292 @@
+"""Deterministic articulated-body rig validation, joint limits and forward kinematics.
+
+This is a sandbox kinematic layer. It does not claim muscle dynamics, inverse
+kinematics, contact solving, or biomechanical accuracy.
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import BodyPoseRecord, BodyRigRecord, SimulationSessionRecord, WorldObjectRecord
+
+
+class BodyKinematicsError(ValueError):
+    """Raised when an articulated body definition or pose is invalid."""
+
+
+def _finite_vector(value, length: int, label: str) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != length:
+        raise BodyKinematicsError(f"{label} must contain exactly {length} numbers")
+    result = []
+    for component in value:
+        if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(float(component)):
+            raise BodyKinematicsError(f"{label} must contain finite numbers")
+        result.append(float(component))
+    return result
+
+
+def _normalize_quaternion(value, label: str) -> list[float]:
+    q = _finite_vector(value, 4, label)
+    norm = math.sqrt(sum(v * v for v in q))
+    if norm < 1e-8:
+        raise BodyKinematicsError(f"{label} cannot be a zero quaternion")
+    return [v / norm for v in q]
+
+
+def _qmul(a: list[float], b: list[float]) -> list[float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+
+
+def _qrotate(q: list[float], v: list[float]) -> list[float]:
+    # Unit-quaternion vector rotation without allocating intermediate objects.
+    u = q[:3]
+    uv = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]
+    uuv = [
+        u[1] * uv[2] - u[2] * uv[1],
+        u[2] * uv[0] - u[0] * uv[2],
+        u[0] * uv[1] - u[1] * uv[0],
+    ]
+    return [v[i] + 2.0 * (q[3] * uv[i] + uuv[i]) for i in range(3)]
+
+
+def _quaternion_to_euler_xyz(q: list[float]) -> list[float]:
+    x, y, z, w = q
+    sinr = 2.0 * (w * x + y * z)
+    cosr = 1.0 - 2.0 * (x * x + y * y)
+    roll = math.atan2(sinr, cosr)
+    sinp = 2.0 * (w * y - z * x)
+    pitch = math.copysign(math.pi / 2, sinp) if abs(sinp) >= 1 else math.asin(sinp)
+    siny = 2.0 * (w * z + x * y)
+    cosy = 1.0 - 2.0 * (y * y + z * z)
+    yaw = math.atan2(siny, cosy)
+    return [roll, pitch, yaw]
+
+
+def _euler_xyz_to_quaternion(e: list[float]) -> list[float]:
+    cx, cy, cz = (math.cos(v / 2.0) for v in e)
+    sx, sy, sz = (math.sin(v / 2.0) for v in e)
+    return [
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+        cx * cy * cz + sx * sy * sz,
+    ]
+
+
+def _validated_hierarchy(joints: list[dict]) -> tuple[list[dict], list[dict], list[int]]:
+    if not isinstance(joints, list) or not 1 <= len(joints) <= 512:
+        raise BodyKinematicsError("A body rig must contain 1 to 512 joints")
+    hierarchy, rest_pose, parents = [], [], []
+    names = set()
+    roots = 0
+    for index, joint in enumerate(joints):
+        if not isinstance(joint, dict) or joint.get("index") != index:
+            raise BodyKinematicsError("Joint indices must be contiguous and ordered")
+        name = joint.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 120 or name in names:
+            raise BodyKinematicsError(f"Joint {index} must have a unique non-empty name")
+        names.add(name)
+        parent = joint.get("parent_index")
+        if isinstance(parent, bool) or not isinstance(parent, int) or parent < -1 or parent >= len(joints) or parent == index:
+            raise BodyKinematicsError(f"Joint {name} has an invalid parent index")
+        roots += parent == -1
+        position = _finite_vector(joint.get("local_position_m"), 3, f"{name}.local_position_m")
+        rotation = _normalize_quaternion(joint.get("local_rotation_xyzw"), f"{name}.local_rotation_xyzw")
+        if any(abs(v) > 100 for v in position):
+            raise BodyKinematicsError(f"Joint {name} rest offset exceeds 100 meters")
+        parents.append(parent)
+        hierarchy.append({"index": index, "name": name, "parent_index": parent})
+        rest_pose.append({"local_position_m": position, "local_rotation_xyzw": rotation})
+    if roots != 1:
+        raise BodyKinematicsError("A body rig must have exactly one root")
+    state = [0] * len(joints)
+    order = []
+    def visit(index: int):
+        if state[index] == 1:
+            raise BodyKinematicsError("Body rig hierarchy contains a cycle")
+        if state[index] == 2:
+            return
+        state[index] = 1
+        parent = parents[index]
+        if parent != -1:
+            visit(parent)
+        state[index] = 2
+        order.append(index)
+    for index in range(len(joints)):
+        visit(index)
+    return hierarchy, rest_pose, order
+
+
+def _validated_limits(joint_limits: dict, hierarchy: list[dict]) -> dict:
+    if not isinstance(joint_limits, dict) or len(joint_limits) > len(hierarchy):
+        raise BodyKinematicsError("joint_limits must be a bounded object keyed by joint name")
+    known = {joint["name"] for joint in hierarchy}
+    result = {}
+    for name, bounds in joint_limits.items():
+        if name not in known or not isinstance(bounds, dict):
+            raise BodyKinematicsError(f"Unknown joint or invalid limits for {name}")
+        lower = _finite_vector(bounds.get("min", [-math.pi] * 3), 3, f"{name}.min")
+        upper = _finite_vector(bounds.get("max", [math.pi] * 3), 3, f"{name}.max")
+        if any(lo < -math.pi or hi > math.pi or lo > hi for lo, hi in zip(lower, upper)):
+            raise BodyKinematicsError(f"Joint limits for {name} must be ordered within [-pi, pi]")
+        result[name] = {"min": lower, "max": upper}
+    return result
+
+
+def register_body_rig(
+    db: Session, *, entity_id: str, simulation_id: str, object_id: str,
+    joints: list[dict], rig_format: str = "generic_local_v1",
+    joint_limits: dict | None = None,
+) -> dict:
+    if rig_format not in {"generic_local_v1", "mhr_global_converted_v1"}:
+        raise BodyKinematicsError("Unsupported body rig format")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyKinematicsError("A running simulation owned by this life is required")
+    obj = db.scalar(select(WorldObjectRecord).where(
+        WorldObjectRecord.object_id == object_id,
+        WorldObjectRecord.simulation_id == simulation_id,
+        WorldObjectRecord.entity_id == entity_id,
+        WorldObjectRecord.is_active.is_(True),
+        WorldObjectRecord.kind == "agent",
+    ))
+    if obj is None:
+        raise BodyKinematicsError("A rig must attach to an active agent object in this simulation")
+    existing = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.object_id == object_id,
+    ))
+    if existing is not None:
+        raise BodyKinematicsError("This agent already has a registered body rig")
+    hierarchy, rest_pose, order = _validated_hierarchy(joints)
+    limits = _validated_limits(joint_limits or {}, hierarchy)
+    record = BodyRigRecord(
+        rig_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+        object_id=object_id, rig_format=rig_format, joint_count=len(hierarchy),
+        hierarchy=hierarchy, rest_pose=rest_pose, joint_limits=limits,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(record)
+    db.commit()
+    return {
+        "rig_id": record.rig_id, "simulation_id": simulation_id,
+        "entity_id": entity_id, "object_id": object_id,
+        "rig_format": rig_format, "joint_count": len(hierarchy),
+        "joint_order": order,
+    }
+
+
+def apply_body_pose(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    rotations: dict[str, list[float]],
+) -> dict:
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyKinematicsError("A running simulation owned by this life is required")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.rig_id == rig_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.entity_id == entity_id,
+    ))
+    if rig is None:
+        raise BodyKinematicsError("Body rig not found for this life and simulation")
+    if not isinstance(rotations, dict) or len(rotations) > rig.joint_count:
+        raise BodyKinematicsError("rotations must be a bounded map of joint names to quaternions")
+    names = {joint["name"] for joint in rig.hierarchy}
+    if any(name not in names for name in rotations):
+        raise BodyKinematicsError("Pose contains a joint name not present in this rig")
+    requested = {name: _normalize_quaternion(value, f"{name}.rotation") for name, value in rotations.items()}
+    order = []
+    by_index = {joint["index"]: joint for joint in rig.hierarchy}
+    for index in range(rig.joint_count):
+        order.append(index)
+    parent_order = []
+    visited = set()
+    def visit(index: int):
+        if index in visited:
+            return
+        parent = by_index[index]["parent_index"]
+        if parent != -1:
+            visit(parent)
+        visited.add(index)
+        parent_order.append(index)
+    for index in order:
+        visit(index)
+
+    local_transforms = [None] * rig.joint_count
+    global_transforms = [None] * rig.joint_count
+    limit_hits = []
+    for index in parent_order:
+        joint = by_index[index]
+        name = joint["name"]
+        rest = rig.rest_pose[index]
+        delta = requested.get(name, [0.0, 0.0, 0.0, 1.0])
+        euler = _quaternion_to_euler_xyz(delta)
+        bounds = rig.joint_limits.get(name, {"min": [-math.pi] * 3, "max": [math.pi] * 3})
+        clamped = [min(max(value, bounds["min"][axis]), bounds["max"][axis]) for axis, value in enumerate(euler)]
+        if any(abs(clamped[axis] - euler[axis]) > 1e-8 for axis in range(3)):
+            limit_hits.append({"joint": name, "requested_euler_xyz": euler, "applied_euler_xyz": clamped})
+        applied_delta = _euler_xyz_to_quaternion(clamped)
+        local_q = _qmul(rest["local_rotation_xyzw"], applied_delta)
+        norm = math.sqrt(sum(v * v for v in local_q))
+        local_q = [v / norm for v in local_q]
+        local_p = rest["local_position_m"]
+        parent = joint["parent_index"]
+        if parent == -1:
+            global_p = list(local_p)
+            global_q = local_q
+        else:
+            parent_global = global_transforms[parent]
+            rotated = _qrotate(parent_global["global_rotation_xyzw"], local_p)
+            global_p = [parent_global["global_position_m"][axis] + rotated[axis] for axis in range(3)]
+            global_q = _qmul(parent_global["global_rotation_xyzw"], local_q)
+            qnorm = math.sqrt(sum(v * v for v in global_q))
+            global_q = [v / qnorm for v in global_q]
+        local_transforms[index] = {
+            "index": index, "name": name, "parent_index": parent,
+            "local_position_m": local_p, "local_rotation_xyzw": local_q,
+        }
+        global_transforms[index] = {
+            "index": index, "name": name, "parent_index": parent,
+            "global_position_m": global_p, "global_rotation_xyzw": global_q,
+        }
+    current_revision = db.scalar(select(func.max(BodyPoseRecord.revision)).where(
+        BodyPoseRecord.rig_id == rig_id,
+    )) or 0
+    revision = int(current_revision) + 1
+    now = datetime.now(timezone.utc)
+    pose = BodyPoseRecord(
+        pose_id=str(uuid4()), rig_id=rig_id, simulation_id=simulation_id,
+        entity_id=entity_id, revision=revision, requested_rotations=requested,
+        applied_local_transforms=local_transforms, global_transforms=global_transforms,
+        limit_hits=limit_hits, created_at=now,
+    )
+    db.add(pose)
+    db.commit()
+    return {
+        "pose_id": pose.pose_id, "rig_id": rig_id, "revision": revision,
+        "joint_count": rig.joint_count, "local_transforms": local_transforms,
+        "global_transforms": global_transforms, "limit_hits": limit_hits,
+    }
