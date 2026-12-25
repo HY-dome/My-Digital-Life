@@ -2,12 +2,13 @@
 
 import hashlib
 import math
+from uuid import uuid4
 from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import MemoryEmbeddingRecord, MemoryRecord
+from ..models import LifeRecord, MemoryEmbeddingRecord, MemoryRecord
 
 
 def _terms(value: str) -> set[str]:
@@ -55,7 +56,11 @@ def retrieve_hybrid_memories(
     if query_embedding is not None:
         if not provider or not model or not 1 <= len(query_embedding) <= 4096:
             raise ValueError("A query vector requires provider, model, and valid dimensions")
-        if any(not math.isfinite(float(value)) for value in query_embedding):
+        try:
+            query_embedding = [float(value) for value in query_embedding]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Query embedding must contain numeric values") from exc
+        if any(not math.isfinite(value) for value in query_embedding):
             raise ValueError("Query embedding contains non-finite values")
 
     now = datetime.now(timezone.utc)
@@ -82,8 +87,13 @@ def retrieve_hybrid_memories(
         semantic = None
         if semantic_available and memory.memory_id in vectors:
             row = vectors[memory.memory_id]
-            if row.dimensions == len(query_embedding) and len(row.vector) == row.dimensions:
-                semantic = max(0.0, min(1.0, (_cosine(query_embedding, row.vector) + 1.0) / 2.0))
+            if row.dimensions == len(query_embedding) and isinstance(row.vector, list) and len(row.vector) == row.dimensions:
+                try:
+                    stored_vector = [float(value) for value in row.vector]
+                except (TypeError, ValueError):
+                    stored_vector = []
+                if len(stored_vector) == row.dimensions and all(math.isfinite(value) for value in stored_vector):
+                    semantic = max(0.0, min(1.0, (_cosine(query_embedding, stored_vector) + 1.0) / 2.0))
         if semantic is None:
             score = lexical
         else:
@@ -116,3 +126,61 @@ def retrieve_hybrid_memories(
 
 def memory_content_fingerprint(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+
+async def index_memory_embedding(db: Session, *, memory_id: str, provider) -> MemoryEmbeddingRecord:
+    """Index one eligible memory only when an explicit embedding provider is supplied."""
+    memory = db.get(MemoryRecord, memory_id)
+    if memory is None:
+        raise ValueError("Memory not found")
+    if memory.is_archived:
+        raise ValueError("Archived memory cannot be embedded")
+    now = datetime.now(timezone.utc)
+    if memory.expires_at is not None and memory.expires_at <= now:
+        raise ValueError("Expired memory cannot be embedded")
+    provider_name = getattr(provider, "name", None)
+    model_name = getattr(provider, "model", None)
+    if not isinstance(provider_name, str) or not provider_name or not isinstance(model_name, str) or not model_name:
+        raise ValueError("Embedding provider identity is invalid")
+
+    content_hash = memory_content_fingerprint(memory.content)
+    existing = db.scalar(select(MemoryEmbeddingRecord).where(
+        MemoryEmbeddingRecord.memory_id == memory_id,
+        MemoryEmbeddingRecord.provider == provider_name,
+        MemoryEmbeddingRecord.model == model_name,
+    ))
+    if existing is not None and existing.content_sha256 == content_hash:
+        return existing
+
+    vector = await provider.embed(memory.content)
+    if not isinstance(vector, list) or not 1 <= len(vector) <= 4096:
+        raise ValueError("Embedding provider returned an invalid vector")
+    try:
+        vector = [float(value) for value in vector]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Embedding provider returned non-numeric values") from exc
+    if any(not math.isfinite(value) for value in vector):
+        raise ValueError("Embedding provider returned non-finite values")
+
+    if existing is None:
+        existing = MemoryEmbeddingRecord(
+            embedding_id=str(uuid4()),
+            memory_id=memory.memory_id,
+            entity_id=memory.entity_id,
+            provider=provider_name,
+            model=model_name,
+            dimensions=len(vector),
+            content_sha256=content_hash,
+            vector=vector,
+            created_at=now,
+        )
+        db.add(existing)
+    else:
+        existing.dimensions = len(vector)
+        existing.content_sha256 = content_hash
+        existing.vector = vector
+        existing.created_at = now
+    db.commit()
+    db.refresh(existing)
+    return existing
