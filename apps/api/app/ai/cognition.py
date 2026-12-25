@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from .agents import AgentRole, AgentRun, AgentRunner, AgentTask
 from .context import build_cognition_context
 from .router import ModelRouter
-from ..models import AgentCycleRecord, AgentProposalRecord
+from ..models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord
 
 
 def _utc_now() -> datetime:
@@ -189,6 +189,22 @@ def read_cycle_audit(db: Session, *, entity_id: str, cycle_id: str) -> dict[str,
         "error": cycle.error,
         "started_at": cycle.started_at,
         "finished_at": cycle.finished_at,
+        "reviews": [
+            {
+                "review_id": item.review_id,
+                "proposal_id": item.proposal_id,
+                "reviewer_id": item.reviewer_id,
+                "decision": item.decision,
+                "note": item.note,
+                "created_at": item.created_at,
+            }
+            for item in db.scalars(
+                select(AgentProposalReviewRecord)
+                .where(AgentProposalReviewRecord.entity_id == entity_id)
+                .where(AgentProposalReviewRecord.proposal_id.in_([p.proposal_id for p in cycle.proposals]))
+                .order_by(AgentProposalReviewRecord.created_at)
+            ).all()
+        ],
         "proposals": [
             {
                 "proposal_id": item.proposal_id,
