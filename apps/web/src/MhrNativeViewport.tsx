@@ -743,7 +743,7 @@ export default function MhrNativeViewport({
           <label>ACTION BINDING REGISTRY</label>
           <small>Current captured timeline only. A human semantic review is required; this record is a curator attestation, not automated proof of action meaning.</small>
           <select aria-label="Action label" value={bindingAction} onChange={(event) => setBindingAction(event.target.value as MhrClipAction)}>
-            {MHR_CLIP_ACTIONS.filter((action) => action !== "IDLE").map((action) => <option key={action} value={action}>{action}</option>)}
+            {MHR_CLIP_ACTIONS.map((action) => <option key={action} value={action}>{action}</option>)}
           </select>
           <input aria-label="Semantic reviewer" placeholder="Reviewer identifier" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
           <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
