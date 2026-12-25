@@ -165,3 +165,11 @@ A verification record must include the exact commit, command, environment, date,
 - Approval revalidates source IDs, same-entity ownership, episodic type, archive/expiry state, and content fingerprint. It then writes a long-term semantic memory with exact provenance and the decision record in the same transaction.
 - Rejection records the decision but does not promote a memory. AI agents cannot make decisions.
 - Added tests for owner approval, outsider rejection, rejection without promotion, expired evidence, and duplicate decisions. Tests are committed but have not been executed with readable CI output.
+
+
+## Latest CI runner check — run #756
+
+- Push workflow run #756 was triggered by the memory review implementation. All five jobs concluded `failure`, but the jobs endpoint returned `steps: null` and `logs_url: null` for every job.
+- There is no readable evidence that migration 0010, API tests, or other CI commands executed. The review service and migration remain unverified; this run is neither a test pass nor evidence of a source-level failure.
+- The memory decision log is append-only by application contract only. Direct database modification is not prevented; database triggers and cryptographic tamper evidence remain future work.
+- At inspection, `develop` was 776 commits ahead of `main` and 0 behind. `main` remains unchanged.
