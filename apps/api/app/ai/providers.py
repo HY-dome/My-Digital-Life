@@ -10,8 +10,9 @@ from .contracts import ModelRequest, ModelResponse, ModelProviderError
 class MockProvider:
     name = "mock"
 
-    def __init__(self, response_text: str = "MOCK_PROVIDER_RESPONSE") -> None:
+    def __init__(self, response_text: str = "MOCK_PROVIDER_RESPONSE", provider_id: str = "mock") -> None:
         self.response_text = response_text
+        self.name = provider_id
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
         return ModelResponse(
@@ -40,6 +41,7 @@ class OpenAICompatibleProvider:
         api_key: str,
         timeout_seconds: float = 30.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        provider_id: str = "openai_compatible",
     ) -> None:
         parsed = urlparse(base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
@@ -53,6 +55,7 @@ class OpenAICompatibleProvider:
             raise ValueError("AI API key must not be empty")
         if timeout_seconds <= 0 or timeout_seconds > 120:
             raise ValueError("AI timeout must be between 0 and 120 seconds")
+        self.name = provider_id
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout_seconds = timeout_seconds
