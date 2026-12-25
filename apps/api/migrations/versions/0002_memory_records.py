@@ -27,6 +27,11 @@ def upgrade() -> None:
         sa.Column("recall_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("last_recalled_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.CheckConstraint("memory_type IN ('episodic', 'semantic', 'procedural', 'autobiographical')", name="ck_memory_type"),
+        sa.CheckConstraint("memory_tier IN ('working', 'short_term', 'long_term')", name="ck_memory_tier"),
+        sa.CheckConstraint("importance >= 0 AND importance <= 1", name="ck_memory_importance"),
+        sa.CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_memory_confidence"),
+        sa.CheckConstraint("occurred_at IS NULL OR expires_at IS NULL OR expires_at > occurred_at", name="ck_memory_expiry_after_occurrence"),
     )
     op.create_index("ix_memory_entity_tier_created", "memory_records", ["entity_id", "memory_tier", "created_at"])
     op.create_index("ix_memory_entity_kind", "memory_records", ["entity_id", "memory_type"])
