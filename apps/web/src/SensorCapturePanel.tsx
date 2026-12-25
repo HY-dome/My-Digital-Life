@@ -223,7 +223,10 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
         { method: "POST" }
       );
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "视觉分析失败");
+      if (!response.ok) {
+        if (response.status === 404 || response.status === 502) setUploadedMediaRef(null);
+        throw new Error(data.detail ?? "视觉分析失败");
+      }
       setUploadedMediaRef(null);
       const findings = Array.isArray(data.findings) ? data.findings : [];
       const summary = findings.slice(0, 3).map((item: { statement?: string; evidence_status?: string }) =>
