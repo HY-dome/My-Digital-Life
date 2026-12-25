@@ -128,6 +128,7 @@ def build_router_from_environment() -> ModelRouter:
                 timeout_seconds=timeout_seconds,
                 provider_id=provider_id,
                 modalities=modalities,
+                audio_transcription_model=config.get("audio_transcription_model"),
             )
         else:
             raise ValueError(f"Unsupported AI provider type for {provider_id}")
