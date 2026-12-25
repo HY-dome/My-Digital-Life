@@ -18,8 +18,9 @@ type MhrPoseParameter = {
   name: string;
   label: string;
   category: string;
-  min: number;
-  max: number;
+  min: number | null;
+  max: number | null;
+  bounded: boolean;
   value: number;
   joints: string[];
 };
@@ -131,9 +132,11 @@ export default function MhrNativeViewport() {
               if (!item || typeof item !== "object") return false;
               const value = item as Record<string, unknown>;
               return Number.isInteger(value.index) && typeof value.name === "string" &&
-                typeof value.category === "string" && typeof value.min === "number" &&
-                typeof value.max === "number" && Number.isFinite(value.min) &&
-                Number.isFinite(value.max) && value.min <= value.max &&
+                typeof value.category === "string" && typeof value.bounded === "boolean" &&
+                (value.bounded
+                  ? typeof value.min === "number" && typeof value.max === "number" &&
+                    Number.isFinite(value.min) && Number.isFinite(value.max) && value.min <= value.max
+                  : value.min === null && value.max === null) &&
                 Array.isArray(value.joints) && value.joints.every((joint) => typeof joint === "string");
             }))) {
           throw new Error("MHR runtime returned invalid pose parameter metadata");
@@ -210,7 +213,7 @@ export default function MhrNativeViewport() {
   const applyPoseParameter = async () => {
     const surface = surfaceRef.current;
     const parameter = poseParameters[selectedPoseIndex];
-    if (!surface || !surfaceReady || !parameter || applyingPose || applyingExpression) return;
+    if (!surface || !surfaceReady || !parameter || !parameter.bounded || applyingPose || applyingExpression) return;
     const coefficients = [...poseCoefficients];
     coefficients[selectedPoseIndex] = poseValue;
     setApplyingPose(true);
@@ -253,12 +256,14 @@ export default function MhrNativeViewport() {
           }} disabled={applyingPose || applyingExpression}>
             {poseParameters.map((parameter) => <option key={parameter.index} value={parameter.index}>{String(parameter.index + 1).padStart(3, "0")} · {parameter.name} · {parameter.category}</option>)}
           </select>
-          <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
-            setPoseValue(Number(event.target.value));
-          }} disabled={applyingPose || applyingExpression}/>
-          <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
+          {selectedPoseParameter.bounded && selectedPoseParameter.min !== null && selectedPoseParameter.max !== null ? <>
+            <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
+              setPoseValue(Number(event.target.value));
+            }} disabled={applyingPose || applyingExpression}/>
+            <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
+          </> : <small>NO EXPLICIT MHR MIN/MAX LIMIT · EDITING DISABLED</small>}
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={applyingPose || applyingExpression}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
         </section>}
         <section className="mhr-expression-control">
           <label htmlFor="mhr-expression">FACIAL EXPRESSION</label>
