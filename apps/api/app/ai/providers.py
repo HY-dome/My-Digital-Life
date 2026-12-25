@@ -27,8 +27,6 @@ class MockProvider:
 
 
 class OpenAICompatibleProvider:
-    capabilities = ModelCapabilities()
-
     """Adapter for chat-completions-compatible endpoints.
 
     The endpoint and API key must be supplied by trusted server configuration.
@@ -36,6 +34,7 @@ class OpenAICompatibleProvider:
     """
 
     name = "openai_compatible"
+    capabilities = ModelCapabilities()
 
     def __init__(
         self,
