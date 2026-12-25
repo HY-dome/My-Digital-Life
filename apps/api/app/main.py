@@ -505,6 +505,8 @@ def update_goal(entity_id: str, goal_id: str, update: GoalUpdate):
     changes = update.model_dump(exclude_unset=True)
     if not changes:
         raise HTTPException(status_code=422, detail="At least one goal field must be updated")
+    if any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Goal update fields cannot be null")
     with SessionLocal() as db:
         _get_life(db, entity_id)
         record = db.scalar(select(GoalRecord).where(
@@ -516,7 +518,7 @@ def update_goal(entity_id: str, goal_id: str, update: GoalUpdate):
         if "status" in changes and changes["status"] != record.status:
             if changes["status"] not in _GOAL_TRANSITIONS[record.status]:
                 raise HTTPException(status_code=409, detail="Invalid goal status transition")
-        if changes.get("status") == "completed" and "progress" not in changes:
+        if changes.get("status") == "completed":
             changes["progress"] = 1.0
         for key, value in changes.items():
             setattr(record, key, value)
