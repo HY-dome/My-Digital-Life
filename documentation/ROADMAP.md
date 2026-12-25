@@ -25,7 +25,7 @@
 - [ ] Read-only entity-scoped memory/goal/drive context builder (implemented; runtime verification pending)
 - [ ] Internal cognition-cycle orchestration: perception → memory → planner → safety; outcome-grounded reflection (implemented; runtime verification pending)
 - [ ] Durable cognition-cycle/proposal audit records and entity-scoped audit reader (implemented; runtime verification pending)
-- [ ] Authenticated human review workflow with immutable review history
+- [ ] Authenticated human review workflow with append-only decision events (internal permission-gated service implemented; authentication integration and database-level tamper evidence pending)
 - [ ] Connect agents to semantic memory retrieval and independent safety review
 - [ ] pgvector embeddings and semantic retrieval
 
