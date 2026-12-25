@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -176,6 +176,25 @@ def build_cognition_context(
                     "contact_ground": rigid_frame.contact_ground if rigid_frame else False,
                     "normal_impulse_ns": rigid_frame.normal_impulse_ns if rigid_frame else 0.0,
                 }
+            balance_profile = db.scalar(select(BodyBalanceProfileRecord).where(
+                BodyBalanceProfileRecord.entity_id == entity_id,
+                BodyBalanceProfileRecord.simulation_id == active_simulation.simulation_id,
+                BodyBalanceProfileRecord.rig_id == rig.rig_id,
+            ))
+            balance_frame = db.scalar(select(BodyBalanceFrameRecord).where(
+                BodyBalanceFrameRecord.entity_id == entity_id,
+                BodyBalanceFrameRecord.simulation_id == active_simulation.simulation_id,
+                BodyBalanceFrameRecord.rig_id == rig.rig_id,
+            ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+            balance_state = None
+            if balance_profile is not None:
+                balance_state = {
+                    "latest_revision": balance_frame.revision if balance_frame else 0,
+                    "center_of_mass_xyz_m": balance_frame.center_of_mass_xyz_m if balance_frame else None,
+                    "support_contacts": balance_frame.support_contacts if balance_frame else [],
+                    "stability_margin_m": balance_frame.stability_margin_m if balance_frame else None,
+                    "stable": balance_frame.stable if balance_frame else None,
+                }
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
@@ -186,6 +205,7 @@ def build_cognition_context(
                 "muscles": muscle_states,
                 "joint_dynamics": joint_states,
                 "rigid_body": rigid_body_state,
+                "balance": balance_state,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
