@@ -120,3 +120,11 @@ The browser client now includes `apps/web/src/coordinate-basis-calibration.ts`. 
 
 Left-handed bases and reflections are intentionally rejected: a quaternion represents a proper rotation, not a reflection. If the source and target coordinate systems differ in handedness, that must be resolved by an explicit geometry/axis conversion stage rather than silently forced into quaternion conjugation. This module does not infer axis conventions from GLB metadata and does not calibrate anatomical joint roll. The matrices must be measured or declared from trusted asset metadata. Tests cover identity, a 90-degree axis rotation, non-orthogonal matrices, reflections, non-finite input, and invalid vectors.
 
+## Reviewed rig calibration pipeline
+
+`apps/web/src/rig-calibration-pipeline.ts` joins the existing structure audit and rest-rotation comparison into a reviewable calibration report. It evaluates only caller-supplied approved source/target pairs; name-based suggestions are never promoted automatically. The report includes hierarchy and local segment-length checks plus each mapped pair's rest-rotation angular difference.
+
+`createApprovedRetargetConfig()` produces a runtime retarget configuration only when the approved structure passes its configured checks. It requires a valid coordinate-basis calibration and an explicit translation policy for every approved source joint. Translation scales are never inferred from bone-length ratios, and translation remains opt-in. The configuration retains the supplied rest/current skeletons and explicit pair list; callers can then pass it to the existing pose builder. Rest-rotation differences are diagnostics rather than a rejection threshold because the retargeter preserves the target rest orientation and applies source animation deltas in the calibrated basis.
+
+This is a software calibration pipeline, not an automatic anatomical rig solver. It does not establish that two joints are anatomically equivalent, repair topology, infer mirrored/reflected coordinate systems, or validate final skin deformation. Human review and a real licensed target asset remain required.
+
