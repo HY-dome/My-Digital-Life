@@ -439,6 +439,8 @@ class AgentProposalRecord(Base):
     reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    executed_pose_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     cycle: Mapped[AgentCycleRecord] = relationship(back_populates="proposals")
@@ -700,7 +702,7 @@ class BalanceControlProposalRecord(Base):
     __table_args__ = (
         UniqueConstraint("profile_id", "revision", name="uq_balance_control_proposal_revision"),
         CheckConstraint("revision >= 1", name="ck_balance_control_proposal_revision"),
-        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_balance_control_proposal_status"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'executed')", name="ck_balance_control_proposal_status"),
         Index("ix_balance_control_proposals_entity_status", "entity_id", "status"),
     )
 
