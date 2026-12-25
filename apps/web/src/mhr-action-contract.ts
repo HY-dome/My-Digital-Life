@@ -1,0 +1,100 @@
+import {
+  validateMhrMotionClip,
+  type MhrMotionClip,
+  type MhrPoseParameterLimit
+} from "./mhr-motion-timeline";
+
+/** Life actions that may be backed by an MHR motion clip. PAUSE and STOP are safety controls, not clips. */
+export const MHR_CLIP_ACTIONS = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"] as const;
+export type MhrClipAction = typeof MHR_CLIP_ACTIONS[number];
+
+export type MhrActionRuntimeMetadata = {
+  modelFamily: string;
+  identityMin: number;
+  identityMax: number;
+  poseLimits: MhrPoseParameterLimit[];
+};
+
+export type MhrActionBinding = {
+  action: MhrClipAction;
+  clipId: string;
+  modelFamily: string;
+  source: "runtime-capture" | "validated-import";
+  loop: "repeat" | "once";
+  returnToIdle: boolean;
+  clip: MhrMotionClip;
+};
+
+export type MhrActionResolution =
+  | { available: true; action: MhrClipAction; binding: MhrActionBinding }
+  | {
+      available: false;
+      action: string;
+      reason:
+        | "unsupported-action"
+        | "missing-binding"
+        | "invalid-binding"
+        | "model-family-mismatch"
+        | "invalid-clip"
+        | "no-motion-data";
+      detail: string;
+    };
+
+function hasAnimatedChannels(clip: MhrMotionClip): boolean {
+  const first = clip.keyframes[0];
+  return clip.keyframes.slice(1).some((frame) =>
+    frame.modelParameters.some((value, index) => value !== first.modelParameters[index]) ||
+    frame.faceExpressionCoeffs.some((value, index) => value !== first.faceExpressionCoeffs[index])
+  );
+}
+
+/**
+ * Resolves an action only when an explicit, curator-supplied binding points to a clip
+ * that validates against the active runtime metadata. This validates the data contract;
+ * it does not prove that a clip's motion semantically matches its action label.
+ */
+export function resolveMhrActionBinding(
+  action: string,
+  bindings: Partial<Record<MhrClipAction, MhrActionBinding>>,
+  metadata: MhrActionRuntimeMetadata
+): MhrActionResolution {
+  if (!MHR_CLIP_ACTIONS.includes(action as MhrClipAction)) {
+    return { available: false, action, reason: "unsupported-action", detail: "Action is not an MHR clip action." };
+  }
+  const actionId = action as MhrClipAction;
+  const binding = bindings[actionId];
+  if (!binding) {
+    return { available: false, action, reason: "missing-binding", detail: `No verified clip binding is registered for ${actionId}.` };
+  }
+  if (binding.action !== actionId || !binding.clipId.trim() ||
+      !binding.modelFamily.trim() || !["runtime-capture", "validated-import"].includes(binding.source) ||
+      !["repeat", "once"].includes(binding.loop) || typeof binding.returnToIdle !== "boolean") {
+    return { available: false, action, reason: "invalid-binding", detail: "Action binding metadata is incomplete or inconsistent." };
+  }
+  if (binding.modelFamily !== metadata.modelFamily) {
+    return { available: false, action, reason: "model-family-mismatch", detail: "Action clip was authored for a different MHR model family." };
+  }
+  try {
+    validateMhrMotionClip(binding.clip, {
+      identityMin: metadata.identityMin,
+      identityMax: metadata.identityMax,
+      poseLimits: metadata.poseLimits
+    });
+  } catch (error) {
+    return {
+      available: false,
+      action,
+      reason: "invalid-clip",
+      detail: error instanceof Error ? error.message : "MHR action clip validation failed."
+    };
+  }
+  if (actionId !== "IDLE" && !hasAnimatedChannels(binding.clip)) {
+    return {
+      available: false,
+      action,
+      reason: "no-motion-data",
+      detail: `The ${actionId} clip contains no changing pose or facial-expression channels.`
+    };
+  }
+  return { available: true, action: actionId, binding };
+}
