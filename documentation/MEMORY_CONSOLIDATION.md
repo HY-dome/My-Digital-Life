@@ -24,3 +24,7 @@ Each candidate stores:
 ## Next stages
 
 Add reviewer authorization and append-only candidate decisions, then a promotion service that copies only approved candidates while preserving their source IDs and timestamps. Semantic embedding retrieval remains a separate replaceable adapter; it must not weaken provenance checks.
+
+## Cognition context integration
+
+Pending candidates are supplied to the cognition context as a separate field named `pending_memory_candidates`. They are never merged into `relevant_memories` and carry the explicit marker `pending_review_not_a_fact`. This allows later agents and reviewers to inspect evidence without silently treating an unapproved candidate as established knowledge.
