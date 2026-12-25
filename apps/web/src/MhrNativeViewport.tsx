@@ -18,6 +18,7 @@ import {
   type MhrActionBinding,
   type MhrClipAction
 } from "./mhr-action-contract";
+import { createMhrActionPoseEvidence } from "./mhr-action-evidence";
 import {
   createMhrActionExecution,
   transitionMhrActionExecution,
@@ -125,6 +126,7 @@ export default function MhrNativeViewport({
   const [activeExecution, setActiveExecution] = useState<MhrActionExecution | null>(null);
   const handledRequestRef = useRef<string | null>(null);
   const playbackClipRevisionRef = useRef(-1);
+  const finalPoseEvidenceRef = useRef<ReturnType<typeof createMhrActionPoseEvidence> | null>(null);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
 
@@ -498,6 +500,9 @@ export default function MhrNativeViewport({
           }, { signal });
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
           if (signal.aborted || !result) return;
+          if (sample.timeMs >= resolution.binding.clip.durationMs) {
+            finalPoseEvidenceRef.current = createMhrActionPoseEvidence(result.skeleton, sample.timeMs);
+          }
           setIdentityCoefficients(sample.identity_coeffs);
           setPoseCoefficients(sample.model_parameters);
           setExpressionCoefficients(sample.face_expr_coeffs);
@@ -813,6 +818,7 @@ export default function MhrNativeViewport({
     playbackControllerRef.current?.dispose();
     const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
     const running = transitionMhrActionExecution(queued, "running");
+    finalPoseEvidenceRef.current = null;
     publish(running);
     setError("");
     setPlaybackState("playing");
@@ -851,8 +857,12 @@ export default function MhrNativeViewport({
         },
         onComplete: () => {
           setPlaybackState("stopped");
-          setStatus(`ACTION ${action} COMPLETED · FINAL FRAME APPLIED`);
-          publish(transitionMhrActionExecution(running, "completed", "Final MHR frame was accepted by the active surface runtime."));
+          const evidence = finalPoseEvidenceRef.current;
+          const detail = evidence
+            ? `Animation completed; final MHR frame accepted; pose verification remains unverified (${evidence.jointCount} skeleton joints returned).`
+            : "Animation completed, but no final skeleton evidence was captured; pose verification is unverified.";
+          setStatus(`ACTION ${action} ANIMATION COMPLETED · POSE UNVERIFIED`);
+          publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
         }
       }
     );
