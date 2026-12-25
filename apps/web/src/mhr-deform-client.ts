@@ -52,7 +52,7 @@ function validateResponse(value: unknown, maxVertexCount: number): MhrDeformResp
   if ((data.vertex_count as number) > maxVertexCount) {
     throw new Error(`MHR response vertex count exceeds configured limit: ${data.vertex_count} > ${maxVertexCount}`);
   }
-  let vertexBytes;
+  let vertexBytes: string;
   try {
     vertexBytes = atob(data.vertices as string);
   } catch {
