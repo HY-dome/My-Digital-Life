@@ -246,6 +246,40 @@ def test_one_muscle_distributes_geometric_torque_to_multiple_joints():
         assert states["upper_arm"]["applied_torque_nm"][2] > 0
         assert states["root"]["applied_torque_nm"][2] == pytest.approx(0.0, abs=1e-8)
 
+
+def test_multi_joint_muscle_requires_geometric_moment_arm_mode():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(ValueError, match="require geometric"):
+            configure_muscle_profile(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], name="invalid_multi_joint",
+                origin_joint="root", insertion_joint="upper_arm",
+                target_joint="upper_arm", max_isometric_force_n=100,
+                optimal_fiber_length_m=1, tendon_slack_length_m=0,
+                pennation_angle_rad=0, moment_arm_m=0.05,
+                torque_axis_xyz=[0, 0, 1], moment_arm_mode="fixed",
+                joint_contributions=[{"target_joint": "root", "torque_axis_xyz": [0, 0, 1]}],
+            )
+
+
+def test_multi_joint_muscle_rejects_duplicate_target_joint():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(ValueError, match="duplicate target joints"):
+            configure_muscle_profile(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], name="duplicate_multi_joint",
+                origin_joint="root", insertion_joint="upper_arm",
+                target_joint="upper_arm", max_isometric_force_n=100,
+                optimal_fiber_length_m=1, tendon_slack_length_m=0,
+                pennation_angle_rad=0, moment_arm_m=0.05,
+                torque_axis_xyz=[0, 0, 1], moment_arm_mode="geometric",
+                joint_contributions=[{"target_joint": "upper_arm", "torque_axis_xyz": [0, 0, 1]}],
+            )
+
 def test_muscle_profile_rejects_guide_point_outside_rig():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
