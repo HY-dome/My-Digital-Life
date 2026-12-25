@@ -1,0 +1,78 @@
+import { describe, expect, it, vi } from "vitest";
+import { MhrDeformClient, type MhrDeformRequest } from "./mhr-deform-client";
+import { MhrRigFrameIngestor } from "./mhr-rig-frame-ingestor";
+import { TimestampedRigPoseBuffer } from "./timestamped-rig-pose-buffer";
+
+const request: MhrDeformRequest = {
+  identity_coeffs: Array(45).fill(0),
+  model_parameters: Array(204).fill(0),
+  face_expr_coeffs: Array(72).fill(0)
+};
+const identity = [0, 0, 0, 1] as [number, number, number, number];
+const response = {
+  coordinate_units: "meters",
+  vertex_count: 1,
+  components_per_vertex: 3,
+  encoding: "base64-float32-little-endian",
+  vertices: "AAAAAA==",
+  skeleton: {
+    space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
+    scale_semantics: "uniform_multiplicative", joint_count: 1,
+    joints: [{ index: 0, name: "root", parent_index: -1,
+      global_position_m: [0, 0, 0], global_rotation_xyzw: identity, global_scale: 1 }]
+  }
+};
+const jsonResponse = (body: unknown, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => body,
+  text: async () => JSON.stringify(body)
+}) as Response;
+
+describe("MhrDeformClient", () => {
+  it("sends a validated one-shot request and returns the checked response", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse(response));
+    const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    await expect(client.deform(request)).resolves.toMatchObject({ vertex_count: 1, skeleton: { joint_count: 1 } });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "POST" });
+  });
+
+  it("rejects malformed request dimensions before network access", async () => {
+    const fetchImpl = vi.fn();
+    const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    await expect(client.deform({ ...request, model_parameters: [0] })).rejects.toThrow(/204 finite numbers/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid response skeleton metadata", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      ...response, skeleton: { ...response.skeleton, joint_count: 0 }
+    }));
+    const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    await expect(client.deform(request)).rejects.toThrow(/skeleton/);
+  });
+
+  it("surfaces HTTP failures and supports caller cancellation", async () => {
+    const failed = new MhrDeformClient({ fetchImpl: (async () => jsonResponse({ detail: "model unavailable" }, 503)) as typeof fetch });
+    await expect(failed.deform(request)).rejects.toThrow(/HTTP 503/);
+    const controller = new AbortController();
+    controller.abort();
+    const client = new MhrDeformClient({ fetchImpl: vi.fn() as unknown as typeof fetch });
+    await expect(client.deform(request, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("sends valid skeletons through the explicit ingestor lifecycle", async () => {
+    const client = new MhrDeformClient({ fetchImpl: (async () => jsonResponse(response)) as typeof fetch });
+    const buffer = new TimestampedRigPoseBuffer();
+    const ingestor = new MhrRigFrameIngestor(buffer);
+    await expect(client.requestAndIngest(request, ingestor, 10)).resolves.toMatchObject({
+      accepted: false, reason: "not-running"
+    });
+    ingestor.start();
+    await expect(client.requestAndIngest(request, ingestor, 20)).resolves.toMatchObject({
+      accepted: true, sequence: 1, bufferedFrames: 1
+    });
+    expect(buffer.sample(20)?.skeleton.joints[0].name).toBe("root");
+  });
+});
