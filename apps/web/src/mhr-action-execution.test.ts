@@ -45,4 +45,28 @@ describe("MHR action execution lifecycle", () => {
     expect(queued.revision).toBe(0);
     expect(running.status).toBe("running");
   });
+  it("tracks pause and resume without treating either as completion", () => {
+    const queued = createMhrActionExecution("req-pause", "WAVE", "clip-wave");
+    const running = transitionMhrActionExecution(queued, "running");
+    const paused = transitionMhrActionExecution(running, "paused", "Paused by user.");
+    const resumed = transitionMhrActionExecution(paused, "running");
+    const cancelled = transitionMhrActionExecution(paused, "cancelled", "Emergency stop.");
+    expect([paused.status, paused.revision]).toEqual(["paused", 2]);
+    expect([resumed.status, resumed.revision]).toEqual(["running", 3]);
+    expect(cancelled.status).toBe("cancelled");
+    expect(() => transitionMhrActionExecution(cancelled, "running")).toThrow(/terminal/);
+  });
+
+  it("rejects completion directly from a paused execution", () => {
+    const paused = transitionMhrActionExecution(
+      transitionMhrActionExecution(
+        createMhrActionExecution("req-paused-complete", "SIT", "clip-sit"),
+        "running"
+      ),
+      "paused",
+      "Paused."
+    );
+    expect(() => transitionMhrActionExecution(paused, "completed")).toThrow(/Invalid MHR action transition/);
+  });
+
 });
