@@ -342,3 +342,12 @@ A verification record must include the exact commit, command, environment, date,
 - Each of these four runs completed with all five jobs marked `failure`.
 - Every job again returned `steps: null` and `logs_url: null`; no runner command output is available.
 - The rigid-body physics tests and migration `0018_rigid_body_motion` therefore remain unverified. The status is not interpreted as a source test failure or a successful test run.
+
+
+## Center-of-mass and balance estimation foundation
+
+- Added migration `0019_body_balance` for explicit segment mass distributions, support-joint configuration and append-only balance frames.
+- Added `body_balance.py`: computes whole-body center of mass from user/configured segment masses and local COM offsets transformed through the latest articulated pose; detects support-joint contacts against the configured ground plane; builds a 2D convex support hull and computes a signed stability margin.
+- Balance results are persisted with the source pose revision and exposed to cognition as `stable`, `stability_margin_m`, center of mass and observed support contacts.
+- Added tests for two-foot support geometry, centered and out-of-support COM, mass validation, cross-entity access and cognitive-context visibility. CI validation is still pending because the runner has repeatedly returned failed jobs without step summaries or logs.
+- This is an explicit-parameter static balance estimate, not a dynamic balance controller. Segment masses, local COM offsets and support joints must be configured; it does not infer anatomy, solve foot-ground friction, predict falls, or generate corrective motion.
