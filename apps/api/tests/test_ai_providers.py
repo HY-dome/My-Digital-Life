@@ -275,7 +275,7 @@ def test_router_dispatches_transient_media_to_capable_provider_and_checks_proven
     router = ModelRouter(providers={"vision": VisionProvider()}, task_routes={"perception": "vision"})
     result = asyncio.run(router.perceive("perception", payload, b"img"))
     assert result.media_ref == payload.media_ref
-    assert result.evidence_status if hasattr(result, "evidence_status") else result.findings == []
+    assert result.findings == []
     assert captured["bytes"] == b"img"
     with pytest.raises(ModelProviderError):
         asyncio.run(router.perceive("perception", payload, b"wrong-size"))
