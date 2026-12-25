@@ -191,3 +191,11 @@ A verification record must include the exact commit, command, environment, date,
 - Cognition context can now accept a caller-supplied query vector and use hybrid ranking. Without a vector, it preserves lexical-only behavior. No model provider is invoked implicitly.
 - Retrieval ignores stale, dimension-mismatched, malformed, or zero-norm stored vectors and falls back to lexical scoring for those records. Archived and expired records remain excluded.
 - The provider, indexer, retrieval, and context integration tests have been added. They are not claimed as executed because CI has not returned readable steps or logs.
+
+
+## Latest CI runner check — run #777
+
+- Push workflow run #777 was triggered after the memory embedding model declaration was corrected and the portable vector table was added.
+- All five jobs concluded `failure`; each returned `steps: null` and `logs_url: null`. There is still no command-level evidence for migrations, API tests, frontend build, asset audit, MHR tests, or container checks.
+- The latest source inspection confirms the ORM now contains MemoryEmbeddingRecord and a syntactically complete UserSessionRecord declaration. This is a source inspection, not a substitute for a successful Python compile or migration run.
+- At inspection, `develop` was 797 commits ahead of `main` and 0 behind. `main` remains untouched.
