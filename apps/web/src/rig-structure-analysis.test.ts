@@ -73,7 +73,7 @@ describe("analyzeRigStructure", () => {
     expect(() => analyzeRigStructure(source, source, [
       { source: "root", target: "root" }, { source: "root", target: "arm" }
     ])).toThrow(/one-to-one/);
-    const cycle = rig(joint("root", 1, [0, 0, 0]), joint("arm", 0, [0, 1, 0]));
+    const cycle = rig(\n      joint("root", -1, [0, 0, 0]),\n      joint("arm", 2, [0, 1, 0]),\n      joint("hand", 1, [0, 0.5, 0])\n    );
     expect(() => analyzeRigStructure(cycle, source, [])).toThrow(/cycle/);
   });
 });
