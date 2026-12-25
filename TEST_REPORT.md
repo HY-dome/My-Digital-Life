@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-25
 Target branch: `develop`
-Current verification status: **persistent life, memory, goal/plan, and drive foundations committed; automated execution evidence still pending**
+Current verification status: **persistent life, memory, goal/plan, drive, deterministic goal-ranking, AI adapter, proposal-only agent, and context-builder foundations committed; automated execution evidence still pending**
 
 ## Latest implementation
 
@@ -18,7 +18,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - The goal recommender ranks proposed/active goals with a deterministic 35% user-priority + 65% category-weighted drive-alignment score and returns its factors/rationale. It is advisory only and cannot execute plans.\n- The AI adapter package supports mock and OpenAI-compatible providers, explicit per-task routing, named provider instances, and environment-only API secrets. No external model endpoint is exposed before API authentication and usage controls exist.\n- Five typed cognitive roles and a bounded sequential coordinator accept only JSON proposals with mandatory human review and no side effects. A read-only context builder supplies scoped current state, drives, candidate goals, and non-expired/non-archived memories using lexical relevance; vector retrieval and body execution remain unimplemented.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, and provider-neutral AI routing/adapter contracts, and typed proposal-only agent coordination, and read-only scoped cognition context assembly.
+- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, provider-neutral AI routing/adapter contracts, typed proposal-only agent coordination, and read-only scoped cognition context assembly.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
@@ -35,7 +35,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 - No real MHR model assets are bundled; real-asset loading, mesh quality, anatomy, and motion have not been validated.
 - Redis is not yet used by the application.
-- Typed memory records and deterministic retrieval APIs are implemented but not yet validated by a functioning test runner. Automatic memory formation, consolidation, embeddings/vector retrieval, cognition, goals, motivations, AI model routing, multi-agent collaboration, visual/audio perception, physics, and autonomous life loops are not implemented.
+- Typed memory records, goal records, bounded drive profiles, deterministic goal ranking, provider-neutral AI adapters, typed proposal-only agents, and read-only context assembly are implemented but not yet validated by a functioning test runner. Automatic memory formation/consolidation, embeddings/vector retrieval, automatic drive dynamics, model-based reasoning, persistent agent-run audit, integrated multi-agent workflows, plan approval/execution, visual/audio perception, physics, and autonomous life loops are not implemented.
 - API user authentication is not implemented. Compose services remain loopback-bound; do not expose them publicly.
 - Autonomy remains disabled and activation is explicitly rejected.
 - The MHR action registry remains session-scoped.
@@ -43,9 +43,9 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 ## CI evidence
 
-The latest inspected completed workflow run is #564 for commit `f24d3360c7e504cfd798a4b2ab5cbd6577d9f61f`. All five jobs concluded `failure` within approximately 5–7 seconds. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for every job. The same pattern occurred on runs #562, #558, #549, #534, #522, #507, #496, and #479. This is direct evidence of runner-provisioning failure for those attempts; there is no test output to determine whether the source code passes or fails.
+The latest inspected completed workflow run is #599 for commit `0c8a63018c3ce2be73bb0ad2666bffb04778e55e`. All five jobs concluded `failure` without executing any steps. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for all five jobs. The same runner-provisioning pattern was observed on runs #564, #562, #558, #549, #534, #522, #507, #496, and #479. No test output was produced, so these results do not establish whether the source code passes or fails. Run #609 is newer but was still queued/in progress at the latest inspection; its API job had also failed before receiving a runner.
 
-The persistence and memory changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
+The persistence, memory, cognition, AI adapter, agent, and context changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
 
 ## Required checks before release
 
