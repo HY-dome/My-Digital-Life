@@ -2,7 +2,7 @@ import pytest
 import httpx
 
 from app.ai.embeddings import EmbeddingProviderError, MockEmbeddingProvider, OpenAICompatibleEmbeddingProvider
-from app.ai.memory_retrieval import retrieve_hybrid_memories
+from app.ai.memory_retrieval import retrieve_hybrid_memories, memory_content_fingerprint
 
 
 def test_openai_compatible_embedding_adapter_parses_vector():
@@ -56,8 +56,8 @@ def test_hybrid_retrieval_uses_vectors_and_keeps_lexical_fallback():
             MemoryRecord(memory_id=second_id, entity_id=entity_id, memory_type="episodic", memory_tier="long_term", content="A noisy red street.", importance=0.5, confidence=0.8, source="test", context={}),
         ])
         db.flush()
-        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=first_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256="a" * 64, vector=[1.0, 0.0]))
-        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=second_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256="b" * 64, vector=[0.0, 1.0]))
+        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=first_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256=memory_content_fingerprint("A quiet blue room."), vector=[1.0, 0.0]))
+        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=second_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256=memory_content_fingerprint("A noisy red street."), vector=[0.0, 1.0]))
         db.commit()
 
         result = retrieve_hybrid_memories(db, entity_id=entity_id, objective="unrelated topic", query_embedding=[1.0, 0.0], provider="test", model="v1")
