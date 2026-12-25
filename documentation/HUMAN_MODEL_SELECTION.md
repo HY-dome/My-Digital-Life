@@ -31,6 +31,7 @@ These are upstream project references, not a claim that any assets have been cop
 - Example wiring after a mesh has been independently verified against the exact MHR export topology:
 
 ```ts
+import type { MhrDeformResponse } from "./mhr-deform-client";
 import { updateMhrVertexPositionsFromResponse } from "./mhr-vertex-buffer";
 
 const applyMhrGeometry = (response: MhrDeformResponse) => {
