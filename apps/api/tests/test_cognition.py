@@ -861,6 +861,8 @@ def test_plan_execution_requires_owner_and_advances_one_step_at_a_time():
         life = db.get(LifeRecord, entity_id)
         assert plan.status == "completed"
         assert [step.status for step in plan.steps] == ["completed", "completed"]
+        assert plan.steps[0].result_detail == "MHR client reports WALK completed."
+        assert plan.steps[1].result_detail == "MHR client reports WAVE completed."
         assert execution.status == "completed"
         assert execution.current_step_id is None
         assert life.execution_status == "completed"
