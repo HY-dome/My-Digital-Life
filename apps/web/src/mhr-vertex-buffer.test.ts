@@ -28,6 +28,8 @@ describe("updateMhrVertexPositions", () => {
     expect(Array.from(attribute.array)).toEqual([1, 2, 3, -1, 0, 2, 0, 4, 1]);
     expect(geometry.boundingBox?.min.toArray()).toEqual([-1, 0, 1]);
     expect(geometry.boundingBox?.max.toArray()).toEqual([1, 4, 3]);
+    expect(geometry.getAttribute("normal").count).toBe(3);
+    expect(Array.from(geometry.getAttribute("normal").array).every(Number.isFinite)).toBe(true);
   });
 
   it("rejects a vertex count mismatch instead of corrupting unrelated topology", () => {
