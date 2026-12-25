@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -36,6 +36,7 @@ class ExecutionEvent(Base):
     __tablename__ = "execution_events"
     __table_args__ = (
         UniqueConstraint("entity_id", "execution_id", "revision", name="uq_execution_event_revision"),
+        CheckConstraint("status IN ('queued', 'running', 'paused', 'completed', 'failed', 'cancelled')", name="ck_execution_event_status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -54,6 +55,11 @@ class MemoryRecord(Base):
     __table_args__ = (
         Index("ix_memory_entity_tier_created", "entity_id", "memory_tier", "created_at"),
         Index("ix_memory_entity_kind", "entity_id", "memory_type"),
+        CheckConstraint("memory_type IN ('episodic', 'semantic', 'procedural', 'autobiographical')", name="ck_memory_type"),
+        CheckConstraint("memory_tier IN ('working', 'short_term', 'long_term')", name="ck_memory_tier"),
+        CheckConstraint("importance >= 0 AND importance <= 1", name="ck_memory_importance"),
+        CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_memory_confidence"),
+        CheckConstraint("occurred_at IS NULL OR expires_at IS NULL OR expires_at > occurred_at", name="ck_memory_expiry_after_occurrence"),
     )
 
     memory_id: Mapped[str] = mapped_column(String(36), primary_key=True)
