@@ -46,6 +46,27 @@ class MHRInference:
         self.vertex_count = int(model.character_torch.mesh.rest_vertices.shape[0])
         if not 1 <= self.vertex_count <= max_vertex_count:
             raise RuntimeError("MHR model vertex count exceeds configured limit")
+        raw_faces = model.character_torch.mesh.faces
+        if hasattr(raw_faces, "detach"):
+            raw_faces = raw_faces.detach().cpu().numpy()
+        faces = np.asarray(raw_faces)
+        if faces.ndim != 2 or faces.shape[1] != 3 or faces.shape[0] < 1:
+            raise RuntimeError("MHR model must expose a non-empty triangular topology")
+        if not np.issubdtype(faces.dtype, np.integer):
+            raise RuntimeError("MHR triangle indices must be integers")
+        if int(faces.min()) < 0 or int(faces.max()) >= self.vertex_count:
+            raise RuntimeError("MHR triangle topology references an invalid vertex")
+        self.faces = np.ascontiguousarray(faces, dtype="<u4")
+
+    def topology(self) -> dict[str, object]:
+        """Return the exact triangle index order for the model's native LOD."""
+        return {
+            "vertex_count": self.vertex_count,
+            "triangle_count": int(self.faces.shape[0]),
+            "index_count": int(self.faces.size),
+            "encoding": "base64-uint32-little-endian",
+            "indices": base64.b64encode(self.faces.tobytes()).decode("ascii"),
+        }
 
     @classmethod
     def from_assets(cls, model_dir: Path, max_vertex_count: int) -> "MHRInference":
@@ -131,7 +152,14 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
             return {"status": "loading" if state["load_error"] is None else "unavailable",
                     "service": "mhr-runtime"}
         return {"status": "ready", "service": "mhr-runtime",
-                "joint_count": len(engine.joint_names), "vertex_count": engine.vertex_count}
+                "joint_count": len(engine.joint_names), "vertex_count": engine.vertex_count,
+                "triangle_count": int(engine.faces.shape[0])}
+    @application.get("/api/v1/topology")
+    def topology():
+        engine = state["engine"]
+        if engine is None:
+            raise HTTPException(status_code=503, detail="MHR model is not ready")
+        return engine.topology()
     @application.post("/api/v1/deform")
     def deform(request: DeformRequest):
         engine = state["engine"]
