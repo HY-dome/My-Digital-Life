@@ -107,3 +107,13 @@ The decision log is append-only by application contract: the review service expo
 - A proposal requires a balance frame computed from the exact latest pose revision. Stale evaluations are rejected.
 - Every proposal records its source pose/balance revisions and starts in `pending` review state. No public review or apply endpoint is available yet.
 - This geometric correction heuristic is experimental and must not be used to control a physical robot, human prosthesis, or other hardware.
+
+
+### Balance correction execution gate
+
+- New corrections begin in `pending` state and require an identified reviewer decision (`approved` or `rejected`).
+- Review is invalidated when the source pose or balance frame changes.
+- Applying a correction requires a running simulation, entity-scoped proposal lookup, `approved` status, and exact source revision matches.
+- A proposal can execute only once. The status, resulting pose revision and execution timestamp are persisted with the pose update.
+- Execution changes only the sandbox skeleton pose. It does not call physical hardware, external services, or actuators.
+- The correction is a bounded heuristic. Re-evaluate balance after execution; do not assume the correction improved stability.
