@@ -39,3 +39,14 @@ The API also supports bootstrap-authorized user accounts with scrypt password ha
 - Each life entity created with an account token is assigned to that user. All entity data routes first resolve the life through an owner-scoped lookup; a different account receives 404 for another user's entity.
 - The legacy shared `API_AUTH_TOKEN` remains a deployment-admin credential and bypasses per-user ownership checks. Keep it secret and never enter it into normal login; use it only for account creation and trusted administrative operations.
 - This is an initial account boundary, not a complete public identity platform. There is no password reset, email verification, login rate limiting, MFA, or fine-grained roles yet. Individual sessions are now stored server-side and can be revoked by logout; bulk administrative revocation and automated cleanup of expired session rows remain pending. Keep the service localhost/VPN-only and use HTTPS before any remote access.
+
+
+## Memory consolidation review boundary
+
+- Consolidation candidates are unverified suggestions, not facts. They remain separate from recalled memories until explicitly reviewed.
+- The current internal review service permits only the account that owns the life entity to approve or reject its candidate. It does not expose an HTTP route.
+- Approval revalidates every source ID, entity boundary, episodic type, archive/expiry status, and content fingerprint immediately before promotion.
+- Approval creates a long-term semantic memory and an immutable decision record in one database transaction. The promoted memory retains candidate ID, decision ID, reviewer ID, and all source memory IDs.
+- Rejection writes an immutable decision record but does not create a memory.
+- A candidate can receive only one decision. No AI agent can approve, reject, or promote memory.
+- This is an owner-review baseline, not a multi-role moderation system. Public review endpoints, reviewer roles, rate limits, and database-level tamper-evident audit storage remain pending.
