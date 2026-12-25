@@ -9,6 +9,7 @@ from app.ai.media import (
     MAX_MEDIA_BYTES,
     MediaValidationError,
     consume_temporary_media,
+    discard_temporary_media,
     read_validated_image,
     store_temporary_media,
 )
@@ -92,3 +93,23 @@ def test_temporary_media_rejects_naive_timestamps_and_unknown_mime():
             source="camera",
             captured_at=datetime.now(timezone.utc),
         )
+
+
+
+def test_temporary_media_can_be_revoked_by_owner_only():
+    item = store_temporary_media(
+        entity_id="life-revoke-owner",
+        content=make_image(),
+        mime_type="image/png",
+        source="camera-front",
+        captured_at=datetime.now(timezone.utc),
+    )
+    assert not discard_temporary_media(
+        entity_id="another-life", media_ref=item.media_ref
+    )
+    assert discard_temporary_media(
+        entity_id="life-revoke-owner", media_ref=item.media_ref
+    )
+    assert consume_temporary_media(
+        entity_id="life-revoke-owner", media_ref=item.media_ref
+    ) is None
