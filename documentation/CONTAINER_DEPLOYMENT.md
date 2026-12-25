@@ -32,7 +32,7 @@ docker compose down --volumes
 - The Nginx container reaches the API over the private Compose network.
 - Do not commit `.env` or real passwords.
 - All `/api/v1/*` routes fail closed unless `API_AUTH_TOKEN` is configured with at least 32 characters.
-- This is a shared deployment token, not per-user authentication. The browser UI has not yet gained a secure token-entry flow; do not expose the UI/API to untrusted networks until that integration and entity-level authorization are complete.
+- This is a shared deployment token, not per-user authentication. The browser UI includes a password-style token entry field and keeps the shared token in page memory only. It does not provide per-user identity or entity-level authorization; do not expose the UI/API to untrusted networks until those controls are implemented.
 
 ## Current integration boundary
 
