@@ -808,13 +808,13 @@ export default function MhrNativeViewport({
             const index = Number(event.target.value);
             setSelectedIdentityIndex(index);
             setIdentityValue(identityCoefficients[index] ?? 0);
-          }} disabled={applyingIdentity || applyingExpression || applyingPose}>
+          }} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}>
             {Array.from({ length: 45 }, (_, index) => <option key={index} value={index}>IDENTITY {String(index + 1).padStart(2, "0")}</option>)}
           </select>
-          <input aria-label="MHR identity coefficient value" type="range" min={identityRange.min} max={identityRange.max} step="0.01" value={identityValue} onChange={(event) => setIdentityValue(Number(event.target.value))} disabled={applyingIdentity || applyingExpression || applyingPose}/>
+          <input aria-label="MHR identity coefficient value" type="range" min={identityRange.min} max={identityRange.max} step="0.01" value={identityValue} onChange={(event) => setIdentityValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}/>
           <output>{identityValue.toFixed(2)} · [{identityRange.min.toFixed(1)}, {identityRange.max.toFixed(1)}]</output>
           <small>Latent body-shape coefficient; not a named anatomical measurement.</small>
-          <button className="mhr-retry" onClick={() => void applyIdentity()} disabled={applyingIdentity || applyingExpression || applyingPose}>{applyingIdentity ? "EVALUATING..." : "APPLY IDENTITY"}</button>
+          <button className="mhr-retry" onClick={() => void applyIdentity()} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}>{applyingIdentity ? "EVALUATING..." : "APPLY IDENTITY"}</button>
         </section>
         {poseParameters.length === 204 && selectedPoseParameter && <section className="mhr-pose-control">
           <label htmlFor="mhr-pose">BODY / RIG PARAMETER</label>
@@ -822,17 +822,17 @@ export default function MhrNativeViewport({
             const index = Number(event.target.value);
             setSelectedPoseIndex(index);
             setPoseValue(poseCoefficients[index] ?? 0);
-          }} disabled={applyingPose || applyingExpression || applyingIdentity}>
+          }} disabled={safetyState !== "ready" || applyingPose || applyingExpression || applyingIdentity}>
             {poseParameters.map((parameter) => <option key={parameter.index} value={parameter.index}>{String(parameter.index + 1).padStart(3, "0")} · {parameter.name} · {parameter.category}</option>)}
           </select>
           {selectedPoseParameter.bounded && selectedPoseParameter.min !== null && selectedPoseParameter.max !== null ? <>
             <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
               setPoseValue(Number(event.target.value));
-            }} disabled={applyingPose || applyingExpression || applyingIdentity}/>
+            }} disabled={safetyState !== "ready" || applyingPose || applyingExpression || applyingIdentity}/>
             <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
           </> : <small>NO EXPLICIT MHR MIN/MAX LIMIT · EDITING DISABLED</small>}
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
         </section>}
 
         {poseParameters.length === 204 && <section className="mhr-motion-control">
@@ -844,11 +844,11 @@ export default function MhrNativeViewport({
           <input aria-label="Semantic reviewer" placeholder="Reviewer identifier" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
           <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
           <small>Playback mode: one-shot. Looping is not enabled until repeat scheduling is implemented.</small>
-          <button className="mhr-retry" onClick={registerCurrentClip} disabled={!surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
+          <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
           <small>{Object.keys(actionBindings).length} ACTION BINDINGS LOADED IN THIS VIEWPORT SESSION</small>
           <div className="mhr-motion-buttons">
-            <button type="button" onClick={exportActionRegistry} disabled={!modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>EXPORT REGISTRY</button>
-            <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT REGISTRY</button>
+            <button type="button" onClick={exportActionRegistry} disabled={safetyState !== "ready" || !modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>EXPORT REGISTRY</button>
+            <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT REGISTRY</button>
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
@@ -889,7 +889,7 @@ export default function MhrNativeViewport({
           </div>
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
           <div className="mhr-motion-buttons">
-            <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>PLAY</button>
+            <button onClick={playMotion} disabled={safetyState !== "ready" || playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>PLAY</button>
             <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
           </div>
@@ -901,10 +901,10 @@ export default function MhrNativeViewport({
             const index = expressions.indexOf(event.target.value);
             setSelectedExpression(event.target.value);
             setExpressionValue(expressionCoefficients[index] ?? 0);
-          }} disabled={applyingExpression || applyingPose || applyingIdentity}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
-          <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={applyingExpression || applyingPose || applyingIdentity}/>
+          }} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+          <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}/>
           <output>{expressionValue.toFixed(2)}</output>
-          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
+          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
         </section>
       </div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT PARAMETRIC INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
