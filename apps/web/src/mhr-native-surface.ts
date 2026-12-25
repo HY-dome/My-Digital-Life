@@ -6,14 +6,14 @@ import { updateMhrVertexPositionsFromResponse } from "./mhr-vertex-buffer";
 export type MhrNativeSurfaceState = "new" | "ready" | "paused" | "stopped" | "disposed";
 
 /**
- * Owns a standalone native MHR surface. The topology is loaded once and each
- * explicit deform() call updates the same indexed geometry. It intentionally
- * does not create a timer, infer a GLTF retarget map, or apply a second skinning pass.
+ * Owns the native MHR surface and enforces the final deformation safety gate.
+ * PAUSE and STOP abort an in-flight request; a response that arrives after a
+ * state transition is never applied to the visible geometry.
  */
 export class MhrNativeSurfaceController {
   readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private currentState: MhrNativeSurfaceState = "new";
-  private inFlight = false;
+  private inFlightController: AbortController | null = null;
 
   constructor(
     readonly scene: THREE.Scene,
@@ -53,14 +53,21 @@ export class MhrNativeSurfaceController {
     this.currentState = "ready";
   }
 
-  /** Performs exactly one deformation request; the caller controls cadence. */
+  /** Performs one deformation only while the surface is in the ready state. */
   async deform(request: MhrDeformRequest, options: { signal?: AbortSignal } = {}): Promise<MhrDeformResponse | null> {
     if (this.currentState !== "ready") return null;
-    if (this.inFlight) throw new Error("An MHR native surface request is already in flight");
-    this.inFlight = true;
+    if (this.inFlightController) throw new Error("An MHR native surface request is already in flight");
+    if (options.signal?.aborted) return null;
+
+    const requestController = new AbortController();
+    this.inFlightController = requestController;
+    const abortFromCaller = () => requestController.abort(options.signal?.reason);
+    options.signal?.addEventListener("abort", abortFromCaller, { once: true });
+    if (options.signal?.aborted) abortFromCaller();
+
     try {
-      const response = await this.deformClient.deform(request, options);
-      if (this.currentState !== "ready" || options.signal?.aborted) return null;
+      const response = await this.deformClient.deform(request, { signal: requestController.signal });
+      if (this.currentState !== "ready" || requestController.signal.aborted) return null;
       const topology = this.mesh.geometry.userData.mhrTopology as { vertexCount?: number } | undefined;
       if (!topology || topology.vertexCount !== response.vertex_count) {
         throw new Error("MHR deformation vertex count does not match the loaded native topology");
@@ -68,13 +75,15 @@ export class MhrNativeSurfaceController {
       updateMhrVertexPositionsFromResponse(this.mesh.geometry, response);
       return response;
     } finally {
-      this.inFlight = false;
+      options.signal?.removeEventListener("abort", abortFromCaller);
+      if (this.inFlightController === requestController) this.inFlightController = null;
     }
   }
 
   pause(): void {
     if (this.currentState !== "ready") return;
     this.currentState = "paused";
+    this.inFlightController?.abort(new DOMException("MHR surface paused", "AbortError"));
   }
 
   resume(): void {
@@ -82,14 +91,25 @@ export class MhrNativeSurfaceController {
     this.currentState = "ready";
   }
 
+  /** Emergency stop is terminal until reset() is explicitly invoked. */
   stop(): void {
-    if (this.currentState === "disposed" || this.currentState === "new") return;
+    if (this.currentState === "disposed" || this.currentState === "new" || this.currentState === "stopped") return;
     this.currentState = "stopped";
+    this.inFlightController?.abort(new DOMException("MHR surface stopped", "AbortError"));
     this.mesh.visible = false;
+  }
+
+  /** Reset is the only operation that reopens a stopped surface. */
+  reset(): void {
+    if (this.currentState !== "stopped") return;
+    this.currentState = "ready";
+    this.mesh.visible = true;
   }
 
   dispose(): void {
     if (this.currentState === "disposed") return;
+    this.inFlightController?.abort(new DOMException("MHR surface disposed", "AbortError"));
+    this.inFlightController = null;
     this.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
