@@ -113,7 +113,7 @@ export default function App() {
           <div className="panel brain-panel">
             <div className="panel-head"><span><Brain size={15}/> 03 / COGNITIVE CORE</span></div>
             <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI RUNTIME</span></div>
-            <p>多智能体认知、记忆检索与规划模块尚待接入。</p>
+            <p>多智能体认知、记忆检索与规划模块尚待接入。当前人体视口显示 MHR 中性姿态；控制台指令尚未映射为人体动作。</p>
           </div>
         </aside>
       </section>
@@ -135,7 +135,7 @@ export default function App() {
           <div className="panel-head"><span><RotateCcw size={15}/> 05 / DEVELOPMENT TRACK</span></div>
           <ol>
             <li className="done"><b>01</b><span>仓库与系统基础</span><small>IN PROGRESS</small></li>
-            <li><b>02</b><span>真实 3D 人体与动作</span><small>PLANNED</small></li>
+            <li><b>02</b><span>真实 3D 人体与动作</span><small>IN PROGRESS</small></li>
             <li><b>03</b><span>AI 大脑与长期记忆</span><small>PLANNED</small></li>
             <li><b>04</b><span>地球环境与物理交互</span><small>PLANNED</small></li>
             <li><b>05</b><span>感知、学习与自主生活</span><small>PLANNED</small></li>
