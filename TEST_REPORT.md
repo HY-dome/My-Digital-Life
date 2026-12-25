@@ -11,10 +11,10 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - PostgreSQL is the Docker Compose database; SQLite is the local development/test backend.
 - Alembic owns PostgreSQL schema evolution and the API container applies migrations before Uvicorn starts.
 - `lives` persists entity identity, lifecycle status, autonomy gate, revision, last action, and active execution metadata.
-- `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail.
+- `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.\n- `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check and memory create/search/recall/archive/expiry/timezone cases.
+- API tests now include a fresh-session persistence check, single-active-execution enforcement, and memory create/search/recall/archive/expiry/timezone/action-outcome capture cases.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
@@ -39,7 +39,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 ## CI evidence
 
-The latest inspected workflow run is #507 for commit `651dd1f4094190c6487b13c6d77d42d909256131`. All five jobs concluded `failure` within seconds, but the Jobs API returned no step summaries and fetching the API job steps returned an empty array. The same pattern occurred on run #496 and the earlier #479 run. These results are consistent with runner provisioning failure and contain no command output; they do not establish that the source code or tests passed or failed.
+The latest inspected completed workflow run is #522 for commit `0c903bca32abe987eb6e253bd02821f5738fce2f`. All five jobs concluded `failure` within seconds and returned no step summaries; the same pattern occurred on runs #507, #496, and #479. Fetching the API job steps also returned an empty array. These results are consistent with runner provisioning failure and contain no command output; they do not establish that the source code or tests passed or failed.
 
 The persistence and memory changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
 
