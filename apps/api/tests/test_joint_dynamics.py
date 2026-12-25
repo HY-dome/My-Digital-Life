@@ -208,6 +208,44 @@ def test_muscle_fiber_length_uses_guided_polyline_not_endpoint_chord():
         1 + math.sqrt(2)
     )
 
+
+def test_one_muscle_distributes_geometric_torque_to_multiple_joints():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="biarticular_path",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], moment_arm_mode="geometric",
+            origin_offset_m=[1, 0, 0], insertion_offset_m=[1, 0, 0],
+            joint_contributions=[{"target_joint": "root", "torque_axis_xyz": [0, 0, 1]}],
+        )
+        for joint_name in ("root", "upper_arm"):
+            configure_joint_dynamics(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], joint_name=joint_name,
+                inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+                max_torque_nm=[100, 100, 100], max_speed_rad_s=[100, 100, 100],
+            )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"biarticular_path": 1.0},
+            delta_seconds=0.05,
+        )
+        frame = db.query(MuscleActivationFrameRecord).filter_by(
+            simulation_id=simulation["simulation_id"], entity_id=entity_id,
+        ).one()
+        assert set(frame.joint_torque_vectors_nm) == {"root", "upper_arm"}
+        assert frame.joint_torque_vectors_nm["upper_arm"][2] > 0
+        assert frame.joint_torque_vectors_nm["root"][2] == pytest.approx(0.0, abs=1e-8)
+        states = {item["joint_name"]: item for item in result["joint_state"]["joint_states"]}
+        assert states["upper_arm"]["applied_torque_nm"][2] > 0
+        assert states["root"]["applied_torque_nm"][2] == pytest.approx(0.0, abs=1e-8)
+
 def test_muscle_profile_rejects_guide_point_outside_rig():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
