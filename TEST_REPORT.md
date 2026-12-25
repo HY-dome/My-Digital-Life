@@ -279,3 +279,10 @@ A verification record must include the exact commit, command, environment, date,
 - Cognition context now reads up to five articulated rigs and their latest pose snapshots from the active simulation, scoped to the current entity.
 - Added tests for FK, joint limit clamping, pose persistence, MHR conversion, invalid hierarchies, and cross-entity access. Execution and migration upgrade remain unverified pending readable CI logs.
 - This is a kinematic skeleton layer only; no muscle model, inverse kinematics, contact solver, or real-world actuator is enabled.
+
+
+## CI run #845
+
+- Run #845 completed with all five jobs (`api`, `mhr-contract`, `web`, `human-asset-audit`, `containers`) marked `failure`.
+- GitHub returned `steps: null` and `logs_url: null` for every job. The workflow definition contains normal checkout/setup/install/test/build steps, but none were exposed in the job response. The run therefore cannot validate or diagnose the source changes; do not interpret this as a test assertion failure.
+- Articulated-body migration `0015_articulated_body` extends `0014_simulation_ticks`. The new rig, pose, MHR conversion, FK, joint-limit and cognition-context tests are committed but not yet confirmed as executed.
