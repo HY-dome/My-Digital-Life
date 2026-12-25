@@ -60,15 +60,56 @@ describe("MhrNativeSurfaceController", () => {
     expect(deform).toHaveBeenCalledTimes(1);
   });
 
-  it("does not request while paused or after stop", async () => {
+  it("blocks new deformation while paused or stopped", async () => {
     await controller.initialize();
     controller.pause();
     expect(await controller.deform(request)).toBeNull();
     controller.resume();
+    expect(controller.state).toBe("ready");
     controller.stop();
     expect(await controller.deform(request)).toBeNull();
     expect(deform).not.toHaveBeenCalled();
     expect(controller.mesh.visible).toBe(false);
+  });
+
+  it("aborts in-flight inference on pause and never applies its late response", async () => {
+    await controller.initialize();
+    let finish!: (value: MhrDeformResponse) => void;
+    let requestSignal!: AbortSignal;
+    deform.mockImplementationOnce((_payload: unknown, options: { signal: AbortSignal }) => {
+      requestSignal = options.signal;
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const pending = controller.deform(request);
+    await Promise.resolve();
+    controller.pause();
+    expect(requestSignal.aborted).toBe(true);
+    finish(response([9, 9, 9, 9, 9, 9, 9, 9, 9]));
+    expect(await pending).toBeNull();
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("aborts in-flight inference on emergency stop and requires reset", async () => {
+    await controller.initialize();
+    let finish!: (value: MhrDeformResponse) => void;
+    let requestSignal!: AbortSignal;
+    deform.mockImplementationOnce((_payload: unknown, options: { signal: AbortSignal }) => {
+      requestSignal = options.signal;
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    const pending = controller.deform(request);
+    await Promise.resolve();
+    controller.stop();
+    expect(controller.state).toBe("stopped");
+    expect(requestSignal.aborted).toBe(true);
+    finish(response([8, 8, 8, 8, 8, 8, 8, 8, 8]));
+    expect(await pending).toBeNull();
+    expect(controller.mesh.visible).toBe(false);
+    expect(await controller.deform(request)).toBeNull();
+    controller.reset();
+    expect(controller.state).toBe("ready");
+    expect(controller.mesh.visible).toBe(true);
   });
 
   it("rejects a deformation whose vertex count differs from topology", async () => {
