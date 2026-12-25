@@ -416,7 +416,7 @@ def test_audio_upload_validates_pcm_wav_and_stores_only_temporarily():
     assert payload["retention"] == "ephemeral_memory_only"
 
 
-def test_audio_upload_rejects_webm_even_when_client_claims_audio_mime():
+def test_audio_upload_rejects_malformed_wav_even_when_client_claims_audio_mime():
     life = client.post("/api/v1/life").json()
     uploaded = client.post(
         f"/api/v1/life/{life['entity_id']}/media/audio",
@@ -464,6 +464,8 @@ def test_uploaded_audio_perception_stores_unverified_transcript_evidence(monkeyp
     assert perceived.status_code == 200
     assert perceived.json()["findings"][0]["evidence_status"] == "unverified_observation"
     assert perceived.json()["raw_media_persisted"] is False
+    repeated = client.post(f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive")
+    assert repeated.status_code == 404
 
 
 def test_audio_upload_rejects_actual_duration_over_ten_seconds():
