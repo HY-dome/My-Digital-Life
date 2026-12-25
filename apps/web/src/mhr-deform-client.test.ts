@@ -76,6 +76,16 @@ describe("MhrDeformClient", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  it("rejects oversized encoded vertex strings before decoding", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      ...response, vertices: "A".repeat(100_000)
+    }));
+    const client = new MhrDeformClient({
+      fetchImpl: fetchImpl as unknown as typeof fetch
+    });
+    await expect(client.deform(request)).rejects.toThrow(/encoded vertex payload length mismatch/);
+  });
+
   it("rejects an invalid configured vertex limit", () => {
     expect(() => new MhrDeformClient({ maxVertexCount: 0 })).toThrow(/maxVertexCount/);
     expect(() => new MhrDeformClient({ maxVertexCount: 1.5 })).toThrow(/maxVertexCount/);
