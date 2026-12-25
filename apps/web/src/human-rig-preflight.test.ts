@@ -40,8 +40,12 @@ describe("inspectSkinnedRigPreflight", () => {
     root.add(mesh);
     const brokenSkeleton = new THREE.Skeleton([bone]);
     brokenSkeleton.calculateInverses();
-    brokenSkeleton.boneInverses[0].elements[0] = Number.NaN;
     mesh.bind(brokenSkeleton);
+
+    // SkinnedMesh.bind() may recalculate inverse bind matrices. Corrupt the
+    // matrix only after binding so this fixture actually reaches the preflight.
+    brokenSkeleton.boneInverses[0].elements[0] = Number.NaN;
+
     const result = inspectSkinnedRigPreflight(root);
     expect(result).toHaveLength(1);
     expect(result[0].valid).toBe(false);
