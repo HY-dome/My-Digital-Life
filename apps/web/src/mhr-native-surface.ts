@@ -56,7 +56,11 @@ export class MhrNativeSurfaceController {
   /** Performs one deformation only while the surface is in the ready state. */
   async deform(request: MhrDeformRequest, options: { signal?: AbortSignal } = {}): Promise<MhrDeformResponse | null> {
     if (this.currentState !== "ready") return null;
-    if (this.inFlightController) throw new Error("An MHR native surface request is already in flight");
+    if (this.inFlightController && !this.inFlightController.signal.aborted) {
+      throw new Error("An MHR native surface request is already in flight");
+    }
+    // An aborted request may still be unwinding; it cannot apply a late response.
+    if (this.inFlightController?.signal.aborted) this.inFlightController = null;
     if (options.signal?.aborted) return null;
 
     const requestController = new AbortController();
