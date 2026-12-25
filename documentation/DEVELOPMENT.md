@@ -18,13 +18,13 @@ docker compose --env-file .env.example up --build
 
 Open the web interface at `http://127.0.0.1:8080`. The default Compose binding is loopback-only. The API health route is available through the web proxy at `http://127.0.0.1:8080/health`.
 
-The optional MHR inference service is isolated behind the `mhr` profile. It requires separately obtained, license-compliant MHR LOD 1 runtime assets in `runtime-assets/mhr/assets/` (including the expected `rig.npz` and `lod1.npz` files):
+The API waits for PostgreSQL health, then runs Alembic migrations before starting FastAPI. PostgreSQL stores life identity/state and append-only execution events. The optional MHR inference service is isolated behind the `mhr` profile. It requires separately obtained, license-compliant MHR LOD 1 runtime assets in `runtime-assets/mhr/assets/` (including the expected `rig.npz` and `lod1.npz` files):
 
 ```bash
 docker compose --env-file .env.example --profile mhr up --build
 ```
 
-Do not expose these unauthenticated prototype services directly to the public internet.
+Copy `.env.example` to `.env` and replace the local database password before using a persistent development environment. Never commit `.env`. Do not expose these unauthenticated prototype services directly to the public internet.
 
 ## API development without Docker
 
@@ -41,6 +41,13 @@ uvicorn app.main:app --reload --port 8000
 
 Health check: `http://localhost:8000/health`.
 
+Without `DATABASE_URL`, the API uses a local SQLite database at `apps/api/digital_life.db`; SQLite tables are initialized automatically for local development and tests. For PostgreSQL, set `DATABASE_URL` and apply migrations before starting the API:
+
+```bash
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000
+```
+
 Run API tests:
 
 ```bash
@@ -48,7 +55,17 @@ cd apps/api
 pytest -vv
 ```
 
-The current lifecycle API stores life state in process memory. Restarting the API loses created entities and their state; PostgreSQL and Redis are present in Compose but are not yet integrated into application persistence or job processing.
+## Database migrations
+
+Migration scripts live in `apps/api/migrations/versions/`. Create a new migration after changing SQLAlchemy models:
+
+```bash
+cd apps/api
+alembic revision --autogenerate -m "describe schema change"
+alembic upgrade head
+```
+
+Check the deployed schema version with `alembic current`; inspect pending migrations with `alembic history`. PostgreSQL schema changes are migration-driven; do not use `Base.metadata.create_all` as a substitute for production migrations. Execution events are retained as an append-only history and are not removed when a life is reset.
 
 ## Web client development
 
@@ -77,11 +94,12 @@ The runtime unit tests use a deterministic fake model for contract validation. T
 
 ## Current implementation boundaries
 
+- PostgreSQL now persists digital-life identity/state and execution event history through SQLAlchemy 2.x and Alembic. The API no longer stores life records in a process-local dictionary.
+- Redis is present in Compose but is not yet integrated into application caching, queues, or scheduling.
 - The browser has a native MHR LOD 1 surface integration, parameter editors for 45 identity, 204 pose, and 72 facial-expression coefficients, a keyframe timeline, and reviewed action-binding workflow. A real rendered person requires the separately installed MHR assets and runtime service.
 - The MHR action registry is session-scoped; JSON import/export is the current backup mechanism.
-- The lifecycle API is in-memory; database persistence and schema migrations are not implemented.
 - WebSocket event streaming is not implemented; the web client currently polls lifecycle state.
 - Voice input is an allowlisted browser command adapter, not conversational speech understanding.
-- AI model orchestration, multi-agent cognition, durable memory, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
+- AI model orchestration, multi-agent cognition, durable semantic/episodic memory, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
 - Autonomy is disabled by default and the API intentionally refuses activation in this prototype.
 - No real-world device control is included.
