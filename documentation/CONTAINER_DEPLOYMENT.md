@@ -3,7 +3,7 @@
 ## Local start
 
 1. Copy `.env.example` to `.env`.
-2. Replace `POSTGRES_PASSWORD` with a strong local password and update the password portion of `DATABASE_URL` to match.
+2. Replace `POSTGRES_PASSWORD` with a strong local password and update the password portion of `DATABASE_URL` to match. Generate a unique API secret with `python -c "import secrets; print(secrets.token_urlsafe(48))"` and set it as `API_AUTH_TOKEN` in `.env`. Do not use the example placeholder in a real deployment.
 3. Start the stack:
 
 ```bash
@@ -11,7 +11,7 @@ docker compose up -d --build
 ```
 
 4. Open `http://localhost:8080`.
-5. Check the API through the reverse proxy at `http://localhost:8080/health`.
+5. Check the public health route at `http://localhost:8080/health`. Data API routes require `Authorization: Bearer <API_AUTH_TOKEN>`.
 
 To stop the stack:
 
@@ -31,6 +31,8 @@ docker compose down --volumes
 - The API, PostgreSQL and Redis host ports are bound to `127.0.0.1`; they are not published on every network interface.
 - The Nginx container reaches the API over the private Compose network.
 - Do not commit `.env` or real passwords.
+- All `/api/v1/*` routes fail closed unless `API_AUTH_TOKEN` is configured with at least 32 characters.
+- This is a shared deployment token, not per-user authentication. The browser UI has not yet gained a secure token-entry flow; do not expose the UI/API to untrusted networks until that integration and entity-level authorization are complete.
 
 ## Current integration boundary
 
