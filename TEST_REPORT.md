@@ -226,3 +226,13 @@ A verification record must include the exact commit, command, environment, date,
 - All five jobs again concluded `failure`; every job returned `steps: null` and `logs_url: null`. No command output is available to determine whether migration 0011 or the new test suites executed.
 - The result is not a source-level test failure diagnosis and is not a pass. Runtime verification remains blocked by missing GitHub Actions job logs/steps.
 - Current branch comparison: `develop` is 813 commits ahead of `main`, 0 behind. No merge was performed.
+
+
+## Simulation experience feedback engine
+
+- Added migration `0012_experience_feedback` and `ExperienceFeedbackRecord` with unique entity/event identity, simulator provenance, evidence references, drive before/after snapshots, goal progress before/after, and applied rule deltas.
+- Added an internal deterministic feedback service with a strict event allowlist, bounded drive changes, mandatory simulation/observation IDs, payload-exact idempotency, and a maximum 0.25 goal-progress increment per verified active-goal step.
+- Each accepted event updates drive state, appends a `DriveEventRecord`, optionally advances an active goal, and writes its feedback audit in one database transaction.
+- Cognition context now includes the latest eight simulated feedback records with evidence and state transitions.
+- Added focused tests for drive adaptation, replay idempotency, payload collision rejection, goal completion, provenance validation, and cognition-context visibility.
+- These tests and the PostgreSQL migration have not been executed in a readable CI environment; implementation status is not a test-pass claim.
