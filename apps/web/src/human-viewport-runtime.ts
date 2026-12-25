@@ -6,11 +6,12 @@ import type { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
  * retargeted rig pose. The timestamp must share the incoming MHR frame clock.
  */
 export function advanceHumanViewportFrame(
-  adapter: HumanModelAdapter,
+  adapter: HumanModelAdapter | null,
   runtimeController: MhrRigRuntimeController | null,
   deltaSeconds: number,
   timestampMs: number
 ): void {
+  if (!adapter) return;
   adapter.update(deltaSeconds);
   runtimeController?.apply(timestampMs);
 }
