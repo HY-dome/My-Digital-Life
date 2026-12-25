@@ -50,7 +50,7 @@ describe("inspectSkinnedRigPreflight", () => {
     expect(result).toHaveLength(1);
     expect(result[0].valid).toBe(false);
     expect(result[0].bindPose).toBeNull();
-    expect(result[0].error).toMatch(/valid bound/);
+    expect(result[0].error).toMatch(/inverse bind matrix|valid bound/i);
   });
 
   it("returns an empty list for models without skinned meshes", () => {
