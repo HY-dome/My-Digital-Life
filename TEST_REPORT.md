@@ -14,9 +14,10 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.
 - `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
 - `goals`, `plans`, and `plan_steps` persist goal status/progress and ordered draft plans. Plan and step approval are forced on; no plan executor exists.
+- `drive_states` and `drive_events` persist six bounded motivational variables and an append-only revision history. These are abstract simulation signals; no automatic drive dynamics or goal-priority evaluator exists.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, and approval-gated plan creation.
+- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, and bounded drive-state updates with audit history.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
@@ -41,7 +42,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 ## CI evidence
 
-The latest inspected completed workflow run is #534 for commit `a4db8b5f7d29b9425f393202e3506a1db422da67`. All five jobs concluded `failure` within approximately 5–7 seconds. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for every job. The same pattern occurred on runs #522, #507, #496, and #479. This is direct evidence of a runner-provisioning failure for those attempts; there is no test output to determine whether the source code passes or fails.
+The latest inspected completed workflow run is #558 for commit `7fb59afa387d4f7d82dac484ca5fb95332366f64`. All five jobs concluded `failure` within approximately 5–7 seconds. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for every job. The same pattern occurred on runs #549, #534, #522, #507, #496, and #479. This is direct evidence of runner-provisioning failure for those attempts; there is no test output to determine whether the source code passes or fails.
 
 The persistence and memory changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
 
