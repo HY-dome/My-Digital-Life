@@ -210,3 +210,11 @@ A verification record must include the exact commit, command, environment, date,
 
 - Updated README and CHANGELOG to describe the evidence-grounded memory review and opt-in hybrid retrieval foundations.
 - Clarified that individual session logout revocation exists while broader account hardening remains incomplete.
+
+
+## Latest available CI evidence — run #786
+
+- Run #786, triggered during the embedding and memory-review hardening changes, has now completed with all five jobs reporting `failure`.
+- Every job again returned `steps: null` and `logs_url: null`; no test or build command output can be inspected. The result does not prove a source-level failure and cannot be counted as a pass.
+- The latest documentation-only follow-up commit has no associated push run returned by the workflow lookup. The latest code changes therefore remain unverified by a readable CI execution.
+- At this inspection, `develop` is 809 commits ahead of `main` and 0 behind. No merge to `main` was performed.
