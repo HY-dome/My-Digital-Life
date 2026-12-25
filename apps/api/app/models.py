@@ -335,6 +335,7 @@ class BodyPoseRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     requested_rotations: Mapped[dict] = mapped_column(JSON, nullable=False)
+    root_position_m: Mapped[list | None] = mapped_column(JSON, nullable=True)
     applied_local_transforms: Mapped[list] = mapped_column(JSON, nullable=False)
     global_transforms: Mapped[list] = mapped_column(JSON, nullable=False)
     limit_hits: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
