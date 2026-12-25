@@ -80,3 +80,32 @@ def test_memory_requires_existing_life_and_rejects_invalid_expiry():
         },
     )
     assert invalid.status_code == 422
+
+
+def test_expired_memories_are_hidden_and_naive_timestamps_are_rejected():
+    entity_id = create_life()
+    expired = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "episodic",
+            "memory_tier": "short_term",
+            "content": "This short-term memory has expired.",
+            "occurred_at": "2026-12-20T10:00:00Z",
+            "expires_at": "2026-12-21T10:00:00Z",
+        },
+    )
+    assert expired.status_code == 200
+
+    visible = client.get(f"/api/v1/life/{entity_id}/memories")
+    assert visible.status_code == 200
+    assert visible.json() == []
+
+    naive = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "semantic",
+            "content": "A timestamp without timezone must be rejected.",
+            "occurred_at": "2026-12-25T10:00:00",
+        },
+    )
+    assert naive.status_code == 422
