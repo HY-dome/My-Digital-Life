@@ -27,9 +27,13 @@ def test_bvh_closest_point_matches_brute_force_for_multiple_spatial_layers():
     surface = multi_triangle_surface()
     bvh = build_triangle_mesh_bvh(surface, leaf_size=2)
     for point in ([0.2, 0.2, 2.4], [0.5, -1, 8.1], [4, 4, 20]):
-        assert closest_point_on_bvh(bvh, point) == pytest.approx(
-            closest_point_on_surface(surface, point)
-        )
+        actual = closest_point_on_bvh(bvh, point)
+        expected = closest_point_on_surface(surface, point)
+        assert actual["face_index"] == expected["face_index"]
+        assert actual["point_m"] == pytest.approx(expected["point_m"])
+        assert actual["distance_m"] == pytest.approx(expected["distance_m"])
+        assert actual["barycentric"] == pytest.approx(expected["barycentric"])
+        assert actual["normal_xyz"] == pytest.approx(expected["normal_xyz"])
 
 
 def test_bvh_segment_query_matches_brute_force_first_hit():
