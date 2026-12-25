@@ -275,3 +275,12 @@ The 204 model inputs are not treated as 204 independently named joint Euler angl
 
 
 The browser also exposes all 45 identity/body-shape blendshape coefficients using the official [-3, 3] range. These are latent coefficients, not direct anthropometric measurements. Identity, pose and expression values are preserved across their respective one-shot Apply operations.
+
+
+## Validated MHR motion timeline foundation
+
+The browser now includes `apps/web/src/mhr-motion-timeline.ts`, a pure, testable keyframe layer for complete MHR coefficient frames. A clip stores all 45 identity coefficients, 204 pose parameters and 72 facial-expression coefficients at each strictly increasing timestamp. The first keyframe must be at time zero; clip duration and keyframe count are bounded.
+
+Validation uses the active metadata supplied by the caller. Identity and facial-expression values are checked against their documented coefficient ranges. When the 204 pose-parameter metadata is supplied, each bounded value must remain inside its explicit MHR min/max; unbounded parameters must remain zero and cannot be animated. The sampler uses linear interpolation and clamps to the clip endpoints.
+
+`MhrMotionPlaybackController` provides an injected-clock/scheduler playback state machine. It allows only one inference callback at a time; while inference is pending, elapsed time advances and intermediate samples are dropped rather than queued. Pause and stop abort the active callback signal. This module is not yet connected to the native viewport controls, and no semantic WALK/SIT/STAND/WAVE clips or natural-motion mappings are included. Real motion quality still requires installed model assets and reviewed, source-grounded keyframes.
