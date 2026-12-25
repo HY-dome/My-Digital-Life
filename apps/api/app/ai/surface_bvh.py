@@ -9,6 +9,7 @@ from app.ai.surface_collision import (
     TriangleMeshSurface,
     _closest_point_triangle,
     _segment_triangle_hit,
+    _vec3,
 )
 
 
@@ -51,7 +52,7 @@ def _segment_aabb_entry(start, end, minimum, maximum):
     direction = tuple(end[axis] - start[axis] for axis in range(3))
     t_min, t_max = 0.0, 1.0
     for axis in range(3):
-        if abs(direction[axis]) <= 1e-15:
+        if direction[axis] == 0.0:
             if start[axis] < minimum[axis] or start[axis] > maximum[axis]:
                 return None
             continue
@@ -102,14 +103,7 @@ def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
     """Nearest point query with branch-and-bound AABB pruning."""
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
-    if not isinstance(point_m, (list, tuple)) or len(point_m) != 3:
-        raise SurfaceGeometryError("point_m must contain exactly three numbers")
-    point = []
-    for value in point_m:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 100000:
-            raise SurfaceGeometryError("point_m must contain finite bounded numbers")
-        point.append(float(value))
-    point = tuple(point)
+    point = _vec3(point_m, "point_m")
     best = None
     best_squared = math.inf
     stack = [bvh.root]
@@ -154,17 +148,8 @@ def segment_bvh_intersection(bvh: TriangleMeshBVH, start_m, end_m) -> dict | Non
     """Return the first segment hit using segment/AABB traversal."""
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
-    def vector(value, label):
-        if not isinstance(value, (list, tuple)) or len(value) != 3:
-            raise SurfaceGeometryError(f"{label} must contain exactly three numbers")
-        result = []
-        for component in value:
-            if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(component) or abs(component) > 100000:
-                raise SurfaceGeometryError(f"{label} must contain finite bounded numbers")
-            result.append(float(component))
-        return tuple(result)
-    start = vector(start_m, "start_m")
-    end = vector(end_m, "end_m")
+    start = _vec3(start_m, "start_m")
+    end = _vec3(end_m, "end_m")
     if sum((end[axis] - start[axis]) ** 2 for axis in range(3)) <= 1e-24:
         raise SurfaceGeometryError("segment endpoints must be different")
     best = None
