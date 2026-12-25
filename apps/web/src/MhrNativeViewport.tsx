@@ -18,7 +18,7 @@ import {
   type MhrActionBinding,
   type MhrClipAction
 } from "./mhr-action-contract";
-import { createMhrActionPoseEvidence } from "./mhr-action-evidence";
+import { createMhrActionPoseEvidence, describeMhrActionPoseEvidence } from "./mhr-action-evidence";
 import {
   createMhrActionExecution,
   transitionMhrActionExecution,
@@ -859,7 +859,7 @@ export default function MhrNativeViewport({
           setPlaybackState("stopped");
           const evidence = finalPoseEvidenceRef.current;
           const detail = evidence
-            ? `Animation completed; final MHR frame accepted; pose verification remains unverified (${evidence.jointCount} skeleton joints returned).`
+            ? describeMhrActionPoseEvidence(evidence)
             : "Animation completed, but no final skeleton evidence was captured; pose verification is unverified.";
           setStatus(`ACTION ${action} ANIMATION COMPLETED · POSE UNVERIFIED`);
           publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
