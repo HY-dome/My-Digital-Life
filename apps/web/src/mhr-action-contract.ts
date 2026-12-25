@@ -22,6 +22,12 @@ export type MhrActionBinding = {
   source: "runtime-capture" | "validated-import";
   loop: "repeat" | "once";
   returnToIdle: boolean;
+  semanticReview: {
+    status: "human-reviewed";
+    reviewer: string;
+    reviewedAt: string;
+    notes: string;
+  };
   clip: MhrMotionClip;
 };
 
