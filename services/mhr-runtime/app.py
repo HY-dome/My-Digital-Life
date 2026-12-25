@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from schemas import DeformRequest
+from schemas import DeformRequest, PoseSensitivityRequest
 
 class MHRInference:
     def __init__(self, model: object, max_vertex_count: int = 1_000_000) -> None:
@@ -76,6 +76,104 @@ class MHRInference:
         model = MHR.from_files(folder=model_dir, device="cpu", lod=1, wants_pose_correctives=True)
         model.eval()
         return cls(model, max_vertex_count)
+
+    def pose_sensitivity(self, request: PoseSensitivityRequest) -> dict[str, object]:
+        """Compare one bounded pose-parameter perturbation against a baseline inference."""
+        metadata = runtime_metadata(self)
+        parameter = metadata["pose_parameters"][request.parameter_index]
+        if not parameter["bounded"]:
+            raise ValueError("Pose sensitivity experiments require an asset-bounded parameter")
+        baseline_value = float(request.baseline.model_parameters[request.parameter_index])
+        perturbed_value = baseline_value + float(request.delta)
+        if baseline_value < parameter["min"] or baseline_value > parameter["max"]:
+            raise ValueError("Baseline pose parameter is outside the asset-declared limits")
+        if perturbed_value < parameter["min"] or perturbed_value > parameter["max"]:
+            raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
+        if request.delta == 0:
+            raise ValueError("Pose sensitivity delta must be non-zero")
+
+        identity = torch.tensor([request.baseline.identity_coeffs], dtype=torch.float32)
+        expression = torch.tensor([request.baseline.face_expr_coeffs], dtype=torch.float32)
+        baseline_pose_values = list(request.baseline.model_parameters)
+        perturbed_pose_values = list(baseline_pose_values)
+        perturbed_pose_values[request.parameter_index] = perturbed_value
+        baseline_pose = torch.tensor([baseline_pose_values], dtype=torch.float32)
+        perturbed_pose = torch.tensor([perturbed_pose_values], dtype=torch.float32)
+
+        with self.lock, torch.inference_mode():
+            baseline_vertices, baseline_skeleton = self.model(
+                identity_coeffs=identity, model_parameters=baseline_pose,
+                face_expr_coeffs=expression, apply_correctives=True,
+            )
+            perturbed_vertices, perturbed_skeleton = self.model(
+                identity_coeffs=identity, model_parameters=perturbed_pose,
+                face_expr_coeffs=expression, apply_correctives=True,
+            )
+
+        base_vertices = baseline_vertices[0].detach().cpu().numpy().astype(np.float64)
+        changed_vertices = perturbed_vertices[0].detach().cpu().numpy().astype(np.float64)
+        base_skeleton = baseline_skeleton[0].detach().cpu().numpy().astype(np.float64)
+        changed_skeleton = perturbed_skeleton[0].detach().cpu().numpy().astype(np.float64)
+        if (base_vertices.shape != changed_vertices.shape or base_skeleton.shape != (127, 8) or
+                changed_skeleton.shape != (127, 8) or not np.isfinite(base_vertices).all() or
+                not np.isfinite(changed_vertices).all() or not np.isfinite(base_skeleton).all() or
+                not np.isfinite(changed_skeleton).all()):
+            raise RuntimeError("MHR returned invalid data during pose sensitivity comparison")
+
+        displacement_m = np.linalg.norm(changed_vertices - base_vertices, axis=1) / 100.0
+        joint_deltas = []
+        for index, (before, after) in enumerate(zip(base_skeleton, changed_skeleton)):
+            translation_delta_m = (after[:3] - before[:3]) / 100.0
+            q_before = before[3:7]
+            q_after = after[3:7]
+            norm_before = float(np.linalg.norm(q_before))
+            norm_after = float(np.linalg.norm(q_after))
+            if norm_before < 1e-8 or norm_after < 1e-8:
+                raise RuntimeError(f"MHR returned invalid quaternion during sensitivity comparison at joint {index}")
+            q_before = q_before / norm_before
+            q_after = q_after / norm_after
+            dot = float(np.clip(abs(np.dot(q_before, q_after)), 0.0, 1.0))
+            rotation_delta_degrees = float(np.degrees(2.0 * np.arccos(dot)))
+            scale_delta = float(after[7] - before[7])
+            if (np.any(translation_delta_m != 0) or rotation_delta_degrees > 1e-7 or
+                    abs(scale_delta) > 1e-8):
+                joint_deltas.append({
+                    "joint_index": index,
+                    "joint_name": self.joint_names[index],
+                    "translation_delta_m": [float(value) for value in translation_delta_m],
+                    "rotation_delta_degrees": rotation_delta_degrees,
+                    "scale_delta": scale_delta,
+                })
+
+        return {
+            "model_family": "MHR v1.2.2",
+            "experiment": "single_parameter_finite_difference",
+            "verification": "model_response_only_not_anatomical_validation",
+            "parameter": {
+                "index": request.parameter_index,
+                "name": parameter["name"],
+                "baseline_value": baseline_value,
+                "perturbed_value": perturbed_value,
+                "delta": float(request.delta),
+                "asset_min": parameter["min"],
+                "asset_max": parameter["max"],
+                "affected_joint_metadata": parameter["joints"],
+                "linear_transform_channels": parameter["joint_influences"],
+            },
+            "response": {
+                "changed_joint_count": len(joint_deltas),
+                "joint_deltas": joint_deltas,
+                "vertex_count": int(len(displacement_m)),
+                "vertex_displacement_rms_m": float(np.sqrt(np.mean(np.square(displacement_m)))),
+                "vertex_displacement_max_m": float(np.max(displacement_m)),
+            },
+            "limitations": [
+                "This is a finite-difference comparison of two MHR model outputs, not a human biomechanics measurement.",
+                "A parameter may affect multiple coupled joints and mesh regions.",
+                "Quaternion differences are reported as shortest-arc angular distance, not anatomical joint angles.",
+                "The result does not establish semantic action correctness, balance, contact, muscle force, or injury safety."
+            ],
+        }
 
     def deform(self, request: DeformRequest) -> dict[str, object]:
         identity = torch.tensor([request.identity_coeffs], dtype=torch.float32)
@@ -291,6 +389,17 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
         if engine is None:
             raise HTTPException(status_code=503, detail="MHR model is not ready")
         return engine.topology()
+    @application.post("/api/v1/pose-sensitivity")
+    def pose_sensitivity(request: PoseSensitivityRequest):
+        engine = state["engine"]
+        if engine is None:
+            raise HTTPException(status_code=503, detail="MHR model is not ready")
+        try:
+            return engine.pose_sensitivity(request)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=422, detail="MHR sensitivity experiment could not produce valid model output") from exc
     @application.post("/api/v1/deform")
     def deform(request: DeformRequest):
         engine = state["engine"]
