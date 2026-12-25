@@ -29,7 +29,7 @@ class MhrExportWrapperTests(unittest.TestCase):
                 ]
                 with self.assertRaisesRegex(ValueError, "commit mismatch"):
                     run_export(checkout, "b" * 40, root / "out.glb", "rest")
-                self.assertEqual(run.call_count, 3)
+                self.assertEqual(run.call_count, 2)
 
     def test_rest_export_uses_pinned_checkout_and_writes_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -49,7 +49,7 @@ class MhrExportWrapperTests(unittest.TestCase):
                 command = run_export(checkout, "a" * 40, output, "rest")
             self.assertEqual(command[-2:], ["--output", str(output.resolve())])
             self.assertTrue(output.is_file())
-            self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 3)
 
     def test_motion_mode_requires_input(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
