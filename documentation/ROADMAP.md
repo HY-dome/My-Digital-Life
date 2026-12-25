@@ -85,3 +85,7 @@ Roadmap checkboxes represent verified work only. Implemented work without reprod
 
 - [x] Review-only balance correction proposals with source-revision freshness checks and bounded joint rotation suggestions (implementation committed; CI verification pending).
 - [ ] Human review endpoint and approved-proposal application with authorization, ownership, stale-state recheck and append-only decision audit.
+
+- [x] Generate bounded balance-correction proposals from a fresh static balance frame; persist proposals for review.
+- [x] Record approve/reject decisions and require an explicit, separate sandbox execution call; prevent stale and duplicate execution (implementation committed; CI verification pending).
+- [ ] Closed-loop balance recovery: simulate the proposed pose, re-evaluate support and center of mass, compare outcomes, and select/reject corrections based on measured improvement.
