@@ -87,6 +87,9 @@ jobs:
           python-version: "3.12"
       - name: Install lightweight MHR request-schema dependency
         run: pip install "pydantic==2.10.4" "numpy==2.2.2"
+      - name: Compile MHR runtime modules
+        run: python -m py_compile app.py schemas.py
+        working-directory: services/mhr-runtime
       - name: Run MHR request contract tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
         working-directory: services/mhr-runtime
