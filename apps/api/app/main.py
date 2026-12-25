@@ -254,6 +254,7 @@ class PlanState(BaseModel):
     plan_id: str
     entity_id: str
     goal_id: str | None
+    source_proposal_id: str | None
     title: str
     rationale: str
     status: str
