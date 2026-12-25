@@ -10,18 +10,18 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "muscle_profiles",
-        sa.Column("moment_arm_mode", sa.String(length=16), nullable=False, server_default="fixed"),
-    )
-    op.create_check_constraint(
-        "ck_muscle_moment_arm_mode",
-        "muscle_profiles",
-        "moment_arm_mode IN ('fixed', 'geometric')",
-    )
-    op.alter_column("muscle_profiles", "moment_arm_mode", server_default=None)
+    with op.batch_alter_table("muscle_profiles") as batch:
+        batch.add_column(
+            sa.Column("moment_arm_mode", sa.String(length=16), nullable=False, server_default="fixed"),
+        )
+        batch.create_check_constraint(
+            "ck_muscle_moment_arm_mode",
+            "moment_arm_mode IN ('fixed', 'geometric')",
+        )
+        batch.alter_column("moment_arm_mode", server_default=None)
 
 
 def downgrade() -> None:
-    op.drop_constraint("ck_muscle_moment_arm_mode", "muscle_profiles", type_="check")
-    op.drop_column("muscle_profiles", "moment_arm_mode")
+    with op.batch_alter_table("muscle_profiles") as batch:
+        batch.drop_constraint("ck_muscle_moment_arm_mode", type_="check")
+        batch.drop_column("moment_arm_mode")
