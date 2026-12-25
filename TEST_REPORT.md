@@ -376,3 +376,10 @@ A verification record must include the exact commit, command, environment, date,
 - Added `execute_approved_balance_correction`: requires an approved proposal, running simulation, matching entity ownership and unchanged source pose/balance revisions. It composes the bounded correction with the current joint rotation, applies it through the existing joint-limit-aware kinematics path, and atomically records the executed status and resulting pose revision.
 - Added tests for approve-without-motion, explicit execution, double-execution prevention, rejection, stale approval and cross-entity isolation. The tests are authored but not yet verified by a runner with readable output.
 - Execution is confined to the persisted sandbox skeleton pose. It does not activate external actuators or claim physically valid balance recovery. After applying a correction, the service immediately records a new balance evaluation and reports whether the measured static margin improved; a non-improving result is reported rather than hidden.
+
+
+## CI runs #940–#945
+
+- Runs #940–#943 completed with all five jobs marked `failure`; direct job lookup for #943 returned `steps: null` and `logs_url: null` for every job.
+- Runs #944 and #945 were queued at the time of this check. No usable runner output was available to validate migration `0021_balance_execution` or the new review/execution tests.
+- The status remains **unverified**. Empty step/log metadata does not establish that the source tests failed, and no test pass is claimed.
