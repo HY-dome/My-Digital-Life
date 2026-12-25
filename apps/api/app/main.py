@@ -1168,6 +1168,7 @@ def review_plan(entity_id: str, plan_id: str, payload: PlanReviewCreate):
                 step.requires_approval = False
         else:
             plan.status = "cancelled"
+            plan.approval_required = False
             for step in plan.steps:
                 step.status = "skipped"
         plan.updated_at = now
