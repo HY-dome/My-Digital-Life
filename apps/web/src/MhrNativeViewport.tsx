@@ -65,6 +65,9 @@ export default function MhrNativeViewport() {
   const [captureTimeMs, setCaptureTimeMs] = useState(1000);
   const [timelinePositionMs, setTimelinePositionMs] = useState(0);
   const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
+  const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
+  const [motionClipRevision, setMotionClipRevision] = useState(0);
+  const playbackClipRevisionRef = useRef(-1);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
 
@@ -309,7 +312,11 @@ export default function MhrNativeViewport() {
 
 
   const captureMotionKeyframe = () => {
-    if (!surfaceReady || playbackState === "playing" || applyingIdentity || applyingPose || applyingExpression) return;
+    if (!surfaceReady || playbackState === "playing" || motionInferenceBusy || applyingIdentity || applyingPose || applyingExpression) return;
+    playbackControllerRef.current?.dispose();
+    playbackControllerRef.current = null;
+    playbackClipRevisionRef.current = -1;
+    setMotionClipRevision((revision) => revision + 1);
     const frame: MhrMotionFrame = {
       timeMs: captureTimeMs,
       identityCoeffs: [...identityCoefficients],
@@ -327,6 +334,13 @@ export default function MhrNativeViewport() {
 
   const playMotion = () => {
     const surface = surfaceRef.current;
+    if (motionInferenceBusy) return;
+    if (playbackControllerRef.current && playbackClipRevisionRef.current === motionClipRevision) {
+      setError("");
+      setPlaybackState("playing");
+      playbackControllerRef.current.play();
+      return;
+    }
     if (!surface || !surfaceReady || poseLimits.length !== 204 || motionFrames.length < 2) {
       setError("Capture at least two keyframes and load complete MHR pose metadata before playback");
       return;
@@ -346,22 +360,27 @@ export default function MhrNativeViewport() {
     const controller = new MhrMotionPlaybackController(
       clip,
       async (sample, signal) => {
-        const result = await surface.deform({
-          identity_coeffs: sample.identity_coeffs,
-          model_parameters: sample.model_parameters,
-          face_expr_coeffs: sample.face_expr_coeffs
-        }, { signal });
-        if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
-        if (signal.aborted || !result) return;
-        setIdentityCoefficients(sample.identity_coeffs);
-        setPoseCoefficients(sample.model_parameters);
-        setExpressionCoefficients(sample.face_expr_coeffs);
-        setIdentityValue(sample.identity_coeffs[selectedIdentityIndex] ?? 0);
-        setPoseValue(sample.model_parameters[selectedPoseIndex] ?? 0);
-        const expressionIndex = expressions.indexOf(selectedExpression);
-        setExpressionValue(expressionIndex >= 0 ? sample.face_expr_coeffs[expressionIndex] ?? 0 : 0);
-        setTimelinePositionMs(sample.timeMs);
-        if (sample.timeMs >= clip.durationMs) setPlaybackState("stopped");
+        setMotionInferenceBusy(true);
+        try {
+          const result = await surface.deform({
+            identity_coeffs: sample.identity_coeffs,
+            model_parameters: sample.model_parameters,
+            face_expr_coeffs: sample.face_expr_coeffs
+          }, { signal });
+          if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
+          if (signal.aborted || !result) return;
+          setIdentityCoefficients(sample.identity_coeffs);
+          setPoseCoefficients(sample.model_parameters);
+          setExpressionCoefficients(sample.face_expr_coeffs);
+          setIdentityValue(sample.identity_coeffs[selectedIdentityIndex] ?? 0);
+          setPoseValue(sample.model_parameters[selectedPoseIndex] ?? 0);
+          const expressionIndex = expressions.indexOf(selectedExpression);
+          setExpressionValue(expressionIndex >= 0 ? sample.face_expr_coeffs[expressionIndex] ?? 0 : 0);
+          setTimelinePositionMs(sample.timeMs);
+          if (sample.timeMs >= clip.durationMs) setPlaybackState("stopped");
+        } finally {
+          setMotionInferenceBusy(false);
+        }
       },
       {
         requestFrame: (callback) => window.requestAnimationFrame(callback),
@@ -378,6 +397,7 @@ export default function MhrNativeViewport() {
       }
     );
     playbackControllerRef.current = controller;
+    playbackClipRevisionRef.current = motionClipRevision;
     setError("");
     setTimelinePositionMs(0);
     setPlaybackState("playing");
@@ -452,16 +472,16 @@ export default function MhrNativeViewport() {
             setMotionDurationMs(duration);
             setCaptureTimeMs((value) => Math.min(value, duration));
             setMotionFrames((frames) => frames.filter((frame) => frame.timeMs <= duration));
-          }} disabled={playbackState === "playing"}/>
+          }} disabled={playbackState === "playing" || motionInferenceBusy}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
           <label className="mhr-motion-time-label">CAPTURE AT {(captureTimeMs / 1000).toFixed(2)} S</label>
-          <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing"}/>
+          <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy}/>
           <small>{motionFrames.length} KEYFRAMES · {poseLimits.filter((limit) => limit.bounded).length}/204 POSE RANGES VERIFIED</small>
-          <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
+          <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
           <div className="mhr-motion-buttons">
-            <button onClick={playMotion} disabled={playbackState === "playing" || motionFrames.length < 2}>PLAY</button>
-            <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
-            <button onClick={stopMotion} disabled={playbackState === "stopped"}>STOP</button>
+            <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || motionFrames.length < 2}>PLAY</button>
+            <button onClick={pauseMotion} disabled={playbackState !== "playing" || motionInferenceBusy}>PAUSE</button>
+            <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
           </div>
           <small>Only captured, metadata-validated keyframes are played. Unbounded pose parameters remain zero.</small>
         </section>}
