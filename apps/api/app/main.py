@@ -5,9 +5,10 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
-from .models import ExecutionEvent, LifeRecord, MemoryRecord, utc_now
+from .models import ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -75,6 +76,92 @@ class MemoryState(BaseModel):
     recall_count: int
     last_recalled_at: datetime | None
     created_at: datetime
+
+
+
+class GoalCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    category: Literal["user_directed", "survival", "exploration", "social", "learning", "maintenance"] = "user_directed"
+    priority: float = Field(default=0.5, ge=0.0, le=1.0)
+    due_at: datetime | None = None
+    context: dict = Field(default_factory=dict)
+
+    @field_validator("due_at")
+    @classmethod
+    def goal_due_date_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Goal due_at must include a timezone")
+        return value
+
+
+class GoalUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    priority: float | None = Field(default=None, ge=0.0, le=1.0)
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    status: Literal["proposed", "active", "paused", "completed", "abandoned"] | None = None
+
+
+class GoalState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    goal_id: str
+    entity_id: str
+    title: str
+    description: str
+    category: str
+    priority: float
+    status: str
+    progress: float
+    source: str
+    due_at: datetime | None
+    context: dict
+    created_at: datetime
+    updated_at: datetime
+
+
+class PlanStepCreate(BaseModel):
+    action: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=2000)
+    parameters: dict = Field(default_factory=dict)
+
+
+class PlanCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    rationale: str = Field(default="", max_length=4000)
+    goal_id: str | None = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    steps: list[PlanStepCreate] = Field(min_length=1, max_length=32)
+
+
+class PlanStepState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    step_id: str
+    ordinal: int
+    action: str
+    description: str
+    parameters: dict
+    status: str
+    requires_approval: bool
+    revision: int
+
+
+class PlanState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    plan_id: str
+    entity_id: str
+    goal_id: str | None
+    title: str
+    rationale: str
+    status: str
+    confidence: float
+    approval_required: bool
+    created_at: datetime
+    updated_at: datetime
+    steps: list[PlanStepState]
 
 
 class ExecutionUpdate(BaseModel):
@@ -370,3 +457,129 @@ def archive_memory(entity_id: str, memory_id: str):
         db.commit()
         db.refresh(record)
         return MemoryState.model_validate(record)
+
+
+
+_GOAL_TRANSITIONS = {
+    "proposed": {"active", "paused", "completed", "abandoned"},
+    "active": {"paused", "completed", "abandoned"},
+    "paused": {"active", "completed", "abandoned"},
+    "completed": set(),
+    "abandoned": set(),
+}
+_PLANNING_ACTIONS = _ALLOWED_ACTIONS | {"THINK", "RECALL_MEMORY", "OBSERVE", "ASK_USER", "WAIT", "SPEAK"}
+
+
+@app.post("/api/v1/life/{entity_id}/goals", response_model=GoalState)
+def create_goal(entity_id: str, goal: GoalCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = GoalRecord(
+            goal_id=str(uuid4()),
+            entity_id=entity_id,
+            **goal.model_dump(),
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return GoalState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/goals", response_model=list[GoalState])
+def list_goals(
+    entity_id: str,
+    status: Literal["proposed", "active", "paused", "completed", "abandoned"] | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(GoalRecord).where(GoalRecord.entity_id == entity_id)
+        if status:
+            statement = statement.where(GoalRecord.status == status)
+        statement = statement.order_by(GoalRecord.priority.desc(), GoalRecord.created_at.desc()).limit(limit)
+        return [GoalState.model_validate(record) for record in db.scalars(statement).all()]
+
+
+@app.patch("/api/v1/life/{entity_id}/goals/{goal_id}", response_model=GoalState)
+def update_goal(entity_id: str, goal_id: str, update: GoalUpdate):
+    changes = update.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one goal field must be updated")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(GoalRecord).where(
+            GoalRecord.goal_id == goal_id,
+            GoalRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        if "status" in changes and changes["status"] != record.status:
+            if changes["status"] not in _GOAL_TRANSITIONS[record.status]:
+                raise HTTPException(status_code=409, detail="Invalid goal status transition")
+        if changes.get("status") == "completed" and "progress" not in changes:
+            changes["progress"] = 1.0
+        for key, value in changes.items():
+            setattr(record, key, value)
+        record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return GoalState.model_validate(record)
+
+
+@app.post("/api/v1/life/{entity_id}/plans", response_model=PlanState)
+def create_plan(entity_id: str, plan: PlanCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        if plan.goal_id is not None:
+            goal = db.scalar(select(GoalRecord).where(
+                GoalRecord.goal_id == plan.goal_id,
+                GoalRecord.entity_id == entity_id,
+            ))
+            if goal is None:
+                raise HTTPException(status_code=404, detail="Goal not found for this life entity")
+        invalid_actions = sorted({step.action.upper() for step in plan.steps} - _PLANNING_ACTIONS)
+        if invalid_actions:
+            raise HTTPException(status_code=422, detail=f"Unsupported planning actions: {', '.join(invalid_actions)}")
+        record = PlanRecord(
+            plan_id=str(uuid4()),
+            entity_id=entity_id,
+            goal_id=plan.goal_id,
+            title=plan.title,
+            rationale=plan.rationale,
+            confidence=plan.confidence,
+            status="draft",
+            approval_required=True,
+            steps=[
+                PlanStepRecord(
+                    step_id=str(uuid4()),
+                    ordinal=index,
+                    action=step.action.upper(),
+                    description=step.description,
+                    parameters=step.parameters,
+                    status="pending",
+                    requires_approval=True,
+                )
+                for index, step in enumerate(plan.steps)
+            ],
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return PlanState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/plans", response_model=list[PlanState])
+def list_plans(
+    entity_id: str,
+    status: Literal["draft", "awaiting_approval", "approved", "running", "completed", "failed", "cancelled"] | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(PlanRecord).options(selectinload(PlanRecord.steps)).where(
+            PlanRecord.entity_id == entity_id
+        )
+        if status:
+            statement = statement.where(PlanRecord.status == status)
+        statement = statement.order_by(PlanRecord.created_at.desc()).limit(limit)
+        return [PlanState.model_validate(record) for record in db.scalars(statement).all()]
