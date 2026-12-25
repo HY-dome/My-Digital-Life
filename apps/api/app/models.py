@@ -83,3 +83,75 @@ class MemoryRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     life: Mapped[LifeRecord] = relationship(back_populates="memories")
+
+
+
+class GoalRecord(Base):
+    __tablename__ = "goals"
+    __table_args__ = (
+        Index("ix_goals_entity_status_priority", "entity_id", "status", "priority"),
+        CheckConstraint("priority >= 0 AND priority <= 1", name="ck_goal_priority"),
+        CheckConstraint("progress >= 0 AND progress <= 1", name="ck_goal_progress"),
+        CheckConstraint("status IN ('proposed', 'active', 'paused', 'completed', 'abandoned')", name="ck_goal_status"),
+    )
+
+    goal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="user_directed")
+    priority: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="proposed")
+    progress: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="user")
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    context: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+    life: Mapped[LifeRecord] = relationship()
+
+
+class PlanRecord(Base):
+    __tablename__ = "plans"
+    __table_args__ = (
+        Index("ix_plans_entity_status_created", "entity_id", "status", "created_at"),
+        CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_plan_confidence"),
+        CheckConstraint("status IN ('draft', 'awaiting_approval', 'approved', 'running', 'completed', 'failed', 'cancelled')", name="ck_plan_status"),
+    )
+
+    plan_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    goal_id: Mapped[str | None] = mapped_column(ForeignKey("goals.goal_id", ondelete="SET NULL"), nullable=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+    steps: Mapped[list["PlanStepRecord"]] = relationship(
+        back_populates="plan", cascade="all, delete-orphan", order_by="PlanStepRecord.ordinal"
+    )
+
+
+class PlanStepRecord(Base):
+    __tablename__ = "plan_steps"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "ordinal", name="uq_plan_step_ordinal"),
+        CheckConstraint("ordinal >= 0", name="ck_plan_step_ordinal"),
+        CheckConstraint("status IN ('pending', 'ready', 'running', 'completed', 'failed', 'skipped')", name="ck_plan_step_status"),
+    )
+
+    step_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.plan_id", ondelete="CASCADE"), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    parameters: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    plan: Mapped[PlanRecord] = relationship(back_populates="steps")
