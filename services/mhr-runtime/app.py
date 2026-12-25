@@ -123,20 +123,93 @@ class MHRInference:
             },
         }
 
-def runtime_metadata() -> dict[str, object]:
-    """Expose the official MHR v1.x semantic expression names and dimensions."""
+def _pose_category(name: str) -> str:
+    """Mirror the official MHR viewer's name-based anatomical grouping."""
+    if name.startswith("root_"):
+        return "Root"
+    if name.startswith("spine"):
+        return "Spine"
+    if name.startswith(("neck_", "head_")):
+        return "Neck & head"
+    if name.startswith(("r_clavicle", "r_uparm", "r_elbow", "r_lowarm", "r_wrist")):
+        return "Right arm"
+    if name.startswith(("l_clavicle", "l_uparm", "l_elbow", "l_lowarm", "l_wrist")):
+        return "Left arm"
+    if name.startswith(("r_upleg", "r_knee", "r_lowleg", "r_foot", "r_ball", "r_subtalar", "r_talocrural")):
+        return "Right leg"
+    if name.startswith(("l_upleg", "l_knee", "l_lowleg", "l_foot", "l_ball", "l_subtalar", "l_talocrural")):
+        return "Left leg"
+    if name.startswith(("r_thumb", "r_index", "r_middle", "r_ring", "r_pinky")):
+        return "Right hand"
+    if name.startswith(("l_thumb", "l_index", "l_middle", "l_ring", "l_pinky")):
+        return "Left hand"
+    if name.startswith("scale_"):
+        return "Proportions"
+    return "Flexible body"
+
+
+def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
+    """Expose official MHR dimensions and asset-derived pose parameter metadata."""
     from mhr import FACE_EXPRESSION_NAMES
     names = list(FACE_EXPRESSION_NAMES)
     if len(names) != 72 or len(set(names)) != 72:
         raise RuntimeError("MHR package must expose 72 unique facial expression names")
-    return {
-        "model_family": "MHR v1.x",
+
+    result: dict[str, object] = {
+        "model_family": "MHR v1.2.2",
         "identity_coefficient_count": 45,
+        "identity_coefficient_range": {"min": -3.0, "max": 3.0},
         "model_parameter_count": 204,
         "face_expression_count": len(names),
         "face_expression_names": names,
         "face_expression_range": {"min": -1.0, "max": 1.0},
+        "pose_metadata_available": False,
+        "pose_parameters": [],
     }
+    if engine is None:
+        return result
+
+    character = engine.model.character_torch
+    parameter_transform = character.parameter_transform
+    all_names = list(parameter_transform.parameter_names)
+    pose_names = all_names[:204]
+    if len(pose_names) != 204 or len(set(pose_names)) != 204:
+        raise RuntimeError("MHR assets must expose 204 unique pose parameter names")
+
+    limits = character.parameter_limits
+    pose_limits = np.tile(np.asarray([-10.0, 10.0], dtype=np.float32), (204, 1))
+    limit_indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy(), dtype=np.int64)
+    limit_min = np.asarray(limits.minmax_min.detach().cpu().numpy(), dtype=np.float32)
+    limit_max = np.asarray(limits.minmax_max.detach().cpu().numpy(), dtype=np.float32)
+    if limit_indices.shape != limit_min.shape or limit_indices.shape != limit_max.shape:
+        raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions")
+    if np.any(limit_indices < 0) or np.any(limit_indices >= 204):
+        raise RuntimeError("MHR parameter limits reference an invalid pose parameter")
+    pose_limits[limit_indices, 0] = limit_min
+    pose_limits[limit_indices, 1] = limit_max
+    if not np.isfinite(pose_limits).all() or np.any(pose_limits[:, 0] > pose_limits[:, 1]):
+        raise RuntimeError("MHR pose parameter limits are invalid")
+
+    matrix = parameter_transform.parameter_transform.detach().cpu().numpy()
+    if matrix.ndim != 2 or matrix.shape[1] < 204 or matrix.shape[0] != 127 * 7:
+        raise RuntimeError("MHR parameter transform has an unexpected shape")
+    influence = matrix[:, :204].T.reshape(204, 127, 7)
+    pose_parameters = []
+    for index, name in enumerate(pose_names):
+        joints = [engine.joint_names[j] for j in np.flatnonzero(np.any(influence[index] != 0, axis=1))]
+        pose_parameters.append({
+            "index": index,
+            "name": str(name),
+            "label": str(name),
+            "category": _pose_category(str(name)),
+            "min": float(pose_limits[index, 0]),
+            "max": float(pose_limits[index, 1]),
+            "value": 0.0,
+            "joints": joints,
+        })
+    result["pose_metadata_available"] = True
+    result["pose_parameters"] = pose_parameters
+    return result
 
 
 def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) -> FastAPI:
@@ -173,7 +246,7 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
     @application.get("/api/v1/metadata")
     def metadata():
         try:
-            return runtime_metadata()
+            return runtime_metadata(state["engine"] if isinstance(state["engine"], MHRInference) else None)
         except (ImportError, RuntimeError) as exc:
             raise HTTPException(status_code=503, detail="MHR expression metadata is unavailable") from exc
     @application.get("/api/v1/topology")
