@@ -242,3 +242,13 @@ A verification record must include the exact commit, command, environment, date,
 
 - The push workflow for the experience-feedback implementation completed with all five jobs marked `failure`.
 - The GitHub Jobs API returned `steps: null` and `logs_url: null` for every job. This provides no evidence that any test, migration, build, or audit command ran; it is neither a verified pass nor a source-level failure diagnosis.
+
+
+## Persistent simulation world foundation
+
+- Added migration `0013_simulation_world` and durable simulation sessions, world objects, observations, and allowlisted simulation event records.
+- Added internal world services for session creation/state transitions, object registration, observation capture, and event ingestion.
+- Event ingestion validates that every referenced observation exists and belongs to the same entity and simulation, persists the event before applying deterministic drive/goal feedback, and is idempotent for exact event replays.
+- Cognition context now includes a bounded snapshot of the latest active simulation: up to 20 objects, 12 observations, and 12 events, scoped to the current life entity.
+- Added tests for persistence, cross-simulation provenance rejection, event replay, drive feedback, state transitions, and entity-scoped world context.
+- These tests and migration 0013 have not yet been verified by readable CI or a controlled local test run.
