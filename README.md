@@ -71,7 +71,7 @@ No blanket license is granted to third-party models, weights, datasets, maps, so
 
 ## Current milestone
 
-The API now persists life identity/state and execution history in PostgreSQL through SQLAlchemy and Alembic migrations. SQLite remains the lightweight local/test backend. Durable semantic/episodic memory, AI cognition, multi-agent orchestration, perception, physics, and autonomous life loops are still under development. See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
+The API now persists life identity/state, execution history, and typed memory records in PostgreSQL through SQLAlchemy and Alembic migrations. SQLite remains the lightweight local/test backend. The first memory API supports episodic, semantic, procedural, and autobiographical records, expiry, recall tracking, and archiving; automatic memory formation/consolidation, embeddings, AI cognition, multi-agent orchestration, perception, physics, and autonomous life loops remain under development. See [Memory System](documentation/MEMORY_SYSTEM.md). See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
 
 
 ### Native MHR browser viewport
