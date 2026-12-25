@@ -62,7 +62,7 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
-      setMessage(`指令已处理：${action}`);
+      setMessage(`指令已接收：${action} · 当前仅更新模拟状态，尚未驱动 3D 人体动作`);
       return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "指令失败");
