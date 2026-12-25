@@ -23,7 +23,7 @@ def create_life():
     return response.json()["entity_id"]
 
 
-def make_balance_rig(entity_id):
+def make_balance_rig(entity_id, pelvis_scale=1.0):
     with SessionLocal() as db:
         simulation = create_simulation(
             db, entity_id=entity_id, scene_name="balance-test",
@@ -37,7 +37,8 @@ def make_balance_rig(entity_id):
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
             object_id=agent["object_id"], joints=[
                 {"index": 0, "name": "pelvis", "parent_index": -1,
-                 "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                 "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1],
+                 "local_scale": pelvis_scale},
                 {"index": 1, "name": "left_foot", "parent_index": 0,
                  "local_position_m": [-0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
                 {"index": 2, "name": "right_foot", "parent_index": 0,
@@ -87,6 +88,28 @@ def test_center_of_mass_and_two_foot_support_polygon_are_evaluated():
     assert sensed_balance["stable"] is True
     assert sensed_balance["center_of_mass_xyz_m"] == pytest.approx([0, 0.8, 0])
 
+
+
+def test_center_of_mass_local_offset_respects_accumulated_joint_scale():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id, pelvis_scale=2.0)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[{
+                "joint_name": "pelvis", "mass_kg": 10,
+                "local_com_offset_m": [1, 0, 0],
+            }],
+            support_joint_names=["left_foot", "right_foot"],
+        )
+        result = evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+    # The pelvis origin is at x=0; a 1 m local offset at scale 2 is 2 m.
+    assert result["center_of_mass_xyz_m"] == pytest.approx([2.0, 1.0, 0.0])
+    assert result["stable"] is False
 
 def test_center_of_mass_outside_support_region_is_unstable():
     entity_id = create_life()
