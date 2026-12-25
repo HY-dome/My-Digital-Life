@@ -180,6 +180,8 @@ def test_failed_cognition_cycle_keeps_completed_proposals_and_failure_reason():
         cycle = db.query(AgentCycleRecord).filter_by(entity_id=entity_id).one()
         proposals = db.query(AgentProposalRecord).filter_by(cycle_id=cycle.cycle_id).all()
         assert cycle.status == "failed"
-        assert "simulated provider outage" in cycle.error
-        assert [item.role for item in proposals] == ["perception"]
+        assert "role=memory" in cycle.error
+        assert "details_redacted=true" in cycle.error
+        assert [item.role for item in proposals] == ["perception", "memory"]
+        assert [item.status for item in proposals] == ["completed", "failed"]
         assert proposals[0].review_status == "pending"
