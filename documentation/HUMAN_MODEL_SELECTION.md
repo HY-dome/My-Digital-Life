@@ -28,7 +28,23 @@ These are upstream project references, not a claim that any assets have been cop
 - MHR's official glTF exporter writes a skinned mesh with a 127-joint skeleton, 45 identity and 72 facial-expression morph targets, and per-frame joint/morph animation. It exports meters and Y-up. However, the exporter explicitly does not include MHR pose-corrective deformation; its own documentation reports visible differences around strongly bent joints. This limitation must be assessed before claiming anatomical fidelity in the browser. The exporter requires PyMomentum and downloaded MHR assets.\n- MHR's official example exports a rest-pose GLB directly, or exports animation when supplied an NPZ containing model parameters and identity coefficients. This is not an automatic library of named actions: WALK/WAVE/LOOK clips must be generated from licensed motion data or authored motion parameters, then named and mapped in the app manifest.\n- The MHR repository's Apache-2.0 source license does not by itself settle every model-asset or motion-data right. Record the exact asset release, asset-specific terms, source and checksum before committing or redistributing any generated GLB.
 - MS-Human-700 is an MJCF/MuJoCo model with detailed biomechanics. It cannot be loaded directly by Three.js GLTFLoader. A bridge is required to exchange poses, joint state, contacts and timing.
 - A visually rigged GLB and a biomechanical simulation model may have different skeleton hierarchies, coordinate conventions, units and joint limits. Retargeting must be explicit and tested; matching names alone is insufficient.
-- The one-shot MHR response includes deformed XYZ vertices as well as the global skeleton. The frontend runtime now exposes an optional `applyVertexPayload` callback that runs before a skeleton frame is committed. A caller can connect it to `updateMhrVertexPositionsFromResponse(geometry, response)` only after proving that the target geometry has the exact MHR vertex ordering and topology. Equal vertex counts alone are not proof; the adapter rejects count mismatches but cannot independently establish correspondence. Without this callback, the runtime only ingests the skeleton and does not update mesh vertices.
+- Example wiring after a mesh has been independently verified against the exact MHR export topology:
+
+```ts
+import { updateMhrVertexPositionsFromResponse } from "./mhr-vertex-buffer";
+
+const applyMhrGeometry = (response: MhrDeformResponse) => {
+  updateMhrVertexPositionsFromResponse(verifiedMhrMesh.geometry, response);
+};
+
+const runtime = new MhrRigRuntimeController(
+  client, ingestor, playback, adapter, reviewedRetargetConfig, applyMhrGeometry
+);
+```
+
+The geometry updater refreshes positions, vertex normals and bounds. It deliberately does not infer correspondence or rebuild topology.
+
+The one-shot MHR response includes deformed XYZ vertices as well as the global skeleton. The frontend runtime now exposes an optional `applyVertexPayload` callback that runs before a skeleton frame is committed. A caller can connect it to `updateMhrVertexPositionsFromResponse(geometry, response)` only after proving that the target geometry has the exact MHR vertex ordering and topology. Equal vertex counts alone are not proof; the adapter rejects count mismatches but cannot independently establish correspondence. Without this callback, the runtime only ingests the skeleton and does not update mesh vertices.
 
 The one-shot MHR response includes deformed XYZ vertices as well as the global skeleton. The frontend runtime now exposes an optional `applyVertexPayload` callback that runs before a skeleton frame is committed. A caller can connect it to `updateMhrVertexPositionsFromResponse(geometry, response)` only after proving that the target geometry has the exact MHR vertex ordering and topology. Equal vertex counts alone are not proof; the adapter rejects count mismatches but cannot independently establish correspondence. Without this callback, the runtime only ingests the skeleton and does not update mesh vertices.\n\nThe existing frontend animation bridge plays named clips embedded in a GLB. The repository also now contains an explicit skeleton-to-skeleton retargeting function (`buildRetargetPose`) with rest-relative quaternion deltas, opt-in translation, declared basis conversion, one-to-one mapping checks and hierarchy validation. Name-based mapping suggestions remain review-only. This is a tested algorithmic layer, not proof of compatibility with an actual MHR export: no real MHR GLB has been exported or validated in-browser. The application still does not drive individual muscles, solve inverse kinematics, or stream MuJoCo state.
 
