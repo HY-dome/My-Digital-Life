@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.ai.context import CognitionContextError, build_cognition_context
 from app.database import SessionLocal
 from app.main import app
-from app.models import MemoryConsolidationCandidateRecord
+from app.models import MemoryConsolidationCandidateRecord, MemoryEmbeddingRecord
 
 client = TestClient(app)
 
@@ -155,3 +155,38 @@ def test_context_exposes_pending_memory_candidates_as_unverified_not_facts():
     assert candidate["verification_state"] == "pending_review_not_a_fact"
     assert candidate["source_memory_ids"] == ["episode-one", "episode-two"]
     assert context["provenance"]["pending_memory_candidates_are_not_asserted_facts"] is True
+
+
+
+def test_context_can_use_explicit_hybrid_embedding_query():
+    from uuid import uuid4
+    entity_id = create_life()
+    first = client.post(f"/api/v1/life/{entity_id}/memories", json={
+        "memory_type": "episodic", "memory_tier": "long_term",
+        "content": "A calm blue room.", "importance": 0.5, "confidence": 0.8,
+    }).json()
+    second = client.post(f"/api/v1/life/{entity_id}/memories", json={
+        "memory_type": "episodic", "memory_tier": "long_term",
+        "content": "A loud red street.", "importance": 0.5, "confidence": 0.8,
+    }).json()
+    with SessionLocal() as db:
+        db.add_all([
+            MemoryEmbeddingRecord(
+                embedding_id=str(uuid4()), memory_id=first["memory_id"], entity_id=entity_id,
+                provider="context-test", model="v1", dimensions=2,
+                content_sha256="a" * 64, vector=[1.0, 0.0],
+            ),
+            MemoryEmbeddingRecord(
+                embedding_id=str(uuid4()), memory_id=second["memory_id"], entity_id=entity_id,
+                provider="context-test", model="v1", dimensions=2,
+                content_sha256="b" * 64, vector=[0.0, 1.0],
+            ),
+        ])
+        db.commit()
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="unrelated query",
+            query_embedding=[1.0, 0.0], embedding_provider="context-test",
+            embedding_model="v1",
+        )
+    assert context["relevant_memories"][0]["memory_id"] == first["memory_id"]
+    assert context["provenance"]["memory_retrieval"]["mode"] == "hybrid"
