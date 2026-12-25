@@ -22,10 +22,16 @@ class AgentTask(BaseModel):
     context: dict = Field(default_factory=dict)
 
 
+PlanningAction = Literal[
+    "IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK",
+    "THINK", "RECALL_MEMORY", "OBSERVE", "ASK_USER", "WAIT", "SPEAK",
+]
+
+
 class AgentPlanStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: str = Field(min_length=1, max_length=64)
+    action: PlanningAction
     description: str = Field(default="", max_length=2000)
     parameters: dict = Field(default_factory=dict)
 
