@@ -455,8 +455,9 @@ export default function MhrNativeViewport() {
     if (motionFrames.length < 2 || !modelFamily || poseLimits.length !== 204) return;
     try {
       const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
-      validateMhrMotionClip(clip, { identityMin: identityRange.min, identityMax: identityRange.max, poseLimits });
-      const json = serializeMhrMotionDocument(clip, modelFamily);
+      const validation = { identityMin: identityRange.min, identityMax: identityRange.max, poseLimits };
+      validateMhrMotionClip(clip, validation);
+      const json = serializeMhrMotionDocument(clip, modelFamily, validation);
       const blob = new Blob([json], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
