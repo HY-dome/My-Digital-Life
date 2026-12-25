@@ -279,3 +279,20 @@ def test_router_dispatches_transient_media_to_capable_provider_and_checks_proven
     assert captured["bytes"] == b"img"
     with pytest.raises(ModelProviderError):
         asyncio.run(router.perceive("perception", payload, b"wrong-size"))
+
+
+def test_audio_perception_input_requires_duration_metadata():
+    from datetime import datetime, timezone
+    from pydantic import ValidationError
+    from app.ai.contracts import PerceptionInput
+
+    with pytest.raises(ValidationError):
+        PerceptionInput(
+            modality="audio",
+            media_ref="asset:mic:missing-duration",
+            mime_type="audio/webm",
+            captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+            source="microphone",
+            consent_granted=True,
+            size_bytes=100,
+        )
