@@ -85,6 +85,8 @@ export default function App() {
       setMessage(`3D 动作失败：${label} · ${execution.detail ?? "未知原因"}`);
     } else if (execution.status === "cancelled") {
       setMessage(`3D 动作已取消：${label} · ${execution.detail ?? ""}`);
+    } else if (execution.status === "paused") {
+      setMessage(`3D 动作已暂停：${label} · ${execution.detail ?? "用户暂停"}`);
     } else {
       setMessage(`3D 动作执行中：${label} · ${execution.status}`);
     }
