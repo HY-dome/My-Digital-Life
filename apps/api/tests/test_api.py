@@ -99,3 +99,76 @@ def test_stop_cannot_be_resumed_without_reset():
         json={"action": "RESUME", "parameters": {}},
     )
     assert response.status_code == 409
+
+
+def test_execution_events_sync_life_status_and_are_idempotent():
+    life = client.post("/api/v1/life").json()
+    request_id = "execution-test-001"
+    started = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WALK", "request_id": request_id, "parameters": {}},
+    )
+    assert started.status_code == 200
+    assert started.json()["execution_status"] == "queued"
+    assert started.json()["status"] == "ACTING"
+
+    running = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "running", "revision": 1},
+    )
+    assert running.status_code == 200
+    assert running.json()["execution_status"] == "running"
+
+    completed = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "completed", "revision": 2},
+    )
+    assert completed.status_code == 200
+    assert completed.json()["execution_status"] == "completed"
+    assert completed.json()["status"] == "IDLE"
+
+    replay = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "completed", "revision": 2},
+    )
+    assert replay.status_code == 200
+    assert replay.json()["execution_revision"] == 2
+
+
+def test_execution_update_rejects_stale_request_and_revision_gap():
+    life = client.post("/api/v1/life").json()
+    request_id = "execution-test-002"
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WAVE", "request_id": request_id, "parameters": {}},
+    )
+    gap = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "completed", "revision": 2},
+    )
+    assert gap.status_code == 409
+
+    stale = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/another-request",
+        json={"status": "running", "revision": 1},
+    )
+    assert stale.status_code == 409
+
+
+def test_stopped_life_remains_stopped_after_late_execution_event():
+    life = client.post("/api/v1/life").json()
+    request_id = "execution-test-003"
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WAVE", "request_id": request_id, "parameters": {}},
+    )
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "cancelled", "revision": 1, "detail": "Emergency stop"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "STOPPED"
