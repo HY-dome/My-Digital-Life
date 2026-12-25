@@ -4,8 +4,8 @@
 
 - `agent_cycles` records one bounded cognitive pass, its entity, objective, context snapshot, supplied observations/outcome, lifecycle status, timestamps, and failure summary.
 - `agent_proposals` records each completed role in pipeline order, provider/model, provider request ID, elapsed milliseconds, usage metadata, strict proposal JSON, and review state.
-- Each proposal starts in `pending` review. This is a record of a proposal, not permission to execute it.
-- Completed proposals are committed after each role. If a later role fails, earlier proposals remain available and the cycle is marked `failed` with a bounded error summary.
+- Each successfully generated proposal starts in `pending` review. This is a record of a proposal, not permission to execute it. Failed role rows use `not_applicable` because no proposal exists to review.
+- Completed proposals are committed after each role. If a later role fails, earlier proposals remain available and the cycle is marked `failed` with a redacted error category and failed-role marker. Raw provider exception text is not stored.
 
 ## Query boundary
 
