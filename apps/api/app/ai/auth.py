@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..models import UserRecord
 current_user_id = contextvars.ContextVar("digital_life_user_id", default=None)
+current_session_id = contextvars.ContextVar("digital_life_session_id", default=None)
 class InvalidCredentials(Exception): pass
 def _secret():
     value = os.getenv("API_AUTH_TOKEN", "")
@@ -27,7 +28,7 @@ def create_access_token(user_id, lifetime_seconds=28800):
     payload = _b64(json.dumps({"sub": user_id, "iat": now, "exp": now + lifetime_seconds, "jti": str(uuid4())}, separators=(",", ":")).encode())
     signed = ("v1." + payload).encode()
     signature = hmac.new(_secret(), signed, hashlib.sha256).digest()
-    return "v1." + payload + "." + _b64(signature), now + lifetime_seconds
+    return "v1." + payload + "." + _b64(signature), now + lifetime_seconds, json.loads(_unb64(payload))["jti"]
 def verify_access_token(token):
     try:
         version, payload, signature = token.split(".")
@@ -36,7 +37,8 @@ def verify_access_token(token):
         if not hmac.compare_digest(expected, _unb64(signature)): return None
         claims = json.loads(_unb64(payload))
         if not isinstance(claims.get("sub"), str) or int(claims.get("exp", 0)) <= int(time.time()): return None
-        return claims["sub"]
+        if not isinstance(claims.get("jti"), str): return None
+        return claims
     except (ValueError, TypeError, KeyError, json.JSONDecodeError, RuntimeError): return None
 def authenticate_user(db: Session, username: str, password: str):
     user = db.scalar(select(UserRecord).where(UserRecord.username == username))
