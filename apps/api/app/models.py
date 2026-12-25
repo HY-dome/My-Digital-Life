@@ -229,6 +229,29 @@ class DriveEventRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class ExperienceFeedbackRecord(Base):
+    __tablename__ = "experience_feedback_events"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "external_event_id", name="uq_experience_feedback_external_event"),
+        Index("ix_experience_feedback_entity_created", "entity_id", "created_at"),
+        CheckConstraint("source = 'simulation'", name="ck_experience_feedback_source"),
+    )
+
+    feedback_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    external_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="simulation")
+    goal_id: Mapped[str | None] = mapped_column(ForeignKey("goals.goal_id", ondelete="SET NULL"), nullable=True)
+    evidence: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    drive_before: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    drive_after: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    goal_progress_before: Mapped[float | None] = mapped_column(Float, nullable=True)
+    goal_progress_after: Mapped[float | None] = mapped_column(Float, nullable=True)
+    rules_applied: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class AgentCycleRecord(Base):
     __tablename__ = "agent_cycles"
     __table_args__ = (
