@@ -26,7 +26,7 @@
 - [ ] Internal cognition-cycle orchestration: perception → memory → planner → safety; outcome-grounded reflection (implemented; runtime verification pending)
 - [ ] Durable cognition-cycle/proposal audit records and entity-scoped audit reader (implemented; runtime verification pending)
 - [ ] Authenticated human review workflow with append-only decision events (internal permission-gated service and shared bearer-token API gate implemented; per-user identity, entity ownership, browser login, and database-level tamper evidence pending)
-- [ ] Complete secure browser login/token entry and per-user entity authorization
+- [ ] Per-user identity, role management, and per-entity ownership authorization (shared-token browser entry is implemented; runtime verification pending)
 - [ ] Connect agents to semantic memory retrieval and independent safety review
 - [ ] pgvector embeddings and semantic retrieval
 
