@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord, BalanceControlProposalRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -195,6 +195,22 @@ def build_cognition_context(
                     "stability_margin_m": balance_frame.stability_margin_m if balance_frame else None,
                     "stable": balance_frame.stable if balance_frame else None,
                 }
+            balance_proposal = db.scalar(select(BalanceControlProposalRecord).where(
+                BalanceControlProposalRecord.entity_id == entity_id,
+                BalanceControlProposalRecord.simulation_id == active_simulation.simulation_id,
+                BalanceControlProposalRecord.rig_id == rig.rig_id,
+            ).order_by(BalanceControlProposalRecord.revision.desc()).limit(1))
+            balance_proposal_state = None
+            if balance_proposal is not None:
+                balance_proposal_state = {
+                    "proposal_id": balance_proposal.proposal_id,
+                    "revision": balance_proposal.revision,
+                    "status": balance_proposal.status,
+                    "control_joint_name": balance_proposal.control_joint_name,
+                    "correction_rad_xyz": balance_proposal.correction_rad_xyz,
+                    "source_balance_revision": balance_proposal.source_balance_revision,
+                    "source_pose_revision": balance_proposal.source_pose_revision,
+                }
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
@@ -206,6 +222,7 @@ def build_cognition_context(
                 "joint_dynamics": joint_states,
                 "rigid_body": rigid_body_state,
                 "balance": balance_state,
+                "balance_control_proposal": balance_proposal_state,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
