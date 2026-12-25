@@ -153,5 +153,7 @@ class MultimodalPerceptionProvider(Protocol):
         self,
         perception_input: PerceptionInput,
         media_bytes: bytes,
+        *,
+        model: str,
     ) -> PerceptionResult:
         """Analyze consented media without persisting the raw bytes."""
