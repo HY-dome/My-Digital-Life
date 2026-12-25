@@ -64,7 +64,7 @@ class AgentRun(BaseModel):
 
 
 _ROLE_INSTRUCTIONS = {
-    "perception": "Interpret only the supplied simulated observations. Separate observed facts from uncertainty.",
+    "perception": "Interpret only observations explicitly supplied in the context. Distinguish raw observation records from inferred interpretations; preserve modality, source, timestamp, confidence, uncertainty, and evidence_status. Never present an unverified observation or model inference as a verified fact.",
     "memory": "Identify relevant supplied memories. Do not invent past events or claim access to unprovided memory.",
     "planner": "Draft ordered, reversible proposals. Do not claim to execute any action.",
     "safety": "Review proposals for hazards, uncertainty, and policy violations. Prefer stopping or asking for human input when uncertain.",
