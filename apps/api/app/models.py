@@ -215,7 +215,7 @@ class PlanStepRecord(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "ordinal", name="uq_plan_step_ordinal"),
         CheckConstraint("ordinal >= 0", name="ck_plan_step_ordinal"),
-        CheckConstraint("status IN ('pending', 'ready', 'running', 'completed', 'failed', 'skipped')", name="ck_plan_step_status"),
+        CheckConstraint("status IN ('pending', 'ready', 'running', 'completed', 'failed', 'skipped', 'cancelled')", name="ck_plan_step_status"),
     )
 
     step_id: Mapped[str] = mapped_column(String(36), primary_key=True)
