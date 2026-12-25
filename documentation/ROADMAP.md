@@ -21,7 +21,11 @@
 - [ ] Bounded motivational drive state and audit history (implemented; runtime verification pending)
 - [ ] Explainable drive-aware goal ranking (implemented; runtime verification pending)
 - [ ] Provider-neutral multi-model adapters (adapter/router foundation implemented; external model integration and runtime verification pending)
-- [ ] Typed proposal-only agent roles and bounded coordinator (implemented; runtime verification pending)\n- [ ] Read-only entity-scoped memory/goal/drive context builder (implemented; runtime verification pending)\n- [ ] Connect agents to semantic memory retrieval, independent safety review, and reflection pipeline
+- [ ] Typed proposal-only agent roles and bounded coordinator (implemented; runtime verification pending)
+- [ ] Read-only entity-scoped memory/goal/drive context builder (implemented; runtime verification pending)
+- [ ] Internal cognition-cycle orchestration: perception → memory → planner → safety; outcome-grounded reflection (implemented; runtime verification pending)
+- [ ] Persistent agent-run/proposal audit and human review workflow
+- [ ] Connect agents to semantic memory retrieval and independent safety review
 - [ ] pgvector embeddings and semantic retrieval
 
 ## v0.4.0 — World
