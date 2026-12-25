@@ -15,13 +15,9 @@ class RoleAwareProvider:
     name = "role-aware-test"
 
     async def complete(self, request):
-        role = request.messages[0].content.split("Return exactly one JSON object", 1)[0]
-        for candidate in ("perception", "memory", "planner", "safety", "reflection"):
-            if candidate in role:
-                selected = candidate
-                break
-        else:
-            raise AssertionError("role missing from system prompt")
+        selected = request.model.removesuffix("-test-model")
+        if selected not in {"perception", "memory", "planner", "safety", "reflection"}:
+            raise AssertionError("role missing from configured test model")
         return ModelResponse(
             provider=self.name,
             model=request.model,
