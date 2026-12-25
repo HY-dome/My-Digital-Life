@@ -156,3 +156,12 @@ A verification record must include the exact commit, command, environment, date,
 - Push workflow run #748 was triggered by the current `develop` update. All five jobs concluded `failure`, with `steps: null` and `logs_url: null` for every job.
 - No migration, pytest, TypeScript, asset-audit, MHR-contract, or container command output was available. The run therefore does not establish whether the source changes pass or fail.
 - At inspection, `develop` was 768 commits ahead of `main` and 0 behind. `main` remains untouched.
+
+
+## Owner-authorized memory review — implementation update
+
+- Added migration 0010_memory_candidate_decisions and an append-only decision record with a unique one-decision-per-candidate constraint.
+- Added an internal review service that authorizes only the account owning the life entity; no HTTP review endpoint was opened.
+- Approval revalidates source IDs, same-entity ownership, episodic type, archive/expiry state, and content fingerprint. It then writes a long-term semantic memory with exact provenance and the decision record in the same transaction.
+- Rejection records the decision but does not promote a memory. AI agents cannot make decisions.
+- Added tests for owner approval, outsider rejection, rejection without promotion, expired evidence, and duplicate decisions. Tests are committed but have not been executed with readable CI output.
