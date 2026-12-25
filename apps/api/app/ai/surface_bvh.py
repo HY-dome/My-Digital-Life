@@ -83,14 +83,55 @@ class TriangleMeshBVH:
     surface: TriangleMeshSurface
     root: _BVHNode
     leaf_size: int
+    baseline_quality: float
 
 
-def _make_bvh(surface: TriangleMeshSurface, root: _BVHNode, leaf_size: int) -> TriangleMeshBVH:
+def _aabb_surface_area(minimum, maximum) -> float:
+    x = max(0.0, maximum[0] - minimum[0])
+    y = max(0.0, maximum[1] - minimum[1])
+    z = max(0.0, maximum[2] - minimum[2])
+    return 2.0 * (x * y + y * z + z * x)
+
+
+def _hierarchy_cost(node: _BVHNode) -> float:
+    """SAH-like traversal cost: internal-node area plus leaf area per face."""
+    area = _aabb_surface_area(node.minimum, node.maximum)
+    if node.face_indices:
+        return area * len(node.face_indices)
+    if node.left is None or node.right is None:
+        raise SurfaceGeometryError("BVH internal node is malformed")
+    return area + _hierarchy_cost(node.left) + _hierarchy_cost(node.right)
+
+
+def _normalized_hierarchy_quality(root: _BVHNode) -> float:
+    root_area = _aabb_surface_area(root.minimum, root.maximum)
+    if not math.isfinite(root_area) or root_area <= 0.0:
+        raise SurfaceGeometryError("BVH root bounds must have positive finite surface area")
+    cost = _hierarchy_cost(root)
+    quality = cost / root_area
+    if not math.isfinite(quality) or quality <= 0.0:
+        raise SurfaceGeometryError("BVH hierarchy quality must be positive and finite")
+    return quality
+
+
+def _make_bvh(
+    surface: TriangleMeshSurface,
+    root: _BVHNode,
+    leaf_size: int,
+    *,
+    baseline_quality: float | None = None,
+) -> TriangleMeshBVH:
     """Create a BVH only from validated builder/refit paths."""
     bvh = object.__new__(TriangleMeshBVH)
     object.__setattr__(bvh, "surface", surface)
     object.__setattr__(bvh, "root", root)
     object.__setattr__(bvh, "leaf_size", leaf_size)
+    quality = _normalized_hierarchy_quality(root)
+    object.__setattr__(
+        bvh,
+        "baseline_quality",
+        quality if baseline_quality is None else baseline_quality,
+    )
     return bvh
 
 
@@ -142,7 +183,49 @@ def refit_triangle_mesh_bvh(bvh: TriangleMeshBVH, updated_surface: TriangleMeshS
         maximum = tuple(max(left.maximum[axis], right.maximum[axis]) for axis in range(3))
         return _BVHNode(minimum, maximum, (), left, right)
 
-    return _make_bvh(updated_surface, refit(bvh.root), bvh.leaf_size)
+    return _make_bvh(
+        updated_surface,
+        refit(bvh.root),
+        bvh.leaf_size,
+        baseline_quality=bvh.baseline_quality,
+    )
+
+
+def measure_bvh_quality(bvh: TriangleMeshBVH) -> dict:
+    """Return an SAH-like quality estimate relative to the original build.
+
+    A ratio near 1 means the refitted hierarchy has similar normalized bounds
+    cost to its build-time baseline. This is a rebuild heuristic, not a runtime
+    performance measurement.
+    """
+    if not isinstance(bvh, TriangleMeshBVH):
+        raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
+    current = _normalized_hierarchy_quality(bvh.root)
+    baseline = bvh.baseline_quality
+    ratio = current / baseline
+    if not math.isfinite(ratio) or ratio <= 0.0:
+        raise SurfaceGeometryError("BVH quality ratio must be positive and finite")
+    return {
+        "baseline_quality": baseline,
+        "current_quality": current,
+        "quality_ratio": ratio,
+    }
+
+
+def should_rebuild_bvh(
+    bvh: TriangleMeshBVH,
+    *,
+    max_quality_ratio: float = 2.0,
+) -> bool:
+    """Recommend rebuilding after refit when normalized hierarchy cost degrades."""
+    if (
+        isinstance(max_quality_ratio, bool)
+        or not isinstance(max_quality_ratio, (int, float))
+        or not math.isfinite(max_quality_ratio)
+        or max_quality_ratio <= 1.0
+    ):
+        raise SurfaceGeometryError("max_quality_ratio must be a finite number greater than 1")
+    return measure_bvh_quality(bvh)["quality_ratio"] >= max_quality_ratio
 
 
 def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
