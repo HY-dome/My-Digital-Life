@@ -155,3 +155,43 @@ class PlanStepRecord(Base):
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     plan: Mapped[PlanRecord] = relationship(back_populates="steps")
+
+
+
+class DriveStateRecord(Base):
+    __tablename__ = "drive_states"
+    __table_args__ = (
+        CheckConstraint("energy_need >= 0 AND energy_need <= 1", name="ck_drive_energy_need"),
+        CheckConstraint("social_need >= 0 AND social_need <= 1", name="ck_drive_social_need"),
+        CheckConstraint("safety_need >= 0 AND safety_need <= 1", name="ck_drive_safety_need"),
+        CheckConstraint("comfort_need >= 0 AND comfort_need <= 1", name="ck_drive_comfort_need"),
+        CheckConstraint("curiosity_drive >= 0 AND curiosity_drive <= 1", name="ck_drive_curiosity"),
+        CheckConstraint("competence_drive >= 0 AND competence_drive <= 1", name="ck_drive_competence"),
+    )
+
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), primary_key=True)
+    energy_need: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
+    social_need: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
+    safety_need: Mapped[float] = mapped_column(Float, nullable=False, default=0.1)
+    comfort_need: Mapped[float] = mapped_column(Float, nullable=False, default=0.15)
+    curiosity_drive: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    competence_drive: Mapped[float] = mapped_column(Float, nullable=False, default=0.4)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class DriveEventRecord(Base):
+    __tablename__ = "drive_events"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "revision", name="uq_drive_event_revision"),
+        CheckConstraint("revision >= 1", name="ck_drive_event_revision"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False, index=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="user")
+    changes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    snapshot: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
