@@ -323,3 +323,5 @@ A verification record must include the exact commit, command, environment, date,
 - All five jobs (`web`, `containers`, `human-asset-audit`, `mhr-contract`, `api`) were marked `failure` by GitHub.
 - Every job response contained `steps: null` and `logs_url: null`; there is no command output or test failure detail to inspect. This is not evidence that the new muscle/joint-dynamics tests failed, nor evidence that they passed.
 - CI runs #881 and #882 were queued when inspected. Final validation of migrations `0016_muscle_actuation` and `0017_joint_dynamics`, and all newly added Python tests, remains pending readable runner output.
+
+- Follow-up check: runs #881 and #882 subsequently completed with all five jobs marked `failure`; their job responses also contain no steps and no log URLs. The repeated runner-level opacity remains unresolved, so source-level validation is still unknown.
