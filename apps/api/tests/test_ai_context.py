@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -135,7 +136,7 @@ def test_context_exposes_pending_memory_candidates_as_unverified_not_facts():
     entity_id = create_life()
     with SessionLocal() as db:
         db.add(MemoryConsolidationCandidateRecord(
-            candidate_id="pending-candidate-context-test",
+            candidate_id=str(uuid4()),
             entity_id=entity_id,
             fingerprint="a" * 64,
             content="The blue door is closed.",
