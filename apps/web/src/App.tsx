@@ -17,6 +17,22 @@ type LifeState = {
   execution_revision?: number;
 };
 
+type PlanItem = {
+  plan_id: string;
+  title: string;
+  status: string;
+  approval_required: boolean;
+  steps: Array<{ step_id: string; ordinal: number; action: string; status: string }>;
+};
+
+type ActivePlanExecution = {
+  planId: string;
+  executionId: string;
+  revision: number;
+  stepId: string;
+  action: string;
+};
+
 const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
 
 export default function App() {
@@ -29,7 +45,15 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
   const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
+  const [plans, setPlans] = useState<PlanItem[]>([]);
+  const [activePlanExecution, setActivePlanExecution] = useState<ActivePlanExecution | null>(null);
+  const activePlanExecutionRef = useRef<ActivePlanExecution | null>(null);
   const executionSyncRef = useRef<Promise<void>>(Promise.resolve());
+
+  function updateActivePlanExecution(value: ActivePlanExecution | null) {
+    activePlanExecutionRef.current = value;
+    setActivePlanExecution(value);
+  }
 
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
@@ -101,6 +125,8 @@ export default function App() {
       setApiToken("");
       setLife(null);
       setActionRequest(null);
+      setPlans([]);
+      updateActivePlanExecution(null);
       setMessage("已安全退出账户");
     }
   }
@@ -112,7 +138,10 @@ export default function App() {
       if (!response.ok) throw new Error("API unavailable");
       const state = await response.json() as LifeState;
       setLife(state);
+      setPlans([]);
       setMessage("数字生命实例已创建；自主模式保持关闭");
+      const planResponse = await apiFetch("/api/v1/life/" + state.entity_id + "/plans");
+      if (planResponse.ok) setPlans(await planResponse.json() as PlanItem[]);
     } catch {
       setMessage("无法连接 API。请先启动后端服务。");
     } finally {
@@ -150,6 +179,7 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
+      if (action === "STOP") updateActivePlanExecution(null);
       const request = { requestId, action };
       setActionRequest(request);
       setMessage(`指令已接收：${action} · 正在请求 MHR 视口执行`);
@@ -162,7 +192,81 @@ export default function App() {
     }
   }
 
+  async function startPlanExecution(plan: PlanItem) {
+    if (!life || busy || activePlanExecutionRef.current) return;
+    setBusy(true);
+    try {
+      const preflightResponse = await apiFetch("/api/v1/life/" + life.entity_id + "/plans/" + plan.plan_id + "/execution-preflight");
+      const preflight = await preflightResponse.json();
+      if (!preflightResponse.ok) throw new Error(preflight.detail ?? "执行前检查失败");
+      if (!preflight.ready) throw new Error("计划暂不可执行：" + (preflight.blockers as string[]).join("、"));
+      const response = await apiFetch("/api/v1/life/" + life.entity_id + "/plans/" + plan.plan_id + "/execute", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail ?? "计划启动失败");
+      const step = result.current_step as { step_id: string; action: string };
+      const active = {
+        planId: plan.plan_id,
+        executionId: result.execution_id as string,
+        revision: result.revision as number,
+        stepId: step.step_id,
+        action: step.action
+      };
+      updateActivePlanExecution(active);
+      setActionRequest({ requestId: active.executionId + ":" + active.stepId, action: step.action });
+      setMessage("已由主人启动计划：" + plan.title + " · 当前步骤 " + step.action);
+      const list = await apiFetch("/api/v1/life/" + life.entity_id + "/plans");
+      if (list.ok) setPlans(await list.json() as PlanItem[]);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "计划执行启动失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function handleActionExecution(execution: MhrActionExecution) {
+    const planContext = activePlanExecutionRef.current;
+    if (planContext && execution.requestId === planContext.executionId + ":" + planContext.stepId) {
+      if (!["completed", "failed", "cancelled"].includes(execution.status)) return;
+      const entityId = life?.entity_id;
+      if (!entityId) return;
+      executionSyncRef.current = executionSyncRef.current.then(async () => {
+        const response = await apiFetch(
+          "/api/v1/life/" + entityId + "/plans/" + planContext.planId + "/executions/" + planContext.executionId + "/step-result",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              status: execution.status,
+              revision: planContext.revision,
+              detail: execution.detail ?? "MHR client reported the step result."
+            })
+          }
+        );
+        const result = await response.json();
+        if (response.ok && result.next_step) {
+          const step = result.next_step as { step_id: string; action: string };
+          const next = {
+            ...planContext,
+            revision: result.revision as number,
+            stepId: step.step_id,
+            action: step.action
+          };
+          updateActivePlanExecution(next);
+          setActionRequest({ requestId: next.executionId + ":" + step.step_id, action: step.action });
+          setMessage("步骤完成，开始下一步：" + step.action);
+        } else if (response.ok) {
+          updateActivePlanExecution(null);
+          setMessage("计划执行结束：" + result.status + " · 结果来自 MHR 客户端报告，尚未独立验证");
+          const list = await apiFetch("/api/v1/life/" + entityId + "/plans");
+          if (list.ok) setPlans(await list.json() as PlanItem[]);
+          const state = await apiFetch("/api/v1/life/" + entityId);
+          if (state.ok) setLife(await state.json() as LifeState);
+        } else if (response.status !== 409) {
+          setMessage("计划步骤结果同步失败：HTTP " + response.status);
+        }
+      }).catch(() => setMessage("计划执行结果同步失败：无法连接 API"));
+      return;
+    }
     const label = execution.action;
     if (execution.status === "completed") {
       setMessage(`3D 动作完成：${label} · 最后一帧已由 MHR 运行时接受`);
@@ -198,10 +302,16 @@ export default function App() {
 
   useEffect(() => {
     if (!life) return;
-    const timer = window.setInterval(async () => {
-      const response = await apiFetch(`/api/v1/life/${life.entity_id}`);
-      if (response.ok) setLife(await response.json() as LifeState);
-    }, 2500);
+    const refresh = async () => {
+      const [stateResponse, planResponse] = await Promise.all([
+        apiFetch("/api/v1/life/" + life.entity_id),
+        apiFetch("/api/v1/life/" + life.entity_id + "/plans")
+      ]);
+      if (stateResponse.ok) setLife(await stateResponse.json() as LifeState);
+      if (planResponse.ok) setPlans(await planResponse.json() as PlanItem[]);
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, [life?.entity_id]);
 
@@ -306,6 +416,22 @@ export default function App() {
             <li><b>04</b><span>地球环境与物理交互</span><small>PLANNED</small></li>
             <li><b>05</b><span>感知、学习与自主生活</span><small>PLANNED</small></li>
           </ol>
+          <div className="plan-console">
+            <div className="panel-head"><span>06 / OWNER-APPROVED PLANS</span><span className="live-tag">{plans.filter(plan => plan.status === "approved").length} READY</span></div>
+            {activePlanExecution && <p className="console-message">正在执行：{activePlanExecution.action} · REV {activePlanExecution.revision}</p>}
+            {plans.filter(plan => plan.status === "approved").length === 0
+              ? <p>暂无已审批计划。认知提案需要先经过主人审核并生成计划。</p>
+              : plans.filter(plan => plan.status === "approved").map(plan => (
+                <div className="plan-item" key={plan.plan_id}>
+                  <strong>{plan.title}</strong>
+                  <small>{plan.steps.length} 个步骤 · {plan.steps.map(step => step.action).join(" → ")}</small>
+                  <button className="secondary wide" disabled={busy || Boolean(activePlanExecution) || life?.status === "PAUSED" || life?.status === "STOPPED"} onClick={() => void startPlanExecution(plan)}>
+                    {busy ? "CHECKING..." : "主人确认并启动模拟计划"}
+                  </button>
+                </div>
+              ))}
+            <small>仅执行已审批计划；每次只请求一个步骤。MHR 客户端结果属于未独立验证的运行时报告。</small>
+          </div>
         </div>
       </section>
       <footer><span>MY DIGITAL LIFE © 2026</span><span>SAFE SIMULATION · HUMAN CONTROL · EVOLVING SYSTEM</span></footer>
