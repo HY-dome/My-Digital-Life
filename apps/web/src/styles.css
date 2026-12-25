@@ -116,3 +116,5 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
   .morph-control label { font-size: 7px; }
   .morph-control select { max-width: 100%; font-size: 8px; }
 }
+
+.mhr-retry{display:block;margin:10px auto 0;padding:8px 12px;border:1px solid #3a8790;border-radius:4px;background:#0c2838;color:#8ce8df;font:10px 'IBM Plex Mono',monospace;letter-spacing:.08em;cursor:pointer}.mhr-retry:hover{background:#12394a}
