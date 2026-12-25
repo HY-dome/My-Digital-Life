@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, WorldObjectRecord, WorldObservationRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -65,6 +65,36 @@ def build_cognition_context(
             ExperienceFeedbackRecord.entity_id == entity_id,
         ).order_by(ExperienceFeedbackRecord.created_at.desc()).limit(8)
     ).all()
+    active_simulation = db.scalar(
+        select(SimulationSessionRecord).where(
+            SimulationSessionRecord.entity_id == entity_id,
+            SimulationSessionRecord.status == "running",
+        ).order_by(SimulationSessionRecord.created_at.desc()).limit(1)
+    )
+    world_objects = []
+    world_observations = []
+    world_events = []
+    if active_simulation is not None:
+        world_objects = db.scalars(
+            select(WorldObjectRecord).where(
+                WorldObjectRecord.entity_id == entity_id,
+                WorldObjectRecord.simulation_id == active_simulation.simulation_id,
+                WorldObjectRecord.is_active.is_(True),
+            ).order_by(WorldObjectRecord.created_at.desc()).limit(20)
+        ).all()
+        world_observations = db.scalars(
+            select(WorldObservationRecord).where(
+                WorldObservationRecord.entity_id == entity_id,
+                WorldObservationRecord.simulation_id == active_simulation.simulation_id,
+            ).order_by(WorldObservationRecord.observed_at.desc()).limit(12)
+        ).all()
+        world_events = db.scalars(
+            select(SimulationEventRecord).where(
+                SimulationEventRecord.entity_id == entity_id,
+                SimulationEventRecord.simulation_id == active_simulation.simulation_id,
+            ).order_by(SimulationEventRecord.created_at.desc()).limit(12)
+        ).all()
+
     drives = db.get(DriveStateRecord, entity_id)
     drive_snapshot = {
         "energy_need": float(drives.energy_need) if drives else 0.2,
@@ -85,6 +115,28 @@ def build_cognition_context(
             "revision": life.revision,
         },
         "drives": drive_snapshot,
+        "simulation_world": {
+            "simulation_id": active_simulation.simulation_id if active_simulation else None,
+            "scene_name": active_simulation.scene_name if active_simulation else None,
+            "seed": active_simulation.seed if active_simulation else None,
+            "world_state": active_simulation.world_state if active_simulation else {},
+            "objects": [
+                {"object_id": item.object_id, "kind": item.kind, "name": item.name,
+                 "properties": item.properties, "position": item.position}
+                for item in world_objects
+            ],
+            "recent_observations": [
+                {"observation_id": item.observation_id, "observation_type": item.observation_type,
+                 "subject_object_id": item.subject_object_id, "payload": item.payload,
+                 "observed_at": item.observed_at.isoformat()}
+                for item in world_observations
+            ],
+            "recent_events": [
+                {"event_id": item.event_id, "event_type": item.event_type, "status": item.status,
+                 "observation_ids": item.observation_ids, "feedback_id": item.feedback_id}
+                for item in world_events
+            ],
+        },
         "recent_simulated_experiences": [
             {
                 "feedback_id": item.feedback_id,
@@ -130,6 +182,10 @@ def build_cognition_context(
             "expired_and_archived_memories_excluded": True,
             "goal_statuses_included": ["proposed", "active"],
             "recent_experience_limit": 8,
+            "simulation_world_observation_limit": 12,
+            "simulation_world_object_limit": 20,
+            "simulation_world_event_limit": 12,
+            "active_simulation_only": True,
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
         },
