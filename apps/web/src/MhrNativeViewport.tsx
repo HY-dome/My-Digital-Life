@@ -365,7 +365,8 @@ export default function MhrNativeViewport() {
       validateMhrMotionClip(clip, {
         identityMin: identityRange.min,
         identityMax: identityRange.max,
-        poseLimits
+        poseLimits,
+        poseParameterNames: poseParameters.map((parameter) => parameter.name)
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Motion clip validation failed");
@@ -455,7 +456,12 @@ export default function MhrNativeViewport() {
     if (motionFrames.length < 2 || !modelFamily || poseLimits.length !== 204) return;
     try {
       const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
-      const validation = { identityMin: identityRange.min, identityMax: identityRange.max, poseLimits };
+      const validation = {
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits,
+        poseParameterNames: poseParameters.map((parameter) => parameter.name)
+      };
       validateMhrMotionClip(clip, validation);
       const json = serializeMhrMotionDocument(clip, modelFamily, validation);
       const blob = new Blob([json], { type: "application/json;charset=utf-8" });
