@@ -133,6 +133,17 @@ describe("MhrNativeSurfaceController", () => {
       .toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
   });
 
+
+  it("allows reset to reopen a paused surface", async () => {
+    await controller.initialize();
+    controller.pause();
+    expect(controller.state).toBe("paused");
+    controller.reset();
+    expect(controller.state).toBe("ready");
+    expect(controller.mesh.visible).toBe(true);
+    expect(await controller.deform(request)).not.toBeNull();
+  });
+
   it("rejects a deformation whose vertex count differs from topology", async () => {
     await controller.initialize();
     deform.mockResolvedValueOnce({ ...response(), vertex_count: 4 });
