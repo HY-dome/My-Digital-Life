@@ -15,7 +15,7 @@ const aliases: Record<string, LifeCommand> = {
 export function parseLifeCommand(input: string): LifeCommand | null {
   if (typeof input !== "string") return null;
   let phrase = input.trim().toLocaleLowerCase().replace(/[，。！？、,.!?;；：:\s]/g, "");
-  phrase = phrase.replace(/^(请|麻烦你|麻烦|帮我|请你)/, "").replace(/(一下|吧|好吗|可以吗)$/, "");
+  phrase = phrase.replace(/^(麻烦你|请你|麻烦|帮我|请)/, "").replace(/(一下|吧|好吗|可以吗)$/, "");
   return aliases[phrase] ?? null;
 }
 
