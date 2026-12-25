@@ -9,10 +9,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    BodyBalanceFrameRecord, BodyBalanceProfileRecord, BodyPoseRecord,
+    BalanceControlProposalRecord, BodyBalanceFrameRecord, BodyBalanceProfileRecord, BodyPoseRecord,
     BodyRigRecord, SimulationSessionRecord,
 )
-from .body_kinematics import _finite_vector, _qrotate
+from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _qrotate
 
 
 class BodyBalanceError(ValueError):
@@ -230,4 +230,124 @@ def evaluate_body_balance(
         "support_contacts": contacts, "support_hull_xz_m": hull,
         "stability_margin_m": margin, "stable": stable,
         "balance_status": "sandbox_estimate_only",
+    }
+
+
+
+def propose_balance_correction(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    control_joint_name: str, gain: float = 0.5,
+    max_correction_rad: float = 0.2,
+) -> dict:
+    """Create a bounded, review-only joint rotation proposal from a fresh balance frame."""
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyBalanceError("A running simulation owned by this life is required")
+    profile = db.scalar(select(BodyBalanceProfileRecord).where(
+        BodyBalanceProfileRecord.entity_id == entity_id,
+        BodyBalanceProfileRecord.simulation_id == simulation_id,
+        BodyBalanceProfileRecord.rig_id == rig_id,
+    ))
+    if profile is None:
+        raise BodyBalanceError("Body balance profile is not configured for this rig")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.entity_id == entity_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.rig_id == rig_id,
+    ))
+    if rig is None or control_joint_name not in {joint["name"] for joint in rig.hierarchy}:
+        raise BodyBalanceError("control_joint_name must identify a joint in this rig")
+    if isinstance(gain, bool) or not isinstance(gain, (int, float)) or not math.isfinite(float(gain)) or not 0 < gain <= 1:
+        raise BodyBalanceError("gain must be finite and in (0, 1]")
+    if isinstance(max_correction_rad, bool) or not isinstance(max_correction_rad, (int, float)) or not math.isfinite(float(max_correction_rad)) or not 0 < max_correction_rad <= 0.35:
+        raise BodyBalanceError("max_correction_rad must be finite and in (0, 0.35]")
+    pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation_id,
+        BodyBalanceFrameRecord.rig_id == rig_id,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    if pose is None or balance is None:
+        raise BodyBalanceError("A persisted pose and balance evaluation are required")
+    if balance.pose_revision != pose.revision:
+        raise BodyBalanceError("Balance evaluation is stale; evaluate the latest pose first")
+    if balance.stable:
+        return {
+            "proposal_status": "no_correction_needed",
+            "stable": True, "stability_margin_m": balance.stability_margin_m,
+            "source_balance_revision": balance.revision,
+            "source_pose_revision": pose.revision,
+        }
+    hull = balance.support_hull_xz_m
+    if not hull:
+        raise BodyBalanceError("No support contacts are available for a correction proposal")
+    com = balance.center_of_mass_xyz_m
+    point = [float(com[0]), float(com[2])]
+    if len(hull) == 1:
+        target = list(hull[0])
+    elif len(hull) == 2:
+        a, b = hull
+        dx, dz = b[0] - a[0], b[1] - a[1]
+        denom = dx * dx + dz * dz
+        t = 0.0 if denom <= 1e-16 else max(0.0, min(1.0, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / denom))
+        target = [a[0] + t * dx, a[1] + t * dz]
+    else:
+        candidates = [
+            [hull[i][0] + max(0.0, min(1.0, (
+                (point[0] - hull[i][0]) * (hull[(i + 1) % len(hull)][0] - hull[i][0])
+                + (point[1] - hull[i][1]) * (hull[(i + 1) % len(hull)][1] - hull[i][1])
+            ) / max(1e-16, (hull[(i + 1) % len(hull)][0] - hull[i][0]) ** 2 + (hull[(i + 1) % len(hull)][1] - hull[i][1]) ** 2))) * (hull[(i + 1) % len(hull)][0] - hull[i][0]),
+             hull[i][1] + max(0.0, min(1.0, (
+                (point[0] - hull[i][0]) * (hull[(i + 1) % len(hull)][0] - hull[i][0])
+                + (point[1] - hull[i][1]) * (hull[(i + 1) % len(hull)][1] - hull[i][1])
+            ) / max(1e-16, (hull[(i + 1) % len(hull)][0] - hull[i][0]) ** 2 + (hull[(i + 1) % len(hull)][1] - hull[i][1]) ** 2))) * (hull[(i + 1) % len(hull)][1] - hull[i][1])]
+            for i in range(len(hull))
+        ]
+        target = min(candidates, key=lambda candidate: math.hypot(candidate[0] - point[0], candidate[1] - point[1]))
+    dx_to_support = target[0] - point[0]
+    dz_to_support = target[1] - point[1]
+    world = session.world_state or {}
+    ground_y = float(world.get("ground_plane_y_m", 0.0))
+    height = max(0.1, float(com[1]) - ground_y)
+    raw_x = math.atan2(dz_to_support, height)
+    raw_z = -math.atan2(dx_to_support, height)
+    limit = float(max_correction_rad)
+    correction = [
+        max(-limit, min(limit, raw_x * float(gain))),
+        0.0,
+        max(-limit, min(limit, raw_z * float(gain))),
+    ]
+    rotation = _euler_xyz_to_quaternion(correction)
+    revision = int(db.scalar(select(func.max(BalanceControlProposalRecord.revision)).where(
+        BalanceControlProposalRecord.profile_id == profile.profile_id,
+    )) or 0) + 1
+    proposal = BalanceControlProposalRecord(
+        proposal_id=str(uuid4()), profile_id=profile.profile_id,
+        rig_id=rig_id, simulation_id=simulation_id, entity_id=entity_id,
+        revision=revision, source_balance_revision=balance.revision,
+        source_pose_revision=pose.revision, control_joint_name=control_joint_name,
+        requested_rotation_xyzw=rotation, correction_rad_xyz=correction,
+        stability_margin_before_m=balance.stability_margin_m,
+        status="pending", created_at=datetime.now(timezone.utc),
+    )
+    db.add(proposal)
+    db.commit()
+    return {
+        "proposal_id": proposal.proposal_id, "revision": revision,
+        "proposal_status": "pending_human_review",
+        "side_effects_allowed": False,
+        "control_joint_name": control_joint_name,
+        "requested_rotation_xyzw": rotation,
+        "correction_rad_xyz": correction,
+        "source_balance_revision": balance.revision,
+        "source_pose_revision": pose.revision,
+        "stability_margin_before_m": balance.stability_margin_m,
+        "note": "Proposal only; this function does not modify the body pose or execute an actuator.",
     }
