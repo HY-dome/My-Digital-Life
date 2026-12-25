@@ -10,8 +10,8 @@ from app.ai.surface_collision import (
 
 def triangle_surface():
     return build_triangle_mesh_surface(
-        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
-        [[0, 1, 2], [0, 2, 3]],
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 1, 2]],
     )
 
 
