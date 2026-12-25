@@ -162,6 +162,44 @@ def test_fixed_moment_arm_mode_remains_backward_compatible():
         ).one()
         assert profile.moment_arm_mode == "fixed"
 
+
+def test_muscle_profile_persists_valid_guide_points():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    guides = [{"joint_name": "root", "offset_m": [0.5, 0.0, 0.0]}]
+    with SessionLocal() as db:
+        result = configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="guided_path",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], via_points=guides,
+        )
+        profile = db.query(MuscleProfileRecord).filter_by(
+            rig_id=rig["rig_id"], name="guided_path",
+        ).one()
+        assert result["via_points"] == guides
+        assert profile.via_points == guides
+
+
+def test_muscle_profile_rejects_guide_point_outside_rig():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(ValueError, match="references an unknown rig joint"):
+            configure_muscle_profile(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], name="invalid_guided_path",
+                origin_joint="root", insertion_joint="upper_arm",
+                target_joint="upper_arm", max_isometric_force_n=100,
+                optimal_fiber_length_m=1, tendon_slack_length_m=0,
+                pennation_angle_rad=0, moment_arm_m=0.05,
+                torque_axis_xyz=[0, 0, 1],
+                via_points=[{"joint_name": "not_in_rig", "offset_m": [0, 0, 0]}],
+            )
+
 def test_body_control_does_not_commit_muscle_activation_without_joint_profile():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
