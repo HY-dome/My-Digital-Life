@@ -43,7 +43,6 @@ The temporary registry is process-local. Run one API worker until a shared ephem
 ## Not yet available
 
 - Audio upload, trusted duration decoding, and speech/audio perception.
-- A media-reference consumption/perception endpoint.
 - Malware scanning and a dedicated content-safety pipeline.
 - Per-user network-level rate limiting and distributed quotas.
 
