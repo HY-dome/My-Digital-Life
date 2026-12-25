@@ -67,6 +67,8 @@ def test_rigid_body_gravity_moves_root_and_all_joint_world_transforms():
         frame = db.query(RigidBodyFrameRecord).filter_by(
             rig_id=rig["rig_id"], revision=1,
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Assess body position and ground contact")
     assert result["physics_status"] == "sandbox_translation_only"
     assert result["contact_ground"] is False
     assert result["velocity_xyz_m_s"][1] == pytest.approx(-0.4905)
@@ -75,6 +77,10 @@ def test_rigid_body_gravity_moves_root_and_all_joint_world_transforms():
     assert pose.global_transforms[0]["global_position_m"] == pytest.approx(result["position_xyz_m"])
     assert pose.global_transforms[1]["global_position_m"] == pytest.approx([1.0, 2.475475, 3.0])
     assert frame.acceleration_xyz_m_s2[1] == pytest.approx(-9.81)
+    sensed = cognition["simulation_world"]["articulated_bodies"][0]
+    assert sensed["root_position_m"] == pytest.approx(result["position_xyz_m"])
+    assert sensed["rigid_body"]["velocity_xyz_m_s"][1] == pytest.approx(-0.4905)
+    assert sensed["rigid_body"]["contact_ground"] is False
 
 
 def test_ground_contact_clamps_penetration_and_applies_bounded_friction():
