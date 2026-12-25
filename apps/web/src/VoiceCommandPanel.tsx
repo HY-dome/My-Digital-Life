@@ -62,9 +62,11 @@ export default function VoiceCommandPanel({ disabled, onCommand }: Props) {
     setStatus(`正在执行：${action}`);
     try {
       const success = await onCommand(action);
-      const response = success ? `指令已执行：${action}` : `指令执行失败：${action}`;
+      const response = success
+        ? `指令已接收：${action}。当前仅更新模拟状态，尚未驱动 3D 人体动作。`
+        : `指令接收失败：${action}`;
       setStatus(response);
-      speak(success ? response : "指令执行失败。");
+      speak(success ? `已接收${action}指令，但尚未驱动人体动作。` : "指令接收失败。");
     } finally {
       busyRef.current = false;
     }
