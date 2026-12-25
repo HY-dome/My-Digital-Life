@@ -19,6 +19,12 @@ export type MhrMotionDocumentValidationOptions = MhrMotionValidationOptions & {
   poseLimits: MhrPoseParameterLimit[];
 };
 
+export type MhrMotionDocumentValidationOptions = MhrMotionValidationOptions & {
+  identityMin: number;
+  identityMax: number;
+  poseLimits: MhrPoseParameterLimit[];
+};
+
 export type MhrMotionDocument = {
   schema: typeof MHR_MOTION_DOCUMENT_SCHEMA;
   model: {
