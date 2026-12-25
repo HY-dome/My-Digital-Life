@@ -579,6 +579,7 @@ class MuscleProfileRecord(Base):
     __tablename__ = "muscle_profiles"
     __table_args__ = (
         UniqueConstraint("rig_id", "name", name="uq_muscle_profile_rig_name"),
+        CheckConstraint("moment_arm_mode IN ('fixed', 'geometric')", name="ck_muscle_moment_arm_mode"),
         CheckConstraint("max_isometric_force_n > 0 AND max_isometric_force_n <= 10000", name="ck_muscle_force"),
         CheckConstraint("optimal_fiber_length_m > 0 AND optimal_fiber_length_m <= 1", name="ck_muscle_fiber_length"),
         CheckConstraint("tendon_slack_length_m >= 0 AND tendon_slack_length_m <= 2", name="ck_muscle_tendon_length"),
