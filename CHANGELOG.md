@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Capture final MHR deformation-response skeleton metadata (capture time, frame time, joint count, and root transform) as action execution evidence.
+- Explicitly label final-frame pose verification as unverified until action-specific target skeletons and calibrated tolerances exist.
+- Distinguish animation playback completion from verified target-pose completion in the 3D control UI.
+
+
 - Add owner-scoped, model-family-specific MHR action registry persistence through authenticated API GET/PUT endpoints, optimistic revisions, and migration 0028.
 - Validate MHR registry JSON server-side with bounded size, exact document/keyframe shapes, supported actions, timezone-aware review metadata, finite coefficient vectors, and explicit rejection of executable/unknown fields.
 - Synchronize the 3D viewport registry with the owning life entity's cloud record, preferring cloud state and falling back to browser-local IndexedDB with a pending-sync status.
