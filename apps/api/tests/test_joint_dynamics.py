@@ -1,3 +1,5 @@
+import math
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -80,7 +82,7 @@ def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
     muscle = result["muscle_state"]["muscles"][0]
     joint = result["joint_state"]["joint_states"][0]
     assert result["control_status"] == "sandbox_only"
-    assert muscle["activation"] == pytest.approx(1 - __import__("math").exp(-0.05 / 0.04))
+    assert muscle["activation"] == pytest.approx(1 - math.exp(-0.05 / 0.04))
     assert muscle["force_n"] > 0
     assert muscle["torque_nm"] > 0
     assert joint["applied_torque_nm"][2] == pytest.approx(muscle["torque_nm"])
