@@ -383,3 +383,12 @@ A verification record must include the exact commit, command, environment, date,
 - Runs #940–#943 completed with all five jobs marked `failure`; direct job lookup for #943 returned `steps: null` and `logs_url: null` for every job.
 - Runs #944 and #945 were queued at the earlier check; run #946 subsequently completed with all five jobs marked `failure`, again with no step summaries or log URLs. No usable runner output was available to validate migration `0021_balance_execution` or the new review/execution tests.
 - The status remains **unverified**. Empty step/log metadata does not establish that the source tests failed, and no test pass is claimed.
+
+
+## Human-reviewed balance correction and measured outcome loop
+
+- Added explicit review decisions for correction proposals: only pending proposals can be approved/rejected, and review is scoped to the owning entity and simulation. The review operation does not change body pose.
+- Added explicit sandbox execution for approved proposals. It rechecks the exact source pose/balance revisions, applies one bounded joint rotation to the named rig joint, marks the proposal executed, and remeasures balance immediately. Repeated execution is rejected.
+- Added outcome persistence: post-balance revision, stability margin after execution, improvement flag and evaluation note. The outcome evaluator reuses the fresh execution-time measurement rather than creating duplicate balance frames, and is idempotent.
+- Added tests for approval/rejection, unchanged pose during review, sandbox-only execution, stale-state rejection, cross-entity isolation, duplicate-execution prevention, measured margin comparison and cognition visibility. CI remains unverified until a run exposes readable job steps/logs.
+- Review and execution are internal service functions only; no public HTTP review/apply endpoint has been introduced. The reviewer identifier is an audit label, not an authentication mechanism.
