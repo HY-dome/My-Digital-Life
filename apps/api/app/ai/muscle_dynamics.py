@@ -1,0 +1,214 @@
+"""Bounded, auditable muscle-actuator approximation for sandbox bodies.
+
+This is not a validated human muscle model. It uses first-order activation
+dynamics and a smooth isometric force-length curve to produce joint torque
+proposals inside the simulation sandbox.
+"""
+from __future__ import annotations
+
+import math
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    BodyPoseRecord, BodyRigRecord, MuscleActivationFrameRecord,
+    MuscleProfileRecord, SimulationSessionRecord,
+)
+
+
+class MuscleDynamicsError(ValueError):
+    """Raised when muscle profile or activation input is invalid."""
+
+
+def _vector(value, label: str, *, maximum: float = 1.0) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise MuscleDynamicsError(f"{label} must contain exactly three numbers")
+    result = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)) or abs(float(item)) > maximum:
+            raise MuscleDynamicsError(f"{label} must contain finite bounded numbers")
+        result.append(float(item))
+    return result
+
+
+def _bounded_number(value, label: str, low: float, high: float, *, inclusive_low: bool = True) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+        raise MuscleDynamicsError(f"{label} must be a finite number")
+    number = float(value)
+    if (number < low if inclusive_low else number <= low) or number > high:
+        raise MuscleDynamicsError(f"{label} must be within the supported range")
+    return number
+
+
+def _rotate(q: list[float], v: list[float]) -> list[float]:
+    x, y, z, w = q
+    uv = [y * v[2] - z * v[1], z * v[0] - x * v[2], x * v[1] - y * v[0]]
+    uuv = [y * uv[2] - z * uv[1], z * uv[0] - x * uv[2], x * uv[1] - y * uv[0]]
+    return [v[i] + 2 * (w * uv[i] + uuv[i]) for i in range(3)]
+
+
+def _attachment(transform: dict, offset: list[float]) -> list[float]:
+    scale = float(transform.get("global_scale", 1.0))
+    rotated = _rotate(transform["global_rotation_xyzw"], [v * scale for v in offset])
+    return [transform["global_position_m"][i] + rotated[i] for i in range(3)]
+
+
+def configure_muscle_profile(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    name: str, origin_joint: str, insertion_joint: str, target_joint: str,
+    max_isometric_force_n: float, optimal_fiber_length_m: float,
+    tendon_slack_length_m: float, pennation_angle_rad: float,
+    moment_arm_m: float, torque_axis_xyz: list[float],
+    origin_offset_m: list[float] | None = None,
+    insertion_offset_m: list[float] | None = None,
+    activation_tau_s: float = 0.04,
+) -> dict:
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise MuscleDynamicsError("A running simulation owned by this life is required")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.rig_id == rig_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.entity_id == entity_id,
+    ))
+    if rig is None:
+        raise MuscleDynamicsError("Body rig not found for this life and simulation")
+    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+        raise MuscleDynamicsError("Muscle name must contain 1 to 120 characters")
+    joint_names = {joint["name"] for joint in rig.hierarchy}
+    if any(joint not in joint_names for joint in (origin_joint, insertion_joint, target_joint)):
+        raise MuscleDynamicsError("Muscle attachments and target must reference joints in this rig")
+    if origin_joint == insertion_joint:
+        raise MuscleDynamicsError("Muscle origin and insertion must be different joints")
+    axis = _vector(torque_axis_xyz, "torque_axis_xyz")
+    axis_norm = math.sqrt(sum(v * v for v in axis))
+    if axis_norm < 1e-8:
+        raise MuscleDynamicsError("torque_axis_xyz cannot be a zero vector")
+    axis = [v / axis_norm for v in axis]
+    maximum_force = _bounded_number(max_isometric_force_n, "max_isometric_force_n", 0, 10000, inclusive_low=False)
+    optimal_length = _bounded_number(optimal_fiber_length_m, "optimal_fiber_length_m", 0, 1, inclusive_low=False)
+    slack_length = _bounded_number(tendon_slack_length_m, "tendon_slack_length_m", 0, 2)
+    pennation = _bounded_number(pennation_angle_rad, "pennation_angle_rad", 0, 1.499)
+    moment_arm = _bounded_number(moment_arm_m, "moment_arm_m", 0.001, 0.2)
+    tau = _bounded_number(activation_tau_s, "activation_tau_s", 0.01, 2)
+    origin_offset = _vector(origin_offset_m or [0, 0, 0], "origin_offset_m")
+    insertion_offset = _vector(insertion_offset_m or [0, 0, 0], "insertion_offset_m")
+    existing = db.scalar(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.rig_id == rig_id, MuscleProfileRecord.name == name.strip(),
+    ))
+    if existing is not None:
+        raise MuscleDynamicsError("A muscle with this name already exists on the rig")
+    record = MuscleProfileRecord(
+        muscle_id=str(uuid4()), rig_id=rig_id, entity_id=entity_id,
+        name=name.strip(), origin_joint=origin_joint, insertion_joint=insertion_joint,
+        target_joint=target_joint, torque_axis_xyz=axis,
+        origin_offset_m=origin_offset, insertion_offset_m=insertion_offset,
+        max_isometric_force_n=maximum_force, optimal_fiber_length_m=optimal_length,
+        tendon_slack_length_m=slack_length, pennation_angle_rad=pennation,
+        moment_arm_m=moment_arm, activation_tau_s=tau,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(record)
+    db.commit()
+    return {
+        "muscle_id": record.muscle_id, "rig_id": rig_id, "entity_id": entity_id,
+        "name": record.name, "origin_joint": origin_joint,
+        "insertion_joint": insertion_joint, "target_joint": target_joint,
+    }
+
+
+def step_muscle_activation(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    excitations: dict[str, float], delta_seconds: float,
+) -> dict:
+    dt = _bounded_number(delta_seconds, "delta_seconds", 0.001, 0.25)
+    if not isinstance(excitations, dict) or len(excitations) > 256:
+        raise MuscleDynamicsError("excitations must be a bounded map of muscle names to values")
+    if any(not isinstance(name, str) or len(name) > 120 for name in excitations):
+        raise MuscleDynamicsError("Excitation keys must be muscle names")
+    for value in excitations.values():
+        _bounded_number(value, "excitation", 0, 1)
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise MuscleDynamicsError("A running simulation owned by this life is required")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.rig_id == rig_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.entity_id == entity_id,
+    ))
+    if rig is None:
+        raise MuscleDynamicsError("Body rig not found for this life and simulation")
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.rig_id == rig_id,
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    if latest_pose is None:
+        raise MuscleDynamicsError("A persisted body pose is required before muscle activation")
+    profiles = db.scalars(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.rig_id == rig_id,
+        MuscleProfileRecord.entity_id == entity_id,
+    ).order_by(MuscleProfileRecord.name)).all()
+    known_names = {profile.name for profile in profiles}
+    if set(excitations) - known_names:
+        raise MuscleDynamicsError("Excitation contains an unknown muscle name")
+    transforms = {item["name"]: item for item in latest_pose.global_transforms}
+    torque_by_joint = {}
+    muscle_results = []
+    now = datetime.now(timezone.utc)
+    for profile in profiles:
+        excitation = float(excitations.get(profile.name, 0.0))
+        previous = db.scalar(select(MuscleActivationFrameRecord).where(
+            MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
+        ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1))
+        old_activation = previous.activation if previous else 0.0
+        activation = excitation + (old_activation - excitation) * math.exp(-dt / profile.activation_tau_s)
+        origin = _attachment(transforms[profile.origin_joint], profile.origin_offset_m)
+        insertion = _attachment(transforms[profile.insertion_joint], profile.insertion_offset_m)
+        mt_length = math.sqrt(sum((insertion[i] - origin[i]) ** 2 for i in range(3)))
+        fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
+        normalized_length = fiber_length / profile.optimal_fiber_length_m
+        force_length = math.exp(-((normalized_length - 1.0) / 0.45) ** 2)
+        force = activation * profile.max_isometric_force_n * force_length * math.cos(profile.pennation_angle_rad)
+        torque = force * profile.moment_arm_m
+        torque_vector = [component * torque for component in profile.torque_axis_xyz]
+        joint_torque = torque_by_joint.setdefault(profile.target_joint, [0.0, 0.0, 0.0])
+        for axis in range(3):
+            joint_torque[axis] += torque_vector[axis]
+        current_revision = db.scalar(select(func.max(MuscleActivationFrameRecord.revision)).where(
+            MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
+        )) or 0
+        revision = int(current_revision) + 1
+        frame = MuscleActivationFrameRecord(
+            frame_id=str(uuid4()), muscle_id=profile.muscle_id, rig_id=rig_id,
+            simulation_id=simulation_id, entity_id=entity_id, revision=revision,
+            excitation=excitation, activation=activation,
+            musculotendon_length_m=mt_length, normalized_fiber_length=normalized_length,
+            force_n=force, torque_nm=torque, created_at=now,
+        )
+        db.add(frame)
+        muscle_results.append({
+            "muscle_id": profile.muscle_id, "name": profile.name,
+            "excitation": excitation, "activation": activation,
+            "musculotendon_length_m": mt_length,
+            "normalized_fiber_length": normalized_length,
+            "force_n": force, "torque_nm": torque,
+            "target_joint": profile.target_joint,
+        })
+    db.commit()
+    return {
+        "rig_id": rig_id, "simulation_id": simulation_id,
+        "body_pose_revision": latest_pose.revision,
+        "delta_seconds": dt, "muscles": muscle_results,
+        "joint_torque_vectors_nm": torque_by_joint,
+        "actuator_status": "sandbox_proposal_only",
+    }
