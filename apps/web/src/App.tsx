@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
+import type { MhrActionExecution } from "./mhr-action-execution";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
 
@@ -18,6 +19,7 @@ export default function App() {
   const [life, setLife] = useState<LifeState | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
+  const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
 
   async function createLife() {
     setBusy(true);
@@ -62,13 +64,28 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
-      setMessage(`指令已接收：${action} · 当前仅更新模拟状态，尚未驱动 3D 人体动作`);
+      const request = { requestId: crypto.randomUUID(), action };
+      setActionRequest(request);
+      setMessage(`指令已接收：${action} · 正在请求 MHR 视口执行`);
       return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "指令失败");
       return false;
     } finally {
       setBusy(false);
+    }
+  }
+
+  function handleActionExecution(execution: MhrActionExecution) {
+    const label = execution.action;
+    if (execution.status === "completed") {
+      setMessage(`3D 动作完成：${label} · 最后一帧已由 MHR 运行时接受`);
+    } else if (execution.status === "failed") {
+      setMessage(`3D 动作失败：${label} · ${execution.detail ?? "未知原因"}`);
+    } else if (execution.status === "cancelled") {
+      setMessage(`3D 动作已取消：${label} · ${execution.detail ?? ""}`);
+    } else {
+      setMessage(`3D 动作执行中：${label} · ${execution.status}`);
     }
   }
 
@@ -98,7 +115,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} />
           </Suspense>
           <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
         </div>
