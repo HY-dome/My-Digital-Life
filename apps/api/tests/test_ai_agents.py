@@ -127,3 +127,12 @@ def test_agent_coordinator_rejects_duplicate_or_unbounded_sequences():
             objective="Plan",
             roles=["planner", "planner", "planner", "planner", "planner", "planner"],
         ))
+
+
+def test_agent_plan_step_normalizes_action_case_and_rejects_unknown_actions():
+    from pydantic import ValidationError
+    from app.ai.agents import AgentPlanStep
+
+    assert AgentPlanStep(action="walk").action == "WALK"
+    with pytest.raises(ValidationError):
+        AgentPlanStep(action="DELETE_DATABASE")
