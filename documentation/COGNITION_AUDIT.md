@@ -60,3 +60,6 @@ Observations and outcomes are bounded to 8,000 serialized characters each; objec
 - The bootstrap/admin token cannot issue commands or report execution results for an owner-bound life. Legacy admin-created unowned simulation entities retain their existing admin-operated development workflow; plan execution itself always requires an authenticated owning account.
 
 The current executor is therefore a manually started, sequential simulation orchestration layer. It is not autonomous execution and does not yet establish a verified action-to-body feedback loop.
+
+
+Additional control hardening: on owner-bound entities, the legacy command, execution-result, autonomy, and reset routes now require the owning account; the bootstrap/admin bearer cannot operate another user's life. Current MHR commands reject non-empty parameters rather than silently accepting unsupported movement controls. Reset is blocked while a plan execution is active; the owner must pause/resume or emergency-stop it first. Emergency stop records the active step as cancelled, which is represented by migration 0026.
