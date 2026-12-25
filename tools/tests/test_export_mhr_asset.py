@@ -23,10 +23,13 @@ class MhrExportWrapperTests(unittest.TestCase):
             root = Path(directory)
             checkout = self.make_checkout(root)
             with patch("tools.export_mhr_asset.subprocess.run") as run:
-                run.return_value = subprocess.CompletedProcess([], 0, stdout="a" * 40, stderr="")
+                run.side_effect = [
+                    subprocess.CompletedProcess([], 0, stdout="https://github.com/facebookresearch/MHR.git", stderr=""),
+                    subprocess.CompletedProcess([], 0, stdout="a" * 40, stderr=""),
+                ]
                 with self.assertRaisesRegex(ValueError, "commit mismatch"):
                     run_export(checkout, "b" * 40, root / "out.glb", "rest")
-                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_count, 2)
 
     def test_rest_export_uses_pinned_checkout_and_writes_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -35,6 +38,8 @@ class MhrExportWrapperTests(unittest.TestCase):
             output = root / "artifacts" / "rest.glb"
 
             def fake_run(command, **kwargs):
+                if command[:4] == ["git", "remote", "get-url", "origin"]:
+                    return subprocess.CompletedProcess(command, 0, stdout="https://github.com/facebookresearch/MHR.git", stderr="")
                 if command[:3] == ["git", "rev-parse", "HEAD"]:
                     return subprocess.CompletedProcess(command, 0, stdout="a" * 40, stderr="")
                 Path(command[command.index("--output") + 1]).write_bytes(b"glb-fixture")
@@ -73,6 +78,8 @@ class MhrExportWrapperTests(unittest.TestCase):
             output = root / "artifacts" / "motion.glb"
 
             def fake_run(command, **kwargs):
+                if command[:4] == ["git", "remote", "get-url", "origin"]:
+                    return subprocess.CompletedProcess(command, 0, stdout="https://github.com/facebookresearch/MHR.git", stderr="")
                 if command[:3] == ["git", "rev-parse", "HEAD"]:
                     return subprocess.CompletedProcess(command, 0, stdout="c" * 40, stderr="")
                 Path(command[command.index("--output") + 1]).write_bytes(b"glb-fixture")
@@ -93,6 +100,20 @@ class MhrExportWrapperTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "Motion NPZ input not found"):
                 run_export(checkout, "c" * 40, root / "motion.glb", "motion",
                            root / "missing.npz")
+
+
+
+    def test_rejects_noncanonical_upstream_remote(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = self.make_checkout(root)
+            with patch("tools.export_mhr_asset.subprocess.run") as run:
+                run.return_value = subprocess.CompletedProcess(
+                    [], 0, stdout="https://example.com/fork/MHR.git", stderr=""
+                )
+                with self.assertRaisesRegex(ValueError, "Unexpected MHR origin remote"):
+                    run_export(checkout, "a" * 40, root / "out.glb", "rest")
+                self.assertEqual(run.call_count, 1)
 
 
 if __name__ == "__main__":
