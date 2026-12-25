@@ -28,3 +28,11 @@ Add reviewer authorization and append-only candidate decisions, then a promotion
 ## Cognition context integration
 
 Pending candidates are supplied to the cognition context as a separate field named `pending_memory_candidates`. They are never merged into `relevant_memories` and carry the explicit marker `pending_review_not_a_fact`. This allows later agents and reviewers to inspect evidence without silently treating an unapproved candidate as established knowledge.
+
+## Embedding privacy and operations
+
+- The embedding adapter is opt-in and is not called by the normal cognition cycle.
+- Calling the indexer sends the selected memory text to the explicitly supplied embedding provider. Operators must choose a provider and endpoint appropriate for the data classification and applicable privacy requirements.
+- Credentials are passed at runtime and are not persisted in embedding rows.
+- Stored vectors are tagged by entity, provider, model, dimensions, and a SHA-256 hash of the exact source content. Retrieval ignores vectors whose hash no longer matches the current memory text.
+- The initial portable JSON-vector store is bounded and intended for prototype-scale retrieval. It is not a substitute for pgvector or another indexed vector database at large scale.
