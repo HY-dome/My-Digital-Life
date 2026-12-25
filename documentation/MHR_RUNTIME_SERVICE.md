@@ -108,3 +108,9 @@ The web client includes `apps/web/src/joint-mapping-suggestions.ts`. It compares
 
 These suggestions are not anatomical proof and are not automatically converted into `RigJointMapping` entries. In particular, common labels such as `arm`, `spine`, or `root` can refer to different anatomical levels across rigs. A reviewer must verify the actual bones, hierarchy, rest orientation, and segment lengths before authoring an explicit mapping. The suggestion utility is intentionally separate from `buildRetargetPose` and does not enable viewport retargeting. Tests cover normalization, aliases, laterality, ambiguous candidates, custom aliases, and invalid names.
 
+## Rig structure and proportion analysis
+
+The web client includes `apps/web/src/rig-structure-analysis.ts`. Given an explicit list of source/target joint pairs, it checks whether each mapped parent has the corresponding mapped target parent, reports unmapped joints, and measures each non-root joint's local parent-to-child segment length. Segment ratios outside the configurable default range (target/source 0.25–4.0), zero-length segments, or hierarchy mismatches make the report incompatible. The module also reports angular differences between local rest-pose quaternions.
+
+These are diagnostics, not proof of anatomical equivalence. Local segment length is measured from the supplied parent-relative position and does not include a reconstructed world-space scale chain. Ratios must not be copied blindly into translation-scale settings. A rig can have compatible topology and still differ in joint axes, roll, proportions, skin weights, or deformation behavior. Tests cover hierarchy mismatches, unmapped joints, length ratios, zero-length segments, malformed skeletons, and quaternion angular differences.
+
