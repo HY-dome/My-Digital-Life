@@ -144,7 +144,7 @@ export default function VoiceCommandPanel({ disabled, onCommand }: Props) {
         </button>
       </form>
       <p className={listening ? "voice-command-status listening" : "voice-command-status"}>{status}</p>
-      <small>当前为本地白名单动作映射，不是自由对话或 AI 意图理解。语音识别能力取决于浏览器及其语音服务。</small>
+      <small>当前为本地白名单动作映射，不是自由对话或 AI 意图理解。语音识别能力取决于浏览器及其语音服务；部分浏览器可能将音频交由厂商服务处理，并非保证离线识别。</small>
     </section>
   );
 }
