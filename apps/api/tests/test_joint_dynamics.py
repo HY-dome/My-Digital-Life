@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
+from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -239,6 +239,57 @@ def test_geometric_moment_arm_matches_finite_difference_path_derivative():
     )
     assert moment_arm == pytest.approx(1 / math.sqrt(2), rel=1e-6)
 
+
+
+def test_profile_geometric_moment_arm_uses_rig_hierarchy_and_pose_transforms():
+    hierarchy = [
+        {"index": 0, "name": "root", "parent_index": -1},
+        {"index": 1, "name": "elbow", "parent_index": 0},
+        {"index": 2, "name": "forearm", "parent_index": 1},
+    ]
+    transforms = [
+        {"name": "root", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+        {"name": "elbow", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+        {"name": "forearm", "global_position_m": [1, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+    ]
+    moment_arm = _estimate_profile_geometric_moment_arm(
+        hierarchy, transforms, origin_joint="root",
+        insertion_joint="forearm", target_joint="elbow",
+        origin_offset_m=[0, 1, 0], insertion_offset_m=[0, 0, 0],
+        torque_axis_xyz=[0, 0, 1],
+    )
+    assert moment_arm == pytest.approx(1 / math.sqrt(2), rel=1e-6)
+
+
+def test_profile_geometric_moment_arm_rotates_local_axis_into_world_space():
+    hierarchy = [
+        {"index": 0, "name": "root", "parent_index": -1},
+        {"index": 1, "name": "joint", "parent_index": 0},
+        {"index": 2, "name": "endpoint", "parent_index": 1},
+    ]
+    half = math.sqrt(0.5)
+    transforms = [
+        {"name": "root", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+        {"name": "joint", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, half, half], "global_scale": 1},
+        {"name": "endpoint", "global_position_m": [1, 0, 0],
+         "global_rotation_xyzw": [0, 0, half, half], "global_scale": 1},
+    ]
+    result = _estimate_profile_geometric_moment_arm(
+        hierarchy, transforms, origin_joint="root",
+        insertion_joint="endpoint", target_joint="joint",
+        origin_offset_m=[0, 1, 0], insertion_offset_m=[0, 0, 0],
+        torque_axis_xyz=[1, 0, 0],
+    )
+    expected = _estimate_geometric_moment_arm(
+        [0, 1, 0], [1, 0, 0], [0, 0, 0],
+        [0, 1, 0], origin_moves=False, insertion_moves=True,
+    )
+    assert result == pytest.approx(expected, rel=1e-6)
 
 def test_geometric_moment_arm_is_zero_when_both_attachments_rotate_together():
     moment_arm = _estimate_geometric_moment_arm(
