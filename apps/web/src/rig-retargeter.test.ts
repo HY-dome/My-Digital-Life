@@ -30,6 +30,13 @@ describe("buildRetargetPose", () => {
     expect(result[1].quaternion).toEqual(I);
   });
 
+  it("accepts explicit mapping entries in any order", () => {
+    const c = config();
+    c.mappings.reverse();
+    const result = buildRetargetPose(c);
+    expect(result.map((j) => j.name)).toEqual(["pelvis", "upperArm"]);
+  });
+
   it("maps rotation deltas relative to source rest onto target rest rotation", () => {
     const c = config();
     const quarter = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as [number, number, number, number];
