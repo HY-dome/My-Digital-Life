@@ -19,7 +19,7 @@ describe("MhrRigFrameIngestor", () => {
   it("requires explicit start and converts global frames to buffered local rigs", () => {
     const buffer = new TimestampedRigPoseBuffer();
     const ingestor = new MhrRigFrameIngestor(buffer);
-    expect(ingestor.ingest(frame(1, 0)).reason).toBe("not-running");
+    expect(ingestor.ingest(frame(1, 0))).toMatchObject({ accepted: false, reason: "not-running" });
     ingestor.start();
     expect(ingestor.ingest(frame(1, 0, 2))).toEqual({ accepted: true, sequence: 1, bufferedFrames: 1 });
     expect(buffer.sample(0)?.skeleton.joints[0].position).toEqual([2, 0, 0]);
@@ -30,8 +30,8 @@ describe("MhrRigFrameIngestor", () => {
     const ingestor = new MhrRigFrameIngestor(new TimestampedRigPoseBuffer());
     ingestor.start();
     expect(ingestor.ingest(frame(4, 0)).accepted).toBe(true);
-    expect(ingestor.ingest(frame(4, 10)).reason).toBe("duplicate-or-old-sequence");
-    expect(ingestor.ingest(frame(3, 20)).reason).toBe("duplicate-or-old-sequence");
+    expect(ingestor.ingest(frame(4, 10))).toMatchObject({ accepted: false, reason: "duplicate-or-old-sequence" });
+    expect(ingestor.ingest(frame(3, 20))).toMatchObject({ accepted: false, reason: "duplicate-or-old-sequence" });
     expect(ingestor.metrics.accepted).toBe(1);
     expect(ingestor.metrics.rejected).toBe(2);
   });
@@ -40,7 +40,7 @@ describe("MhrRigFrameIngestor", () => {
     ingestor.start();
     const malformed = frame(7, 0);
     malformed.skeleton.joints[0].global_rotation_xyzw = [0, 0, 0, 0];
-    expect(ingestor.ingest(malformed).reason).toBe("invalid-frame");
+    expect(ingestor.ingest(malformed)).toMatchObject({ accepted: false, reason: "invalid-frame" });
     expect(ingestor.ingest(frame(7, 0)).accepted).toBe(true);
   });
   it("pause blocks ingestion; stop clears data and requires explicit restart", () => {
@@ -49,11 +49,11 @@ describe("MhrRigFrameIngestor", () => {
     ingestor.start();
     expect(ingestor.ingest(frame(1, 0)).accepted).toBe(true);
     ingestor.pause();
-    expect(ingestor.ingest(frame(2, 10)).reason).toBe("not-running");
+    expect(ingestor.ingest(frame(2, 10))).toMatchObject({ accepted: false, reason: "not-running" });
     ingestor.stop();
     expect(buffer.size).toBe(0);
     expect(ingestor.state).toBe("stopped");
-    expect(ingestor.ingest(frame(2, 20)).reason).toBe("not-running");
+    expect(ingestor.ingest(frame(2, 20))).toMatchObject({ accepted: false, reason: "not-running" });
     ingestor.start();
     expect(ingestor.ingest(frame(1, 30)).accepted).toBe(true);
   });
