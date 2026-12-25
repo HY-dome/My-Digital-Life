@@ -82,3 +82,12 @@ The official Web Viewer README documents Python 3.12+, Node/npm, a local Flask s
 The runtime now exposes the model's native triangle topology separately from per-frame deformation data. The browser-side `MhrTopologyClient` creates a persistent indexed `BufferGeometry`; each accepted deformation response can then update its position attribute. This is the preferred first browser-rendering path because it displays the evaluated MHR surface directly and avoids pretending that the repository's missing placeholder GLB is a compatible target rig.
 
 The independent GLTF path remains useful for licensed third-party characters, but only after explicit MHR-to-target joint calibration and visual validation. Do not combine already-deformed MHR vertices with a second skinning pass on a target GLTF mesh.
+
+
+## Primary browser viewport: native MHR surface
+
+The main application now mounts `MhrNativeViewport` rather than requiring the placeholder GLB. It connects to the MHR runtime (default browser endpoint `http://127.0.0.1:8892`, override with `VITE_MHR_API_URL`), fetches the LOD 1 topology once, requests one neutral deformation using zeroed 45 identity / 204 pose / 72 face-expression coefficients, and renders the resulting native indexed surface in Three.js. A retry control re-runs the connection after the runtime or model assets become available.
+
+This is intentionally a **single neutral inference**, not a continuous animation loop. The standalone `MhrNativeSurfaceController` owns one persistent mesh, rejects overlapping requests and vertex-count mismatches, and exposes explicit pause/resume/stop/dispose lifecycle operations. Live pose updates, action-to-MHR parameter mapping, and continuous frame scheduling remain separate next steps. The existing GLTF `HumanViewport` remains available as a distinct path for licensed target characters and reviewed retargeting.
+
+The viewport can only show a real human surface after the user has installed the licensed MHR LOD 1 runtime assets under `runtime-assets/mhr/assets` and started the optional Compose profile. Missing assets or an unavailable runtime are reported visibly; the UI does not substitute a fake human mesh.
