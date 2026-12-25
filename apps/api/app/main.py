@@ -328,6 +328,8 @@ def register_account(payload: RegisterRequest):
 
 @app.post("/api/v1/auth/login", response_model=AuthTokenResponse)
 def login_account(payload: LoginRequest):
+    if len(os.getenv("API_AUTH_TOKEN", "")) < 32:
+        raise HTTPException(status_code=503, detail="API authentication is not configured")
     with SessionLocal() as db:
         try:
             user = authenticate_user(db, payload.username, payload.password)
