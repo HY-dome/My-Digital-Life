@@ -83,10 +83,15 @@ class MHRInference:
         parameter = metadata["pose_parameters"][request.parameter_index]
         if not parameter["bounded"]:
             raise ValueError("Pose sensitivity experiments require an asset-bounded parameter")
+        # Validate every bounded baseline input, not just the parameter being perturbed.
+        # Otherwise an experiment could compare two already-invalid model states.
+        for index, candidate in enumerate(metadata["pose_parameters"]):
+            if candidate["bounded"]:
+                value = float(request.baseline.model_parameters[index])
+                if value < candidate["min"] or value > candidate["max"]:
+                    raise ValueError(f"Baseline pose parameter {index} is outside the asset-declared limits")
         baseline_value = float(request.baseline.model_parameters[request.parameter_index])
         perturbed_value = baseline_value + float(request.delta)
-        if baseline_value < parameter["min"] or baseline_value > parameter["max"]:
-            raise ValueError("Baseline pose parameter is outside the asset-declared limits")
         if perturbed_value < parameter["min"] or perturbed_value > parameter["max"]:
             raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
         if request.delta == 0:
@@ -145,8 +150,11 @@ class MHRInference:
                     "joint_index": index,
                     "joint_name": self.joint_names[index],
                     "translation_delta_m": [float(value) for value in translation_delta_m],
+                    "translation_delta_m_per_parameter_unit": [float(value / request.delta) for value in translation_delta_m],
                     "rotation_delta_degrees": rotation_delta_degrees,
+                    "rotation_delta_degrees_per_parameter_unit": rotation_delta_degrees / abs(float(request.delta)),
                     "scale_delta": scale_delta,
+                    "scale_delta_per_parameter_unit": scale_delta / float(request.delta),
                 })
 
         return {
@@ -169,7 +177,9 @@ class MHRInference:
                 "joint_deltas": joint_deltas,
                 "vertex_count": int(len(displacement_m)),
                 "vertex_displacement_rms_m": float(np.sqrt(np.mean(np.square(displacement_m)))),
+                "vertex_displacement_rms_m_per_parameter_unit": float(np.sqrt(np.mean(np.square(displacement_m))) / abs(float(request.delta))),
                 "vertex_displacement_max_m": float(np.max(displacement_m)),
+                "vertex_displacement_max_m_per_parameter_unit": float(np.max(displacement_m) / abs(float(request.delta))),
             },
             "limitations": [
                 "This is a finite-difference comparison of two MHR model outputs, not a human biomechanics measurement.",
