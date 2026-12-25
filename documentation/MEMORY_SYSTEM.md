@@ -50,7 +50,7 @@ Timestamps supplied to the API must include a timezone. The list endpoint exclud
 ## Next memory milestones
 
 1. Add a working-memory buffer with explicit capacity and expiration policy.
-2. Add episodic event ingestion from the simulator and action execution pipeline.
+2. Expand episodic event ingestion from action outcomes to world, perception, and social simulation events.
 3. Add semantic memory extraction with provenance and confidence tracking.
 4. Add consolidation jobs that summarize recurring episodes without losing source-event links.
 5. Add embedding generation and vector retrieval behind a provider-neutral adapter.
