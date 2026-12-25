@@ -77,6 +77,8 @@ jobs:
           python-version: "3.11"
       - name: Check MHR export wrapper CLI
         run: python tools/export_mhr_asset.py --help
+      - name: Check MHR runtime asset preflight CLI
+        run: python tools/verify_mhr_runtime_assets.py --help
       - name: Run GLB auditor unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 
