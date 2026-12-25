@@ -62,12 +62,17 @@ export type MhrNativeViewportProps = {
   actionRequest?: MhrViewportActionRequest;
   onActionExecution?: (execution: MhrActionExecution) => void;
   storageNamespace?: string;
+  registrySync?: {
+    load: (modelFamily: string) => Promise<{ document: string; revision: number } | null>;
+    save: (modelFamily: string, document: string) => Promise<number>;
+  };
 };
 
 export default function MhrNativeViewport({
   actionRequest = null,
   onActionExecution,
-  storageNamespace = "local"
+  storageNamespace = "local",
+  registrySync
 }: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
@@ -110,7 +115,9 @@ export default function MhrNativeViewport({
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
   const [motionClipRevision, setMotionClipRevision] = useState(0);
   const [actionBindings, setActionBindings] = useState<Partial<Record<MhrClipAction, MhrActionBinding>>>({});
-  const [registryStorageStatus, setRegistryStorageStatus] = useState("LOCAL REGISTRY NOT LOADED");
+  const [registryStorageStatus, setRegistryStorageStatus] = useState("REGISTRY NOT LOADED");
+  const registrySyncRef = useRef(registrySync);
+  registrySyncRef.current = registrySync;
   const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
   const [bindingReviewer, setBindingReviewer] = useState("");
   const [bindingNotes, setBindingNotes] = useState("");
@@ -255,26 +262,52 @@ export default function MhrNativeViewport({
             min: parameter.min,
             max: parameter.max
           }));
+          const validationMetadata = {
+            modelFamily: metadata.model_family,
+            identityMin: (identityRange as { min: number; max: number }).min,
+            identityMax: (identityRange as { min: number; max: number }).max,
+            poseLimits: runtimePoseLimits
+          };
           try {
-            const stored = await loadMhrActionRegistryLocally(storageNamespace, metadata.model_family, window.indexedDB);
-            if (stored) {
-              const restored = parseMhrActionRegistry(stored, {
-                modelFamily: metadata.model_family,
-                identityMin: identityRange.min as number,
-                identityMax: identityRange.max as number,
-                poseLimits: runtimePoseLimits
-              });
+            let restoredDocument: string | null = null;
+            let restoredRevision: number | null = null;
+            try {
+              const remote = await registrySyncRef.current?.load(metadata.model_family);
+              if (remote) {
+                restoredDocument = remote.document;
+                restoredRevision = remote.revision;
+              }
+            } catch (remoteError) {
+              if (!disposed) setRegistryStorageStatus("CLOUD REGISTRY UNAVAILABLE · TRYING LOCAL COPY");
+            }
+            if (!restoredDocument) {
+              restoredDocument = await loadMhrActionRegistryLocally(storageNamespace, metadata.model_family, window.indexedDB);
+            }
+            if (restoredDocument) {
+              const restored = parseMhrActionRegistry(restoredDocument, validationMetadata);
               if (!disposed) {
                 setActionBindings(restored);
-                setRegistryStorageStatus(`LOCAL REGISTRY RESTORED · ${Object.keys(restored).length} BINDINGS`);
+                setRegistryStorageStatus(`${restoredRevision === null ? "LOCAL" : "CLOUD"} REGISTRY RESTORED · ${Object.keys(restored).length} BINDINGS`);
+              }
+              await saveMhrActionRegistryLocally(storageNamespace, metadata.model_family, restoredDocument, window.indexedDB);
+              if (restoredRevision === null && registrySyncRef.current) {
+                try {
+                  const revision = await registrySyncRef.current.save(
+                    metadata.model_family,
+                    serializeMhrActionRegistry(restored, validationMetadata)
+                  );
+                  if (!disposed) setRegistryStorageStatus(`CLOUD REGISTRY SYNCED · REVISION ${revision}`);
+                } catch {
+                  if (!disposed) setRegistryStorageStatus("LOCAL REGISTRY RESTORED · CLOUD SYNC PENDING");
+                }
               }
             } else if (!disposed) {
-              setRegistryStorageStatus("NO SAVED LOCAL ACTION REGISTRY");
+              setRegistryStorageStatus("NO SAVED ACTION REGISTRY");
             }
           } catch (storageError) {
             if (!disposed) {
-              setRegistryStorageStatus("LOCAL REGISTRY RESTORE FAILED · IMPORT BACKUP JSON");
-              setError(storageError instanceof Error ? storageError.message : "Local action registry restore failed");
+              setRegistryStorageStatus("REGISTRY RESTORE FAILED · IMPORT BACKUP JSON");
+              setError(storageError instanceof Error ? storageError.message : "Action registry restore failed");
             }
           }
         }
@@ -611,7 +644,16 @@ export default function MhrNativeViewport({
           poseLimits
         });
         await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-        setRegistryStorageStatus(`LOCAL REGISTRY SAVED · ${Object.keys(bindings).length} BINDINGS`);
+        let cloudStatus = "LOCAL";
+        if (registrySyncRef.current) {
+          try {
+            const revision = await registrySyncRef.current.save(modelFamily, json);
+            cloudStatus = `CLOUD REVISION ${revision}`;
+          } catch {
+            cloudStatus = "CLOUD SYNC FAILED";
+          }
+        }
+        setRegistryStorageStatus(`${cloudStatus} · ${Object.keys(bindings).length} BINDINGS SAVED`);
       } catch (storageError) {
         setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
         persistenceError = storageError instanceof Error ? storageError.message : "Local action registry save failed";
@@ -846,7 +888,16 @@ export default function MhrNativeViewport({
         poseLimits
       });
       await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-      setRegistryStorageStatus(`LOCAL REGISTRY SAVED · ${Object.keys(nextBindings).length} BINDINGS`);
+      let cloudStatus = "LOCAL";
+      if (registrySyncRef.current) {
+        try {
+          const revision = await registrySyncRef.current.save(modelFamily, json);
+          cloudStatus = `CLOUD REVISION ${revision}`;
+        } catch {
+          cloudStatus = "CLOUD SYNC FAILED";
+        }
+      }
+      setRegistryStorageStatus(`${cloudStatus} · ${Object.keys(nextBindings).length} BINDINGS SAVED`);
       setError("");
       setStatus(`ACTION CLIP REGISTERED AND SAVED · ${bindingAction}`);
     } catch (storageError) {
