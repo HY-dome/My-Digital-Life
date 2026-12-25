@@ -1,4 +1,3 @@
-from contextlib import asynccontextmanager
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException
@@ -9,16 +8,12 @@ from .database import Base, SessionLocal, engine
 from .models import ExecutionEvent, LifeRecord, utc_now
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    # SQLite is the lightweight local/test backend. PostgreSQL schema changes
-    # are applied explicitly by Alembic before the API process starts.
-    if engine.dialect.name == "sqlite":
-        Base.metadata.create_all(bind=engine)
-    yield
+# SQLite is the lightweight local/test backend. PostgreSQL schema changes are
+# applied explicitly by Alembic before the API process starts.
+if engine.dialect.name == "sqlite":
+    Base.metadata.create_all(bind=engine)
 
-
-app = FastAPI(title="My Digital Life API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="My Digital Life API", version="0.2.0")
 
 
 class LifeState(BaseModel):
@@ -118,6 +113,12 @@ def send_command(entity_id: str, command: Command):
             if state.status in {"PAUSED", "STOPPED"}:
                 raise HTTPException(status_code=409, detail="Life is paused or stopped")
             request_id = command.request_id or str(uuid4())
+            reused_request = db.scalar(select(ExecutionEvent).where(
+                ExecutionEvent.entity_id == entity_id,
+                ExecutionEvent.execution_id == request_id,
+            ))
+            if reused_request is not None:
+                raise HTTPException(status_code=409, detail="Execution request ID has already been used")
             state.execution_id = request_id
             state.execution_status = "queued"
             state.execution_revision = 0
