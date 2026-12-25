@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from uuid import uuid4
 
 from app.main import app
 from app.ai.auth import create_access_token
@@ -314,17 +315,17 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
 def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
     with SessionLocal() as db:
         owner = UserRecord(
-            user_id="review-owner-000000000000000000000000000000",
+            user_id=str(uuid4()),
             username="review-owner",
             password_hash="test-only",
             is_active=True,
         )
         life = LifeRecord(
-            entity_id="review-life-000000000000000000000000000000",
+            entity_id=str(uuid4()),
             owner_user_id=owner.user_id,
         )
         cycle = AgentCycleRecord(
-            cycle_id="review-cycle-000000000000000000000000000000",
+            cycle_id=str(uuid4()),
             entity_id=life.entity_id,
             objective="Review a proposed action",
             status="completed",
@@ -333,7 +334,7 @@ def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
             outcome={},
         )
         proposal = AgentProposalRecord(
-            proposal_id="review-proposal-000000000000000000000000000",
+            proposal_id=str(uuid4()),
             cycle_id=cycle.cycle_id,
             entity_id=life.entity_id,
             ordinal=0,
