@@ -96,9 +96,12 @@ describe("inspectThreeRig", () => {
   it("rejects mismatched bind inverse counts", () => {
     const root = new THREE.Group();
     const bone = new THREE.Bone();
+    const child = new THREE.Bone();
     bone.name = "root";
+    child.name = "child";
     root.add(bone);
-    const skeleton = new THREE.Skeleton([bone], []);
+    bone.add(child);
+    const skeleton = new THREE.Skeleton([bone, child], [new THREE.Matrix4()]);
     expect(() => inspectThreeRigBindPose(root, skeleton)).toThrow(/valid bound/);
   });
 
