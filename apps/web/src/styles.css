@@ -220,3 +220,19 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .auth-form .secondary {
   min-height: 44px;
 }
+
+.logout-button {
+  margin-left: 14px;
+  padding: 7px 12px;
+  border: 1px solid var(--line, rgba(112, 185, 220, .28));
+  border-radius: 6px;
+  background: rgba(5, 20, 34, .72);
+  color: var(--muted, #8da4b8);
+  font-size: 11px;
+  letter-spacing: .08em;
+  cursor: pointer;
+}
+.logout-button:hover {
+  border-color: var(--accent, #58d5e8);
+  color: var(--accent, #58d5e8);
+}
