@@ -201,7 +201,7 @@ export class MhrMotionPlaybackController {
     const startTimestamp = this.scheduler.now();
     if (!Number.isFinite(startTimestamp)) {
       this.stop();
-      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      this.reportError(new Error("MHR scheduler clock must return a finite timestamp"));
       return false;
     }
     this.startedAt = startTimestamp;
@@ -216,7 +216,7 @@ export class MhrMotionPlaybackController {
     const elapsed = this.elapsedBeforeStart + Math.max(0, pauseTimestamp - this.startedAt);
     if (!Number.isFinite(pauseTimestamp) || !Number.isFinite(elapsed)) {
       this.stop();
-      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      this.reportError(new Error("MHR scheduler clock must return a finite timestamp"));
       return;
     }
     this.elapsedBeforeStart = Math.min(this.clip.durationMs, elapsed);
@@ -236,9 +236,23 @@ export class MhrMotionPlaybackController {
 
   dispose(): void { this.stop(); }
 
+  private reportError(error: unknown): void {
+    try {
+      this.options.onError?.(error);
+    } catch {
+      // Observer callbacks must never interrupt playback cleanup.
+    }
+  }
+
   private cancelScheduledFrame(): void {
-    if (this.frameHandle !== null) this.scheduler.cancelFrame(this.frameHandle);
+    const handle = this.frameHandle;
     this.frameHandle = null;
+    if (handle === null) return;
+    try {
+      this.scheduler.cancelFrame(handle);
+    } catch (error) {
+      this.reportError(error);
+    }
   }
 
   private schedule(generation: number): boolean {
@@ -250,7 +264,7 @@ export class MhrMotionPlaybackController {
       return true;
     } catch (error) {
       this.stop();
-      this.options.onError?.(error);
+      this.reportError(error);
       return false;
     }
   }
@@ -260,7 +274,7 @@ export class MhrMotionPlaybackController {
     const dispatchTimestamp = this.scheduler.now();
     if (!Number.isFinite(dispatchTimestamp)) {
       this.stop();
-      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      this.reportError(new Error("MHR scheduler clock must return a finite timestamp"));
       return;
     }
     const elapsed = this.elapsedMs;
@@ -278,7 +292,7 @@ export class MhrMotionPlaybackController {
       } catch (error) {
         if (!request.signal.aborted) {
           this.stop();
-          this.options.onError?.(error);
+          this.reportError(error);
         }
       } finally {
         if (this.activeRequest === request) this.activeRequest = null;
@@ -289,7 +303,11 @@ export class MhrMotionPlaybackController {
       this.elapsedBeforeStart = this.clip.durationMs;
       this.currentState = "stopped";
       this.cancelScheduledFrame();
-      this.options.onComplete?.();
+      try {
+        this.options.onComplete?.();
+      } catch (error) {
+        this.reportError(error);
+      }
       return;
     }
     this.schedule(generation);
