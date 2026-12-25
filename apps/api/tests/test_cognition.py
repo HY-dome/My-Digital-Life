@@ -674,9 +674,11 @@ def test_plan_rejection_cancels_plan_and_skips_steps():
     )
     assert response.status_code == 200
     assert response.json()["plan_status"] == "cancelled"
+    assert response.json()["approval_required"] is False
     assert response.json()["execution_started"] is False
     with SessionLocal() as db:
         stored = db.get(PlanRecord, plan.plan_id)
         assert stored.status == "cancelled"
+        assert stored.approval_required is False
         assert stored.steps[0].status == "skipped"
         assert db.query(PlanReviewRecord).filter_by(plan_id=plan.plan_id).one().decision == "rejected"
