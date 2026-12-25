@@ -207,8 +207,7 @@ export class MhrMotionPlaybackController {
     this.startedAt = startTimestamp;
     this.currentState = "playing";
     this.generation += 1;
-    this.schedule(this.generation);
-    return true;
+    return this.schedule(this.generation);
   }
 
   pause(): void {
@@ -242,11 +241,18 @@ export class MhrMotionPlaybackController {
     this.frameHandle = null;
   }
 
-  private schedule(generation: number): void {
-    this.frameHandle = this.scheduler.requestFrame(() => {
-      this.frameHandle = null;
-      void this.tick(generation);
-    });
+  private schedule(generation: number): boolean {
+    try {
+      this.frameHandle = this.scheduler.requestFrame(() => {
+        this.frameHandle = null;
+        void this.tick(generation);
+      });
+      return true;
+    } catch (error) {
+      this.stop();
+      this.options.onError?.(error);
+      return false;
+    }
   }
 
   private async tick(generation: number): Promise<void> {
