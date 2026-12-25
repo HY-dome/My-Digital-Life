@@ -51,7 +51,7 @@ class PerceptionInput(BaseModel):
     source: str = Field(min_length=1, max_length=116)
     consent_granted: Literal[True]
     size_bytes: int = Field(gt=0, le=20 * 1024 * 1024)
-    duration_ms: int | None = Field(default=None, ge=1, le=30_000)
+    duration_ms: int | None = Field(default=None, ge=1, le=10_000)
 
     @field_validator("captured_at")
     @classmethod
