@@ -218,7 +218,7 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
             status=update.status,
             detail=update.detail,
         ))
-        if update.status in {"completed", "failed", "cancelled"}:
+        if update.status in {"completed", "failed", "cancelled"} and state.last_action != "IDLE":
             event_time = utc_now()
             memory_importance = 0.55 if update.status == "failed" else 0.35
             db.add(MemoryRecord(
