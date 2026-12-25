@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.schemas import DeformRequest
 from app.skeleton import serialize_skeleton_state
@@ -40,6 +41,18 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="My Digital Life MHR Runtime", version="0.1.0", lifespan=lifespan)
+
+_allowed_origins = [origin.strip() for origin in os.environ.get(
+    "MHR_CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080",
+).split(",") if origin.strip()]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
 
 
 @app.get("/health")
