@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GltfHumanModelAdapter, type HumanModelAdapter, type HumanModelInventory } from "./human-model-adapter";
-import { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
+import type { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
 import { advanceHumanViewportFrame } from "./human-viewport-runtime";
 import rigManifest from "./human-rig-manifest.json";
 
@@ -147,7 +147,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
 
     const animate = () => {
       animationFrame = window.requestAnimationFrame(animate);
-      advanceHumanViewportFrame(adapterRef.current as HumanModelAdapter, runtimeController, clock.getDelta(), performance.now());
+      advanceHumanViewportFrame(adapterRef.current, runtimeController, clock.getDelta(), performance.now());
       controls.update();
       renderer.render(scene, camera);
     };
