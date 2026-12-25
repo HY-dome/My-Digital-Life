@@ -11,6 +11,9 @@ type LifeState = {
   autonomy_enabled: boolean;
   revision: number;
   last_action: string;
+  execution_id?: string | null;
+  execution_status?: string;
+  execution_revision?: number;
 };
 
 const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
