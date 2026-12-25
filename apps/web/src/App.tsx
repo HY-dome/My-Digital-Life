@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 
-const HumanViewport = lazy(() => import("./HumanViewport"));
+const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
 
 type LifeState = {
   entity_id: string;
@@ -95,9 +95,9 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <HumanViewport action={life?.status === "PAUSED" ? "PAUSE" : life?.status === "STOPPED" ? "STOP" : life?.last_action ?? "IDLE"} actionRevision={life?.revision ?? 0} />
+            <MhrNativeViewport />
           </Suspense>
-          <div className="viewport-foot"><span>MODEL: AWAITING LICENSED GLTF ASSET</span><span>RENDER: WEB</span></div>
+          <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
         </div>
 
         <aside className="side-stack">
