@@ -190,6 +190,26 @@ class PlanReviewRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class PlanExecutionRecord(Base):
+    __tablename__ = "plan_executions"
+    __table_args__ = (
+        UniqueConstraint("plan_id", name="uq_plan_execution_once"),
+        CheckConstraint("status IN ('running', 'completed', 'failed', 'cancelled')", name="ck_plan_execution_status"),
+        CheckConstraint("revision >= 1", name="ck_plan_execution_revision"),
+        Index("ix_plan_executions_entity_started", "entity_id", "started_at"),
+    )
+
+    execution_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.plan_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    started_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    current_step_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PlanStepRecord(Base):
     __tablename__ = "plan_steps"
     __table_args__ = (
