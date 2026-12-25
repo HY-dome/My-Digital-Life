@@ -27,3 +27,4 @@
 - Add Alembic migration 0006 for proposal review events and tests covering permissions, scope, decision conflicts, persistence, and the no-execution boundary.
 - Add fail-closed bearer-token authentication for every life/data API route, constant-time token comparison, a minimum 32-character server-side secret, and public health-only access.
 - Require the API secret in Docker Compose, document secure local secret generation, and add authentication boundary tests; per-user identity and browser login integration remain pending.
+- Add a browser token-entry gate that keeps the shared API bearer token in memory only and attaches it to life API requests; invalid credentials return the UI to the locked state.
