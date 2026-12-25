@@ -473,6 +473,8 @@ def send_command(entity_id: str, command: Command):
     action = command.action.upper()
     if action not in _ALLOWED_ACTIONS | _CONTROL_ACTIONS:
         raise HTTPException(status_code=422, detail="Unsupported action")
+    if command.parameters:
+        raise HTTPException(status_code=422, detail="The current MHR action contract accepts empty parameters only")
 
     with SessionLocal() as db:
         state = _get_life(db, entity_id, lock=True)
@@ -646,6 +648,9 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
 def set_autonomy(entity_id: str, enabled: bool = False):
     with SessionLocal() as db:
         state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may change life controls")
         if enabled:
             raise HTTPException(status_code=403, detail="Autonomy is not enabled in this prototype")
         state.autonomy_enabled = False
@@ -660,6 +665,15 @@ def set_autonomy(entity_id: str, enabled: bool = False):
 def reset_life(entity_id: str):
     with SessionLocal() as db:
         state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may reset this life")
+        active_plan_execution = db.scalar(select(PlanExecutionRecord).where(
+            PlanExecutionRecord.execution_id == state.execution_id,
+            PlanExecutionRecord.status == "running",
+        )) if state.execution_id else None
+        if active_plan_execution is not None:
+            raise HTTPException(status_code=409, detail="Stop or finish the active plan execution before resetting")
         state.status = "IDLE"
         state.autonomy_enabled = False
         state.last_action = "IDLE"
