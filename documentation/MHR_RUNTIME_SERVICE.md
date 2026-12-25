@@ -249,3 +249,10 @@ The topology route is covered at the engine-contract level by deterministic fake
 The web client includes `apps/web/src/mhr-topology.ts`. `MhrTopologyClient` fetches the fixed topology once, validates the encoded uint32 index buffer and all index bounds, then creates a standalone indexed `THREE.BufferGeometry` with a correctly sized position attribute. The geometry can be retained while subsequent `/api/v1/deform` responses update its position attribute through `updateMhrVertexPositionsFromResponse()`.
 
 This adapter deliberately does not attach a skeleton or create a GLTF `SkinnedMesh`: MHR's deformation response is already evaluated geometry. It also does not start a request loop or create a material, scene object, or character controller. Those remain explicit viewport/application responsibilities. Tests cover index decoding, invalid indices, configured resource ceilings, endpoint failures and persistent geometry construction.
+
+
+## Browser viewport integration
+
+The main React application mounts `apps/web/src/MhrNativeViewport.tsx`. It creates the Three.js scene, camera, lighting and orbit controls; loads the native MHR topology; performs one neutral inference request; and displays the returned evaluated vertices. `VITE_MHR_API_URL` may override the default local service base URL. The viewport exposes a retry action when the runtime is not ready.
+
+The viewport is not yet a real-time animated character. It intentionally does not invent pose-to-action mappings or issue background inference requests. The existing GLTF viewer remains a separate workflow for licensed third-party meshes and explicitly reviewed retarget configurations.
