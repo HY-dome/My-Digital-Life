@@ -90,3 +90,11 @@ The decision log is append-only by application contract: the review service expo
 - Gravity is finite and bounded; ground contact prevents the configured sphere proxy from penetrating the static plane. Normal and friction impulses are computed only within the sandbox.
 - This is not a validated anatomical model or full collision engine. It must not be used for medical, rehabilitation, robotics safety, or real-world force predictions.
 - No hardware actuator or external physical system is connected.
+
+
+### Balance-estimation boundary
+
+- Segment masses, local center-of-mass offsets and support joints must be explicitly configured; the system does not invent anatomical mass properties.
+- Balance results are static geometric estimates tied to a persisted pose revision. They are not a validated human stability assessment, fall-risk assessment, or clinical measure.
+- The support radius is a simplified geometric tolerance; no foot-ground friction cone, center-of-pressure solver, or dynamic contact constraints are implemented.
+- The balance evaluator only records state and informs cognition. It does not autonomously command corrective movement or external actuators.
