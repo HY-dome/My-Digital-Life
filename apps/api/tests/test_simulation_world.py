@@ -494,12 +494,17 @@ def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
         pose = db.query(BodyPoseRecord).filter_by(
             rig_id=rig["rig_id"], revision=2,
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Inspect proprioception")
     assert result["dynamics_status"] == "sandbox_simulation_only"
     assert state.applied_torque_nm[2] == pytest.approx(0.2)
     assert state.angular_velocity_xyz_rad_s[2] == pytest.approx(0.2)
     assert state.angle_xyz_rad[2] == pytest.approx(0.002)
     assert result["body_pose_revision"] == 2
     assert pose.global_transforms[1]["global_position_m"] != pytest.approx([0.1, 0, 0])
+    proprioception = cognition["simulation_world"]["articulated_bodies"][0]["joint_dynamics"][0]
+    assert proprioception["joint_name"] == "root"
+    assert proprioception["angle_xyz_rad"][2] == pytest.approx(0.002)
 
 
 def test_joint_dynamics_rejects_invalid_profile_and_unowned_rig():
