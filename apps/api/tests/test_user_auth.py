@@ -1,3 +1,4 @@
+import json
 from fastapi.testclient import TestClient
 from app.main import app
 client = TestClient(app)
@@ -87,3 +88,133 @@ def test_logout_revokes_session_immediately(monkeypatch):
     assert logged_out.status_code == 200
     after = client.get("/api/v1/auth/me", headers=headers)
     assert after.status_code == 401
+
+
+def _mhr_registry_document(model_family="MHR test family"):
+    def frame(time_ms):
+        return {
+            "timeMs": time_ms,
+            "identityCoeffs": [0.0] * 45,
+            "modelParameters": [0.0] * 204,
+            "faceExpressionCoeffs": [0.0] * 72,
+        }
+    return json.dumps({
+        "format": "mhr-action-registry",
+        "version": 1,
+        "modelFamily": model_family,
+        "bindings": {
+            "WAVE": {
+                "action": "WAVE",
+                "clipId": "test-wave-clip",
+                "modelFamily": model_family,
+                "source": "runtime-capture",
+                "loop": "once",
+                "returnToIdle": False,
+                "semanticReview": {
+                    "status": "human-reviewed",
+                    "reviewer": "test reviewer",
+                    "reviewedAt": "2026-12-26T00:00:00Z",
+                    "notes": "Test fixture only; not a semantic validation claim.",
+                },
+                "clip": {
+                    "version": 1,
+                    "durationMs": 1000,
+                    "keyframes": [frame(0), frame(1000)],
+                },
+            }
+        },
+    })
+
+
+def test_mhr_registry_is_owner_scoped_and_uses_optimistic_revisions(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    username = "mhr-registry-owner"
+    assert register(username).status_code == 200
+    token = login(username).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    created = client.post("/api/v1/life", headers=headers)
+    assert created.status_code == 200
+    entity_id = created.json()["entity_id"]
+
+    saved = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": _mhr_registry_document(), "expected_revision": 0},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == 1
+    assert saved.json()["document_saved"] is True
+    assert saved.json()["executable_content_stored"] is False
+
+    loaded = client.get(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        params={"model_family": "MHR test family"},
+    )
+    assert loaded.status_code == 200
+    assert loaded.json()["document"] == _mhr_registry_document()
+    assert loaded.json()["revision"] == 1
+
+    stale = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": _mhr_registry_document(), "expected_revision": 0},
+    )
+    assert stale.status_code == 409
+
+    updated = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": _mhr_registry_document(), "expected_revision": 1},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["revision"] == 2
+
+
+def test_mhr_registry_rejects_admin_and_foreign_account_access(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    username = "mhr-registry-private-owner"
+    assert register(username).status_code == 200
+    owner_headers = {"Authorization": f"Bearer {login(username).json()['access_token']}"}
+    entity_id = client.post("/api/v1/life", headers=owner_headers).json()["entity_id"]
+
+    admin_write = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers={"Authorization": f"Bearer {BOOTSTRAP}"},
+        json={"document": _mhr_registry_document(), "expected_revision": 0},
+    )
+    assert admin_write.status_code == 403
+
+    foreign_username = "mhr-registry-foreign-user"
+    assert register(foreign_username).status_code == 200
+    foreign_headers = {"Authorization": f"Bearer {login(foreign_username).json()['access_token']}"}
+    foreign_read = client.get(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=foreign_headers,
+        params={"model_family": "MHR test family"},
+    )
+    assert foreign_read.status_code == 404
+
+
+def test_mhr_registry_rejects_malformed_or_oversized_motion_documents(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    username = "mhr-registry-invalid-owner"
+    assert register(username).status_code == 200
+    headers = {"Authorization": f"Bearer {login(username).json()['access_token']}"}
+    entity_id = client.post("/api/v1/life", headers=headers).json()["entity_id"]
+
+    malformed = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": "{", "expected_revision": 0},
+    )
+    assert malformed.status_code == 422
+
+    invalid = json.loads(_mhr_registry_document())
+    invalid["bindings"]["WAVE"]["clip"]["keyframes"][0]["modelParameters"] = [0.0]
+    rejected = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": json.dumps(invalid), "expected_revision": 0},
+    )
+    assert rejected.status_code == 422
