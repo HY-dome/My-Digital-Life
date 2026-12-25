@@ -728,4 +728,8 @@ class BalanceControlProposalRecord(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     executed_pose_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    post_balance_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stability_margin_after_m: Mapped[float | None] = mapped_column(Float, nullable=True)
+    balance_improved: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    evaluation_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
