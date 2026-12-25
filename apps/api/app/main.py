@@ -154,6 +154,8 @@ def send_command(entity_id: str, command: Command):
         else:
             if state.status in {"PAUSED", "STOPPED"}:
                 raise HTTPException(status_code=409, detail="Life is paused or stopped")
+            if state.execution_status in {"queued", "running", "paused"}:
+                raise HTTPException(status_code=409, detail="An execution is already active")
             request_id = command.request_id or str(uuid4())
             reused_request = db.scalar(select(ExecutionEvent).where(
                 ExecutionEvent.entity_id == entity_id,
