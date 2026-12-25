@@ -95,6 +95,15 @@ class MHRInferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "vertex count"):
             MHRInference(FakeMHR(), max_vertex_count=2)
 
+    def test_rejects_cyclic_joint_hierarchy(self):
+        model = FakeMHR()
+        parents = [-1] + [0] * 126
+        parents[1] = 2
+        parents[2] = 1
+        model.character_torch.skeleton.joint_parents = torch.tensor(parents, dtype=torch.int32)
+        with self.assertRaisesRegex(RuntimeError, "cycle"):
+            MHRInference(model)
+
 
 if __name__ == "__main__":
     unittest.main()
