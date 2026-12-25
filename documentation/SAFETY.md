@@ -29,3 +29,13 @@ The backend accepts PAUSE, RESUME and STOP as synchronous control commands. RESU
 Every `/api/v1/*` request requires an `Authorization: Bearer <token>` header. The API reads the token only from the server-side `API_AUTH_TOKEN` environment variable and compares it using a constant-time comparison. The token must be at least 32 characters. If it is absent or too short, data API requests fail closed with HTTP 503; missing or invalid credentials receive HTTP 401. The `/health` endpoint remains public for container health checks.
 
 This is a single shared deployment credential, not multi-user authentication. It does not establish per-user identity, entity ownership, roles, token rotation, or revocation. Do not expose the service to untrusted networks. The browser UI now accepts the shared token through a password field, keeps it only in page memory, attaches it to API requests, and returns to the locked screen after a 401 response. The token is not written to localStorage, sessionStorage, URLs, Vite variables, JavaScript bundles, or source control. This is still not per-user authentication or entity ownership.
+
+
+## Individual account and entity isolation baseline
+
+- Accounts are created only with the deployment bootstrap secret `API_AUTH_TOKEN`; public self-service registration is not enabled.
+- Passwords are stored using salted scrypt hashes. Passwords are never stored or logged in plaintext.
+- Successful login issues an HMAC-SHA256 signed bearer token with an eight-hour lifetime. Its signing key is derived from the server-side `API_AUTH_TOKEN`; rotating that secret invalidates all outstanding account sessions and also changes the bootstrap credential.
+- Each life entity created with an account token is assigned to that user. All entity data routes first resolve the life through an owner-scoped lookup; a different account receives 404 for another user's entity.
+- The legacy shared `API_AUTH_TOKEN` remains a deployment-admin credential and bypasses per-user ownership checks. Keep it secret and never enter it into normal login; use it only for first-account bootstrap and trusted administrative operations.
+- This is an initial account boundary, not a complete public identity platform. There is no password reset, email verification, token revocation list, login rate limiting, MFA, or fine-grained roles yet. Keep the service localhost/VPN-only and use HTTPS before any remote access.
