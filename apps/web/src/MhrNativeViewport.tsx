@@ -493,13 +493,14 @@ export default function MhrNativeViewport() {
     }
     setImportingMotionClip(true);
     try {
-      if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204) throw new Error("Complete MHR model metadata is required before import");
+      if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72) throw new Error("Complete MHR model metadata is required before import");
       const source = await file.text();
       const clip = parseMhrMotionDocument(source, modelFamily, {
         identityMin: identityRange.min,
         identityMax: identityRange.max,
         poseLimits,
-        poseParameterNames: poseParameters.map((parameter) => parameter.name)
+        poseParameterNames: poseParameters.map((parameter) => parameter.name),
+        faceExpressionNames: expressions
       });
       playbackControllerRef.current?.dispose();
       playbackControllerRef.current = null;
@@ -600,7 +601,7 @@ export default function MhrNativeViewport() {
           <div className="mhr-motion-buttons">
             <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>DELETE SELECTED</button>
             <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>EXPORT JSON</button>
-            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT JSON</button>
+            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT JSON</button>
             <input ref={motionImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importMotionClip(event)} hidden />
           </div>
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
