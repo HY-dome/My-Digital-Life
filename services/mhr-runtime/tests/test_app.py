@@ -1,14 +1,23 @@
 """Runtime adapter tests using a deterministic fake MHR model."""
 import base64
+import importlib.util
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 
 try:
     import torch
-    from app import MHRInference
     from schemas import DeformRequest
+
+    entrypoint = Path(__file__).resolve().parents[1] / "app.py"
+    spec = importlib.util.spec_from_file_location("mhr_runtime_entrypoint", entrypoint)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("Could not load MHR runtime app.py")
+    runtime_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runtime_module)
+    MHRInference = runtime_module.MHRInference
 except ModuleNotFoundError as exc:
     if exc.name not in {"torch", "fastapi"}:
         raise
