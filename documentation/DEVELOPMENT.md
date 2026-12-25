@@ -100,6 +100,6 @@ The runtime unit tests use a deterministic fake model for contract validation. T
 - The MHR action registry is session-scoped; JSON import/export is the current backup mechanism.
 - WebSocket event streaming is not implemented; the web client currently polls lifecycle state.
 - Voice input is an allowlisted browser command adapter, not conversational speech understanding.
-- AI model orchestration, multi-agent cognition, durable semantic/episodic memory, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
+- Durable memory records now support episodic, semantic, procedural, and autobiographical types; working/short-term/long-term tiers; expiry; importance/confidence; text filtering; recall tracking; and archive status. Automatic memory formation, consolidation, embeddings/vector search, memory decay, and cognitive use remain roadmap work. See [Memory System](MEMORY_SYSTEM.md).\n- AI model orchestration, multi-agent cognition, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
 - Autonomy is disabled by default and the API intentionally refuses activation in this prototype.
 - No real-world device control is included.
