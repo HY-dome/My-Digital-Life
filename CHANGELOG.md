@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Correlate final action-frame evidence with the exact requested 204-value pose-parameter vector and returned skeleton topology using stable non-cryptographic fingerprints.
+- Validate the complete returned skeleton hierarchy before recording final-frame evidence; retain explicit unverified status pending calibrated parameter-to-joint targets and tolerances.
+
+
 - Capture final MHR deformation-response skeleton metadata (capture time, frame time, joint count, and root transform) as action execution evidence.
 - Explicitly label final-frame pose verification as unverified until action-specific target skeletons and calibrated tolerances exist.
 - Distinguish animation playback completion from verified target-pose completion in the 3D control UI.
