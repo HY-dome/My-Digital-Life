@@ -241,6 +241,7 @@ export class MhrMotionPlaybackController {
     const elapsed = this.elapsedMs;
     const isFinalSample = elapsed >= this.clip.durationMs;
     const interval = this.options.minDispatchIntervalMs ?? 80;
+    let appliedFinalSample = false;
     if (!this.activeRequest && (isFinalSample || timestamp - this.lastDispatchAt >= interval)) {
       const request = new AbortController();
       this.activeRequest = request;
@@ -248,14 +249,18 @@ export class MhrMotionPlaybackController {
       const sample = sampleMhrMotionClip(this.clip, isFinalSample ? this.clip.durationMs : elapsed);
       try {
         await this.onFrame(sample, request.signal);
+        appliedFinalSample = isFinalSample && !request.signal.aborted;
       } catch (error) {
-        if (!request.signal.aborted) this.options.onError?.(error);
+        if (!request.signal.aborted) {
+          this.stop();
+          this.options.onError?.(error);
+        }
       } finally {
         if (this.activeRequest === request) this.activeRequest = null;
       }
     }
     if (generation !== this.generation || this.currentState !== "playing") return;
-    if (this.elapsedMs >= this.clip.durationMs) {
+    if (this.elapsedMs >= this.clip.durationMs && appliedFinalSample) {
       this.elapsedBeforeStart = this.clip.durationMs;
       this.currentState = "stopped";
       this.cancelScheduledFrame();
