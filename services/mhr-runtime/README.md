@@ -41,6 +41,7 @@ Health endpoint: `http://127.0.0.1:8892/health`. The service remains unavailable
 
 The service accepts exactly 45 identity coefficients, 204 pose parameters and 72 facial-expression coefficients. Every value must be finite. It returns little-endian float32 XYZ vertices encoded as Base64 and the 127-joint global skeleton. MHR's native centimeter translations and mesh vertices are converted to meters; quaternion order is XYZW and scale remains multiplicative.
 
+A `GET /api/v1/topology` endpoint returns the native LOD 1 triangle indices as Base64 little-endian uint32 values, together with vertex and triangle counts. The service validates that every face is triangular, integer-valued and references an existing vertex. The topology must be paired with the exact MHR vertex buffer; do not reuse it with an unrelated GLB mesh. MHR deformation vertices are already evaluated model geometry, so render them as a standalone mesh rather than applying the same pose a second time through a GLTF `SkinnedMesh`.
 Pose correctives are enabled in runtime inference. The official glTF exporter does not include the full pose-corrective network, so runtime deformation and static GLB playback are not expected to have identical deformation fidelity.
 
 ## Current limits
