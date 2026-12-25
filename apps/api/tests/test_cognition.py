@@ -903,3 +903,67 @@ def test_admin_token_cannot_control_or_report_actions_for_owner_bound_life():
         json={"action": "WAVE", "request_id": "admin-should-not-control", "parameters": {}},
     )
     assert command.status_code == 403
+
+
+
+def test_plan_execution_pause_resume_and_emergency_stop_are_owner_controlled():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    assert started.status_code == 200
+    execution_id = started.json()["execution_id"]
+
+    paused = owner_client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "PAUSE", "parameters": {}},
+    )
+    assert paused.status_code == 200
+    assert paused.json()["execution_status"] == "paused"
+
+    blocked_result = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
+        json={"status": "completed", "revision": 1},
+    )
+    assert blocked_result.status_code == 409
+
+    resumed = owner_client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "RESUME", "parameters": {}},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["execution_status"] == "running"
+
+    stopped = owner_client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    assert stopped.status_code == 200
+    assert stopped.json()["status"] == "STOPPED"
+    assert stopped.json()["execution_status"] == "cancelled"
+
+    with SessionLocal() as db:
+        plan = db.get(PlanRecord, plan_id)
+        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
+        assert plan.status == "cancelled"
+        assert [step.status for step in plan.steps] == ["cancelled", "skipped"]
+        assert execution.status == "cancelled"
+        assert execution.current_step_id is None
+
+    late_result = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
+        json={"status": "completed", "revision": 1},
+    )
+    assert late_result.status_code == 409
+
+
+def test_plan_execution_cannot_be_updated_through_generic_execution_endpoint():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    execution_id = started.json()["execution_id"]
+
+    response = owner_client.post(
+        f"/api/v1/life/{entity_id}/executions/{execution_id}",
+        json={"status": "completed", "revision": 1},
+    )
+    assert response.status_code == 409
