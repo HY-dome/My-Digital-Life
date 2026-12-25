@@ -102,7 +102,7 @@ The runtime unit tests use a deterministic fake model for contract validation. T
 - WebSocket event streaming is not implemented; the web client currently polls lifecycle state.
 - Voice input is an allowlisted browser command adapter, not conversational speech understanding.
 - Durable memory records now support episodic, semantic, procedural, and autobiographical types; working/short-term/long-term tiers; 6-hour/30-day default expiry for working/short-term records; importance/confidence; text filtering; recall tracking; archive status; and automatic episodic capture of terminal action outcomes. Automatic memory formation, consolidation, embeddings/vector search, memory decay, and cognitive use remain roadmap work. See [Memory System](MEMORY_SYSTEM.md).
-- Persistent goals and approval-gated draft plans are now modeled, but goal selection, autonomous reasoning, plan approval UI, and plan execution are not implemented. See [Cognitive Core](COGNITIVE_CORE.md).
+- Persistent goals, approval-gated draft plans, and bounded motivational drive profiles are modeled. Goal selection, automatic drive dynamics, autonomous reasoning, plan approval UI, and plan execution are not implemented. See [Cognitive Core](COGNITIVE_CORE.md) and [Motivational Drives](MOTIVATION_DRIVES.md).
 - AI model orchestration, multi-agent cognition, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
 - Autonomy is disabled by default and the API intentionally refuses activation in this prototype.
 - No real-world device control is included.
