@@ -11,7 +11,7 @@ docker compose up -d --build
 ```
 
 4. Open `http://localhost:8080`.
-5. Check the public health route at `http://localhost:8080/health`. Data API routes require `Authorization: Bearer <API_AUTH_TOKEN>`.
+5. Open the account login page at `http://localhost:8080`. For the first account, choose account creation and enter the deployment `API_AUTH_TOKEN` as the bootstrap credential. Later logins use the account name and password. The API login and registration routes are public; registration still requires the bootstrap secret. All life/data routes require a signed account token or the privileged deployment token.
 
 To stop the stack:
 
@@ -32,14 +32,17 @@ docker compose down --volumes
 - The Nginx container reaches the API over the private Compose network.
 - Do not commit `.env` or real passwords.
 - All `/api/v1/*` routes fail closed unless `API_AUTH_TOKEN` is configured with at least 32 characters.
-- This is a shared deployment token, not per-user authentication. The browser UI includes a password-style token entry field and keeps the shared token in page memory only. It does not provide per-user identity or entity-level authorization; do not expose the UI/API to untrusted networks until those controls are implemented.
+- The browser UI supports individual account login and bootstrap-authorized account creation. Passwords are stored as scrypt hashes; signed account tokens expire after eight hours and remain in page memory only. Life entities created by account sessions are owner-scoped.
+- `API_AUTH_TOKEN` remains a privileged deployment-admin credential and account-registration bootstrap secret. It bypasses entity ownership checks. Keep it out of the browser login form except during first-account registration, and never share it.
+- Existing life records created before the ownership migration have a null owner and remain accessible only to the trusted deployment administrator; they are not automatically assigned to a new user.
+- Account security is still a baseline: no password reset, email verification, token revocation list, login rate limiting, MFA, or fine-grained role management. Keep the stack localhost/VPN-only. HTTPS is mandatory before remote access.
 
 ## Current integration boundary
 
-The PostgreSQL and Redis containers are provisioned for the next persistence and job-runtime milestones. The current FastAPI prototype still stores life instances in process memory; it does not yet persist life state to PostgreSQL or use Redis. Do not treat the presence of these containers as completed database integration.
+The API persists life state, execution events, memories, goals, plans, drives, cognitive cycles, proposal reviews, user accounts, and ownership metadata through SQLAlchemy and Alembic. PostgreSQL is used by Docker Compose; SQLite is used for local tests. Redis is provisioned but is not yet used by the API.
 
 The Web image copies the `public/` directory into its build stage, so a separately licensed GLB placed at `apps/web/public/assets/human/human.glb` is included in the generated static image. No human GLB is currently bundled by this repository.
 
 ## CI verification
 
-GitHub Actions validates the resolved Compose configuration, builds and starts the stack, checks the Nginx health route and Web UI, creates a simulated life through the Nginx API proxy, then tears down the containers and temporary volumes.
+GitHub Actions validates the resolved Compose configuration, builds and starts the stack, checks the Nginx health route and Web UI, creates a simulated life through the Nginx API proxy using the CI bearer token, then tears down the containers and temporary volumes.
