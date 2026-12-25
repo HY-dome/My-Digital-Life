@@ -358,3 +358,12 @@ A verification record must include the exact commit, command, environment, date,
 - These eight runs were triggered by the recent rigid-body and balance commits. Each completed with all five jobs marked `failure`.
 - For run #909, the API job's direct step lookup returned an empty list, and downloading its job log returned a `BlobNotFound` response. The run-level metadata confirms a push-triggered run, but provides no runner step output.
 - The repeated immediate failures with empty steps/logs strongly indicate a GitHub Actions runner/provisioning or job-start issue rather than a reported test assertion. This remains an evidence-based suspicion, not a proven root cause. No code test or migration is claimed as passing.
+
+
+## Review-gated balance correction proposals
+
+- Added migration `0020_balance_control` and append-only `balance_control_proposals` records with source balance/pose revisions, target joint, bounded quaternion/Euler correction, stability margin, and pending/approved/rejected review state.
+- Added `propose_balance_correction`: it requires a running simulation, matching entity-owned rig/profile, a fresh balance evaluation tied to the latest pose, and a known control joint. It projects the COM onto the support hull, estimates a bounded corrective rotation using configured gain and maximum angle, and stores a pending proposal.
+- Stable bodies return `no_correction_needed`; stale balance frames are rejected. The proposal function does not modify the pose, call actuators, or authorize side effects.
+- Cognition context now exposes the latest proposal as read-only data. Added tests for bounded pending proposals, unchanged pose revision, stale-pose rejection, unknown joints, stable no-op, persistence and cognition visibility.
+- These tests and migration remain unverified until GitHub Actions provides readable runner steps/logs.
