@@ -4,7 +4,7 @@ from uuid import uuid4
 from app.main import app
 from app.ai.auth import create_access_token
 from app.database import SessionLocal
-from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, UserRecord, UserSessionRecord
+from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanRecord, UserRecord, UserSessionRecord
 
 client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
@@ -399,3 +399,108 @@ def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
         assert stored.review_status == "approved"
         assert stored.executed_at is None
         assert db.query(AgentProposalReviewRecord).filter_by(proposal_id=proposal_id).count() == 1
+
+
+
+def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
+    with SessionLocal() as db:
+        owner = UserRecord(
+            user_id=str(uuid4()),
+            username=f"plan-review-{uuid4()}",
+            password_hash="test-only",
+            is_active=True,
+        )
+        life = LifeRecord(entity_id=str(uuid4()), owner_user_id=owner.user_id)
+        cycle = AgentCycleRecord(
+            cycle_id=str(uuid4()),
+            entity_id=life.entity_id,
+            objective="Plan a safe simulated observation",
+            status="completed",
+            context_snapshot={},
+            observations={},
+            outcome={},
+        )
+        planner = AgentProposalRecord(
+            proposal_id=str(uuid4()),
+            cycle_id=cycle.cycle_id,
+            entity_id=life.entity_id,
+            ordinal=0,
+            role="planner",
+            status="completed",
+            proposal={
+                "role": "planner",
+                "summary": "Observe the room",
+                "findings": [],
+                "relevant_goal_ids": [],
+                "plan_steps": [
+                    {"action": "OBSERVE", "description": "Inspect the simulated room.", "parameters": {}},
+                    {"action": "WAIT", "description": "Wait for the next observation.", "parameters": {}},
+                ],
+                "confidence": 0.8,
+                "requires_human_review": True,
+                "side_effects_allowed": False,
+            },
+            review_status="pending",
+        )
+        safety = AgentProposalRecord(
+            proposal_id=str(uuid4()),
+            cycle_id=cycle.cycle_id,
+            entity_id=life.entity_id,
+            ordinal=1,
+            role="safety",
+            status="completed",
+            proposal={
+                "role": "safety",
+                "summary": "No unsafe physical action proposed.",
+                "findings": [],
+                "relevant_goal_ids": [],
+                "plan_steps": [],
+                "confidence": 0.9,
+                "requires_human_review": True,
+                "side_effects_allowed": False,
+            },
+            review_status="pending",
+        )
+        db.add_all([owner, life, cycle, planner, safety])
+        db.commit()
+        token, expires_at, session_id = create_access_token(owner.user_id)
+        db.add(UserSessionRecord(
+            session_id=session_id,
+            user_id=owner.user_id,
+            expires_at=expires_at,
+            revoked=False,
+        ))
+        db.commit()
+
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    entity_id = life.entity_id
+    planner_id = planner.proposal_id
+    safety_id = safety.proposal_id
+
+    for proposal_id in (planner_id, safety_id):
+        reviewed = owner_client.post(
+            f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
+            json={"decision": "approved"},
+        )
+        assert reviewed.status_code == 200
+
+    converted = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
+    )
+    assert converted.status_code == 200
+    plan = converted.json()
+    assert plan["status"] == "draft"
+    assert plan["approval_required"] is True
+    assert [step["action"] for step in plan["steps"]] == ["OBSERVE", "WAIT"]
+    assert all(step["requires_approval"] is True for step in plan["steps"])
+
+    duplicate = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
+    )
+    assert duplicate.status_code == 409
+
+    with SessionLocal() as db:
+        stored = db.query(PlanRecord).filter_by(source_proposal_id=planner_id).one()
+        assert stored.status == "draft"
+        assert stored.approval_required is True
+        assert stored.source_proposal_id == planner_id
