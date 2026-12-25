@@ -52,14 +52,21 @@ function validateResponse(value: unknown, maxVertexCount: number): MhrDeformResp
   if ((data.vertex_count as number) > maxVertexCount) {
     throw new Error(`MHR response vertex count exceeds configured limit: ${data.vertex_count} > ${maxVertexCount}`);
   }
+  const expectedBytes = (data.vertex_count as number) * 3 * Float32Array.BYTES_PER_ELEMENT;
+  if (!Number.isSafeInteger(expectedBytes)) {
+    throw new Error("MHR response vertex byte length exceeds the safe integer range");
+  }
+  const expectedBase64Length = 4 * Math.ceil(expectedBytes / 3);
+  if ((data.vertices as string).length !== expectedBase64Length) {
+    throw new Error(`MHR response encoded vertex payload length mismatch: expected ${expectedBase64Length}, received ${(data.vertices as string).length}`);
+  }
   let vertexBytes: string;
   try {
     vertexBytes = atob(data.vertices as string);
   } catch {
     throw new Error("MHR response vertices are not valid base64");
   }
-  const expectedBytes = (data.vertex_count as number) * 3 * Float32Array.BYTES_PER_ELEMENT;
-  if (!Number.isSafeInteger(expectedBytes) || vertexBytes.length !== expectedBytes) {
+  if (vertexBytes.length !== expectedBytes) {
     throw new Error(`MHR response vertex byte length mismatch: expected ${expectedBytes}, received ${vertexBytes.length}`);
   }
   const vertexView = new DataView(new ArrayBuffer(expectedBytes));
