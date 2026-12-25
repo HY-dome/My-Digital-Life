@@ -599,6 +599,7 @@ class MuscleProfileRecord(Base):
     origin_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
     insertion_offset_m: Mapped[list] = mapped_column(JSON, nullable=False)
     via_points: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    joint_contributions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     max_isometric_force_n: Mapped[float] = mapped_column(Float, nullable=False)
     optimal_fiber_length_m: Mapped[float] = mapped_column(Float, nullable=False)
     tendon_slack_length_m: Mapped[float] = mapped_column(Float, nullable=False)
@@ -634,6 +635,7 @@ class MuscleActivationFrameRecord(Base):
     force_velocity_factor: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
     force_n: Mapped[float] = mapped_column(Float, nullable=False)
     torque_nm: Mapped[float] = mapped_column(Float, nullable=False)
+    joint_torque_vectors_nm: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
