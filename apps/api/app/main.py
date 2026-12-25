@@ -300,6 +300,7 @@ class PlanStepState(BaseModel):
     status: str
     requires_approval: bool
     revision: int
+    result_detail: str | None
 
 
 class PlanState(BaseModel):
