@@ -190,3 +190,18 @@ def test_reset_invalidates_previous_execution_events():
         json={"status": "running", "revision": 1},
     )
     assert stale.status_code == 409
+
+
+def test_new_action_is_rejected_while_execution_is_active():
+    life = client.post("/api/v1/life").json()
+    first = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WALK", "request_id": "active-run-1", "parameters": {}},
+    )
+    assert first.status_code == 200
+
+    second = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WAVE", "request_id": "active-run-2", "parameters": {}},
+    )
+    assert second.status_code == 409
