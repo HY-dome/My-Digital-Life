@@ -11,7 +11,7 @@ docker compose up -d --build
 ```
 
 4. Open `http://localhost:8080`.
-5. Open the account login page at `http://localhost:8080`. For the first account, choose account creation and enter the deployment `API_AUTH_TOKEN` as the bootstrap credential. Later logins use the account name and password. The API login and registration routes are public; registration still requires the bootstrap secret. All life/data routes require a signed account token or the privileged deployment token.
+5. Open the account login page at `http://localhost:8080`. To create an account, choose account creation and enter the deployment `API_AUTH_TOKEN` as the bootstrap credential. Later logins use the account name and password. The API login and registration routes are public; registration still requires the bootstrap secret. All life/data routes require a signed account token or the privileged deployment token.
 
 To stop the stack:
 
