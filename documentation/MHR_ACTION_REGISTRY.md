@@ -39,3 +39,10 @@ The viewport prefers the cloud record, falls back to its local copy when cloud a
 When an action clip reaches its final keyframe, the browser records the skeleton returned by the MHR deformation response: capture time, frame time, joint count, and root-joint transform. The execution result and plan-step detail retain a compact description of this response.
 
 This evidence means only that the MHR runtime returned and accepted a final deformation response. It does **not** establish that WALK, SIT, STAND, WAVE, TURN, LOOK, or IDLE reached a semantically correct target pose. No action-specific target skeleton, calibrated tolerance, or independent pose verifier is configured yet. The result therefore remains explicitly marked **pose verification: unverified**. Animation completion must not be described as verified physical action completion.
+
+
+## Correlated target-parameter and returned-skeleton evidence
+
+For the final frame of a registered action clip, the browser records the action and clip ID, a stable non-cryptographic fingerprint and summary of the exact 204-value requested pose-parameter vector, and a fingerprint of the returned skeleton's joint-name/parent topology. The evidence also retains the returned joint count, root transform, frame time, and capture time. The compact evidence summary is attached to the owner-reported execution result.
+
+These fingerprints are correlation aids, **not cryptographic integrity proofs**. The evidence correlates which parameter vector was submitted with which MHR skeleton response; it does not establish that a parameter controls a particular joint, that a target pose was reached, or that the movement is biomechanically valid. Pose verification remains **unverified** until a reviewed MHR parameter-to-joint calibration, action-specific target definitions, and calibrated tolerances are available.
