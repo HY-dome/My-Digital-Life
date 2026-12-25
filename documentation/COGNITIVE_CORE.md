@@ -45,6 +45,10 @@ The current planning action allowlist includes the prototype body actions plus T
 
 Alembic migration `0003_goals_plans` creates `goals`, `plans`, and `plan_steps`. Constraints enforce status values, priority/progress/confidence ranges, and unique step order within each plan.
 
+## Motivational drives
+
+The API also stores a bounded drive profile per life entity: energy need, social need, safety need, comfort need, curiosity drive, and competence drive. Each value is normalized to [0, 1]. Updates require a reason/source and append an auditable revision event. These values are abstract simulation variables, not biological measurements. No automatic drive dynamics or goal-priority engine exists yet. See [Motivational Drives](MOTIVATION_DRIVES.md).
+
 ## Next cognitive milestones
 
 1. Add explicit simulated motivation/drive state with provenance and bounded update rules.
