@@ -242,3 +242,66 @@ def test_cognition_audit_api_is_scoped_to_life_owner():
         f"/api/v1/life/{other_entity}/cognition/cycles/not-a-cycle"
     )
     assert cross_entity.status_code == 404
+
+
+def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
+    import json
+    from app.ai.contracts import ModelResponse
+    from app.ai.router import ModelRouter
+
+    class Provider:
+        name = "api-cognition-test"
+
+        async def complete(self, request):
+            role = request.model.removesuffix("-test")
+            return ModelResponse(
+                provider=self.name,
+                model=request.model,
+                content=json.dumps({
+                    "role": role,
+                    "summary": f"{role} checked supplied context.",
+                    "findings": [],
+                    "relevant_goal_ids": [],
+                    "plan_steps": [],
+                    "confidence": 0.8,
+                    "requires_human_review": True,
+                    "side_effects_allowed": False,
+                }),
+                request_id=f"api-{role}",
+                finish_reason="stop",
+                usage={},
+            )
+
+    roles = ("perception", "memory", "planner", "safety", "reflection")
+    monkeypatch.setenv(
+        "AI_AGENT_MODELS_JSON",
+        json.dumps({role: f"{role}-test" for role in roles}),
+    )
+    router = ModelRouter(
+        providers={"test": Provider()},
+        task_routes={role: "test" for role in roles},
+    )
+    monkeypatch.setattr("app.main.build_router_from_environment", lambda: router)
+
+    entity_id = create_life()
+    response = client.post(
+        f"/api/v1/life/{entity_id}/cognition/cycles",
+        json={
+            "objective": "Review a completed safe simulation step",
+            "observations": {"scene": "test-room"},
+            "outcome": {"status": "completed", "result": "no hazard"},
+        },
+    )
+    assert response.status_code == 200
+    cycle = response.json()
+    assert cycle["status"] == "completed"
+    assert [item["proposal"]["role"] for item in cycle["runs"]] == list(roles)
+    assert cycle["requires_human_review"] is True
+    assert cycle["side_effects_performed"] is False
+
+    audit = client.get(
+        f"/api/v1/life/{entity_id}/cognition/cycles/{cycle['cycle_id']}"
+    )
+    assert audit.status_code == 200
+    assert len(audit.json()["proposals"]) == 5
+    assert all(item["review_status"] == "pending" for item in audit.json()["proposals"])
