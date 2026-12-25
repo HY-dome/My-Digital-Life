@@ -1,0 +1,228 @@
+"""Persistent sandbox world and provenance-checked event ingestion."""
+
+import json
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    SimulationEventRecord,
+    SimulationSessionRecord,
+    WorldObjectRecord,
+    WorldObservationRecord,
+)
+from .experience_feedback import EVENT_RULES, apply_simulated_experience
+
+
+class SimulationWorldError(ValueError):
+    """Raised when a sandbox world operation violates its state or provenance."""
+
+
+def _json_object(value: dict, *, limit: int, label: str) -> dict:
+    if not isinstance(value, dict):
+        raise SimulationWorldError(f"{label} must be a JSON object")
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise SimulationWorldError(f"{label} must contain finite JSON data") from exc
+    if len(encoded) > limit:
+        raise SimulationWorldError(f"{label} exceeds {limit} characters")
+    return json.loads(encoded)
+
+
+def create_simulation(
+    db: Session, *, entity_id: str, scene_name: str, seed: int = 0,
+    world_state: dict | None = None,
+) -> dict:
+    if not isinstance(scene_name, str) or not scene_name.strip() or len(scene_name) > 120:
+        raise SimulationWorldError("scene_name must contain 1 to 120 characters")
+    if isinstance(seed, bool) or not isinstance(seed, int) or not -(2**31) <= seed < 2**31:
+        raise SimulationWorldError("seed must be a signed 32-bit integer")
+    state = _json_object(world_state or {}, limit=8000, label="world_state")
+    now = datetime.now(timezone.utc)
+    record = SimulationSessionRecord(
+        simulation_id=str(uuid4()), entity_id=entity_id, scene_name=scene_name.strip(),
+        status="running", seed=seed, world_state=state, created_at=now, updated_at=now,
+    )
+    db.add(record)
+    db.commit()
+    return {
+        "simulation_id": record.simulation_id, "entity_id": entity_id,
+        "scene_name": record.scene_name, "status": record.status, "seed": seed,
+        "world_state": state, "created_at": record.created_at,
+    }
+
+
+def add_world_object(
+    db: Session, *, entity_id: str, simulation_id: str, kind: str,
+    name: str, properties: dict | None = None, position: dict | None = None,
+) -> dict:
+    if kind not in {"agent", "prop", "hazard", "location", "resource"}:
+        raise SimulationWorldError("Unsupported world object kind")
+    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+        raise SimulationWorldError("Object name must contain 1 to 120 characters")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ))
+    if session is None or session.status != "running":
+        raise SimulationWorldError("A running simulation owned by this life is required")
+    props = _json_object(properties or {}, limit=4000, label="properties")
+    coords = _json_object(position or {}, limit=1000, label="position")
+    for axis in ("x", "y", "z"):
+        if axis in coords and (
+            isinstance(coords[axis], bool) or not isinstance(coords[axis], (int, float))
+            or not -100000 <= coords[axis] <= 100000
+        ):
+            raise SimulationWorldError("Position coordinates must be finite numbers within bounds")
+    record = WorldObjectRecord(
+        object_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+        kind=kind, name=name.strip(), properties=props, position=coords, is_active=True,
+    )
+    db.add(record)
+    db.commit()
+    return {
+        "object_id": record.object_id, "simulation_id": simulation_id,
+        "entity_id": entity_id, "kind": kind, "name": record.name,
+        "properties": props, "position": coords, "is_active": True,
+    }
+
+
+def record_observation(
+    db: Session, *, entity_id: str, simulation_id: str, observation_type: str,
+    payload: dict, subject_object_id: str | None = None,
+    observed_at: datetime | None = None,
+) -> dict:
+    allowed = {"visual", "proximity", "collision", "state_change", "interaction", "system"}
+    if observation_type not in allowed:
+        raise SimulationWorldError("Unsupported observation type")
+    data = _json_object(payload, limit=4000, label="observation payload")
+    timestamp = observed_at or datetime.now(timezone.utc)
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise SimulationWorldError("observed_at must be timezone-aware")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ))
+    if session is None or session.status != "running":
+        raise SimulationWorldError("A running simulation owned by this life is required")
+    if subject_object_id is not None:
+        obj = db.scalar(select(WorldObjectRecord).where(
+            WorldObjectRecord.object_id == subject_object_id,
+            WorldObjectRecord.simulation_id == simulation_id,
+            WorldObjectRecord.entity_id == entity_id,
+            WorldObjectRecord.is_active.is_(True),
+        ))
+        if obj is None:
+            raise SimulationWorldError("Observation subject must be an active object in this simulation")
+    record = WorldObservationRecord(
+        observation_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+        subject_object_id=subject_object_id, observation_type=observation_type,
+        payload=data, observed_at=timestamp, created_at=datetime.now(timezone.utc),
+    )
+    db.add(record)
+    db.commit()
+    return {
+        "observation_id": record.observation_id, "simulation_id": simulation_id,
+        "entity_id": entity_id, "observation_type": observation_type,
+        "subject_object_id": subject_object_id, "payload": data,
+        "observed_at": record.observed_at,
+    }
+
+
+def record_simulation_event(
+    db: Session, *, entity_id: str, simulation_id: str, external_event_id: str,
+    event_type: str, observation_ids: list[str], payload: dict | None = None,
+) -> dict:
+    """Persist an event, verify its observation provenance, then apply feedback once."""
+    if not isinstance(external_event_id, str) or not external_event_id.strip() or len(external_event_id) > 128:
+        raise SimulationWorldError("external_event_id must contain 1 to 128 characters")
+    if event_type not in EVENT_RULES:
+        raise SimulationWorldError("Unsupported simulation event type")
+    if not isinstance(observation_ids, list) or not 1 <= len(observation_ids) <= 10:
+        raise SimulationWorldError("One to ten observation IDs are required")
+    if any(not isinstance(value, str) or not value for value in observation_ids) or len(set(observation_ids)) != len(observation_ids):
+        raise SimulationWorldError("Observation IDs must be unique non-empty strings")
+    data = _json_object(payload or {}, limit=4000, label="event payload")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ))
+    if session is None or session.status != "running":
+        raise SimulationWorldError("A running simulation owned by this life is required")
+    observations = db.scalars(select(WorldObservationRecord).where(
+        WorldObservationRecord.simulation_id == simulation_id,
+        WorldObservationRecord.entity_id == entity_id,
+        WorldObservationRecord.observation_id.in_(observation_ids),
+    )).all()
+    if len(observations) != len(observation_ids):
+        raise SimulationWorldError("Every observation ID must resolve to a persisted observation in this simulation")
+    existing = db.scalar(select(SimulationEventRecord).where(
+        SimulationEventRecord.simulation_id == simulation_id,
+        SimulationEventRecord.external_event_id == external_event_id,
+    ))
+    if existing is not None:
+        if existing.event_type != event_type or existing.observation_ids != observation_ids or existing.payload != data:
+            raise SimulationWorldError("external_event_id was already used for a different event")
+        if existing.status == "processed":
+            return {
+                "event_id": existing.event_id, "status": existing.status,
+                "feedback_id": existing.feedback_id, "duplicate": True,
+            }
+        event = existing
+    else:
+        event = SimulationEventRecord(
+            event_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+            external_event_id=external_event_id, event_type=event_type,
+            observation_ids=observation_ids, payload=data, status="recorded",
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(event)
+        db.commit()
+
+    evidence = {"simulation_id": simulation_id, "observation_ids": observation_ids}
+    goal_id = data.get("goal_id")
+    progress_delta = data.get("progress_delta")
+    try:
+        feedback = apply_simulated_experience(
+            db, entity_id=entity_id, external_event_id=f"{simulation_id}:{external_event_id}",
+            event_type=event_type, evidence=evidence,
+            goal_id=goal_id, progress_delta=progress_delta,
+        )
+    except Exception:
+        db.rollback()
+        raise
+    event.status = "processed"
+    event.feedback_id = feedback["feedback_id"]
+    event.processed_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "event_id": event.event_id, "status": event.status,
+        "feedback_id": event.feedback_id, "duplicate": feedback["duplicate"],
+    }
+
+
+def set_simulation_status(
+    db: Session, *, entity_id: str, simulation_id: str, status: str,
+) -> dict:
+    transitions = {
+        "running": {"paused", "completed", "aborted"},
+        "paused": {"running", "aborted"},
+        "created": {"running", "aborted"},
+    }
+    if status not in {"running", "paused", "completed", "aborted"}:
+        raise SimulationWorldError("Unsupported simulation status")
+    record = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if record is None:
+        raise SimulationWorldError("Simulation not found for this life")
+    if status not in transitions.get(record.status, set()):
+        raise SimulationWorldError(f"Invalid simulation transition: {record.status} -> {status}")
+    record.status = status
+    record.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    return {"simulation_id": simulation_id, "status": status}
