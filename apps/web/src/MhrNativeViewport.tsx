@@ -70,6 +70,7 @@ export default function MhrNativeViewport() {
   const [motionDurationMs, setMotionDurationMs] = useState(2000);
   const [captureTimeMs, setCaptureTimeMs] = useState(1000);
   const [selectedMotionKeyframeTime, setSelectedMotionKeyframeTime] = useState(0);
+  const [importingMotionClip, setImportingMotionClip] = useState(false);
   const motionImportInputRef = useRef<HTMLInputElement>(null);
   const [timelinePositionMs, setTimelinePositionMs] = useState(0);
   const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
@@ -483,11 +484,12 @@ export default function MhrNativeViewport() {
   const importMotionClip = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || importingMotionClip) return;
     if (file.size > MHR_MOTION_DOCUMENT_MAX_BYTES) {
       setError("MHR motion JSON exceeds the 8 MiB import limit");
       return;
     }
+    setImportingMotionClip(true);
     try {
       if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204) throw new Error("Complete MHR model metadata is required before import");
       const source = await file.text();
@@ -516,6 +518,8 @@ export default function MhrNativeViewport() {
       setStatus(`MHR MOTION JSON IMPORTED · ${clip.keyframes.length} KEYFRAMES`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Motion import failed");
+    } finally {
+      setImportingMotionClip(false);
     }
   };
 
@@ -578,28 +582,28 @@ export default function MhrNativeViewport() {
             setCaptureTimeMs((value) => Math.min(value, duration));
             setMotionFrames((frames) => frames.filter((frame) => frame.timeMs <= duration));
             setSelectedMotionKeyframeTime((time) => Math.min(time, duration));
-          }} disabled={playbackState === "playing" || motionInferenceBusy}/>
+          }} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
           <label className="mhr-motion-time-label">CAPTURE AT {(captureTimeMs / 1000).toFixed(2)} S</label>
           <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy}/>
           <small>{motionFrames.length} KEYFRAMES · {poseLimits.filter((limit) => limit.bounded).length}/204 POSE RANGES VERIFIED</small>
           <div className="mhr-motion-keyframes" aria-label="Captured motion keyframes">
             {motionFrames.map((frame) => <div className={selectedMotionKeyframeTime === frame.timeMs ? "mhr-motion-keyframe selected" : "mhr-motion-keyframe"} key={frame.timeMs}>
-              <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy}>
+              <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}>
                 {(frame.timeMs / 1000).toFixed(2)} S
               </button>
               <small>{frame.timeMs === 0 ? "START" : "KEYFRAME"}</small>
             </div>)}
           </div>
           <div className="mhr-motion-buttons">
-            <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy}>DELETE SELECTED</button>
-            <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy}>EXPORT JSON</button>
-            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy}>IMPORT JSON</button>
+            <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>DELETE SELECTED</button>
+            <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>EXPORT JSON</button>
+            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT JSON</button>
             <input ref={motionImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importMotionClip(event)} hidden />
           </div>
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
           <div className="mhr-motion-buttons">
-            <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || motionFrames.length < 2}>PLAY</button>
+            <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>PLAY</button>
             <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
           </div>
