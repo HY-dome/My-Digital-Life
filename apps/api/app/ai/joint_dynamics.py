@@ -82,7 +82,7 @@ def configure_joint_dynamics(
 
 def step_joint_dynamics(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
-    delta_seconds: float,
+    delta_seconds: float, commit: bool = True,
 ) -> dict:
     if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
@@ -186,9 +186,10 @@ def step_joint_dynamics(
         })
     pose = apply_body_pose(
         db, entity_id=entity_id, simulation_id=simulation_id,
-        rig_id=rig_id, rotations=current_rotations,
+        rig_id=rig_id, rotations=current_rotations, commit=False,
     )
-    db.commit()
+    if commit:
+        db.commit()
     return {
         "rig_id": rig_id, "delta_seconds": dt,
         "joint_states": result_frames, "body_pose_revision": pose["revision"],
@@ -221,15 +222,20 @@ def step_body_control(
     if has_pose is None:
         raise JointDynamicsError("A persisted body pose is required before body control")
 
-    muscle_state = step_muscle_activation(
-        db, entity_id=entity_id, simulation_id=simulation_id,
-        rig_id=rig_id, excitations=excitations,
-        delta_seconds=float(delta_seconds),
-    )
-    joint_state = step_joint_dynamics(
-        db, entity_id=entity_id, simulation_id=simulation_id,
-        rig_id=rig_id, delta_seconds=float(delta_seconds),
-    )
+    try:
+        muscle_state = step_muscle_activation(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, excitations=excitations,
+            delta_seconds=float(delta_seconds), commit=False,
+        )
+        joint_state = step_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, delta_seconds=float(delta_seconds), commit=False,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return {
         "rig_id": rig_id, "muscle_state": muscle_state,
         "joint_state": joint_state,
