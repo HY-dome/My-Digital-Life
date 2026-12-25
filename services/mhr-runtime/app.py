@@ -28,6 +28,21 @@ class MHRInference:
         for index, parent in enumerate(self.joint_parents):
             if parent >= 127 or parent == index or parent < -1:
                 raise RuntimeError(f"Invalid MHR parent index at joint {index}")
+        # Every parent chain must terminate at the single root; reject cycles
+        # before any global-to-local transform conversion is attempted.
+        visit_state = [0] * 127
+        def visit(index: int) -> None:
+            if visit_state[index] == 1:
+                raise RuntimeError("MHR skeleton hierarchy contains a cycle")
+            if visit_state[index] == 2:
+                return
+            visit_state[index] = 1
+            parent = self.joint_parents[index]
+            if parent != -1:
+                visit(parent)
+            visit_state[index] = 2
+        for index in range(127):
+            visit(index)
         self.vertex_count = int(model.character_torch.mesh.rest_vertices.shape[0])
         if not 1 <= self.vertex_count <= max_vertex_count:
             raise RuntimeError("MHR model vertex count exceeds configured limit")
