@@ -19,6 +19,8 @@ export type MhrDeformResponse = {
 export type MhrDeformClientOptions = {
   endpoint?: string;
   timeoutMs?: number;
+  /** Maximum accepted vertices per response, checked before decoding the payload. */
+  maxVertexCount?: number;
   fetchImpl?: typeof fetch;
 };
 
@@ -38,7 +40,7 @@ function validateRequest(request: MhrDeformRequest): void {
   }
 }
 
-function validateResponse(value: unknown): MhrDeformResponse {
+function validateResponse(value: unknown, maxVertexCount: number): MhrDeformResponse {
   if (!value || typeof value !== "object") throw new Error("MHR response must be an object");
   const data = value as Record<string, unknown>;
   if (data.coordinate_units !== "meters" || data.components_per_vertex !== 3 ||
@@ -47,7 +49,10 @@ function validateResponse(value: unknown): MhrDeformResponse {
       typeof data.vertices !== "string" || !data.vertices) {
     throw new Error("MHR response has invalid vertex metadata");
   }
-  let vertexBytes: string;
+  if ((data.vertex_count as number) > maxVertexCount) {
+    throw new Error(`MHR response vertex count exceeds configured limit: ${data.vertex_count} > ${maxVertexCount}`);
+  }
+  let vertexBytes;
   try {
     vertexBytes = atob(data.vertices as string);
   } catch {
@@ -75,15 +80,20 @@ function validateResponse(value: unknown): MhrDeformResponse {
 export class MhrDeformClient {
   private readonly endpoint: string;
   private readonly timeoutMs: number;
+  private readonly maxVertexCount: number;
   private readonly fetchImpl: typeof fetch;
   private sequence = 0;
 
   constructor(options: MhrDeformClientOptions = {}) {
     this.endpoint = options.endpoint ?? "http://127.0.0.1:8892/api/v1/deform";
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.maxVertexCount = options.maxVertexCount ?? 1_000_000;
     this.fetchImpl = options.fetchImpl ?? fetch;
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new Error("MHR request timeout must be a positive finite number");
+    }
+    if (!Number.isSafeInteger(this.maxVertexCount) || this.maxVertexCount < 1) {
+      throw new Error("MHR maxVertexCount must be a positive safe integer");
     }
   }
 
@@ -109,7 +119,7 @@ export class MhrDeformClient {
         const detail = await response.text().catch(() => "");
         throw new Error(`MHR inference failed with HTTP ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
       }
-      return validateResponse(await response.json());
+      return validateResponse(await response.json(), this.maxVertexCount);
     } catch (error) {
       if (timedOut) throw new Error(`MHR inference request timed out after ${this.timeoutMs} ms`);
       throw error;
