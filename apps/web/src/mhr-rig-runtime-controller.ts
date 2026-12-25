@@ -73,7 +73,7 @@ export class MhrRigRuntimeController {
     try {
       const result = await this.client.requestAndIngest(request, this.ingestor, timestampMs, {
         signal: controller.signal,
-        beforeIngest: this.applyVertexPayload
+        beforeIngest: (payload) => this.applyVertexPayload?.(payload)
       });
       if (generation !== this.generation || this.ingestor.state !== "running") {
         return { accepted: false, reason: "lifecycle-changed" };
