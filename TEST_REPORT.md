@@ -70,7 +70,7 @@ A verification record must include the exact commit, command, environment, date,
 - Added a fail-closed bearer-token middleware for all `/api/v1/*` routes. The configured server-side `API_AUTH_TOKEN` must be at least 32 characters; missing/short configuration returns HTTP 503, and missing/invalid bearer credentials return HTTP 401. `/health` remains public for container health checks.
 - Docker Compose now requires the API token environment variable. The example environment and deployment guide describe generating a unique secret. The token must never be embedded in browser bundles or committed.
 - Added authentication tests for public health, missing credentials, invalid credentials, missing server configuration, and valid credentials. Existing API test clients now supply the CI test token.
-- Important limitation: this is one shared deployment credential, not multi-user identity or per-entity authorization. The browser UI does not yet have a secure token-entry/login flow. Do not expose this deployment to untrusted networks until browser authentication and entity ownership are implemented.
+- Important limitation: this is one shared deployment credential, not multi-user identity or per-entity authorization. The browser UI now has a memory-only shared-token entry gate. Per-user identity and entity ownership are still absent; do not expose this deployment to untrusted networks until those controls are implemented.
 - CI run #670 for the authentication test commit reported all five jobs as failure, but each job returned an empty step list and no downloadable job logs (the API job log endpoint returned BlobNotFound). This provides no evidence that any test command ran. Authentication and prior code changes remain unverified by CI.
 
 
@@ -79,3 +79,9 @@ A verification record must include the exact commit, command, environment, date,
 - Added a password-style token entry gate to the web control center. The token remains in React component memory only, is not persisted in localStorage/sessionStorage, and is attached to API requests using the Authorization bearer header.
 - A 401 response clears the in-memory token and returns the UI to the locked entry screen.
 - This supports the shared deployment token only. It does not establish per-user identity, role assignment, or entity ownership. Browser/API integration still requires successful web build and end-to-end test evidence.
+
+
+## Deployment configuration correction
+
+- Set the example `WEB_PORT` to `8080`, matching the documented browser URL and the container smoke-test target. The previous example value of `5173` conflicted with both.
+- CI run #680 for the browser token integration commit again reported all five jobs as failure with empty step lists and no downloadable job logs. No test/build command execution can be confirmed.
