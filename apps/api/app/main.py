@@ -11,8 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
-from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_user_id, hash_password, verify_access_token
-from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, utc_now
+from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -47,16 +47,22 @@ async def require_api_bearer_token(request: Request, call_next):
     user_id = None if is_admin else verify_access_token(supplied_token)
     if not is_admin and user_id is None:
         return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
+    session_id = None
     if user_id is not None:
+        session_id = user_id["jti"]
+        user_id = user_id["sub"]
         with SessionLocal() as db:
             user = db.get(UserRecord, user_id)
-            if user is None or not user.is_active:
-                return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
-    token = current_user_id.set(user_id)
+            session = db.get(UserSessionRecord, session_id)
+            if user is None or not user.is_active or session is None or session.user_id != user_id or session.revoked or session.expires_at <= int(datetime.now(timezone.utc).timestamp()):
+                return JSONResponse(status_code=401, content={"detail": "Account session is invalid or expired"})
+    user_context = current_user_id.set(user_id)
+    session_context = current_session_id.set(session_id)
     try:
         return await call_next(request)
     finally:
-        current_user_id.reset(token)
+        current_session_id.reset(session_context)
+        current_user_id.reset(user_context)
 
 
 
@@ -335,8 +341,24 @@ def login_account(payload: LoginRequest):
             user = authenticate_user(db, payload.username, payload.password)
         except InvalidCredentials:
             raise HTTPException(status_code=401, detail="Invalid username or password")
-        token, expires = create_access_token(user.user_id)
+        token, expires, session_id = create_access_token(user.user_id)
+        db.add(UserSessionRecord(session_id=session_id, user_id=user.user_id, expires_at=expires, revoked=False))
+        db.commit()
         return AuthTokenResponse(access_token=token, expires_at=expires, user=AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active))
+
+
+@app.post("/api/v1/auth/logout")
+def logout_account():
+    session_id = current_session_id.get()
+    if session_id is None:
+        raise HTTPException(status_code=400, detail="User account session required")
+    with SessionLocal() as db:
+        session = db.get(UserSessionRecord, session_id)
+        if session is None:
+            raise HTTPException(status_code=401, detail="Account session is invalid")
+        session.revoked = True
+        db.commit()
+    return {"status": "logged_out"}
 
 
 @app.get("/api/v1/auth/me", response_model=AuthUserState)
