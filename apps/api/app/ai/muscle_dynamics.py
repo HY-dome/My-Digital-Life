@@ -260,6 +260,8 @@ def step_muscle_activation(
         excitation = float(excitations.get(profile.name, 0.0))
         previous = db.scalar(select(MuscleActivationFrameRecord).where(
             MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
+            MuscleActivationFrameRecord.entity_id == entity_id,
+            MuscleActivationFrameRecord.simulation_id == simulation_id,
         ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1))
         old_activation = previous.activation if previous else 0.0
         activation = excitation + (old_activation - excitation) * math.exp(-dt / profile.activation_tau_s)
