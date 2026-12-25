@@ -231,3 +231,14 @@ retaining its buffered pose according to controller semantics). `STOP` stops the
 and stops the MHR controller, aborting in-flight work and clearing buffered poses. A
 subsequent runtime start remains an explicit caller action; the viewport does not
 automatically restart inference when another visual action is selected.
+
+
+## Native MHR triangle topology
+
+The runtime exposes `GET /api/v1/topology` for the exact native LOD 1 triangle index buffer. The response includes vertex, triangle and index counts plus Base64 little-endian uint32 indices. At model load, the service validates that the topology is a non-empty Nx3 integer array and that every index falls within the model's vertex range.
+
+This is intentionally separate from `POST /api/v1/deform`: the topology is invariant for a fixed model/LOD, while each deformation request returns new vertex positions. The browser can therefore create one persistent indexed `THREE.BufferGeometry`, set its index once, and update only its position attribute for later frames.
+
+**Rendering rule:** MHR's forward pass returns the evaluated/deformed surface. Pair those positions with the matching native MHR topology and render as a standalone mesh. Do not attach the same already-deformed positions to an unrelated GLTF `SkinnedMesh` and apply the MHR pose again; that risks double deformation. A separate GLTF retargeting path remains possible, but it requires its own reviewed skeleton mapping and should not also consume the already-posed MHR surface as if it were a neutral bind-pose mesh.
+
+The topology route is covered at the engine-contract level by deterministic fake-model tests. A real-asset integration test and browser rendering check remain pending until the licensed MHR assets are installed.
