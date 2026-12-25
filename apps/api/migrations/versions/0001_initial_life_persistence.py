@@ -22,6 +22,8 @@ def upgrade() -> None:
         sa.Column("execution_revision", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.CheckConstraint("status IN ('IDLE', 'ACTING', 'PAUSED', 'STOPPED')", name="ck_life_status"),
+        sa.CheckConstraint("execution_status IN ('idle', 'queued', 'running', 'paused', 'completed', 'failed', 'cancelled')", name="ck_life_execution_status"),
     )
     op.create_table(
         "execution_events",
