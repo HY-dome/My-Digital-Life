@@ -236,3 +236,22 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
   border-color: var(--accent, #58d5e8);
   color: var(--accent, #58d5e8);
 }
+
+
+.sensor-capture{margin:0 0 24px;padding:18px;display:grid;gap:12px}
+.sensor-disclaimer{margin:0;color:#829bb1;font-size:11px;line-height:1.7}
+.sensor-actions{display:flex;flex-wrap:wrap;gap:8px}
+.sensor-actions button,.sensor-result button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 11px;border:1px solid #31566c;border-radius:5px;background:#0b2236;color:#9ce7e2;font:10px 'IBM Plex Mono',monospace;cursor:pointer}
+.sensor-actions button:disabled{opacity:.4;cursor:not-allowed}
+.sensor-actions .sensor-stop{border-color:#8b4a56;color:#ffb4bc}
+.sensor-video{display:none;width:min(100%,640px);max-height:320px;object-fit:contain;background:#030b14;border:1px solid #29465c;border-radius:5px}
+.sensor-video.visible{display:block}
+.sensor-result{display:grid;gap:8px;max-width:640px;padding:10px;border:1px solid #29465c;border-radius:5px;background:#07182a}
+.sensor-result img{max-width:100%;max-height:320px;object-fit:contain}
+.sensor-result audio{width:100%}
+.sensor-result div{display:grid;gap:4px}
+.sensor-result small{color:#7899ad;font-size:9px;overflow-wrap:anywhere}
+.sensor-result button{justify-self:start}
+.sensor-status{margin:0;color:#9bb2c7;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+.sensor-status.recording{color:#ffbd8b}
+@media(max-width:560px){.sensor-capture{padding:12px}.sensor-actions button{flex:1 1 42%}}
