@@ -32,7 +32,8 @@
 - [x] Keep pending memory candidates separate from factual recall in cognition context
 - [x] Owner-authorized append-only memory-candidate decisions and provenance-checked promotion service (internal service only; HTTP workflow pending)
 - [ ] Connect agents to semantic memory retrieval and independent safety review
-- [x] Provider-neutral embedding contract and bounded JSON-vector hybrid retrieval adapter (no pgvector extension assumed)
+- [x] Provider-neutral embedding contract, explicit per-memory indexing, and bounded JSON-vector hybrid retrieval adapter (no pgvector extension assumed)
+- [x] Optional hybrid retrieval integrated into cognition context; lexical-only remains default
 - [ ] pgvector-backed indexing and semantic retrieval at scale
 
 ## v0.4.0 — World
