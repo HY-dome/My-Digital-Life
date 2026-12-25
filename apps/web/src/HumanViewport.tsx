@@ -22,6 +22,7 @@ const manifest = rigManifest as RigManifest;
 export default function HumanViewport({ modelUrl = "/assets/human/human.glb", action = "IDLE", actionRevision = 0, createRuntimeController, onRuntimeControllerReady }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const adapterRef = useRef<GltfHumanModelAdapter | null>(null);
+  const runtimeControllerRef = useRef<MhrRigRuntimeController | null>(null);
   const requestedActionRef = useRef(action);
   const [modelStatus, setModelStatus] = useState<"loading" | "ready" | "error">("loading");
   const [animationStatus, setAnimationStatus] = useState("WAITING FOR MODEL");
@@ -135,9 +136,11 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       adapterRef.current = adapter;
       try {
         runtimeController = createRuntimeController?.(adapter) ?? null;
+        runtimeControllerRef.current = runtimeController;
         onRuntimeControllerReady?.(runtimeController);
       } catch (error) {
         runtimeController = null;
+        runtimeControllerRef.current = null;
         onRuntimeControllerReady?.(null);
         setAnimationStatus(`MHR RUNTIME NOT ATTACHED: ${error instanceof Error ? error.message : "INITIALIZATION FAILED"}`);
       }
@@ -164,6 +167,7 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
       controls.dispose();
       runtimeController?.stop();
       runtimeController = null;
+      runtimeControllerRef.current = null;
       onRuntimeControllerReady?.(null);
       adapterRef.current?.dispose();
       adapterRef.current = null;
@@ -179,11 +183,13 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     if (modelStatus !== "ready" || !adapter) return;
     if (action === "PAUSE") {
       adapter.setTimeScale(0);
+      runtimeControllerRef.current?.pause();
       setAnimationStatus("ANIMATION PAUSED");
       return;
     }
     if (action === "STOP") {
       adapter.stopAnimation();
+      runtimeControllerRef.current?.stop();
       setAnimationStatus("ANIMATION STOPPED");
       return;
     }
