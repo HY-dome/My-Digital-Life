@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-25
 Target branch: `develop`
-Current verification status: **persistent life, memory, goal/plan, drive, deterministic goal-ranking, AI adapter, proposal-only agent, and context-builder foundations committed; automated execution evidence still pending**
+Current verification status: **persistent life, memory, goal/plan, drive, deterministic goal-ranking, AI adapter, proposal-only agents, read-only context builder, and integrated cognition-cycle service committed; automated execution evidence still pending**
 
 ## Latest implementation
 
@@ -17,10 +17,10 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - `drive_states` and `drive_events` persist six bounded motivational variables and an append-only revision history. These are abstract simulation signals; no automatic drive dynamics exists.
 - The goal recommender ranks proposed/active goals with a deterministic 35% user-priority + 65% category-weighted drive-alignment score and returns its factors/rationale. It is advisory only and cannot execute plans.
 - The AI adapter package supports mock and OpenAI-compatible providers, explicit per-task routing, named provider instances, and environment-only API secrets. No external model endpoint is exposed before API authentication and usage controls exist.
-- Five typed cognitive roles and a bounded sequential coordinator accept only JSON proposals with mandatory human review and no side effects. A read-only context builder supplies scoped current state, drives, candidate goals, and non-expired/non-archived memories using lexical relevance; vector retrieval and body execution remain unimplemented.
+- Five typed cognitive roles and a bounded sequential coordinator accept only JSON proposals with mandatory human review and no side effects. A read-only context builder supplies scoped current state, drives, candidate goals, and non-expired/non-archived memories using lexical relevance. CognitionService now connects that snapshot to a fixed perception → memory → planner → safety proposal pipeline; reflection is added only when a concrete outcome is supplied. The service returns a typed cycle result and performs no database writes, memory consolidation, goal/drive updates, approvals, or body execution. Vector retrieval and persistent agent-run audit remain unimplemented.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, provider-neutral AI routing/adapter contracts, typed proposal-only agent coordination, and read-only scoped cognition context assembly.
+- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, provider-neutral AI routing/adapter contracts, typed proposal-only agent coordination, read-only scoped cognition context assembly, and integrated cognition-cycle orchestration with optional outcome-grounded reflection.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
@@ -37,7 +37,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 - No real MHR model assets are bundled; real-asset loading, mesh quality, anatomy, and motion have not been validated.
 - Redis is not yet used by the application.
-- Typed memory records, goal records, bounded drive profiles, deterministic goal ranking, provider-neutral AI adapters, typed proposal-only agents, and read-only context assembly are implemented but not yet validated by a functioning test runner. Automatic memory formation/consolidation, embeddings/vector retrieval, automatic drive dynamics, model-based reasoning, persistent agent-run audit, integrated multi-agent workflows, plan approval/execution, visual/audio perception, physics, and autonomous life loops are not implemented.
+- Typed memory records, goal records, bounded drive profiles, deterministic goal ranking, provider-neutral AI adapters, typed proposal-only agents, and read-only context assembly are implemented but not yet validated by a functioning test runner. Automatic memory formation/consolidation, embeddings/vector retrieval, automatic drive dynamics, persistent agent-run audit, authenticated API exposure for cognition cycles, plan approval/execution, visual/audio perception, physics, and autonomous life loops are not implemented. The cognition-cycle service is an internal orchestration component, not a public API endpoint.
 - API user authentication is not implemented. Compose services remain loopback-bound; do not expose them publicly.
 - Autonomy remains disabled and activation is explicitly rejected.
 - The MHR action registry remains session-scoped.
@@ -45,9 +45,9 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 ## CI evidence
 
-The latest inspected completed workflow run is #612 for commit `e0cc98a6f067d34fbadd5ce59af0a1d9ae0bfc4e`. All five jobs concluded `failure` without executing any steps. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for all five jobs. The same runner-provisioning pattern was observed on runs #609, #599, #564, #562, #558, #549, #534, #522, #507, #496, and #479. No test output was produced, so these results do not establish whether the source code passes or fails.
+The latest inspected completed workflow run is #613 for commit `10624cf0fa88094a73847ab3c66ed3900790ca2b`. All five jobs concluded `failure`; the Jobs summary did not provide executed step details. The preceding run #612 showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for all five jobs. Run #613 therefore still provides no readable test output and does not establish whether the source code passes or fails. The same runner-provisioning pattern was observed on runs #609, #599, #564, #562, #558, #549, #534, #522, #507, #496, and #479. No test output was produced, so these results do not establish whether the source code passes or fails.
 
-The persistence, memory, cognition, AI adapter, agent, and context changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
+The persistence, memory, cognition, AI adapter, agent, context, and new cognition-cycle changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session. Tests for the new cognition-cycle service were added, but have not been executed.
 
 ## Required checks before release
 
