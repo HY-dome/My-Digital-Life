@@ -46,9 +46,9 @@ class FakeMHR:
             ),
             parameter_limits=SimpleNamespace(
                 has_minmax=True,
-                minmax_parameter_index=torch.tensor([0, 1], dtype=torch.int64),
-                minmax_min=torch.tensor([-2.0, -0.5], dtype=torch.float32),
-                minmax_max=torch.tensor([2.0, 0.5], dtype=torch.float32),
+                minmax_parameter_index=torch.tensor([0, 1, 205], dtype=torch.int64),
+                minmax_min=torch.tensor([-2.0, -0.5, -1.0], dtype=torch.float32),
+                minmax_max=torch.tensor([2.0, 0.5, 1.0], dtype=torch.float32),
             ),
         )
         self.character_torch.parameter_transform.parameter_transform[0, 0] = 1.0
