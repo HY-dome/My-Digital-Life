@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-25
 Target branch: `develop`
-Current verification status: **persistent life, memory, goals/plans, drives, AI adapters, proposal-only agents, integrated cognition cycles, and durable cognition audit committed; automated execution evidence still pending**
+Current verification status: **persistent life, memory, goals/plans, drives, AI adapters, proposal-only agents, integrated cognition cycles, durable cognition audit, and internal proposal review workflow committed; automated execution evidence still pending**
 
 ## Latest implementation
 
@@ -20,7 +20,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - Five typed cognitive roles and a bounded sequential coordinator accept only JSON proposals with mandatory human review and no side effects. A read-only context builder supplies scoped current state, drives, candidate goals, and non-expired/non-archived memories using lexical relevance. CognitionService now connects that snapshot to a fixed perception → memory → planner → safety proposal pipeline; reflection is added only when a concrete outcome is supplied. The service persists a cycle record before model execution, writes each completed proposal immediately, records a failed role with redacted error metadata, and marks the cycle completed or failed. Audit records include the context snapshot, supplied observations/outcome, provider/model/request ID, elapsed time, usage, proposal JSON, and pending review state. Failed role rows are marked `not_applicable`, not pending human review. An entity-scoped internal audit reader is available. No HTTP audit/review endpoint is exposed; authenticated review mutation, memory consolidation, goal/drive updates, plan approval/execution, and body execution remain unimplemented. Vector retrieval remains lexical-only.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, provider-neutral AI routing/adapter contracts, typed proposal-only agent coordination, read-only scoped cognition context assembly, and integrated cognition-cycle orchestration with optional outcome-grounded reflection.
+- API tests now include review permission enforcement, entity scoping, one-time final decisions, review-event persistence, and approval-without-execution checks, in addition to a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, deterministic drive-aware goal ranking, provider-neutral AI routing/adapter contracts, typed proposal-only agent coordination, read-only scoped cognition context assembly, and integrated cognition-cycle orchestration with optional outcome-grounded reflection.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
@@ -47,7 +47,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 The latest inspected completed workflow run is #641 for commit `23281f687491485f77eea051ee4d99c59b719005`. All five jobs concluded `failure`, but the job-steps API returned an empty step list for every job. Runs #639 and #640 showed the same result. These workflow conclusions provide no test output and do not establish whether the source code passes or fails. The same runner-provisioning pattern was observed on runs #609, #599, #564, #562, #558, #549, #534, #522, #507, #496, and #479. No test output was produced, so these results do not establish whether the source code passes or fails.
 
-The persistence, memory, cognition, AI adapter, agent, context, integrated cognition-cycle, and durable audit changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session. Tests for cognition-cycle persistence, entity-scoped audit reads, and partial-failure retention were added, but have not been executed.
+The persistence, memory, cognition, AI adapter, agent, context, integrated cognition-cycle, durable audit, and proposal-review changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session. Tests for cognition-cycle persistence, entity-scoped audit reads, partial-failure retention, and permission-gated proposal review were added, but have not been executed. No push-triggered workflow run was returned for the latest review-test commit at the time of this report.
 
 ## Required checks before release
 
