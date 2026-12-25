@@ -200,7 +200,7 @@ def register_body_rig(
 
 def apply_body_pose(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
-    rotations: dict[str, list[float]],
+    rotations: dict[str, list[float]], root_position_m: list[float] | None = None,
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -215,6 +215,17 @@ def apply_body_pose(
     ))
     if rig is None:
         raise BodyKinematicsError("Body rig not found for this life and simulation")
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    if root_position_m is None:
+        root_translation = list(latest_pose.root_position_m or [0.0, 0.0, 0.0]) if latest_pose else [0.0, 0.0, 0.0]
+    else:
+        root_translation = _finite_vector(root_position_m, 3, "root_position_m")
+        if any(abs(value) > 100000 for value in root_translation):
+            raise BodyKinematicsError("root_position_m exceeds supported world bounds")
     if not isinstance(rotations, dict) or len(rotations) > rig.joint_count:
         raise BodyKinematicsError("rotations must be a bounded map of joint names to quaternions")
     names = {joint["name"] for joint in rig.hierarchy}
@@ -259,7 +270,7 @@ def apply_body_pose(
         local_scale = rest.get("local_scale", 1.0)
         parent = joint["parent_index"]
         if parent == -1:
-            global_p = list(local_p)
+            global_p = [local_p[axis] + root_translation[axis] for axis in range(3)]
             global_q = local_q
             global_scale = local_scale
         else:
@@ -281,22 +292,19 @@ def apply_body_pose(
             "global_position_m": global_p, "global_rotation_xyzw": global_q,
             "global_scale": global_scale,
         }
-    current_revision = db.scalar(select(func.max(BodyPoseRecord.revision)).where(
-        BodyPoseRecord.rig_id == rig_id,
-    )) or 0
-    revision = int(current_revision) + 1
+    revision = int(latest_pose.revision if latest_pose else 0) + 1
     now = datetime.now(timezone.utc)
     pose = BodyPoseRecord(
         pose_id=str(uuid4()), rig_id=rig_id, simulation_id=simulation_id,
         entity_id=entity_id, revision=revision, requested_rotations=requested,
-        applied_local_transforms=local_transforms, global_transforms=global_transforms,
+        root_position_m=root_translation, applied_local_transforms=local_transforms, global_transforms=global_transforms,
         limit_hits=limit_hits, created_at=now,
     )
     db.add(pose)
     db.commit()
     return {
         "pose_id": pose.pose_id, "rig_id": rig_id, "revision": revision,
-        "joint_count": rig.joint_count, "local_transforms": local_transforms,
+        "root_position_m": root_translation, "joint_count": rig.joint_count, "local_transforms": local_transforms,
         "global_transforms": global_transforms, "limit_hits": limit_hits,
     }
 
