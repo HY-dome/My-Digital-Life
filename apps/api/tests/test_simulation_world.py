@@ -316,3 +316,115 @@ def test_joint_keyframe_interpolation_uses_shortest_arc_slerp():
         interpolate_joint_rotations(start, {"root": end["root"]}, 0.5)
     with pytest.raises(BodyKinematicsError, match="between 0 and 1"):
         interpolate_joint_rotations(start, end, 1.5)
+
+
+
+def test_muscle_activation_produces_bounded_auditable_joint_torque():
+    import math
+    from app.ai.body_kinematics import register_body_rig, apply_body_pose
+    from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation
+    from app.models import MuscleActivationFrameRecord
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="muscle-test-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"],
+            joints=[
+                {"index": 0, "name": "origin", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "insertion", "parent_index": 0,
+                 "local_position_m": [0.1, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        muscle = configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], name="elbow-flexor",
+            origin_joint="origin", insertion_joint="insertion",
+            target_joint="origin", max_isometric_force_n=100,
+            optimal_fiber_length_m=0.05, tendon_slack_length_m=0.05,
+            pennation_angle_rad=0.0, moment_arm_m=0.03,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        result = step_muscle_activation(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"elbow-flexor": 1.0},
+            delta_seconds=0.1,
+        )
+        stored = db.query(MuscleActivationFrameRecord).filter_by(
+            muscle_id=muscle["muscle_id"], revision=1,
+        ).one()
+    expected_activation = 1 - math.exp(-0.1 / 0.04)
+    assert result["muscles"][0]["activation"] == pytest.approx(expected_activation)
+    assert result["muscles"][0]["normalized_fiber_length"] == pytest.approx(1.0)
+    assert result["muscles"][0]["force_n"] == pytest.approx(expected_activation * 100)
+    assert result["joint_torque_vectors_nm"]["origin"][2] == pytest.approx(expected_activation * 3)
+    assert result["actuator_status"] == "sandbox_proposal_only"
+    assert stored.activation == pytest.approx(expected_activation)
+
+
+def test_muscle_activation_rejects_unknown_muscles_and_invalid_time_step():
+    from app.ai.body_kinematics import register_body_rig, apply_body_pose
+    from app.ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
+
+    entity_id = create_life()
+    other_entity_id = create_life()
+    sim = make_simulation(entity_id)
+    other_sim = make_simulation(other_entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="muscle-test-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "hand", "parent_index": 0,
+                 "local_position_m": [0.1, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], name="test-muscle",
+            origin_joint="root", insertion_joint="hand", target_joint="root",
+            max_isometric_force_n=50, optimal_fiber_length_m=0.05,
+            tendon_slack_length_m=0.05, pennation_angle_rad=0,
+            moment_arm_m=0.02, torque_axis_xyz=[1, 0, 0],
+        )
+        with pytest.raises(MuscleDynamicsError, match="pose is required"):
+            step_muscle_activation(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                rig_id=rig["rig_id"], excitations={}, delta_seconds=0.02,
+            )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        with pytest.raises(MuscleDynamicsError, match="unknown muscle"):
+            step_muscle_activation(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"not-a-muscle": 1.0},
+                delta_seconds=0.02,
+            )
+        with pytest.raises(MuscleDynamicsError, match="supported range"):
+            step_muscle_activation(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"test-muscle": 1.0},
+                delta_seconds=2.0,
+            )
+        with pytest.raises(MuscleDynamicsError, match="not found"):
+            step_muscle_activation(
+                db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+                rig_id=rig["rig_id"], excitations={}, delta_seconds=0.02,
+            )
