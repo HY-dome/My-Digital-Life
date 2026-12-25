@@ -48,3 +48,7 @@
 - Add persistent simulation sessions, typed world objects, observation provenance, and allowlisted event records.
 - Add an internal sandbox world service with explicit session transitions and event-to-drive feedback dispatch after same-simulation observation verification.
 - Include a bounded, entity-scoped active-world snapshot in the cognitive context.
+
+
+- Add durable simulation tick history and bounded deterministic kinematic movement with collision observation generation.
+- Supply recent simulation tick and collision summaries to the cognition context.
