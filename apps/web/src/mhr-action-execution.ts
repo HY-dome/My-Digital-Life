@@ -1,4 +1,5 @@
 import type { MhrClipAction } from "./mhr-action-contract";
+import type { MhrActionPoseEvidence } from "./mhr-action-evidence";
 
 export type MhrActionExecutionStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
 
@@ -9,6 +10,7 @@ export type MhrActionExecution = {
   status: MhrActionExecutionStatus;
   revision: number;
   detail: string | null;
+  poseEvidence?: MhrActionPoseEvidence;
 };
 
 const TERMINAL: ReadonlySet<MhrActionExecutionStatus> = new Set(["completed", "failed", "cancelled"]);
