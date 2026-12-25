@@ -1,5 +1,6 @@
 from uuid import uuid4
 import json
+import math
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -18,7 +19,7 @@ from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -279,6 +280,13 @@ class PlanCreate(BaseModel):
 
 class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
+
+
+class MhrActionRegistryWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document: str = Field(min_length=2, max_length=8 * 1024 * 1024)
+    expected_revision: int = Field(ge=0)
 
 
 class PlanStepResultCreate(BaseModel):
@@ -884,6 +892,160 @@ async def perceive_temporary_image(entity_id: str, media_ref: str):
         "raw_media_persisted": False,
         "all_findings_are_verified_facts": False,
     }
+
+
+_MHR_REGISTRY_ACTIONS = {"IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"}
+_MHR_REGISTRY_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
+    if len(source.encode("utf-8")) > _MHR_REGISTRY_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="MHR action registry exceeds the 8 MiB limit")
+    try:
+        document = json.loads(source)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=422, detail="MHR action registry must be valid JSON") from exc
+    if not isinstance(document, dict) or set(document) != {"format", "version", "modelFamily", "bindings"}:
+        raise HTTPException(status_code=422, detail="MHR action registry document shape is invalid")
+    model_family = document.get("modelFamily")
+    bindings = document.get("bindings")
+    if document.get("format") != "mhr-action-registry" or document.get("version") != 1:
+        raise HTTPException(status_code=422, detail="Unsupported MHR action registry format or version")
+    if not isinstance(model_family, str) or not model_family.strip() or len(model_family) > 256:
+        raise HTTPException(status_code=422, detail="MHR model family is invalid")
+    if not isinstance(bindings, dict) or not bindings or len(bindings) > len(_MHR_REGISTRY_ACTIONS):
+        raise HTTPException(status_code=422, detail="MHR registry must contain at least one supported action binding")
+
+    for action, binding in bindings.items():
+        if action not in _MHR_REGISTRY_ACTIONS or not isinstance(binding, dict):
+            raise HTTPException(status_code=422, detail="MHR registry contains an unsupported action binding")
+        if binding.get("action") != action or binding.get("modelFamily") != model_family:
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding identity does not match its registry")
+        if (not isinstance(binding.get("clipId"), str) or not binding["clipId"].strip() or
+                binding.get("source") not in {"runtime-capture", "validated-import"} or
+                binding.get("loop") not in {"repeat", "once"} or
+                not isinstance(binding.get("returnToIdle"), bool)):
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding metadata is invalid")
+        review = binding.get("semanticReview")
+        if (not isinstance(review, dict) or review.get("status") != "human-reviewed" or
+                not isinstance(review.get("reviewer"), str) or not review["reviewer"].strip() or
+                not isinstance(review.get("notes"), str) or not review["notes"].strip() or
+                not isinstance(review.get("reviewedAt"), str)):
+            raise HTTPException(status_code=422, detail=f"MHR {action} semantic review metadata is incomplete")
+        try:
+            reviewed_at = datetime.fromisoformat(review["reviewedAt"].replace("Z", "+00:00"))
+            if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+                raise ValueError("timezone required")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"MHR {action} review timestamp must include a timezone") from exc
+
+        clip = binding.get("clip")
+        if not isinstance(clip, dict) or clip.get("version") != 1:
+            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip version is invalid")
+        duration = clip.get("durationMs")
+        frames = clip.get("keyframes")
+        if (not isinstance(duration, (int, float)) or isinstance(duration, bool) or
+                not math.isfinite(duration) or duration <= 0 or duration > 600_000 or
+                not isinstance(frames, list) or len(frames) < 2 or len(frames) > 500):
+            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip duration or frame count is invalid")
+        previous_time = -1.0
+        for index, frame in enumerate(frames):
+            if not isinstance(frame, dict):
+                raise HTTPException(status_code=422, detail=f"MHR {action} contains an invalid keyframe")
+            time_ms = frame.get("timeMs")
+            vectors = (
+                ("identityCoeffs", 45),
+                ("modelParameters", 204),
+                ("faceExpressionCoeffs", 72),
+            )
+            if (not isinstance(time_ms, (int, float)) or isinstance(time_ms, bool) or
+                    not math.isfinite(time_ms) or time_ms <= previous_time or time_ms < 0 or time_ms > duration or
+                    (index == 0 and time_ms != 0)):
+                raise HTTPException(status_code=422, detail=f"MHR {action} keyframe times must increase from zero within the clip")
+            previous_time = time_ms
+            for key, expected_length in vectors:
+                values = frame.get(key)
+                if (not isinstance(values, list) or len(values) != expected_length or
+                        any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in values)):
+                    raise HTTPException(status_code=422, detail=f"MHR {action} {key} must contain {expected_length} finite numbers")
+                if key == "faceExpressionCoeffs" and any(value < -1 or value > 1 for value in values):
+                    raise HTTPException(status_code=422, detail=f"MHR {action} facial expression values must be within [-1, 1]")
+    return model_family, document
+
+
+@app.get("/api/v1/life/{entity_id}/action-registries")
+def get_mhr_action_registry(entity_id: str, model_family: str = Query(min_length=1, max_length=256)):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may access action registries")
+        record = db.scalar(select(MhrActionRegistryRecord).where(
+            MhrActionRegistryRecord.entity_id == entity_id,
+            MhrActionRegistryRecord.model_family == model_family,
+        ))
+        if record is None:
+            raise HTTPException(status_code=404, detail="MHR action registry not found")
+        return {
+            "registry_id": record.registry_id,
+            "entity_id": record.entity_id,
+            "model_family": record.model_family,
+            "document": record.document,
+            "revision": record.revision,
+            "updated_at": record.updated_at,
+            "updated_by": record.updated_by,
+        }
+
+
+@app.put("/api/v1/life/{entity_id}/action-registries")
+def put_mhr_action_registry(entity_id: str, payload: MhrActionRegistryWrite):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    model_family, _ = _validate_mhr_registry_document(payload.document)
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may update action registries")
+        record = db.scalar(select(MhrActionRegistryRecord).where(
+            MhrActionRegistryRecord.entity_id == entity_id,
+            MhrActionRegistryRecord.model_family == model_family,
+        ).with_for_update())
+        if record is None:
+            if payload.expected_revision != 0:
+                raise HTTPException(status_code=409, detail="Action registry revision is stale; expected revision 0 for creation")
+            record = MhrActionRegistryRecord(
+                registry_id=str(uuid4()),
+                entity_id=entity_id,
+                model_family=model_family,
+                document=payload.document,
+                revision=1,
+                updated_by=owner_id,
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            db.add(record)
+        else:
+            if payload.expected_revision != record.revision:
+                raise HTTPException(status_code=409, detail="Action registry revision is stale")
+            record.document = payload.document
+            record.revision += 1
+            record.updated_by = owner_id
+            record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return {
+            "registry_id": record.registry_id,
+            "entity_id": record.entity_id,
+            "model_family": record.model_family,
+            "revision": record.revision,
+            "updated_at": record.updated_at,
+            "updated_by": record.updated_by,
+            "document_saved": True,
+            "executable_content_stored": False,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
