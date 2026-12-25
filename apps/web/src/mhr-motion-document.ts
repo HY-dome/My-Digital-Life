@@ -18,6 +18,7 @@ export type MhrMotionDocumentValidationOptions = MhrMotionValidationOptions & {
   identityMax: number;
   poseLimits: MhrPoseParameterLimit[];
   poseParameterNames: string[];
+  faceExpressionNames: string[];
 };
 
 export type MhrMotionDocument = {
@@ -29,6 +30,7 @@ export type MhrMotionDocument = {
     faceExpressionCount: typeof MHR_FACE_EXPRESSION_COUNT;
     identityCoefficientRange: { min: number; max: number };
     poseParameterNames: string[];
+    faceExpressionNames: string[];
   };
   durationMs: number;
   keyframes: MhrMotionClip["keyframes"];
@@ -46,7 +48,10 @@ export function createMhrMotionDocument(
   if (typeof modelFamily !== "string" || !modelFamily.trim()) throw new Error("MHR model family is required for export");
   if (!Array.isArray(options.poseParameterNames) || options.poseParameterNames.length !== MHR_POSE_PARAMETER_COUNT ||
       !options.poseParameterNames.every((name) => typeof name === "string" && name.trim()) ||
-      new Set(options.poseParameterNames).size !== MHR_POSE_PARAMETER_COUNT) {
+      new Set(options.poseParameterNames).size !== MHR_POSE_PARAMETER_COUNT ||
+      !Array.isArray(options.faceExpressionNames) || options.faceExpressionNames.length !== MHR_FACE_EXPRESSION_COUNT ||
+      !options.faceExpressionNames.every((name) => typeof name === "string" && name.trim()) ||
+      new Set(options.faceExpressionNames).size !== MHR_FACE_EXPRESSION_COUNT) {
     throw new Error("Complete, unique active MHR pose parameter names are required for export");
   }
   validateMhrMotionClip(clip, options);
@@ -58,7 +63,8 @@ export function createMhrMotionDocument(
       poseParameterCount: MHR_POSE_PARAMETER_COUNT,
       faceExpressionCount: MHR_FACE_EXPRESSION_COUNT,
       identityCoefficientRange: { min: options.identityMin, max: options.identityMax },
-      poseParameterNames: [...options.poseParameterNames]
+      poseParameterNames: [...options.poseParameterNames],
+      faceExpressionNames: [...options.faceExpressionNames]
     },
     durationMs: clip.durationMs,
     keyframes: clip.keyframes.map((frame) => ({
@@ -91,7 +97,10 @@ export function parseMhrMotionDocument(
       !Number.isFinite(options.identityMin) || !Number.isFinite(options.identityMax) ||
       !Array.isArray(options.poseParameterNames) || options.poseParameterNames.length !== MHR_POSE_PARAMETER_COUNT ||
       !options.poseParameterNames.every((name) => typeof name === "string" && name.trim()) ||
-      new Set(options.poseParameterNames).size !== MHR_POSE_PARAMETER_COUNT) {
+      new Set(options.poseParameterNames).size !== MHR_POSE_PARAMETER_COUNT ||
+      !Array.isArray(options.faceExpressionNames) || options.faceExpressionNames.length !== MHR_FACE_EXPRESSION_COUNT ||
+      !options.faceExpressionNames.every((name) => typeof name === "string" && name.trim()) ||
+      new Set(options.faceExpressionNames).size !== MHR_FACE_EXPRESSION_COUNT) {
     throw new Error("Complete active MHR identity and pose metadata is required for import");
   }
   if (typeof source !== "string" || source.length === 0 ||
@@ -117,7 +126,10 @@ export function parseMhrMotionDocument(
       parsed.model.identityCoefficientRange.max !== options.identityMax ||
       !Array.isArray(parsed.model.poseParameterNames) ||
       parsed.model.poseParameterNames.length !== MHR_POSE_PARAMETER_COUNT ||
-      !parsed.model.poseParameterNames.every((name, index) => name === options.poseParameterNames[index])) {
+      !parsed.model.poseParameterNames.every((name, index) => name === options.poseParameterNames[index]) ||
+      !Array.isArray(parsed.model.faceExpressionNames) ||
+      parsed.model.faceExpressionNames.length !== MHR_FACE_EXPRESSION_COUNT ||
+      !parsed.model.faceExpressionNames.every((name, index) => name === options.faceExpressionNames[index])) {
     throw new Error("MHR motion document model metadata does not match the active runtime");
   }
   const clip: MhrMotionClip = {
