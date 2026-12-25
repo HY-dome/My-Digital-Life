@@ -204,3 +204,9 @@ A verification record must include the exact commit, command, environment, date,
 
 - Hybrid retrieval tests now use actual SHA-256 fingerprints of indexed memory text; stale vectors are ignored when memory content changes.
 - Added coverage for indexer refresh after content changes and lexical fallback for stale vector hashes. External embedding providers are opt-in and receive memory text only when an explicit caller invokes the indexer.
+
+
+## Documentation reconciliation
+
+- Updated README and CHANGELOG to describe the evidence-grounded memory review and opt-in hybrid retrieval foundations.
+- Clarified that individual session logout revocation exists while broader account hardening remains incomplete.
