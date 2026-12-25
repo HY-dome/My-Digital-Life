@@ -501,6 +501,7 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
     plan = converted.json()
     assert plan["status"] == "draft"
     assert plan["approval_required"] is True
+    assert plan["source_proposal_id"] == planner_id
     assert [step["action"] for step in plan["steps"]] == ["OBSERVE", "WAIT"]
     assert all(step["requires_approval"] is True for step in plan["steps"])
 
