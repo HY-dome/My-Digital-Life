@@ -21,9 +21,13 @@ export type MhrVertexUpdate = {
  */
 export function updateMhrVertexPositions(
   geometry: THREE.BufferGeometry,
-  payload: MhrVertexPayload
+  payload: MhrVertexPayload,
+  maxVertexCount = 1_000_000
 ): MhrVertexUpdate {
-  if (!Number.isInteger(payload.vertex_count) || payload.vertex_count <= 0) {
+  if (!Number.isSafeInteger(maxVertexCount) || maxVertexCount < 1) {
+    throw new Error("MHR maxVertexCount must be a positive safe integer");
+  }
+  if (!payload || !Number.isSafeInteger(payload.vertex_count) || payload.vertex_count <= 0) {
     throw new Error("MHR vertex_count must be a positive integer");
   }
   if (payload.coordinate_units !== "meters" || payload.vertex_components !== 3) {
@@ -33,21 +37,32 @@ export function updateMhrVertexPositions(
     throw new Error("MHR vertex payload must contain base64 data");
   }
 
+  if (payload.vertex_count > maxVertexCount) {
+    throw new Error(`MHR vertex count exceeds configured limit: ${payload.vertex_count} > ${maxVertexCount}`);
+  }
+
+  const position = geometry.getAttribute("position");
+  if (!position || position.count !== payload.vertex_count || position.itemSize !== 3) {
+    throw new Error("Target geometry must have a matching, topology-verified XYZ position attribute");
+  }
+
+  const expectedBytes = payload.vertex_count * 3 * Float32Array.BYTES_PER_ELEMENT;
+  if (!Number.isSafeInteger(expectedBytes)) {
+    throw new Error("MHR vertex payload byte length exceeds the safe integer range");
+  }
+  const expectedBase64Length = 4 * Math.ceil(expectedBytes / 3);
+  if (payload.vertices_f32_le_base64.length !== expectedBase64Length) {
+    throw new Error(`MHR vertex payload encoded byte length mismatch: expected ${expectedBase64Length}, received ${payload.vertices_f32_le_base64.length}`);
+  }
+
   let binary: string;
   try {
     binary = atob(payload.vertices_f32_le_base64);
   } catch {
     throw new Error("MHR vertex payload is not valid base64");
   }
-
-  const expectedBytes = payload.vertex_count * 3 * Float32Array.BYTES_PER_ELEMENT;
   if (binary.length !== expectedBytes) {
     throw new Error(`MHR vertex payload byte length mismatch: expected ${expectedBytes}, received ${binary.length}`);
-  }
-
-  const position = geometry.getAttribute("position");
-  if (!position || position.count !== payload.vertex_count || position.itemSize !== 3) {
-    throw new Error("Target geometry must have a matching, topology-verified XYZ position attribute");
   }
 
   const values = new Float32Array(payload.vertex_count * 3);
