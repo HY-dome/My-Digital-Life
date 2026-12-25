@@ -98,7 +98,8 @@ The runtime unit tests use a deterministic fake model for contract validation. T
 - Redis is present in Compose but is not yet integrated into application caching, queues, or scheduling.
 - The browser has a native MHR LOD 1 surface integration, parameter editors for 45 identity, 204 pose, and 72 facial-expression coefficients, a keyframe timeline, and reviewed action-binding workflow. A real rendered person requires the separately installed MHR assets and runtime service.
 - The MHR action registry is session-scoped; JSON import/export is the current backup mechanism.
-- Only one action execution may be active per life entity; overlapping action requests are rejected.\n- WebSocket event streaming is not implemented; the web client currently polls lifecycle state.
+- Only one action execution may be active per life entity; overlapping action requests are rejected.
+- WebSocket event streaming is not implemented; the web client currently polls lifecycle state.
 - Voice input is an allowlisted browser command adapter, not conversational speech understanding.
 - Durable memory records now support episodic, semantic, procedural, and autobiographical types; working/short-term/long-term tiers; 6-hour/30-day default expiry for working/short-term records; importance/confidence; text filtering; recall tracking; archive status; and automatic episodic capture of terminal action outcomes. Automatic memory formation, consolidation, embeddings/vector search, memory decay, and cognitive use remain roadmap work. See [Memory System](MEMORY_SYSTEM.md).
 - AI model orchestration, multi-agent cognition, visual/audio scene understanding, physics, and autonomous life loops remain roadmap work.
