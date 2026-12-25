@@ -76,3 +76,5 @@
 - Add human-review-only balance correction proposals with bounded joint rotation suggestions, pose freshness checks and cognition visibility.
 
 - Add reviewer approval/rejection and one-time, revision-checked sandbox execution for balance-correction proposals; persist execution pose revision and expose review/execution audit state to cognition.
+
+- Add review-gated approval/rejection and one-time sandbox application of balance corrections, with post-execution balance measurement and cognition-visible outcome records.
