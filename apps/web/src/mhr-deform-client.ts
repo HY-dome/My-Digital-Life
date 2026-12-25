@@ -140,11 +140,15 @@ export class MhrDeformClient {
     request: MhrDeformRequest,
     ingestor: MhrRigFrameIngestor,
     timestampMs: number,
-    options: { signal?: AbortSignal } = {}
+    options: { signal?: AbortSignal; beforeIngest?: (response: MhrDeformResponse) => void } = {}
   ): Promise<MhrFrameRequestResult> {
     if (!Number.isFinite(timestampMs)) throw new Error("MHR frame timestamp must be finite");
     if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     const response = await this.deform(request, options);
+    // Apply caller-verified geometry before the skeleton frame is committed.
+    // If geometry validation fails, no pose frame is added to the buffer.
+    options.beforeIngest?.(response);
+    if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     const nextSequence = this.sequence + 1;
     const result: MhrRigIngestResult = ingestor.ingest({
       sequence: nextSequence,
