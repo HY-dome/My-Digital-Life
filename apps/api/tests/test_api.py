@@ -216,6 +216,18 @@ def make_test_png():
     Image.new("RGB", (4, 4), (10, 20, 30)).save(image, format="PNG")
     return image.getvalue()
 
+def make_test_wav(duration_ms=100):
+    import wave
+    buffer = BytesIO()
+    frame_count = 16_000 * duration_ms // 1000
+    with wave.open(buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16_000)
+        audio.writeframes(b"\\x00\\x00" * frame_count)
+    return buffer.getvalue()
+
+
 
 def test_consented_image_upload_is_ephemeral_and_uses_detected_mime():
     life = client.post("/api/v1/life").json()
@@ -386,3 +398,69 @@ def test_uploaded_image_perception_persists_unverified_episodic_evidence(monkeyp
         f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive"
     )
     assert repeated.status_code == 404
+
+
+def test_audio_upload_validates_pcm_wav_and_stores_only_temporarily():
+    life = client.post("/api/v1/life").json()
+    wav = make_test_wav(250)
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/audio",
+        files={"file": ("capture.wav", wav, "audio/wav")},
+        data={"source": "microphone", "captured_at": "2026-12-26T12:00:00+00:00", "consent_granted": "true"},
+    )
+    assert uploaded.status_code == 200
+    payload = uploaded.json()
+    assert payload["modality"] == "audio"
+    assert payload["mime_type"] == "audio/wav"
+    assert payload["duration_ms"] == 250
+    assert payload["retention"] == "ephemeral_memory_only"
+
+
+def test_audio_upload_rejects_webm_even_when_client_claims_audio_mime():
+    life = client.post("/api/v1/life").json()
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/audio",
+        files={"file": ("capture.wav", b"not a wav file", "audio/wav")},
+        data={"source": "microphone", "captured_at": "2026-12-26T12:00:00+00:00", "consent_granted": "true"},
+    )
+    assert uploaded.status_code == 422
+
+
+def test_uploaded_audio_perception_stores_unverified_transcript_evidence(monkeypatch):
+    import json
+    from app.ai.contracts import ModelCapabilities, PerceptionResult
+    from app.ai.router import ModelRouter
+
+    class AudioFixture:
+        name = "audio-fixture"
+        capabilities = ModelCapabilities(modalities=frozenset({"text", "audio"}))
+        async def complete(self, request):
+            raise AssertionError("audio route must not call text completion")
+        async def perceive(self, perception_input, media_bytes, *, model):
+            assert perception_input.modality == "audio"
+            assert perception_input.duration_ms == 250
+            assert media_bytes == make_test_wav(250)
+            return PerceptionResult(
+                media_ref=perception_input.media_ref,
+                modality="audio",
+                source=perception_input.source,
+                captured_at=perception_input.captured_at,
+                provider=self.name,
+                model=model,
+                findings=[{"kind":"observation","statement":"A short spoken phrase was detected.","confidence":0.8,"uncertainty":"Synthetic test audio; transcription is unverified.","evidence_status":"unverified_observation"}],
+            )
+
+    monkeypatch.setenv("AI_AGENT_MODELS_JSON", json.dumps({"perception":"audio-test-model"}))
+    monkeypatch.setattr("app.main.build_router_from_environment", lambda: ModelRouter(providers={"audio": AudioFixture()}, task_routes={"perception":"audio"}))
+    life = client.post("/api/v1/life").json()
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/audio",
+        files={"file": ("capture.wav", make_test_wav(250), "audio/wav")},
+        data={"source":"microphone","captured_at":"2026-12-26T12:00:00+00:00","consent_granted":"true"},
+    )
+    assert uploaded.status_code == 200
+    media_ref = uploaded.json()["media_ref"]
+    perceived = client.post(f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive")
+    assert perceived.status_code == 200
+    assert perceived.json()["findings"][0]["evidence_status"] == "unverified_observation"
+    assert perceived.json()["raw_media_persisted"] is False
