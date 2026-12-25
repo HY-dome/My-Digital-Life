@@ -218,3 +218,21 @@ def test_mhr_registry_rejects_malformed_or_oversized_motion_documents(monkeypatc
         json={"document": json.dumps(invalid), "expected_revision": 0},
     )
     assert rejected.status_code == 422
+
+    oversized_number = json.loads(_mhr_registry_document())
+    oversized_number["bindings"]["WAVE"]["clip"]["keyframes"][0]["timeMs"] = 10 ** 10000
+    huge = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": json.dumps(oversized_number), "expected_revision": 0},
+    )
+    assert huge.status_code == 422
+
+    unexpected_field = json.loads(_mhr_registry_document())
+    unexpected_field["bindings"]["WAVE"]["clip"]["executable"] = "not allowed"
+    extra = client.put(
+        f"/api/v1/life/{entity_id}/action-registries",
+        headers=headers,
+        json={"document": json.dumps(unexpected_field), "expected_revision": 0},
+    )
+    assert extra.status_code == 422
