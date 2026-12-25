@@ -13,3 +13,4 @@
 - Add durable episodic, semantic, procedural, and autobiographical memory records with working/short-term/long-term tiers, optional expiry, confidence/importance, searchable content, recall tracking, and archive controls.
 - Add memory API tests and document the current deterministic retrieval limits and future consolidation/vector-search milestones.
 - Automatically convert completed, failed, and cancelled action outcomes into short-term episodic records; apply default working/short-term retention windows.
+- Add persistent goal records with guarded status transitions and structured, approval-gated draft plans with ordered steps; plans are not executable.
