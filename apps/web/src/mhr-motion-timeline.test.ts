@@ -38,7 +38,8 @@ describe("MHR motion timeline", () => {
     limits[7] = { bounded: false, min: null, max: null };
     const unsafe = { ...clip, keyframes: [frame(0), { ...frame(1000), modelParameters: Array(204).fill(0).map((value, index) => index === 7 ? 0.1 : value) }] };
     expect(() => validateMhrMotionClip(unsafe, { poseLimits: limits })).toThrow(/no explicit range/);
-    expect(validateMhrMotionClip(clip, { poseLimits: limits })).toBe(clip);
+    const safeClip = { ...clip, keyframes: [frame(0), frame(1000, 1, 0, -1)] };
+    expect(validateMhrMotionClip(safeClip, { poseLimits: limits })).toBe(safeClip);
   });
 
   it("interpolates all three coefficient groups and clamps at clip boundaries", () => {
