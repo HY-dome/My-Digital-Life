@@ -88,4 +88,4 @@ Roadmap checkboxes represent verified work only. Implemented work without reprod
 
 - [x] Generate bounded balance-correction proposals from a fresh static balance frame; persist proposals for review.
 - [x] Record approve/reject decisions and require an explicit, separate sandbox execution call; prevent stale and duplicate execution (implementation committed; CI verification pending).
-- [ ] Closed-loop balance recovery: simulate the proposed pose, re-evaluate support and center of mass, compare outcomes, and select/reject corrections based on measured improvement.
+- [ ] Closed-loop balance recovery: use measured post-correction results to choose among alternative corrections, roll back unsafe sandbox poses, and learn stable gait policies.
