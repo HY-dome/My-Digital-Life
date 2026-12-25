@@ -53,3 +53,13 @@ The API also supports bootstrap-authorized user accounts with scrypt password ha
 
 
 The decision log is append-only by application contract: the review service exposes no update or delete operation, and the unique candidate constraint prevents a second decision. Direct database administrators can still modify stored rows; database triggers, cryptographic hash chaining, and external tamper-evident storage are not yet implemented.
+
+
+### Articulated body safety boundary
+
+- Body rigs are registered only against active agent objects in a running simulation owned by the same life entity.
+- Rig hierarchy, joint identity, finite transforms, quaternion normalization, scale bounds, and joint-limit bounds are validated before persistence.
+- Pose updates accept only known joint names and store both requested rotations and the clamped result with a monotonically increasing revision.
+- MHR skeleton input must declare global space, meters, XYZW quaternions, and multiplicative uniform scale; malformed or cyclic hierarchies are rejected.
+- The body kinematics service is an internal sandbox component. It does not expose real-world actuators, and no LLM proposal can directly invoke it.
+- Joint limits are configurable kinematic bounds, not clinically validated biomechanical limits. Muscle dynamics, inverse kinematics, balance and contact physics remain unimplemented.
