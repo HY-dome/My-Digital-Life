@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DriveStateRecord, GoalRecord, LifeRecord, MemoryRecord
+from ..models import DriveStateRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, MemoryRecord
 
 
 class CognitionContextError(ValueError):
@@ -81,6 +81,12 @@ def build_cognition_context(
         ).order_by(GoalRecord.priority.desc(), GoalRecord.created_at.desc()).limit(goal_limit)
     ).all()
 
+    pending_candidates = db.scalars(
+        select(MemoryConsolidationCandidateRecord).where(
+            MemoryConsolidationCandidateRecord.entity_id == entity_id,
+            MemoryConsolidationCandidateRecord.status == "pending",
+        ).order_by(MemoryConsolidationCandidateRecord.created_at.desc()).limit(8)
+    ).all()
     drives = db.get(DriveStateRecord, entity_id)
     drive_snapshot = {
         "energy_need": float(drives.energy_need) if drives else 0.2,
@@ -124,11 +130,23 @@ def build_cognition_context(
             }
             for goal in goals
         ],
+        "pending_memory_candidates": [
+            {
+                "candidate_id": item.candidate_id,
+                "content": item.content,
+                "source_memory_ids": item.source_memory_ids,
+                "evidence_count": item.evidence_count,
+                "confidence": float(item.confidence),
+                "verification_state": "pending_review_not_a_fact",
+            }
+            for item in pending_candidates
+        ],
         "provenance": {
             "memory_selection": "bounded lexical overlap + importance + confidence",
             "memory_candidate_limit": 100,
             "expired_and_archived_memories_excluded": True,
             "goal_statuses_included": ["proposed", "active"],
             "database_reads_only": True,
+            "pending_memory_candidates_are_not_asserted_facts": True,
         },
     }
