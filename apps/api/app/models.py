@@ -229,6 +229,81 @@ class DriveEventRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class SimulationSessionRecord(Base):
+    __tablename__ = "simulation_sessions"
+    __table_args__ = (
+        CheckConstraint("status IN ('created', 'running', 'paused', 'completed', 'aborted')", name="ck_simulation_session_status"),
+        Index("ix_simulation_sessions_entity_created", "entity_id", "created_at"),
+    )
+
+    simulation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    scene_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="created")
+    seed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    world_state: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class WorldObjectRecord(Base):
+    __tablename__ = "world_objects"
+    __table_args__ = (
+        Index("ix_world_objects_simulation_kind", "simulation_id", "kind"),
+        CheckConstraint("kind IN ('agent', 'prop', 'hazard', 'location', 'resource')", name="ck_world_object_kind"),
+    )
+
+    object_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    properties: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    position: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WorldObservationRecord(Base):
+    __tablename__ = "world_observations"
+    __table_args__ = (
+        Index("ix_world_observations_simulation_created", "simulation_id", "created_at"),
+        Index("ix_world_observations_entity_type", "entity_id", "observation_type"),
+        CheckConstraint("observation_type IN ('visual', 'proximity', 'collision', 'state_change', 'interaction', 'system')", name="ck_world_observation_type"),
+    )
+
+    observation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    subject_object_id: Mapped[str | None] = mapped_column(ForeignKey("world_objects.object_id", ondelete="SET NULL"), nullable=True)
+    observation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class SimulationEventRecord(Base):
+    __tablename__ = "simulation_events"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "external_event_id", name="uq_simulation_event_external_id"),
+        Index("ix_simulation_events_entity_created", "entity_id", "created_at"),
+        CheckConstraint("event_type IN ('rest_completed', 'social_interaction_positive', 'social_interaction_negative', 'hazard_detected', 'hazard_resolved', 'exploration_completed', 'learning_completed', 'task_failed', 'goal_step_completed')", name="ck_simulation_event_type"),
+        CheckConstraint("status IN ('recorded', 'processed', 'rejected')", name="ck_simulation_event_status"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    external_event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False)
+    observation_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="recorded")
+    feedback_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ExperienceFeedbackRecord(Base):
     __tablename__ = "experience_feedback_events"
     __table_args__ = (
