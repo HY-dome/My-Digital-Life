@@ -31,6 +31,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   const [capture, setCapture] = useState<CaptureRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadedMediaRef, setUploadedMediaRef] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -39,6 +40,10 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   const captureUrlRef = useRef<string | null>(null);
 
   function clearCapture() {
+    if (uploadedMediaRef) {
+      void apiFetch(`/api/v1/life/${encodeURIComponent(entityId)}/media/${encodeURIComponent(uploadedMediaRef)}`, { method: "DELETE" }).catch(() => undefined);
+      setUploadedMediaRef(null);
+    }
     if (captureUrlRef.current) URL.revokeObjectURL(captureUrlRef.current);
     captureUrlRef.current = null;
     setCapture(null);
@@ -199,6 +204,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "图像上传失败");
+      setUploadedMediaRef(data.media_ref as string);
       setStatus(`图像已进入临时感知缓冲区 · ${data.mime_type} · 约 60 秒后自动过期 · 尚未调用 AI`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "图像上传失败");
