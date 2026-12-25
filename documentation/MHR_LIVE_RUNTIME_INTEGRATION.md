@@ -128,3 +128,6 @@ Import enforces an 8 MiB file limit and validates the full document against the 
 
 
 For stronger compatibility checks, each clip also carries the active identity range and ordered pose parameter names. Import requires exact equality with the loaded runtime metadata, not merely matching vector lengths; this guards against a different pose-parameter mapping under the same nominal MHR version. The UI serializes import against timeline editing so a delayed file read cannot overwrite concurrent edits.
+
+
+Motion document compatibility also compares all 72 ordered official facial expression names, alongside the pose parameter mapping and identity range. A matching vector length alone is not sufficient to authorize playback against a different semantic mapping.
