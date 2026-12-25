@@ -1,4 +1,5 @@
 from uuid import uuid4
+import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -13,7 +14,6 @@ from sqlalchemy.orm import selectinload
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.cognition import CognitionService, read_cycle_audit
-from .ai.agents import AgentRole
 from .ai.router import build_router_from_environment
 from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
