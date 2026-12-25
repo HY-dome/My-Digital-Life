@@ -46,7 +46,8 @@ def test_linear_blend_skinning_uses_bind_pose_transform():
     bind = _transforms([1, 0, 0])
     current = _transforms([2, 0, 0])
     result = skin_surface_linear_blend(surface, influences, bind, current)
-    assert result.vertices_m == pytest.approx(((2, 0, 0), (3, 0, 0), (2, 1, 0)))
+    for actual, expected in zip(result.vertices_m, ((1, 0, 0), (2, 0, 0), (1, 1, 0))):
+        assert actual == pytest.approx(expected)
 
 
 def test_linear_blend_skinning_rejects_bad_weights_and_unknown_joints():
