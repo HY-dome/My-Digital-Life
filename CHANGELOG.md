@@ -19,3 +19,7 @@
 - Add provider-neutral AI request/response contracts, mock and OpenAI-compatible providers, explicit task routing, and environment-based named provider configuration; no public model endpoint is exposed.
 - Add typed perception, memory, planner, safety, and reflection agents with bounded sequential coordination; outputs require human review and cannot trigger side effects.
 - Add a read-only, entity-scoped cognition context builder that selects relevant unexpired memories and supplies current drives and active goals with provenance.
+
+- Add a durable cognition-cycle audit schema with per-role proposal records, provider/model/request metadata, latency, usage, review status, and Alembic migration 0005.
+- Persist each completed agent proposal immediately and preserve completed work when a later role fails; redact raw exception details in stored failure metadata.
+- Add an entity-scoped internal cognition audit reader and tests for successful cycles, failed-role retention, and cross-entity access rejection.
