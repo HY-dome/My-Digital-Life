@@ -57,3 +57,23 @@ The API also stores a bounded drive profile per life entity: energy need, social
 4. Add a model-provider-neutral reasoning interface and multi-agent role contracts.
 5. Add human approval UI and authenticated plan approval.
 6. Add a sandbox-only plan executor after the safety interlock and test environment are verified.
+
+
+## Drive-aware goal ranking
+
+The API now provides `GET /api/v1/life/{entity_id}/goals/recommendations`. It ranks proposed and active goals using a deterministic, explainable heuristic:
+
+`score = 0.35 × user_priority + 0.65 × category_drive_alignment`
+
+Category alignment is a weighted average of the relevant bounded drive values:
+
+- survival: 45% safety need, 35% energy need, 20% comfort need
+- social: 80% social need, 20% comfort need
+- exploration: 75% curiosity, 25% competence
+- learning: 65% curiosity, 35% competence
+- maintenance: 60% energy need, 40% comfort need
+- user-directed: 60% competence, 40% curiosity
+
+The response includes the score, component values, drive revision, and a short rationale. Paused, completed, and abandoned goals are excluded. Ties are resolved deterministically.
+
+This is a transparent baseline policy, not an AI-generated judgment, an emotional model, or a claim of human-like motivation. The weights are provisional and must be evaluated against simulated scenarios before they can drive autonomous behavior. Ranking alone never executes a plan or action.
