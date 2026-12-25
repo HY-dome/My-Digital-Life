@@ -48,6 +48,15 @@ describe("MHR action binding contract", () => {
     });
   });
 
+  it("rejects malformed runtime metadata and null bindings without throwing", () => {
+    expect(resolveMhrActionBinding("WAVE", {}, {
+      ...metadata, poseLimits: []
+    })).toMatchObject({ available: false, reason: "invalid-runtime-metadata" });
+    expect(resolveMhrActionBinding("WAVE", {
+      WAVE: null as unknown as MhrActionBinding
+    }, metadata)).toMatchObject({ available: false, reason: "invalid-binding" });
+  });
+
   it("requires the binding action and model family to match", () => {
     expect(resolveMhrActionBinding("WALK", { WALK: binding }, metadata)).toMatchObject({
       available: false, reason: "invalid-binding"
