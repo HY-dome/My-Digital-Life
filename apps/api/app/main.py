@@ -1,11 +1,13 @@
 from uuid import uuid4
+from datetime import datetime
+from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from .database import Base, SessionLocal, engine
-from .models import ExecutionEvent, LifeRecord, utc_now
+from .models import ExecutionEvent, LifeRecord, MemoryRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -33,6 +35,39 @@ class Command(BaseModel):
     action: str = Field(min_length=1, max_length=32)
     parameters: dict = Field(default_factory=dict)
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+
+class MemoryCreate(BaseModel):
+    memory_type: Literal["episodic", "semantic", "procedural", "autobiographical"]
+    memory_tier: Literal["working", "short_term", "long_term"] = "long_term"
+    content: str = Field(min_length=1, max_length=8000)
+    importance: float = Field(default=0.5, ge=0.0, le=1.0)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: str = Field(default="user_or_agent", min_length=1, max_length=128)
+    occurred_at: datetime | None = None
+    expires_at: datetime | None = None
+    context: dict = Field(default_factory=dict)
+
+
+class MemoryState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    memory_id: str
+    entity_id: str
+    memory_type: str
+    memory_tier: str
+    content: str
+    importance: float
+    confidence: float
+    source: str
+    occurred_at: datetime | None
+    expires_at: datetime | None
+    context: dict
+    is_archived: bool
+    recall_count: int
+    last_recalled_at: datetime | None
+    created_at: datetime
 
 
 class ExecutionUpdate(BaseModel):
@@ -210,3 +245,84 @@ def reset_life(entity_id: str):
         db.commit()
         db.refresh(state)
         return _snapshot(state)
+
+
+
+@app.post("/api/v1/life/{entity_id}/memories", response_model=MemoryState)
+def create_memory(entity_id: str, memory: MemoryCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        if memory.expires_at and memory.occurred_at and memory.expires_at <= memory.occurred_at:
+            raise HTTPException(status_code=422, detail="Memory expiry must be later than its occurrence time")
+        record = MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            **memory.model_dump(),
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/memories", response_model=list[MemoryState])
+def list_memories(
+    entity_id: str,
+    memory_type: Literal["episodic", "semantic", "procedural", "autobiographical"] | None = None,
+    memory_tier: Literal["working", "short_term", "long_term"] | None = None,
+    query: str | None = Query(default=None, min_length=1, max_length=200),
+    include_archived: bool = False,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(MemoryRecord).where(MemoryRecord.entity_id == entity_id)
+        if memory_type:
+            statement = statement.where(MemoryRecord.memory_type == memory_type)
+        if memory_tier:
+            statement = statement.where(MemoryRecord.memory_tier == memory_tier)
+        if query:
+            statement = statement.where(MemoryRecord.content.contains(query, autoescape=True))
+        if not include_archived:
+            statement = statement.where(MemoryRecord.is_archived.is_(False))
+        statement = statement.order_by(
+            MemoryRecord.importance.desc(),
+            MemoryRecord.created_at.desc(),
+        ).limit(limit)
+        records = db.scalars(statement).all()
+        return [MemoryState.model_validate(record) for record in records]
+
+
+@app.post("/api/v1/life/{entity_id}/memories/{memory_id}/recall", response_model=MemoryState)
+def recall_memory(entity_id: str, memory_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id,
+            MemoryRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        if record.is_archived:
+            raise HTTPException(status_code=409, detail="Archived memory cannot be recalled")
+        record.recall_count += 1
+        record.last_recalled_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+@app.post("/api/v1/life/{entity_id}/memories/{memory_id}/archive", response_model=MemoryState)
+def archive_memory(entity_id: str, memory_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id,
+            MemoryRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        record.is_archived = True
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
