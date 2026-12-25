@@ -99,6 +99,33 @@ def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8)
     return TriangleMeshBVH(surface, build(list(range(len(surface.triangles)))), leaf_size)
 
 
+
+
+def refit_triangle_mesh_bvh(bvh: TriangleMeshBVH, updated_surface: TriangleMeshSurface) -> TriangleMeshBVH:
+    """Refit node bounds after vertex deformation with unchanged face topology."""
+    if not isinstance(bvh, TriangleMeshBVH):
+        raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
+    if not isinstance(updated_surface, TriangleMeshSurface):
+        raise SurfaceGeometryError("updated_surface must be a validated TriangleMeshSurface")
+    if updated_surface.triangles != bvh.surface.triangles:
+        raise SurfaceGeometryError("updated surface topology must exactly match the BVH source topology")
+
+    def refit(node: _BVHNode) -> _BVHNode:
+        if node.face_indices:
+            bounds = [_face_bounds(updated_surface, index) for index in node.face_indices]
+            minimum, maximum = _union_bounds(bounds)
+            return _BVHNode(minimum, maximum, node.face_indices)
+        if node.left is None or node.right is None:
+            raise SurfaceGeometryError("BVH internal node is malformed")
+        left = refit(node.left)
+        right = refit(node.right)
+        minimum = tuple(min(left.minimum[axis], right.minimum[axis]) for axis in range(3))
+        maximum = tuple(max(left.maximum[axis], right.maximum[axis]) for axis in range(3))
+        return _BVHNode(minimum, maximum, (), left, right)
+
+    return TriangleMeshBVH(updated_surface, refit(bvh.root), bvh.leaf_size)
+
+
 def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
     """Nearest point query with branch-and-bound AABB pruning."""
     if not isinstance(bvh, TriangleMeshBVH):
