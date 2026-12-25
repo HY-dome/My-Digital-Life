@@ -4,7 +4,7 @@ from uuid import uuid4
 from app.main import app
 from app.ai.auth import create_access_token
 from app.database import SessionLocal
-from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanRecord, UserRecord, UserSessionRecord
+from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord
 
 client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
@@ -597,3 +597,86 @@ def test_structured_observation_rejects_naive_time_and_unknown_fields():
         },
     )
     assert oversized_details.status_code == 422
+
+
+def test_plan_review_is_owner_scoped_one_time_and_never_executes():
+    with SessionLocal() as db:
+        owner = UserRecord(user_id=str(uuid4()), username=f"plan-owner-{uuid4()}", password_hash="test-only", is_active=True)
+        life = LifeRecord(entity_id=str(uuid4()), owner_user_id=owner.user_id)
+        plan = PlanRecord(
+            plan_id=str(uuid4()), entity_id=life.entity_id, title="Owner reviewed observation",
+            rationale="A bounded plan.", status="draft", confidence=0.8, approval_required=True,
+            steps=[PlanStepRecord(
+                step_id=str(uuid4()), ordinal=0, action="OBSERVE",
+                description="Inspect the simulated scene.", parameters={}, status="pending",
+                requires_approval=True,
+            )],
+        )
+        db.add_all([owner, life, plan])
+        db.commit()
+        token, expires_at, session_id = create_access_token(owner.user_id)
+        db.add(UserSessionRecord(session_id=session_id, user_id=owner.user_id, expires_at=expires_at, revoked=False))
+        db.commit()
+
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    entity_id, plan_id = life.entity_id, plan.plan_id
+    denied = client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/review", json={"decision": "approved"})
+    assert denied.status_code == 403
+
+    approved = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/review",
+        json={"decision": "approved", "note": "I reviewed the complete plan."},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["plan_status"] == "approved"
+    assert approved.json()["approval_required"] is False
+    assert approved.json()["execution_started"] is False
+    assert approved.json()["side_effects_performed"] is False
+
+    duplicate = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/review", json={"decision": "rejected"}
+    )
+    assert duplicate.status_code == 409
+
+    with SessionLocal() as db:
+        stored = db.get(PlanRecord, plan_id)
+        assert stored.status == "approved"
+        assert stored.approval_required is False
+        assert stored.steps[0].requires_approval is False
+        assert db.query(PlanReviewRecord).filter_by(plan_id=plan_id).count() == 1
+        life_state = db.get(LifeRecord, entity_id)
+        assert life_state.execution_id is None
+        assert life_state.execution_status == "idle"
+
+
+def test_plan_rejection_cancels_plan_and_skips_steps():
+    with SessionLocal() as db:
+        owner = UserRecord(user_id=str(uuid4()), username=f"plan-reject-{uuid4()}", password_hash="test-only", is_active=True)
+        life = LifeRecord(entity_id=str(uuid4()), owner_user_id=owner.user_id)
+        plan = PlanRecord(
+            plan_id=str(uuid4()), entity_id=life.entity_id, title="Rejected plan",
+            rationale="Requires owner decision.", status="draft", confidence=0.5, approval_required=True,
+            steps=[PlanStepRecord(
+                step_id=str(uuid4()), ordinal=0, action="WALK", description="Move in simulation.",
+                parameters={}, status="pending", requires_approval=True,
+            )],
+        )
+        db.add_all([owner, life, plan])
+        db.commit()
+        token, expires_at, session_id = create_access_token(owner.user_id)
+        db.add(UserSessionRecord(session_id=session_id, user_id=owner.user_id, expires_at=expires_at, revoked=False))
+        db.commit()
+
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    response = owner_client.post(
+        f"/api/v1/life/{life.entity_id}/plans/{plan.plan_id}/review",
+        json={"decision": "rejected", "note": "Do not run this plan."},
+    )
+    assert response.status_code == 200
+    assert response.json()["plan_status"] == "cancelled"
+    assert response.json()["execution_started"] is False
+    with SessionLocal() as db:
+        stored = db.get(PlanRecord, plan.plan_id)
+        assert stored.status == "cancelled"
+        assert stored.steps[0].status == "skipped"
+        assert db.query(PlanReviewRecord).filter_by(plan_id=plan.plan_id).one().decision == "rejected"
