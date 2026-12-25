@@ -166,6 +166,51 @@ def _estimate_geometric_moment_arm(
     return -derivative
 
 
+
+def _estimate_profile_geometric_moment_arm(
+    hierarchy: list[dict], global_transforms: list[dict], *,
+    origin_joint: str, insertion_joint: str, target_joint: str,
+    origin_offset_m: list[float], insertion_offset_m: list[float],
+    torque_axis_xyz: list[float],
+) -> float:
+    """Estimate signed moment arm from a posed rig in the target joint axis basis.
+
+    The profile axis is expressed in target-joint local coordinates. It is
+    rotated into world space for the finite-difference experiment, while the
+    returned signed scalar remains in that same positive local-axis basis.
+    """
+    if not isinstance(global_transforms, list) or not global_transforms:
+        raise MuscleDynamicsError("A non-empty set of posed global transforms is required")
+    transforms = {}
+    for item in global_transforms:
+        if not isinstance(item, dict):
+            raise MuscleDynamicsError("Global transforms must contain objects")
+        name = item.get("name")
+        if not isinstance(name, str) or not name or name in transforms:
+            raise MuscleDynamicsError("Global transform joint names must be unique")
+        transforms[name] = item
+    required = (origin_joint, insertion_joint, target_joint)
+    if any(name not in transforms for name in required):
+        raise MuscleDynamicsError("Muscle endpoints and target must exist in the posed rig")
+    axis_local = _vector(torque_axis_xyz, "torque_axis_xyz")
+    axis_norm = math.sqrt(sum(component * component for component in axis_local))
+    if axis_norm < 1e-8:
+        raise MuscleDynamicsError("torque_axis_xyz cannot be a zero vector")
+    axis_local = [component / axis_norm for component in axis_local]
+    target_transform = transforms[target_joint]
+    rotation = target_transform.get("global_rotation_xyzw")
+    if not isinstance(rotation, (list, tuple)) or len(rotation) != 4:
+        raise MuscleDynamicsError("Target joint must provide a valid global quaternion")
+    axis_world = _rotate(list(rotation), axis_local)
+    origin = _attachment(transforms[origin_joint], _vector(origin_offset_m, "origin_offset_m"))
+    insertion = _attachment(transforms[insertion_joint], _vector(insertion_offset_m, "insertion_offset_m"))
+    pivot = _vector(target_transform.get("global_position_m"), "target pivot")
+    return _estimate_geometric_moment_arm(
+        origin, insertion, pivot, axis_world,
+        origin_moves=_joint_moves_with_target(hierarchy, origin_joint, target_joint),
+        insertion_moves=_joint_moves_with_target(hierarchy, insertion_joint, target_joint),
+    )
+
 def _force_velocity_factor(
     fiber_velocity_m_s: float,
     optimal_fiber_length_m: float,
