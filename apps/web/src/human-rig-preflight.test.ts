@@ -38,7 +38,10 @@ describe("inspectSkinnedRigPreflight", () => {
     const mesh = new THREE.SkinnedMesh(geometry, new THREE.MeshBasicMaterial());
     mesh.name = "broken";
     root.add(mesh);
-    mesh.bind(new THREE.Skeleton([bone], []));
+    const brokenSkeleton = new THREE.Skeleton([bone]);
+    brokenSkeleton.calculateInverses();
+    brokenSkeleton.boneInverses[0].elements[0] = Number.NaN;
+    mesh.bind(brokenSkeleton);
     const result = inspectSkinnedRigPreflight(root);
     expect(result).toHaveLength(1);
     expect(result[0].valid).toBe(false);
