@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { updateMhrVertexPositions, type MhrVertexPayload } from "./mhr-vertex-buffer";
+import { updateMhrVertexPositions, updateMhrVertexPositionsFromResponse, type MhrVertexPayload } from "./mhr-vertex-buffer";
 
 function payload(values: number[]): MhrVertexPayload {
   const bytes = new ArrayBuffer(values.length * 4);
@@ -78,5 +78,24 @@ describe("updateMhrVertexPositions", () => {
     expect(() => updateMhrVertexPositions(geometry, {
       ...payload([0, 0, 0]), vertices_f32_le_base64: "%%%%%%%%%%%%%%%%"
     })).toThrow(/valid base64/);
+  });
+});
+
+describe("updateMhrVertexPositionsFromResponse", () => {
+  it("adapts the runtime HTTP response shape without weakening topology checks", () => {
+    const geometry = new THREE.BufferGeometry();
+    const attribute = new THREE.BufferAttribute(new Float32Array(3), 3);
+    geometry.setAttribute("position", attribute);
+    const bytes = new ArrayBuffer(12);
+    const view = new DataView(bytes);
+    [0.25, 0.5, 0.75].forEach((value, index) => view.setFloat32(index * 4, value, true));
+    const binary = Array.from(new Uint8Array(bytes), (value) => String.fromCharCode(value)).join("");
+    const response = {
+      vertex_count: 1, vertices: btoa(binary),
+      coordinate_units: "meters" as const, components_per_vertex: 3 as const
+    };
+    expect(updateMhrVertexPositionsFromResponse(geometry, response))
+      .toEqual({ vertexCount: 1, updatedExistingAttribute: true });
+    expect(Array.from(attribute.array)).toEqual([0.25, 0.5, 0.75]);
   });
 });
