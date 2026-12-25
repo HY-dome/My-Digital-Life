@@ -2,7 +2,7 @@
 
 ## Current implementation boundary
 
-The API accepts **consented still images**. A real OpenAI-compatible chat-completions vision adapter is now available when explicitly configured; audio upload and audio-provider execution remain unimplemented. The browser's camera/microphone controls remain user-initiated; capture and upload do not invoke a model until the user separately requests analysis.
+The API accepts **consented still images and short audio clips**. OpenAI-compatible vision and transcription-backed audio adapters are available when explicitly configured. Capture, upload, and model analysis remain separate user actions. The browser's camera/microphone controls remain user-initiated; capture and upload do not invoke a model until the user separately requests analysis.
 
 ## Image upload
 
@@ -16,6 +16,32 @@ The API accepts **consented still images**. A real OpenAI-compatible chat-comple
 The request must include a bounded `Content-Length`. The total request is capped at 8 MiB plus multipart overhead, and the file itself is read in bounded chunks with an 8 MiB maximum. The client MIME type and filename are not trusted. Pillow decodes and verifies the actual image; accepted formats are JPEG, PNG, and WebP, with a 40-megapixel ceiling.
 
 The life entity is checked before the file is retained. Uploads are stored in a process-local in-memory registry, scoped to the life entity, limited to eight active items per entity, and expire after 60 seconds. No media bytes are written to SQL, episodic memory, or long-term storage. The upload response contains an opaque `media_ref` and explicitly reports the retention boundary. The browser exposes a separate **主动上传图像** action; camera capture alone remains local. Clearing an uploaded capture sends `DELETE /api/v1/life/{entity_id}/media/{media_ref}` to revoke it early. Otherwise it expires automatically.
+
+## Audio upload and validation
+
+`POST /api/v1/life/{entity_id}/media/audio` accepts a user-consented audio file. The browser records locally, then converts the recording to mono, 16 kHz, signed 16-bit PCM WAV before upload. The server does not trust the filename or client MIME type: it parses the WAV container and verifies PCM encoding, channel count, sample width, sample rate, actual frame data, and duration. Clips longer than 10 seconds, empty/truncated files, non-PCM WAV, and unsupported formats are rejected. The multipart request is subject to the same bounded Content-Length and 8 MiB server-side limit; the browser also applies a 5 MiB limit.
+
+Validated audio uses the same process-local, entity-scoped, eight-item, 60-second temporary registry as images. Raw audio is not written to SQL or long-term memory. The existing `POST /api/v1/life/{entity_id}/media/{media_ref}/perceive` endpoint detects the stored modality, consumes the reference once, and records findings as unverified episodic evidence. Clearing a capture revokes its temporary reference.
+
+## Audio provider configuration
+
+An OpenAI-compatible provider may explicitly declare `modalities: ["text", "audio"]`. Its audio adapter sends the WAV to `/audio/transcriptions`, then sends the resulting transcript to `/chat/completions` for structured findings. The optional `audio_transcription_model` provider setting selects the transcription model; if omitted, the configured perception model is used for both requests. The configured analysis model must support chat completions with JSON response mode. The endpoint must support both routes; vendor compatibility must be verified before production use.
+
+Example:
+
+```json
+{
+  "audio": {
+    "type": "openai_compatible",
+    "base_url": "https://models.example/v1",
+    "api_key_env": "AUDIO_API_KEY",
+    "modalities": ["text", "audio"],
+    "audio_transcription_model": "whisper-1"
+  }
+}
+```
+
+Set `AI_TASK_ROUTES_JSON={"perception":"audio"}` and configure `AI_AGENT_MODELS_JSON={"perception":"your-chat-analysis-model"}`. Audio is transmitted to the configured remote provider only after the user explicitly requests analysis. Transcription errors remain possible; transcript-derived findings are never verified facts.
 
 ## Vision analysis and memory
 
@@ -42,7 +68,7 @@ The temporary registry is process-local. Run one API worker until a shared ephem
 
 ## Not yet available
 
-- Audio upload, trusted duration decoding, and speech/audio perception.
+- Speaker diarization, acoustic scene classification, and emotion/prosody analysis.
 - Malware scanning and a dedicated content-safety pipeline.
 - Per-user network-level rate limiting and distributed quotas.
 
