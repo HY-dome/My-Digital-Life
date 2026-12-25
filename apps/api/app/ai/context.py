@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -155,14 +155,37 @@ def build_cognition_context(
                     "angular_velocity_xyz_rad_s": latest_joint_frame.angular_velocity_xyz_rad_s if latest_joint_frame else [0.0, 0.0, 0.0],
                     "applied_torque_nm": latest_joint_frame.applied_torque_nm if latest_joint_frame else [0.0, 0.0, 0.0],
                 })
+            rigid_profile = db.scalar(select(RigidBodyProfileRecord).where(
+                RigidBodyProfileRecord.entity_id == entity_id,
+                RigidBodyProfileRecord.simulation_id == active_simulation.simulation_id,
+                RigidBodyProfileRecord.rig_id == rig.rig_id,
+            ))
+            rigid_frame = db.scalar(select(RigidBodyFrameRecord).where(
+                RigidBodyFrameRecord.entity_id == entity_id,
+                RigidBodyFrameRecord.simulation_id == active_simulation.simulation_id,
+                RigidBodyFrameRecord.rig_id == rig.rig_id,
+            ).order_by(RigidBodyFrameRecord.revision.desc()).limit(1))
+            rigid_body_state = None
+            if rigid_profile is not None:
+                rigid_body_state = {
+                    "mass_kg": rigid_profile.mass_kg,
+                    "collision_radius_m": rigid_profile.collision_radius_m,
+                    "latest_revision": rigid_frame.revision if rigid_frame else 0,
+                    "position_xyz_m": rigid_frame.position_xyz_m if rigid_frame else (latest_pose.root_position_m if latest_pose else [0.0, 0.0, 0.0]),
+                    "velocity_xyz_m_s": rigid_frame.velocity_xyz_m_s if rigid_frame else [0.0, 0.0, 0.0],
+                    "contact_ground": rigid_frame.contact_ground if rigid_frame else False,
+                    "normal_impulse_ns": rigid_frame.normal_impulse_ns if rigid_frame else 0.0,
+                }
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
                 "latest_pose_revision": latest_pose.revision if latest_pose else 0,
+                "root_position_m": latest_pose.root_position_m if latest_pose else [0.0, 0.0, 0.0],
                 "global_transforms": latest_pose.global_transforms if latest_pose else [],
                 "joint_limit_hits": latest_pose.limit_hits if latest_pose else [],
                 "muscles": muscle_states,
                 "joint_dynamics": joint_states,
+                "rigid_body": rigid_body_state,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
