@@ -28,6 +28,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("entity_id", "external_event_id", name="uq_experience_feedback_external_event"),
         sa.CheckConstraint("source = 'simulation'", name="ck_experience_feedback_source"),
+        sa.CheckConstraint("event_type IN ('rest_completed', 'social_interaction_positive', 'social_interaction_negative', 'hazard_detected', 'hazard_resolved', 'exploration_completed', 'learning_completed', 'task_failed', 'goal_step_completed')", name="ck_experience_feedback_event_type"),
     )
     op.create_index(
         "ix_experience_feedback_entity_created",
