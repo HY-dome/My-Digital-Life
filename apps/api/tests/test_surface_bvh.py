@@ -84,6 +84,7 @@ def test_bvh_refit_tracks_vertex_deformation_without_changing_topology():
     segment_end = [0.1, 0.1, -1]
     expected_hit = segment_surface_intersection(deformed, segment_start, segment_end)
     actual_hit = segment_bvh_intersection(refitted, segment_start, segment_end)
+    assert expected_hit is not None
     assert actual_hit is not None
     assert actual_hit["face_index"] == expected_hit["face_index"]
     assert actual_hit["fraction"] == pytest.approx(expected_hit["fraction"])
