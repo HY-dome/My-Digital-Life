@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a bounded single-parameter finite-difference endpoint comparing baseline and perturbed MHR skeleton/mesh outputs, including joint transform deltas and vertex displacement metrics.
+- Restrict experiments to asset-bounded pose parameters and explicitly label results as model-response evidence rather than anatomical or action verification.
+
+
 - Expose the asset-derived MHR pose-parameter to per-joint transform-channel coefficient map (translation XYZ and quaternion XYZW) for review and calibration experiments.
 - Reject non-finite parameter-transform matrices and test exact channel indexing and signed coefficients with deterministic fake-model fixtures.
 
