@@ -60,6 +60,15 @@ def _attachment(transform: dict, offset: list[float]) -> list[float]:
     return [transform["global_position_m"][i] + rotated[i] for i in range(3)]
 
 
+def _polyline_length(points: list[list[float]]) -> float:
+    if not isinstance(points, list) or len(points) < 2:
+        raise MuscleDynamicsError("A muscle path must contain at least two points")
+    return sum(
+        math.sqrt(sum((points[index + 1][axis] - points[index][axis]) ** 2 for axis in range(3)))
+        for index in range(len(points) - 1)
+    )
+
+
 
 def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float], angle: float) -> list[float]:
     """Rotate a world-space point around a normalized world-space axis."""
@@ -426,9 +435,17 @@ def step_muscle_activation(
         ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1))
         old_activation = previous.activation if previous else 0.0
         activation = excitation + (old_activation - excitation) * math.exp(-dt / profile.activation_tau_s)
-        origin = _attachment(transforms[profile.origin_joint], profile.origin_offset_m)
-        insertion = _attachment(transforms[profile.insertion_joint], profile.insertion_offset_m)
-        mt_length = math.sqrt(sum((insertion[i] - origin[i]) ** 2 for i in range(3)))
+        path_points = [
+            _attachment(transforms[profile.origin_joint], profile.origin_offset_m)
+        ]
+        for guide in profile.via_points or []:
+            path_points.append(_attachment(
+                transforms[guide["joint_name"]], guide["offset_m"],
+            ))
+        path_points.append(_attachment(
+            transforms[profile.insertion_joint], profile.insertion_offset_m,
+        ))
+        mt_length = _polyline_length(path_points)
         fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
         normalized_length = fiber_length / profile.optimal_fiber_length_m
         previous_fiber_length = (
