@@ -286,3 +286,5 @@ A verification record must include the exact commit, command, environment, date,
 - Run #845 completed with all five jobs (`api`, `mhr-contract`, `web`, `human-asset-audit`, `containers`) marked `failure`.
 - GitHub returned `steps: null` and `logs_url: null` for every job. The workflow definition contains normal checkout/setup/install/test/build steps, but none were exposed in the job response. The run therefore cannot validate or diagnose the source changes; do not interpret this as a test assertion failure.
 - Articulated-body migration `0015_articulated_body` extends `0014_simulation_ticks`. The new rig, pose, MHR conversion, FK, joint-limit and cognition-context tests are committed but not yet confirmed as executed.
+
+- Added shortest-arc quaternion SLERP for matching joint keyframes, with normalized endpoints, antipodal quaternion handling, and bounded interpolation alpha. Added midpoint, endpoint, sign-equivalence, and input-mismatch tests; execution remains pending CI evidence.
