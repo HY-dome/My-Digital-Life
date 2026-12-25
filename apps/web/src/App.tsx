@@ -30,7 +30,14 @@ export default function App() {
   async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     headers.set("Authorization", `Bearer ${apiToken}`);
-    return fetch(input, { ...init, headers });
+    const response = await fetch(input, { ...init, headers });
+    if (response.status === 401) {
+      setApiToken("");
+      setTokenInput("");
+      setLife(null);
+      setMessage("API 访问令牌无效或已失效，请重新输入。");
+    }
+    return response;
   }
 
   async function createLife() {
