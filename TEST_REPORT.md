@@ -85,3 +85,15 @@ A verification record must include the exact commit, command, environment, date,
 
 - Set the example `WEB_PORT` to `8080`, matching the documented browser URL and the container smoke-test target. The previous example value of `5173` conflicted with both.
 - CI run #680 for the browser token integration commit again reported all five jobs as failure with empty step lists and no downloadable job logs. No test/build command execution can be confirmed.
+
+
+## Individual accounts and entity ownership
+
+- Added a `users` table and nullable `lives.owner_user_id` foreign key. Existing unowned records remain available to the trusted deployment administrator; newly created records under an account token are assigned to that account.
+- Added bootstrap-authorized account creation, scrypt password hashing, signed HMAC-SHA256 eight-hour access tokens, login, and current-account lookup.
+- API middleware now accepts either the privileged deployment token or a valid active-user token. User-token requests receive an owner-scoped `_get_life` lookup across all existing life data routes; cross-account entity reads are returned as 404.
+- Added browser login and account-creation forms. Account access tokens are held in component memory and are not persisted to browser storage. Account creation requires the deployment bootstrap token.
+- The shared `API_AUTH_TOKEN` remains a privileged deployment-admin credential and can access all entities; it must remain secret. It also signs account tokens, so rotating it invalidates existing sessions.
+- Added tests for bootstrap enforcement, account login, invalid token rejection, and cross-user entity isolation. Proposal-review tests now send the shared test credential.
+- Remaining security work: password reset, email verification, revocation, rate limiting, MFA, fine-grained roles, and HTTPS deployment. These are not implemented.
+- CI runner execution is still unverified; no test result is marked as passed.
