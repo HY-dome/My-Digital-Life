@@ -27,8 +27,8 @@ def human_document() -> dict:
         "asset": {"version": "2.0", "generator": "My-Digital-Life test fixture"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"name": "HumanRoot", "children": list(range(1, 128))}] + joints,
-        "skins": [{"name": "HumanRig", "joints": list(range(1, 128))}],
+        "nodes": [{"name": "HumanRoot", "children": list(range(1, 128)), "mesh": 0, "skin": 0}] + joints,
+        "skins": [{"name": "HumanRig", "skeleton": 0, "joints": list(range(1, 128))}],
         "meshes": [{
             "name": "HumanMesh",
             "extras": {"targetNames": ["smile", "blink_left", "blink_right"]},
@@ -41,7 +41,8 @@ def human_document() -> dict:
                 ],
             }],
         }],
-        "animations": [{"name": "idle"}, {"name": "walk"}],
+        "accessors": [{"count": 1, "type": "VEC3"} for _ in range(4)],
+        "animations": [{"name": name, "samplers": [{"input": 0, "output": 1, "interpolation": "LINEAR"}], "channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}]} for name in ("idle", "walk")],
     }
 
 
@@ -149,6 +150,60 @@ class HumanGlbAuditTests(unittest.TestCase):
         self.assertFalse(report["valid_glb"])
         self.assertIn("targets must be an array", report["error"])
 
+
+    def test_rejects_skin_joint_out_of_range(self) -> None:
+        document = human_document()
+        document["skins"][0]["joints"][0] = 999
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("skins[0].joints", report["error"])
+
+    def test_rejects_duplicate_skin_joints(self) -> None:
+        document = human_document()
+        document["skins"][0]["joints"][1] = document["skins"][0]["joints"][0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("duplicate node indices", report["error"])
+
+    def test_rejects_node_skin_without_mesh(self) -> None:
+        document = human_document()
+        del document["nodes"][0]["mesh"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("skin but has no mesh", report["error"])
+
+    def test_rejects_node_hierarchy_cycle(self) -> None:
+        document = human_document()
+        document["nodes"][1]["children"] = [0]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("cycle", report["error"])
+
+    def test_rejects_animation_target_out_of_range(self) -> None:
+        document = human_document()
+        document["animations"][0]["channels"][0]["target"]["node"] = 500
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("target.node", report["error"])
+
+    def test_rejects_invalid_animation_sampler_reference(self) -> None:
+        document = human_document()
+        document["animations"][0]["channels"][0]["sampler"] = 5
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("channels[0].sampler", report["error"])
 
 if __name__ == "__main__":
     unittest.main()
