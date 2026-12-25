@@ -301,6 +301,46 @@ class SimulationTickRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class BodyRigRecord(Base):
+    __tablename__ = "body_rigs"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "object_id", name="uq_body_rig_simulation_object"),
+        CheckConstraint("joint_count >= 1 AND joint_count <= 512", name="ck_body_rig_joint_count"),
+        Index("ix_body_rigs_entity_created", "entity_id", "created_at"),
+    )
+
+    rig_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    object_id: Mapped[str] = mapped_column(ForeignKey("world_objects.object_id", ondelete="CASCADE"), nullable=False)
+    rig_format: Mapped[str] = mapped_column(String(32), nullable=False)
+    joint_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    hierarchy: Mapped[list] = mapped_column(JSON, nullable=False)
+    rest_pose: Mapped[list] = mapped_column(JSON, nullable=False)
+    joint_limits: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class BodyPoseRecord(Base):
+    __tablename__ = "body_poses"
+    __table_args__ = (
+        UniqueConstraint("rig_id", "revision", name="uq_body_pose_rig_revision"),
+        CheckConstraint("revision >= 1", name="ck_body_pose_revision"),
+        Index("ix_body_poses_entity_created", "entity_id", "created_at"),
+    )
+
+    pose_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    requested_rotations: Mapped[dict] = mapped_column(JSON, nullable=False)
+    applied_local_transforms: Mapped[list] = mapped_column(JSON, nullable=False)
+    global_transforms: Mapped[list] = mapped_column(JSON, nullable=False)
+    limit_hits: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class SimulationEventRecord(Base):
     __tablename__ = "simulation_events"
     __table_args__ = (
