@@ -49,7 +49,7 @@ describe("TimestampedRigPoseBuffer", () => {
     const buffer = new TimestampedRigPoseBuffer();
     buffer.push(frame(100, 0));
     const changed = frame(200, 1);
-    changed.skeleton.joints[1].parentIndex = -1;
+    changed.skeleton.joints[1].name = "differentArm";
     expect(() => buffer.push(changed)).toThrow(/topology changed/);
     const invalid = frame(200, 1);
     invalid.skeleton.joints[1].scale[0] = 0;
