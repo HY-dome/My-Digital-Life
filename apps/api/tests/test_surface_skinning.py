@@ -73,3 +73,27 @@ def test_linear_blend_skinning_rejects_incompatible_joint_sets():
             [{"name": "other", "global_position_m": [0, 0, 0],
               "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1.0}],
         )
+
+
+def test_linear_blend_skinning_blends_multiple_joint_transforms():
+    surface = _surface()
+    bind = [
+        {"name": "root", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1.0},
+        {"name": "child", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1.0},
+    ]
+    current = [
+        {"name": "root", "global_position_m": [2, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1.0},
+        {"name": "child", "global_position_m": [0, 2, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1.0},
+    ]
+    influences = [
+        [{"joint": "root", "weight": 0.5}, {"joint": "child", "weight": 0.5}]
+        for _ in surface.vertices_m
+    ]
+    result = skin_surface_linear_blend(surface, influences, bind, current)
+    assert result.vertices_m[0] == pytest.approx((1, 1, 0))
+    assert result.vertices_m[1] == pytest.approx((2, 1, 0))
+    assert result.vertices_m[2] == pytest.approx((1, 2, 0))
