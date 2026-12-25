@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-25
 Target branch: `develop`
-Current verification status: **persistent life, memory, goals/plans, drives, AI adapters, proposal-only agents, integrated cognition cycles, durable cognition audit, and internal proposal review workflow committed; automated execution evidence still pending**
+Current verification status: **persistent life, memory, goals/plans, drives, AI adapters, proposal-only agents, integrated cognition cycles, durable cognition audit, internal proposal review, basic account authentication, and entity ownership committed; automated execution evidence still pending**
 
 ## Latest implementation
 
@@ -65,20 +65,20 @@ The persistence, memory, cognition, AI adapter, agent, context, integrated cogni
 A verification record must include the exact commit, command, environment, date, pass/fail result, and relevant output. Never mark a check as passed based only on a workflow conclusion without readable execution evidence.
 
 
-## API authentication update
+## API authentication update (superseded by individual account login below)
 
 - Added a fail-closed bearer-token middleware for all `/api/v1/*` routes. The configured server-side `API_AUTH_TOKEN` must be at least 32 characters; missing/short configuration returns HTTP 503, and missing/invalid bearer credentials return HTTP 401. `/health` remains public for container health checks.
 - Docker Compose now requires the API token environment variable. The example environment and deployment guide describe generating a unique secret. The token must never be embedded in browser bundles or committed.
 - Added authentication tests for public health, missing credentials, invalid credentials, missing server configuration, and valid credentials. Existing API test clients now supply the CI test token.
-- Important limitation: this is one shared deployment credential, not multi-user identity or per-entity authorization. The browser UI now has a memory-only shared-token entry gate. Per-user identity and entity ownership are still absent; do not expose this deployment to untrusted networks until those controls are implemented.
+- At initial implementation time, the browser used a shared-token entry gate. This was subsequently replaced by individual account login and entity ownership below.
 - CI run #670 for the authentication test commit reported all five jobs as failure, but each job returned an empty step list and no downloadable job logs (the API job log endpoint returned BlobNotFound). This provides no evidence that any test command ran. Authentication and prior code changes remain unverified by CI.
 
 
-## Browser API token entry
+## Browser API token entry (superseded by account login below)
 
 - Added a password-style token entry gate to the web control center. The token remains in React component memory only, is not persisted in localStorage/sessionStorage, and is attached to API requests using the Authorization bearer header.
 - A 401 response clears the in-memory token and returns the UI to the locked entry screen.
-- This supports the shared deployment token only. It does not establish per-user identity, role assignment, or entity ownership. Browser/API integration still requires successful web build and end-to-end test evidence.
+- This was a temporary shared-token interface and has been replaced by the individual account interface described below.
 
 
 ## Deployment configuration correction
