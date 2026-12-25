@@ -83,3 +83,6 @@ The browser viewport also loads the official MHR v1.x semantic face-expression n
 
 
 When the optional MHR assets are installed, the runtime also exposes all 204 asset-derived pose parameter names, limits, anatomical categories and affected-joint lists. The viewport provides an explicit one-parameter pose editor alongside the facial-expression editor. These controls issue one inference per Apply action and preserve the other parameter group; they do not yet provide semantic actions such as WALK/SIT/WAVE or continuous animation.
+
+
+The native MHR viewport now includes a 45-coefficient identity/body-shape editor in addition to the 204-dimensional pose parameter editor and 72 semantic facial-expression controls. Identity values use the official [-3, 3] range and are latent shape coefficients, not direct anatomical measurements. Applying one parameter group preserves the other two.
