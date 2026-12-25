@@ -47,6 +47,23 @@ function validateResponse(value: unknown): MhrDeformResponse {
       typeof data.vertices !== "string" || !data.vertices) {
     throw new Error("MHR response has invalid vertex metadata");
   }
+  let vertexBytes: string;
+  try {
+    vertexBytes = atob(data.vertices as string);
+  } catch {
+    throw new Error("MHR response vertices are not valid base64");
+  }
+  const expectedBytes = (data.vertex_count as number) * 3 * Float32Array.BYTES_PER_ELEMENT;
+  if (!Number.isSafeInteger(expectedBytes) || vertexBytes.length !== expectedBytes) {
+    throw new Error(`MHR response vertex byte length mismatch: expected ${expectedBytes}, received ${vertexBytes.length}`);
+  }
+  const vertexView = new DataView(new ArrayBuffer(expectedBytes));
+  for (let i = 0; i < vertexBytes.length; i += 1) vertexView.setUint8(i, vertexBytes.charCodeAt(i));
+  for (let i = 0; i < expectedBytes / 4; i += 1) {
+    if (!Number.isFinite(vertexView.getFloat32(i * 4, true))) {
+      throw new Error(`MHR response contains a non-finite vertex component at index ${i}`);
+    }
+  }
   if (!data.skeleton || typeof data.skeleton !== "object") {
     throw new Error("MHR response is missing its skeleton");
   }
@@ -74,9 +91,13 @@ export class MhrDeformClient {
     validateRequest(request);
     if (options.signal?.aborted) throw new DOMException("MHR request aborted", "AbortError");
     const controller = new AbortController();
+    let timedOut = false;
     const abortFromCaller = () => controller.abort();
     options.signal?.addEventListener("abort", abortFromCaller, { once: true });
-    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
     try {
       const response = await this.fetchImpl(this.endpoint, {
         method: "POST",
@@ -89,6 +110,9 @@ export class MhrDeformClient {
         throw new Error(`MHR inference failed with HTTP ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
       }
       return validateResponse(await response.json());
+    } catch (error) {
+      if (timedOut) throw new Error(`MHR inference request timed out after ${this.timeoutMs} ms`);
+      throw error;
     } finally {
       clearTimeout(timeout);
       options.signal?.removeEventListener("abort", abortFromCaller);
@@ -102,6 +126,7 @@ export class MhrDeformClient {
     options: { signal?: AbortSignal } = {}
   ): Promise<MhrFrameRequestResult> {
     if (!Number.isFinite(timestampMs)) throw new Error("MHR frame timestamp must be finite");
+    if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     const response = await this.deform(request, options);
     const nextSequence = this.sequence + 1;
     const result: MhrRigIngestResult = ingestor.ingest({
