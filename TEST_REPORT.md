@@ -121,3 +121,10 @@ A verification record must include the exact commit, command, environment, date,
 - Added a test for immediate server-side revocation. The token-expiry test was updated for the session identifier.
 - Session lifetime remains eight hours. Password reset, email verification, login rate limiting, MFA, bulk revocation, and expired-session cleanup remain unimplemented.
 - Migration `0008_user_sessions` follows `0007_user_ownership`.
+
+
+## Latest CI runner check — run #725
+
+- Run #725 was created for the session-revocation test update.
+- All five jobs (API, web, containers, MHR contract, and human-asset audit) concluded failure, but all returned empty step lists and no log URLs.
+- No migration, pytest, TypeScript build, or container command output was available. The new persisted-session migration, logout route, and browser logout remain unverified by an executing runner.
