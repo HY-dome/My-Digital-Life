@@ -18,7 +18,7 @@ from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -281,6 +281,14 @@ class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
 
 
+class PlanStepResultCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "failed", "cancelled"]
+    revision: int = Field(ge=1)
+    detail: str = Field(default="", max_length=1000)
+
+
 class PlanStepState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -468,6 +476,9 @@ def send_command(entity_id: str, command: Command):
 
     with SessionLocal() as db:
         state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may control this life")
 
         if state.status == "STOPPED" and action != "STOP":
             raise HTTPException(status_code=409, detail="Life is stopped; reset is required")
@@ -522,6 +533,9 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
 
     with SessionLocal() as db:
         state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may report execution results")
         if state.execution_id != request_id:
             raise HTTPException(status_code=409, detail="Execution request is stale or unknown")
         if update.revision <= state.execution_revision:
@@ -1259,6 +1273,240 @@ def plan_execution_preflight(entity_id: str, plan_id: str):
             "blockers": blockers,
             "steps": step_results,
             "executor_contract": "simulated_mhr_actions_v1",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+def start_plan_execution(entity_id: str, plan_id: str):
+    """Explicit owner action starts one approved plan in the simulated MHR runtime."""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may execute this plan")
+        plan = db.scalar(
+            select(PlanRecord).options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        review = db.scalar(select(PlanReviewRecord).where(
+            PlanReviewRecord.plan_id == plan_id,
+            PlanReviewRecord.entity_id == entity_id,
+        ))
+        if plan.status != "approved" or plan.approval_required or review is None or review.decision != "approved" or review.reviewer_id != owner_id:
+            raise HTTPException(status_code=409, detail="A valid owner approval is required")
+        if db.scalar(select(PlanExecutionRecord).where(PlanExecutionRecord.plan_id == plan_id)) is not None:
+            raise HTTPException(status_code=409, detail="This plan already has an execution record")
+        if life.status in {"PAUSED", "STOPPED"}:
+            raise HTTPException(status_code=409, detail="Life is paused or stopped")
+        if life.execution_status in {"queued", "running", "paused"}:
+            raise HTTPException(status_code=409, detail="Another execution is active")
+        if life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Autonomy must remain disabled")
+        steps = sorted(plan.steps, key=lambda item: item.ordinal)
+        if not steps:
+            raise HTTPException(status_code=409, detail="Plan has no steps")
+        for step in steps:
+            if step.action not in _ALLOWED_ACTIONS or step.parameters or step.requires_approval or step.status != "pending":
+                raise HTTPException(status_code=409, detail=f"Step {step.ordinal} no longer matches the simulated MHR executor contract")
+
+        now = utc_now()
+        execution_id = str(uuid4())
+        first = steps[0]
+        execution = PlanExecutionRecord(
+            execution_id=execution_id,
+            plan_id=plan_id,
+            entity_id=entity_id,
+            started_by=owner_id,
+            status="running",
+            current_step_id=first.step_id,
+            revision=1,
+            started_at=now,
+        )
+        plan.status = "running"
+        first.status = "running"
+        first.revision += 1
+        life.execution_id = execution_id
+        life.execution_status = "queued"
+        life.execution_revision = 0
+        life.last_action = first.action
+        life.status = "ACTING"
+        life.revision += 1
+        life.updated_at = now
+        db.add(execution)
+        db.add(ExecutionEvent(entity_id=entity_id, execution_id=execution_id, revision=0, status="queued", detail=f"plan:{plan_id};step:{first.step_id}"))
+        db.commit()
+        return {
+            "execution_id": execution_id,
+            "plan_id": plan_id,
+            "entity_id": entity_id,
+            "status": execution.status,
+            "revision": execution.revision,
+            "current_step": {
+                "step_id": first.step_id,
+                "ordinal": first.ordinal,
+                "action": first.action,
+                "parameters": first.parameters,
+                "description": first.description,
+            },
+            "execution_started": True,
+            "dispatch_mode": "owner_authorized_simulated_mhr",
+            "autonomy_enabled": False,
+            "side_effects_performed": False,
+            "result_trust": "client_reported_not_independently_verified",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result")
+def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, payload: PlanStepResultCreate):
+    """Accept one owner-scoped result and either advance exactly one step or terminate the plan."""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may report plan execution results")
+        plan = db.scalar(
+            select(PlanRecord).options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        execution = db.scalar(
+            select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == execution_id,
+                PlanExecutionRecord.plan_id == plan_id,
+                PlanExecutionRecord.entity_id == entity_id,
+            ).with_for_update()
+        )
+        if plan is None or execution is None:
+            raise HTTPException(status_code=404, detail="Plan execution not found")
+        if execution.status != "running" or plan.status != "running":
+            raise HTTPException(status_code=409, detail="Plan execution is not active")
+        if payload.revision != execution.revision:
+            raise HTTPException(status_code=409, detail="Execution result revision is stale or out of sequence")
+        current = next((step for step in plan.steps if step.step_id == execution.current_step_id), None)
+        if current is None or current.status != "running":
+            raise HTTPException(status_code=409, detail="Current plan step is inconsistent")
+        if life.status in {"PAUSED", "STOPPED"}:
+            raise HTTPException(status_code=409, detail="Life is paused or stopped; no further step may be reported")
+
+        now = utc_now()
+        current.revision += 1
+        current.status = payload.status
+        detail = payload.detail.strip() or f"Client reported {payload.status}; outcome is not independently verified."
+        if payload.status == "completed":
+            next_step = next((step for step in sorted(plan.steps, key=lambda item: item.ordinal) if step.status == "pending"), None)
+            if next_step is not None:
+                if next_step.action not in _ALLOWED_ACTIONS or next_step.parameters or next_step.requires_approval:
+                    current.status = "failed"
+                    execution.status = "failed"
+                    plan.status = "failed"
+                    execution.current_step_id = None
+                    execution.finished_at = now
+                    for step in plan.steps:
+                        if step.status == "pending":
+                            step.status = "skipped"
+                    terminal_status = "failed"
+                    detail = "Next step no longer matches the simulated MHR executor contract."
+                else:
+                    next_step.status = "running"
+                    next_step.revision += 1
+                    execution.current_step_id = next_step.step_id
+                    execution.revision += 1
+                    life.last_action = next_step.action
+                    life.execution_status = "running"
+                    life.execution_revision += 1
+                    life.status = "ACTING"
+                    life.revision += 1
+                    life.updated_at = now
+                    db.add(ExecutionEvent(
+                        entity_id=entity_id, execution_id=execution_id,
+                        revision=life.execution_revision, status="running",
+                        detail=f"plan:{plan_id};step:{next_step.step_id}",
+                    ))
+                    db.commit()
+                    return {
+                        "execution_id": execution_id,
+                        "plan_id": plan_id,
+                        "status": execution.status,
+                        "revision": execution.revision,
+                        "completed_step_id": current.step_id,
+                        "next_step": {
+                            "step_id": next_step.step_id,
+                            "ordinal": next_step.ordinal,
+                            "action": next_step.action,
+                            "parameters": next_step.parameters,
+                            "description": next_step.description,
+                        },
+                        "execution_started": True,
+                        "result_trust": "client_reported_not_independently_verified",
+                    }
+            else:
+                execution.status = "completed"
+                execution.current_step_id = None
+                execution.finished_at = now
+                plan.status = "completed"
+                terminal_status = "completed"
+        else:
+            execution.status = payload.status
+            execution.current_step_id = None
+            execution.finished_at = now
+            plan.status = "failed" if payload.status == "failed" else "cancelled"
+            for step in plan.steps:
+                if step.status == "pending":
+                    step.status = "skipped"
+            terminal_status = payload.status
+
+        execution.revision += 1
+        life.execution_status = terminal_status
+        life.execution_revision += 1
+        life.status = "IDLE" if life.status != "STOPPED" else "STOPPED"
+        life.revision += 1
+        life.updated_at = now
+        db.add(ExecutionEvent(
+            entity_id=entity_id, execution_id=execution_id,
+            revision=life.execution_revision, status=terminal_status,
+            detail=f"plan:{plan_id};step:{current.step_id};{detail}",
+        ))
+        db.add(MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="short_term",
+            content=f"Plan {plan.title} {terminal_status}; last step {current.action} was client-reported as {payload.status}.",
+            importance=0.55 if terminal_status == "failed" else 0.35,
+            confidence=0.6,
+            source="plan_execution",
+            occurred_at=now,
+            expires_at=now + timedelta(days=30),
+            context={
+                "plan_id": plan_id,
+                "execution_id": execution_id,
+                "step_id": current.step_id,
+                "action": current.action,
+                "reported_status": payload.status,
+                "result_trust": "client_reported_not_independently_verified",
+                "detail": detail,
+            },
+        ))
+        db.commit()
+        return {
+            "execution_id": execution_id,
+            "plan_id": plan_id,
+            "status": execution.status,
+            "revision": execution.revision,
+            "completed_step_id": current.step_id if terminal_status == "completed" else None,
+            "next_step": None,
+            "execution_started": True,
+            "side_effects_performed": False,
+            "result_trust": "client_reported_not_independently_verified",
         }
 
 
