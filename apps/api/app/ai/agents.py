@@ -4,7 +4,7 @@ import json
 import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .contracts import ChatMessage, ModelRequest, ModelProviderError
 from .router import ModelRouter
@@ -34,6 +34,11 @@ class AgentPlanStep(BaseModel):
     action: PlanningAction
     description: str = Field(default="", max_length=2000)
     parameters: dict = Field(default_factory=dict)
+
+    @field_validator("action", mode="before")
+    @classmethod
+    def normalize_action(cls, value):
+        return value.upper() if isinstance(value, str) else value
 
 
 class AgentProposal(BaseModel):
@@ -86,6 +91,9 @@ class AgentRunner:
             "Return exactly one JSON object matching this schema: "
             "{role, summary, findings, relevant_goal_ids, plan_steps, confidence, "
             "requires_human_review:true, side_effects_allowed:false}. "
+            "Every plan_steps[].action must be one of: IDLE, WALK, TURN, SIT, STAND, "
+            "WAVE, LOOK, THINK, RECALL_MEMORY, OBSERVE, ASK_USER, WAIT, SPEAK. "
+            "Action names are case-insensitive; return uppercase. "
             "Never claim to have executed actions, changed persistent state, or observed data "
             "that was not supplied. Do not output markdown fences. "
             + _ROLE_INSTRUCTIONS[task.role]
