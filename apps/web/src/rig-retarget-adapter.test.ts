@@ -25,8 +25,6 @@ const joint = (name: string, parentIndex: number, position: [number, number, num
       mappings: [{ source: "root", target: "pelvis", translationScale: 1, allowTranslation: true }]
     };
     const buffer = new TimestampedRigPoseBuffer();
-    buffer.push(rig(joint("root", -1, [0, 0, 0])) as unknown as { timestampMs: number; skeleton: RigSkeleton });
-    buffer.clear();
     buffer.push({ timestampMs: 0, skeleton: rig(joint("root", -1, [0, 0, 0])) });
     buffer.push({ timestampMs: 100, skeleton: rig(joint("root", -1, [1, 0, 0])) });
 
