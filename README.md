@@ -98,3 +98,6 @@ Motion timeline editing now includes a timestamp-ordered keyframe strip, keyfram
 
 
 Clip compatibility checks also compare the active identity range and ordered pose parameter names, preventing accidental playback against a different parameter mapping with the same vector dimensions. Timeline editing is locked while an import is being validated.
+
+
+Motion clip interchange additionally fingerprints all 72 ordered facial expression names, so both pose and facial semantic mappings must match the active runtime before a clip can be imported.
