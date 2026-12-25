@@ -43,3 +43,8 @@
 - Add an internal deterministic simulator-feedback engine with allowlisted event rules, provenance requirements, bounded drive adaptation, and verified goal-step progression.
 - Persist each experience feedback with immutable before/after snapshots, applied rules, simulation observation IDs, and an idempotent external event key.
 - Include recent simulated experience history in the cognition context without allowing LLM agents to mutate drives or goals.
+
+
+- Add persistent simulation sessions, typed world objects, observation provenance, and allowlisted event records.
+- Add an internal sandbox world service with explicit session transitions and event-to-drive feedback dispatch after same-simulation observation verification.
+- Include a bounded, entity-scoped active-world snapshot in the cognitive context.
