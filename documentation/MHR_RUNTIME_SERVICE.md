@@ -128,3 +128,9 @@ Left-handed bases and reflections are intentionally rejected: a quaternion repre
 
 This is a software calibration pipeline, not an automatic anatomical rig solver. It does not establish that two joints are anatomically equivalent, repair topology, infer mirrored/reflected coordinate systems, or validate final skin deformation. Human review and a real licensed target asset remain required.
 
+## Applying retargeted poses to a loaded GLTF human
+
+`apps/web/src/rig-retarget-adapter.ts` connects the explicit rig retargeter to the existing `HumanModelAdapter`. `applyRetargetedRigPose()` builds the target local transforms from source rest/current and target rest skeletons, wraps them in the adapter's meter-based right-handed +Y pose snapshot, and calls `setPose()`. The GLTF adapter performs the existing model-scale conversion and reports target joint names that are not present as Three.js bones. This is the first direct code path from an approved retarget configuration into a loaded GLTF rig.
+
+The integration does not make the viewport infer a source skeleton, select mappings, or run MHR inference automatically. Callers must supply validated skeleton snapshots, an approved mapping, and a coordinate calibration. It also does not guarantee visually correct skin deformation: a real target GLB with matching bone names, skin weights, bind pose, and verified axis conventions is still required. The integration tests use synthetic Three.js bones to verify the data path and unit conversion; they are not a substitute for testing a licensed production human asset.
+
