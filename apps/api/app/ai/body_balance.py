@@ -12,7 +12,7 @@ from ..models import (
     BalanceControlProposalRecord, BodyBalanceFrameRecord, BodyBalanceProfileRecord, BodyPoseRecord,
     BodyRigRecord, SimulationSessionRecord,
 )
-from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _qrotate
+from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _normalize_quaternion, _qmul, _qrotate
 
 
 class BodyBalanceError(ValueError):
@@ -352,4 +352,132 @@ def propose_balance_correction(
         "source_pose_revision": pose.revision,
         "stability_margin_before_m": balance.stability_margin_m,
         "note": "Proposal only; this function does not modify the body pose or execute an actuator.",
+    }
+
+
+
+def review_balance_correction(
+    db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
+    decision: str, reviewer_id: str, note: str | None = None,
+) -> dict:
+    """Approve or reject one proposal without changing the simulated body."""
+    if decision not in {"approved", "rejected"}:
+        raise BodyBalanceError("decision must be approved or rejected")
+    if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 128:
+        raise BodyBalanceError("reviewer_id must be a non-empty identifier of at most 128 characters")
+    if note is not None and (not isinstance(note, str) or len(note) > 2000):
+        raise BodyBalanceError("review note must be text of at most 2000 characters")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyBalanceError("A running simulation owned by this life is required")
+    proposal = db.scalar(select(BalanceControlProposalRecord).where(
+        BalanceControlProposalRecord.proposal_id == proposal_id,
+        BalanceControlProposalRecord.entity_id == entity_id,
+        BalanceControlProposalRecord.simulation_id == simulation_id,
+    ).with_for_update())
+    if proposal is None:
+        raise BodyBalanceError("Balance correction proposal not found for this life")
+    if proposal.status != "pending":
+        raise BodyBalanceError("Only pending proposals can be reviewed")
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    latest_balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation_id,
+        BodyBalanceFrameRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    if latest_pose is None or latest_balance is None:
+        raise BodyBalanceError("The source pose or balance evaluation is no longer available")
+    if latest_pose.revision != proposal.source_pose_revision or latest_balance.revision != proposal.source_balance_revision or latest_balance.pose_revision != latest_pose.revision:
+        raise BodyBalanceError("Balance correction proposal is stale and must be regenerated")
+    proposal.status = decision
+    proposal.reviewed_by = reviewer_id.strip()
+    proposal.review_note = note
+    proposal.reviewed_at = datetime.now(timezone.utc)
+    db.commit()
+    return {
+        "proposal_id": proposal.proposal_id, "status": proposal.status,
+        "reviewed_by": proposal.reviewed_by,
+        "reviewed_at": proposal.reviewed_at.isoformat(),
+        "side_effects_allowed": False,
+        "note": "Review records approval only; body pose remains unchanged until a separate sandbox execution call.",
+    }
+
+
+def execute_approved_balance_correction(
+    db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
+) -> dict:
+    """Apply one approved correction to the sandbox pose with optimistic revision checks."""
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise BodyBalanceError("A running simulation owned by this life is required")
+    proposal = db.scalar(select(BalanceControlProposalRecord).where(
+        BalanceControlProposalRecord.proposal_id == proposal_id,
+        BalanceControlProposalRecord.entity_id == entity_id,
+        BalanceControlProposalRecord.simulation_id == simulation_id,
+    ).with_for_update())
+    if proposal is None:
+        raise BodyBalanceError("Balance correction proposal not found for this life")
+    if proposal.status != "approved":
+        raise BodyBalanceError("Only an approved, unexecuted proposal can be applied")
+    pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation_id,
+        BodyBalanceFrameRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    if pose is None or balance is None:
+        raise BodyBalanceError("The source pose or balance evaluation is no longer available")
+    if pose.revision != proposal.source_pose_revision or balance.revision != proposal.source_balance_revision or balance.pose_revision != pose.revision:
+        raise BodyBalanceError("Approved balance correction is stale; evaluate and propose again")
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.entity_id == entity_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.rig_id == proposal.rig_id,
+    ))
+    if rig is None or proposal.control_joint_name not in {joint["name"] for joint in rig.hierarchy}:
+        raise BodyBalanceError("The proposal control joint is no longer available")
+    current = dict(pose.requested_rotations or {})
+    old_rotation = current.get(proposal.control_joint_name, [0.0, 0.0, 0.0, 1.0])
+    combined = _normalize_quaternion(
+        _qmul(old_rotation, proposal.requested_rotation_xyzw),
+        "combined_balance_correction",
+    )
+    current[proposal.control_joint_name] = combined
+    now = datetime.now(timezone.utc)
+    proposal.status = "executed"
+    proposal.executed_pose_revision = pose.revision + 1
+    proposal.executed_at = now
+    try:
+        updated_pose = apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=proposal.rig_id, rotations=current,
+            root_position_m=pose.root_position_m,
+        )
+        if updated_pose["revision"] != proposal.executed_pose_revision:
+            raise BodyBalanceError("Unexpected body pose revision during correction execution")
+    except Exception:
+        db.rollback()
+        raise
+    return {
+        "proposal_id": proposal.proposal_id,
+        "status": proposal.status,
+        "body_pose_revision": updated_pose["revision"],
+        "control_joint_name": proposal.control_joint_name,
+        "limit_hits": updated_pose["limit_hits"],
+        "execution_status": "sandbox_pose_updated",
+        "external_actuators_connected": False,
     }
