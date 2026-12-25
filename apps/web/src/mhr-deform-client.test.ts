@@ -100,6 +100,35 @@ describe("MhrDeformClient", () => {
     await expect(client.deform(request, { signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it("does not apply a response after caller cancellation during JSON parsing", async () => {
+    let beginJson!: () => void;
+    let finishJson!: (value: unknown) => void;
+    const jsonStarted = new Promise<void>((resolve) => { beginJson = resolve; });
+    const fetchImpl = vi.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => {
+        beginJson();
+        return await new Promise<unknown>((resolve) => { finishJson = resolve; });
+      },
+      text: async () => ""
+    }) as Response);
+    const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
+    const buffer = new TimestampedRigPoseBuffer();
+    const ingestor = new MhrRigFrameIngestor(buffer);
+    ingestor.start();
+    const abort = new AbortController();
+    const beforeIngest = vi.fn();
+    const pending = client.requestAndIngest(request, ingestor, 30, {
+      signal: abort.signal, beforeIngest
+    });
+    await jsonStarted;
+    abort.abort();
+    finishJson(response);
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(beforeIngest).not.toHaveBeenCalled();
+    expect(buffer.size).toBe(0);
+  });
+
   it("checks ingestor lifecycle before inference and ingests only when running", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse(response));
     const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
