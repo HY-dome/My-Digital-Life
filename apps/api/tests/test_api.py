@@ -374,7 +374,7 @@ def test_uploaded_image_perception_persists_unverified_episodic_evidence(monkeyp
     assert memories.status_code == 200
     perception_memories = [
         item for item in memories.json()
-        if item["source"].startswith("perception:vision-fixture:")
+        if item["source"] == "perception:vision-fixture"
     ]
     assert len(perception_memories) == 2
     assert {item["context"]["evidence_status"] for item in perception_memories} == {
