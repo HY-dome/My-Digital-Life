@@ -45,7 +45,7 @@ Set `AI_TASK_ROUTES_JSON={"perception":"audio"}` and configure `AI_AGENT_MODELS_
 
 ## Vision analysis and memory
 
-After upload, the user must separately select **分析图像并写入记忆**, which calls `POST /api/v1/life/{entity_id}/media/{media_ref}/perceive`. The API consumes the reference once, checks the configured `perception` task route and declared image capability, and passes the bytes transiently to the provider adapter. The OpenAI-compatible adapter uses a chat-completions image payload and requests structured JSON findings. It is enabled only when the provider configuration explicitly declares `modalities: ["text", "image"]`; the default remains text-only.
+After upload, the user must separately select **分析媒体并写入记忆**, which calls `POST /api/v1/life/{entity_id}/media/{media_ref}/perceive`. The API consumes the reference once, checks the configured `perception` task route and declared image capability, and passes the bytes transiently to the provider adapter. The OpenAI-compatible adapter uses a chat-completions image payload and requests structured JSON findings. It is enabled only when the provider configuration explicitly declares `modalities: ["text", "image"]`; the default remains text-only.
 
 Example server-side provider configuration:
 
