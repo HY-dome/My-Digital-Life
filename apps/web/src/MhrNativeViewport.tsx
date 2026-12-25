@@ -602,6 +602,9 @@ export default function MhrNativeViewport({
       publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable or busy."));
       return;
     }
+    if (activeExecution && ["queued", "running"].includes(activeExecution.status)) {
+      publish(transitionMhrActionExecution(activeExecution, "cancelled", "Superseded by a newer action request."));
+    }
     playbackControllerRef.current?.dispose();
     const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
     const running = transitionMhrActionExecution(queued, "running");
