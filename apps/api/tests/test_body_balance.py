@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import register_body_rig, apply_body_pose
 from app.ai.body_balance import (
-    BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,
+    BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,\n    review_balance_correction, execute_approved_balance_correction,
 )
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
@@ -245,3 +245,115 @@ def test_stable_body_returns_no_correction_proposal():
         )
     assert result["proposal_status"] == "no_correction_needed"
     assert result["stable"] is True
+
+
+
+def _make_unstable_proposal(db, entity_id, simulation, rig):
+    configure_body_balance(
+        db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+        rig_id=rig["rig_id"],
+        segments=[
+            {"joint_name": "pelvis", "mass_kg": 8, "local_com_offset_m": [1, 0, 0]},
+            {"joint_name": "left_foot", "mass_kg": 1},
+            {"joint_name": "right_foot", "mass_kg": 1},
+        ],
+        support_joint_names=["left_foot", "right_foot"],
+        support_radius_m=0.05,
+    )
+    evaluate_body_balance(
+        db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+        rig_id=rig["rig_id"],
+    )
+    return propose_balance_correction(
+        db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+        rig_id=rig["rig_id"], control_joint_name="pelvis",
+    )
+
+
+def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
+    from app.models import BalanceControlProposalRecord
+
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        proposal = _make_unstable_proposal(db, entity_id, simulation, rig)
+        before = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
+        reviewed = review_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"], decision="approved",
+            reviewer_id="test-reviewer", note="Approved for sandbox-only evaluation",
+        )
+        still_before = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
+        result = execute_approved_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"],
+        )
+        after = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).order_by(
+            BodyPoseRecord.revision.desc(),
+        ).first()
+        stored = db.query(BalanceControlProposalRecord).filter_by(
+            proposal_id=proposal["proposal_id"],
+        ).one()
+        with pytest.raises(BodyBalanceError, match="approved, unexecuted"):
+            execute_approved_balance_correction(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                proposal_id=proposal["proposal_id"],
+            )
+    assert reviewed["status"] == "approved"
+    assert reviewed["side_effects_allowed"] is False
+    assert still_before.revision == before.revision
+    assert result["execution_status"] == "sandbox_pose_updated"
+    assert result["external_actuators_connected"] is False
+    assert result["body_pose_revision"] == before.revision + 1
+    assert after.revision == before.revision + 1
+    assert stored.status == "executed"
+    assert stored.executed_pose_revision == after.revision
+    assert stored.reviewed_by == "test-reviewer"
+
+
+def test_rejected_proposal_cannot_be_executed():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        proposal = _make_unstable_proposal(db, entity_id, simulation, rig)
+        result = review_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"], decision="rejected",
+            reviewer_id="test-reviewer", note="Unsafe correction",
+        )
+        assert result["status"] == "rejected"
+        with pytest.raises(BodyBalanceError, match="approved, unexecuted"):
+            execute_approved_balance_correction(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                proposal_id=proposal["proposal_id"],
+            )
+
+
+def test_approved_balance_correction_rejects_stale_pose_and_cross_entity_reads():
+    entity_id = create_life()
+    other_entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    other_simulation, _ = make_balance_rig(other_entity_id)
+    with SessionLocal() as db:
+        proposal = _make_unstable_proposal(db, entity_id, simulation, rig)
+        review_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"], decision="approved",
+            reviewer_id="test-reviewer",
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={"pelvis": [0, 0, 0.01, 0.99995]},
+        )
+        with pytest.raises(BodyBalanceError, match="stale"):
+            execute_approved_balance_correction(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                proposal_id=proposal["proposal_id"],
+            )
+        with pytest.raises(BodyBalanceError, match="not found"):
+            review_balance_correction(
+                db, entity_id=other_entity_id,
+                simulation_id=other_simulation["simulation_id"],
+                proposal_id=proposal["proposal_id"], decision="approved",
+                reviewer_id="other-user",
+            )
