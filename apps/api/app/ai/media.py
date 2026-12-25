@@ -137,3 +137,14 @@ def consume_temporary_media(*, entity_id: str, media_ref: str) -> TemporaryMedia
             return None
         _items.pop(media_ref, None)
         return entry[0]
+
+
+
+def discard_temporary_media(*, entity_id: str, media_ref: str) -> bool:
+    """Delete one unconsumed temporary asset for its owning life entity."""
+    with _lock:
+        entry = _items.get(media_ref)
+        if entry is None or entry[0].entity_id != entity_id:
+            return False
+        _items.pop(media_ref, None)
+        return True
