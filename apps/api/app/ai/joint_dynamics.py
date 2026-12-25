@@ -204,6 +204,23 @@ def step_body_control(
     """Advance muscle activation and rotational joints as one sandbox control step."""
     if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
+    # Validate the downstream joint step before the muscle step commits its
+    # activation frames. Without this preflight, a missing pose/profile could
+    # leave muscle state advanced while the corresponding joint step failed.
+    has_joint_profile = db.scalar(select(JointDynamicsProfileRecord.profile_id).where(
+        JointDynamicsProfileRecord.entity_id == entity_id,
+        JointDynamicsProfileRecord.rig_id == rig_id,
+    ).limit(1))
+    if has_joint_profile is None:
+        raise JointDynamicsError("No joint dynamics profiles are configured for this rig")
+    has_pose = db.scalar(select(BodyPoseRecord.pose_id).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).limit(1))
+    if has_pose is None:
+        raise JointDynamicsError("A persisted body pose is required before body control")
+
     muscle_state = step_muscle_activation(
         db, entity_id=entity_id, simulation_id=simulation_id,
         rig_id=rig_id, excitations=excitations,
