@@ -166,6 +166,17 @@ class ObservationCreate(BaseModel):
             raise ValueError("Observation timestamps must include a timezone")
         return value
 
+    @field_validator("details")
+    @classmethod
+    def validate_observation_details(cls, value: dict) -> dict:
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Observation details must contain finite JSON values") from exc
+        if len(encoded) > 4000:
+            raise ValueError("Observation details exceed 4000 characters")
+        return value
+
 
 class MemoryState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
