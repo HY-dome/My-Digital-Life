@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
+import VoiceCommandPanel from "./VoiceCommandPanel";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
 
@@ -49,8 +50,8 @@ export default function App() {
     }
   }
 
-  async function command(action: string) {
-    if (!life) return;
+  async function command(action: string): Promise<boolean> {
+    if (!life) return false;
     setBusy(true);
     try {
       const response = await fetch(`/api/v1/life/${life.entity_id}/commands`, {
@@ -62,8 +63,10 @@ export default function App() {
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
       setMessage(`指令已处理：${action}`);
+      return true;
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "指令失败");
+      return false;
     } finally {
       setBusy(false);
     }
@@ -129,6 +132,7 @@ export default function App() {
               <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
             </div>
           </>}
+          <VoiceCommandPanel disabled={busy || !life} onCommand={command} />
           <div className="console-message"><Waves size={14}/>{message}</div>
         </div>
         <div className="panel roadmap">
