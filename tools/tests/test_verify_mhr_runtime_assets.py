@@ -19,7 +19,7 @@ class MHRAssetPreflightTests(unittest.TestCase):
             path.write_bytes(b"mhr-preflight")
             self.assertEqual(
                 MODULE.sha256_file(path),
-                "5d5f0f9d7e3f75f5c8f2d3e99a2d9f44d7d5f72a7a1b3a0dca6f2a1f3a3e8c2e",
+                "a1b903b54cd18d35ce5f8c5d37761c3700b5b59333822c3b48edbe1fed3b2ca9",
             )
 
     def test_rejects_non_positive_vertex_limit(self):
