@@ -126,7 +126,11 @@ export class MhrDeformClient {
         const detail = await response.text().catch(() => "");
         throw new Error(`MHR inference failed with HTTP ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
       }
-      return validateResponse(await response.json(), this.maxVertexCount);
+      const payload = await response.json();
+      if (controller.signal.aborted) {
+        throw new DOMException("MHR request aborted", "AbortError");
+      }
+      return validateResponse(payload, this.maxVertexCount);
     } catch (error) {
       if (timedOut) throw new Error(`MHR inference request timed out after ${this.timeoutMs} ms`);
       throw error;
@@ -145,9 +149,16 @@ export class MhrDeformClient {
     if (!Number.isFinite(timestampMs)) throw new Error("MHR frame timestamp must be finite");
     if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     const response = await this.deform(request, options);
+    if (options.signal?.aborted) {
+      throw new DOMException("MHR request aborted", "AbortError");
+    }
+    if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     // Apply caller-verified geometry before the skeleton frame is committed.
     // If geometry validation fails, no pose frame is added to the buffer.
     options.beforeIngest?.(response);
+    if (options.signal?.aborted) {
+      throw new DOMException("MHR request aborted", "AbortError");
+    }
     if (ingestor.state !== "running") return { accepted: false, reason: "not-running" };
     const nextSequence = this.sequence + 1;
     const result: MhrRigIngestResult = ingestor.ingest({
