@@ -62,6 +62,8 @@ def retrieve_hybrid_memories(
             raise ValueError("Query embedding must contain numeric values") from exc
         if any(not math.isfinite(value) for value in query_embedding):
             raise ValueError("Query embedding contains non-finite values")
+        if math.sqrt(sum(value * value for value in query_embedding)) == 0:
+            raise ValueError("Query embedding must not be a zero vector")
 
     now = datetime.now(timezone.utc)
     memories = db.scalars(select(MemoryRecord).where(
