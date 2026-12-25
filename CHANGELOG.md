@@ -4,3 +4,9 @@
 
 - Initialize the My Digital Life repository and document the architecture, safety boundaries, roadmap, and development workflow.
 - Establish the first implementation milestone: browser-based 3D viewport and deterministic simulation API.
+- Replace process-local life state with SQLAlchemy-backed persistence; use PostgreSQL in Docker Compose and SQLite for local development/tests.
+- Add an Alembic initial schema migration for digital-life identity/state and append-only execution event history.
+- Persist execution lifecycle events with per-execution revision uniqueness and retain history across life resets.
+- Run database migrations before the API container starts and gate API startup on PostgreSQL health.
+- Add an API persistence test and make CI validate the migration before running API tests.
+- Document database setup, migration workflow, and the remaining memory/cognition roadmap boundaries.
