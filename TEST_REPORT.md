@@ -316,3 +316,10 @@ A verification record must include the exact commit, command, environment, date,
 - This is a simplified diagonal-inertia sandbox rotational model, not full multibody biomechanics. It omits translational dynamics, contact constraints, balance, tendon velocity effects and validated human inertial parameters; no external actuator is connected.
 
 - Added `step_body_control` as the deterministic sandbox bridge: one bounded timestep updates muscle excitation/activation, computes force and torque, advances configured joint rotational dynamics, and persists the resulting body pose. The combined-loop test now exercises this complete path.
+
+
+## CI run #880
+
+- All five jobs (`web`, `containers`, `human-asset-audit`, `mhr-contract`, `api`) were marked `failure` by GitHub.
+- Every job response contained `steps: null` and `logs_url: null`; there is no command output or test failure detail to inspect. This is not evidence that the new muscle/joint-dynamics tests failed, nor evidence that they passed.
+- CI runs #881 and #882 were queued when inspected. Final validation of migrations `0016_muscle_actuation` and `0017_joint_dynamics`, and all newly added Python tests, remains pending readable runner output.
