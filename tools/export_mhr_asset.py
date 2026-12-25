@@ -33,6 +33,8 @@ def run_export(
         raise ValueError("mode must be 'rest' or 'motion'")
     if mode == "motion" and motion_input is None:
         raise ValueError("motion mode requires --input")
+    if motion_input is not None and not motion_input.is_file():
+        raise FileNotFoundError(f"Motion NPZ input not found: {motion_input}")
     if mode == "rest" and motion_input is not None:
         raise ValueError("--input is only valid in motion mode")
     if fps < 1 or lod < 0:
