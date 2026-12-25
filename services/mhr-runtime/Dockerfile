@@ -2,15 +2,21 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    MHR_MODEL_DIR=/models/assets \
+    MHR_MAX_VERTEX_COUNT=1000000
 
-WORKDIR /app
+WORKDIR /srv/mhr-runtime
 
-# Install the CPU-only PyTorch build before MHR to avoid pulling CUDA wheels.
-RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+# Install CPU-only PyTorch first to avoid CUDA runtime dependencies.
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch
+
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+COPY app.py schemas.py ./
+RUN useradd --system --uid 10001 --create-home mhr
+USER 10001:10001
+
 EXPOSE 8892
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8892"]
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8892"]
