@@ -58,8 +58,8 @@ describe("rig calibration pipeline", () => {
   it("refuses config generation for incompatible hierarchy or missing policies", () => {
     const mismatched = rig(
       joint("pelvis", -1, [0, 0, 0]),
-      joint("helper", 0, [0, 1, 0]),\n      joint("upperArm", 1, [0, 1, 0])
-    );
+      joint("helper", 0, [0, 1, 0]),
+      joint("upperArm", 1, [0, 1, 0])
     expect(() => createApprovedRetargetConfig(
       sourceRest, sourceRest, mismatched, pairs,
       { root: { translationScale: 1, allowTranslation: true },
