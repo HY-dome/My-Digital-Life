@@ -48,6 +48,27 @@ describe("updateMhrVertexPositions", () => {
       .toThrow(/non-finite/);
   });
 
+  it("rejects excessive vertex counts and encoded payloads before decoding", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
+    expect(() => updateMhrVertexPositions(geometry, payload([0, 0, 0, 1, 1, 1, 2, 2, 2]), 2))
+      .toThrow(/vertex count exceeds configured limit/);
+
+    const oneVertex = new THREE.BufferGeometry();
+    oneVertex.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+    expect(() => updateMhrVertexPositions(oneVertex, {
+      ...payload([0, 0, 0]),
+      vertices_f32_le_base64: "A".repeat(100_000)
+    })).toThrow(/encoded byte length mismatch/);
+  });
+
+  it("rejects an invalid maximum vertex count", () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
+    expect(() => updateMhrVertexPositions(geometry, payload([0, 0, 0]), 0))
+      .toThrow(/maxVertexCount/);
+  });
+
   it("rejects unsupported units and invalid base64", () => {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3), 3));
