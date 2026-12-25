@@ -37,3 +37,9 @@ Do not mark any test suite as passed or failed based on these runs. Do not chang
 ## Safety rule
 
 The application must remain in simulation-only mode with autonomy disabled by default. A missing CI runner is not a reason to bypass tests, disable safety checks, or claim release readiness.
+
+## Follow-up after muscle-to-joint pipeline test
+
+- Follow-up run: `51827229862`, triggered by the muscle-to-joint regression-test addition.
+- All five jobs failed before executing any workflow step; each job reports `runner_id: 0`, an empty runner name, and an empty step list.
+- The new integration test is committed but has not been executed by CI. Its expected behavior must not be treated as verified until a runner executes it.
