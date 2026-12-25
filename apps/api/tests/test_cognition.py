@@ -967,3 +967,23 @@ def test_plan_execution_cannot_be_updated_through_generic_execution_endpoint():
         json={"status": "completed", "revision": 1},
     )
     assert response.status_code == 409
+
+
+
+def test_owner_bound_actions_reject_unknown_parameters_and_admin_controls():
+    entity_id, _, _, token = _create_reviewed_plan_for_preflight(["WALK"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+    invalid_parameters = owner_client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "WALK", "parameters": {"speed": 0.5}},
+    )
+    assert invalid_parameters.status_code == 422
+
+    admin_reset = client.post(f"/api/v1/life/{entity_id}/reset")
+    assert admin_reset.status_code == 403
+    admin_autonomy = client.post(f"/api/v1/life/{entity_id}/autonomy", params={"enabled": "false"})
+    assert admin_autonomy.status_code == 403
+
+    owner_reset = owner_client.post(f"/api/v1/life/{entity_id}/reset")
+    assert owner_reset.status_code == 200
