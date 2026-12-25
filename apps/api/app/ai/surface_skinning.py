@@ -138,3 +138,39 @@ def skin_surface_linear_blend(
         return build_triangle_mesh_surface(posed_vertices, [list(face) for face in bind_surface.triangles])
     except SurfaceGeometryError as exc:
         raise SurfaceSkinningError(f"skinning produced invalid surface geometry: {exc}") from exc
+
+
+def skin_surface_and_refit_bvh(
+    bind_surface: TriangleMeshSurface,
+    vertex_influences: list[list[dict]],
+    bind_global_transforms: list[dict],
+    current_global_transforms: list[dict],
+    bind_bvh,
+):
+    """Skin a surface and refit its matching BVH as one validated operation.
+
+    The supplied BVH must have been built from this exact bind surface. This
+    prevents accidentally applying a hierarchy from another mesh that merely
+    happens to share the same triangle indices.
+    """
+    from app.ai.surface_bvh import (
+        TriangleMeshBVH,
+        refit_triangle_mesh_bvh,
+    )
+
+    if not isinstance(bind_bvh, TriangleMeshBVH):
+        raise SurfaceSkinningError("bind_bvh must be a validated TriangleMeshBVH")
+    if bind_bvh.surface != bind_surface:
+        raise SurfaceSkinningError("bind_bvh must reference the exact bind surface")
+
+    posed_surface = skin_surface_linear_blend(
+        bind_surface,
+        vertex_influences,
+        bind_global_transforms,
+        current_global_transforms,
+    )
+    try:
+        posed_bvh = refit_triangle_mesh_bvh(bind_bvh, posed_surface)
+    except SurfaceGeometryError as exc:
+        raise SurfaceSkinningError(f"could not refit BVH for posed surface: {exc}") from exc
+    return posed_surface, posed_bvh
