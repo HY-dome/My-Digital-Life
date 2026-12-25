@@ -1,9 +1,17 @@
-"""Explicit task-to-provider routing with no implicit credential fallback."""
+"""Explicit task-to-provider routing for text and consented transient media."""
+from __future__ import annotations
 
 import json
 import os
 
-from .contracts import (\n    ModelRequest, ModelResponse, ModelProvider, ModelProviderError,\n    PerceptionInput, PerceptionResult,\n)
+from .contracts import (
+    ModelProvider,
+    ModelProviderError,
+    ModelRequest,
+    ModelResponse,
+    PerceptionInput,
+    PerceptionResult,
+)
 from .providers import MockProvider, OpenAICompatibleProvider
 
 
@@ -26,21 +34,50 @@ class ModelRouter:
         self.task_routes = dict(task_routes)
         self.default_provider = default_provider
 
-    async def complete(self, task: str, request: ModelRequest) -> ModelResponse:
+    def _provider_for_task(self, task: str):
         provider_name = self.task_routes.get(task, self.default_provider)
         if provider_name is None:
             raise ModelProviderError(f"No AI provider is configured for task: {task}")
-        provider = self.providers[provider_name]
-        return await provider.complete(request)
+        return self.providers[provider_name]
 
+    async def complete(self, task: str, request: ModelRequest) -> ModelResponse:
+        return await self._provider_for_task(task).complete(request)
+
+    async def perceive(
+        self,
+        task: str,
+        perception_input: PerceptionInput,
+        media_bytes: bytes,
+        *,
+        model: str,
+    ) -> PerceptionResult:
+        provider = self._provider_for_task(task)
+        capabilities = getattr(provider, "capabilities", None)
+        if capabilities is None or not capabilities.supports(perception_input.modality):
+            raise ModelProviderError(
+                f"Configured provider does not support {perception_input.modality} perception"
+            )
+        if not isinstance(media_bytes, bytes) or len(media_bytes) != perception_input.size_bytes:
+            raise ModelProviderError("Media bytes do not match the validated media metadata")
+        if len(media_bytes) > 20 * 1024 * 1024:
+            raise ModelProviderError("Media exceeds the perception router size limit")
+        adapter = getattr(provider, "perceive", None)
+        if not callable(adapter):
+            raise ModelProviderError("Configured provider has no multimodal perception adapter")
+        result = await adapter(perception_input, media_bytes, model=model)
+        if (
+            result.media_ref != perception_input.media_ref
+            or result.modality != perception_input.modality
+            or result.source != perception_input.source
+            or result.captured_at != perception_input.captured_at
+            or result.provider != provider.name
+        ):
+            raise ModelProviderError("Perception provider returned mismatched provenance")
+        return result
 
 
 def build_router_from_environment() -> ModelRouter:
-    """Build configured providers from server environment variables.
-
-    AI_PROVIDERS_JSON contains provider IDs, types, base URLs, and API-key
-    environment-variable names. Secret values are never read from JSON config.
-    """
+    """Build providers from trusted server config; secret values stay in env vars."""
     raw_providers = os.getenv("AI_PROVIDERS_JSON", "").strip()
     raw_routes = os.getenv("AI_TASK_ROUTES_JSON", "{}")
     try:
@@ -72,14 +109,25 @@ def build_router_from_environment() -> ModelRouter:
         elif provider_type == "openai_compatible":
             key_env = config.get("api_key_env")
             base_url = config.get("base_url")
-            if not isinstance(key_env, str) or not key_env or not isinstance(base_url, str):
-                raise ValueError(f"Provider {provider_id} requires base_url and api_key_env")
+            modalities = config.get("modalities", ["text"])
+            if (
+                not isinstance(key_env, str)
+                or not key_env
+                or not isinstance(base_url, str)
+                or not isinstance(modalities, list)
+                or not modalities
+                or any(item not in {"text", "image"} for item in modalities)
+            ):
+                raise ValueError(
+                    f"Provider {provider_id} requires base_url, api_key_env, and valid modalities"
+                )
             api_key = os.getenv(key_env, "")
             providers[provider_id] = OpenAICompatibleProvider(
                 base_url=base_url,
                 api_key=api_key,
                 timeout_seconds=timeout_seconds,
                 provider_id=provider_id,
+                modalities=modalities,
             )
         else:
             raise ValueError(f"Unsupported AI provider type for {provider_id}")
