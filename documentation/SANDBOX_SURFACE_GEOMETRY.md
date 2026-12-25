@@ -22,12 +22,17 @@ rig or rigid-body integration.
 ## Explicit limitations
 
 - This is not a complete collision detector or contact solver.
-- It has no BVH or spatial acceleration structure; large production meshes
-  require a tested acceleration layer before interactive use.
+- A deterministic BVH acceleration layer is available in `surface_bvh.py`,
+  including closest-point and segment traversal plus vertex-only refitting.
+  Randomized differential tests compare it with the brute-force reference.
+  Production-scale performance and real MHR mesh behavior remain unbenchmarked.
 - It does not compute signed inside/outside distance, continuous collision
   response, frictional contact, or deformable-body contact.
 - Triangle winding determines the returned normal; the module does not
   repair inconsistent winding or establish anatomical orientation.
+- Basic explicit linear-blend surface skinning is available separately in
+  `surface_skinning.py`; it requires caller-supplied bind/current joint
+  transforms and per-vertex weights. It is not an anatomical skin model.
 - No tendon wrapping, sliding, friction, or bone-surface constraint is
   implemented yet.
 - Geometry must be supplied from an explicitly verified asset/topology path.
