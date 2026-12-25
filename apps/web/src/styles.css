@@ -118,3 +118,10 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 }
 
 .mhr-retry{display:block;margin:10px auto 0;padding:8px 12px;border:1px solid #3a8790;border-radius:4px;background:#0c2838;color:#8ce8df;font:10px 'IBM Plex Mono',monospace;letter-spacing:.08em;cursor:pointer}.mhr-retry:hover{background:#12394a}
+
+.mhr-expression-control{position:absolute;top:48px;right:12px;z-index:3;display:grid;gap:7px;width:min(220px,46%);padding:10px 12px;border:1px solid rgba(91,204,224,.28);border-radius:6px;background:rgba(4,15,29,.84);color:#8fb8c8;font:9px 'IBM Plex Mono',monospace;letter-spacing:.08em;backdrop-filter:blur(8px)}
+.mhr-expression-control select{min-width:0;width:100%;padding:6px;background:#0b1c2d;border:1px solid #29465c;color:#b9d5e5;border-radius:3px;font-size:10px}
+.mhr-expression-control input{width:100%;accent-color:#65dccc}
+.mhr-expression-control output{text-align:right;color:#8ce8df}
+.mhr-expression-control .mhr-retry{margin:0}
+.mhr-expression-control .mhr-retry:disabled{opacity:.5;cursor:wait}
