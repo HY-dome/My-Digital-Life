@@ -15,7 +15,7 @@ The API currently accepts **consented still images only**. Audio upload and real
 
 The request must include a bounded `Content-Length`. The total request is capped at 8 MiB plus multipart overhead, and the file itself is read in bounded chunks with an 8 MiB maximum. The client MIME type and filename are not trusted. Pillow decodes and verifies the actual image; accepted formats are JPEG, PNG, and WebP, with a 40-megapixel ceiling.
 
-The life entity is checked before the file is retained. Uploads are stored in a process-local in-memory registry, scoped to the life entity, limited to eight active items per entity, and expire after 60 seconds. No media bytes are written to SQL, episodic memory, or long-term storage. The upload response contains an opaque `media_ref` and explicitly reports the retention boundary.
+The life entity is checked before the file is retained. Uploads are stored in a process-local in-memory registry, scoped to the life entity, limited to eight active items per entity, and expire after 60 seconds. No media bytes are written to SQL, episodic memory, or long-term storage. The upload response contains an opaque `media_ref` and explicitly reports the retention boundary. The browser exposes a separate **主动上传图像** action; camera capture alone remains local. Clearing an uploaded capture sends `DELETE /api/v1/life/{entity_id}/media/{media_ref}` to revoke it early. Otherwise it expires automatically.
 
 ## Deployment constraint
 
