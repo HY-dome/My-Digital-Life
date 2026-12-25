@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
+from .ai.media import MediaValidationError, read_validated_image, store_temporary_media
 from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
@@ -593,6 +594,56 @@ def reset_life(entity_id: str):
         db.refresh(state)
         return _snapshot(state)
 
+
+
+@app.post("/api/v1/life/{entity_id}/media")
+async def upload_perception_image(
+    entity_id: str,
+    file: UploadFile = File(...),
+    source: str = Form(..., min_length=1, max_length=116),
+    captured_at: str = Form(..., min_length=1, max_length=64),
+    consent_granted: bool = Form(...),
+):
+    """Accept an explicitly consented image into short-lived process memory only."""
+    if consent_granted is not True:
+        raise HTTPException(status_code=403, detail="Explicit media consent is required")
+    if not source.strip():
+        raise HTTPException(status_code=422, detail="A non-empty capture source is required")
+    try:
+        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("timezone required")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="captured_at must be an ISO-8601 timestamp with timezone") from exc
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+
+    try:
+        content, detected_mime = await read_validated_image(file)
+        item = store_temporary_media(
+            entity_id=entity_id,
+            content=content,
+            mime_type=detected_mime,
+            source=source.strip(),
+            captured_at=timestamp,
+        )
+    except MediaValidationError as exc:
+        status_code = 413 if "8 MiB" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+    return {
+        "media_ref": item.media_ref,
+        "entity_id": item.entity_id,
+        "modality": "image",
+        "mime_type": item.mime_type,
+        "size_bytes": item.size_bytes,
+        "source": item.source,
+        "captured_at": item.captured_at.isoformat(),
+        "expires_at": item.expires_at.isoformat(),
+        "retention": "ephemeral_memory_only",
+        "uploaded_media_is_in_long_term_memory": False,
+    }
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
