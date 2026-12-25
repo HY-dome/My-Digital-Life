@@ -1,3 +1,6 @@
+from io import BytesIO
+
+from PIL import Image
 from fastapi.testclient import TestClient
 from app.main import app
 
@@ -205,3 +208,65 @@ def test_new_action_is_rejected_while_execution_is_active():
         json={"action": "WAVE", "request_id": "active-run-2", "parameters": {}},
     )
     assert second.status_code == 409
+
+
+
+def make_test_png():
+    image = BytesIO()
+    Image.new("RGB", (4, 4), (10, 20, 30)).save(image, format="PNG")
+    return image.getvalue()
+
+
+def test_consented_image_upload_is_ephemeral_and_uses_detected_mime():
+    life = client.post("/api/v1/life").json()
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("capture.bin", make_test_png(), "application/octet-stream")},
+        data={
+            "source": "camera-front",
+            "captured_at": "2026-12-26T12:00:00+00:00",
+            "consent_granted": "true",
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["modality"] == "image"
+    assert payload["mime_type"] == "image/png"
+    assert payload["retention"] == "ephemeral_memory_only"
+    assert payload["uploaded_media_is_in_long_term_memory"] is False
+    assert payload["media_ref"].startswith("media:")
+
+
+def test_image_upload_requires_explicit_consent_and_timezone():
+    life = client.post("/api/v1/life").json()
+    common = {
+        "source": "camera-front",
+        "captured_at": "2026-12-26T12:00:00+00:00",
+    }
+    denied = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("capture.png", make_test_png(), "image/png")},
+        data={**common, "consent_granted": "false"},
+    )
+    assert denied.status_code == 403
+
+    naive_time = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("capture.png", make_test_png(), "image/png")},
+        data={"source": "camera-front", "captured_at": "2026-12-26T12:00:00", "consent_granted": "true"},
+    )
+    assert naive_time.status_code == 422
+
+
+def test_image_upload_rejects_oversized_request_before_multipart_parsing():
+    life = client.post("/api/v1/life").json()
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("large.png", b"x" * (8 * 1024 * 1024 + 1), "image/png")},
+        data={
+            "source": "camera-front",
+            "captured_at": "2026-12-26T12:00:00+00:00",
+            "consent_granted": "true",
+        },
+    )
+    assert response.status_code == 413
