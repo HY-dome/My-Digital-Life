@@ -235,6 +235,7 @@ class ExperienceFeedbackRecord(Base):
         UniqueConstraint("entity_id", "external_event_id", name="uq_experience_feedback_external_event"),
         Index("ix_experience_feedback_entity_created", "entity_id", "created_at"),
         CheckConstraint("source = 'simulation'", name="ck_experience_feedback_source"),
+        CheckConstraint("event_type IN ('rest_completed', 'social_interaction_positive', 'social_interaction_negative', 'hazard_detected', 'hazard_resolved', 'exploration_completed', 'learning_completed', 'task_failed', 'goal_step_completed')", name="ck_experience_feedback_event_type"),
     )
 
     feedback_id: Mapped[str] = mapped_column(String(36), primary_key=True)
