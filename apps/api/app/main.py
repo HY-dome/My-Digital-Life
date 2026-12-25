@@ -148,6 +148,25 @@ class MemoryCreate(BaseModel):
         return value
 
 
+class ObservationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modality: Literal["vision", "audio", "spatial", "proprioception", "touch", "other"]
+    content: str = Field(min_length=1, max_length=4000)
+    source: str = Field(min_length=1, max_length=128)
+    observed_at: datetime | None = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    uncertainty: str = Field(default="", max_length=1000)
+    details: dict = Field(default_factory=dict)
+
+    @field_validator("observed_at")
+    @classmethod
+    def observation_time_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Observation timestamps must include a timezone")
+        return value
+
+
 class MemoryState(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -563,6 +582,40 @@ def reset_life(entity_id: str):
         db.refresh(state)
         return _snapshot(state)
 
+
+
+@app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
+def record_observation(entity_id: str, observation: ObservationCreate):
+    """Persist a sourced observation as an episodic memory without treating it as verified truth."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        observed_at = observation.observed_at or utc_now()
+        record = MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="long_term",
+            content=observation.content,
+            importance=0.6,
+            confidence=observation.confidence,
+            source=f"observation:{observation.source}",
+            occurred_at=observed_at,
+            expires_at=None,
+            context={
+                "schema": "digital-life.observation.v1",
+                "modality": observation.modality,
+                "source": observation.source,
+                "uncertainty": observation.uncertainty,
+                "details": observation.details,
+                "evidence_status": "unverified_observation",
+            },
+            is_archived=False,
+            recall_count=0,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
 
 
 @app.post("/api/v1/life/{entity_id}/memories", response_model=MemoryState)
