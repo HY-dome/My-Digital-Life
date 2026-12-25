@@ -99,6 +99,9 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(first["joints"], ["joint_0"])
         self.assertEqual(metadata["pose_parameters"][1]["joints"], ["joint_1"])
         self.assertEqual(metadata["pose_parameters"][2]["joints"], [])
+        self.assertFalse(metadata["pose_parameters"][2]["bounded"])
+        self.assertIsNone(metadata["pose_parameters"][2]["min"])
+        self.assertIsNone(metadata["pose_parameters"][2]["max"])
 
     def test_returns_frontend_contract_and_meter_vertices(self):
         result = self.engine.deform(self.request)
