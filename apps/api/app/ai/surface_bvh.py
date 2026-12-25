@@ -50,15 +50,25 @@ def _point_aabb_distance_squared(point, minimum, maximum):
 
 def _segment_aabb_entry(start, end, minimum, maximum):
     direction = tuple(end[axis] - start[axis] for axis in range(3))
+    # The triangle test deliberately accepts tiny barycentric/fraction
+    # tolerances. Expand node bounds by the corresponding scale so the BVH
+    # broad phase cannot reject a hit that the narrow phase would accept.
+    scale = max(
+        math.sqrt(sum(component * component for component in direction)),
+        *(maximum[axis] - minimum[axis] for axis in range(3)),
+    )
+    padding = 1e-10 * scale
     t_min, t_max = 0.0, 1.0
     for axis in range(3):
+        lower = minimum[axis] - padding
+        upper = maximum[axis] + padding
         if direction[axis] == 0.0:
-            if start[axis] < minimum[axis] or start[axis] > maximum[axis]:
+            if start[axis] < lower or start[axis] > upper:
                 return None
             continue
         inverse = 1.0 / direction[axis]
-        near = (minimum[axis] - start[axis]) * inverse
-        far = (maximum[axis] - start[axis]) * inverse
+        near = (lower - start[axis]) * inverse
+        far = (upper - start[axis]) * inverse
         if near > far:
             near, far = far, near
         t_min = max(t_min, near)
