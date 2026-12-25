@@ -12,7 +12,7 @@ def upgrade():
         sa.Column("password_hash", sa.String(256), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint("username"))
+        )
     op.create_index("ix_users_username", "users", ["username"], unique=True)
     with op.batch_alter_table("lives", recreate="always") as batch:
         batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
