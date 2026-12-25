@@ -51,6 +51,10 @@ The default configuration uses a mock provider and makes no network request. Rem
 - `MockProvider`: deterministic offline testing.
 - `OpenAICompatibleProvider`: chat-completions-compatible transport adapter.
 
+## Cognitive agents
+
+The provider router now supports five internal proposal-only roles: perception, memory, planner, safety, and reflection. Each role receives an explicit objective/context and must return a validated JSON proposal. The coordinator can run a bounded sequence of distinct roles and pass earlier proposals forward. Every proposal requires human review and forbids side effects. See [Cognitive Agents](COGNITIVE_AGENTS.md).
+
 ## Safety and integration boundary
 
 The current API has no authentication layer. For that reason, this milestone deliberately does not add a public model-completion endpoint that could expose provider credentials or create uncontrolled usage costs. Model calls remain an internal service capability until authentication, per-entity authorization, request budgets, audit logging, and prompt/data handling policies are implemented.
