@@ -134,7 +134,7 @@ export default function App() {
           <div className="panel brain-panel">
             <div className="panel-head"><span><Brain size={15}/> 03 / COGNITIVE CORE</span></div>
             <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI RUNTIME</span></div>
-            <p>多智能体认知、记忆检索与规划模块尚待接入。当前人体视口显示 MHR 中性姿态；控制台指令尚未映射为人体动作。</p>
+            <p>动作指令已连接 MHR 视口执行桥。每种动作仍须先注册经过人工语义审查的动作片段；未注册动作会明确失败。多智能体认知、记忆检索与规划模块尚待接入。</p>
           </div>
         </aside>
       </section>
