@@ -238,7 +238,7 @@ def test_router_fails_closed_when_provider_lacks_multimodal_capability():
     )
     router = ModelRouter(providers={"text": MockProvider()}, task_routes={"perception": "text"})
     with pytest.raises(ModelProviderError):
-        asyncio.run(router.perceive("perception", payload, b"img"))
+        asyncio.run(router.perceive("perception", payload, b"img", model="vision-test"))
 
 
 def test_router_dispatches_transient_media_to_capable_provider_and_checks_provenance():
@@ -251,7 +251,7 @@ def test_router_dispatches_transient_media_to_capable_provider_and_checks_proven
         capabilities = ModelCapabilities(modalities=frozenset({"text", "image"}))
         async def complete(self, request):
             raise AssertionError("text completion should not be called")
-        async def perceive(self, perception_input, media_bytes):
+        async def perceive(self, perception_input, media_bytes, *, model):
             captured["bytes"] = media_bytes
             return PerceptionResult(
                 media_ref=perception_input.media_ref,
@@ -273,12 +273,12 @@ def test_router_dispatches_transient_media_to_capable_provider_and_checks_proven
         size_bytes=3,
     )
     router = ModelRouter(providers={"vision": VisionProvider()}, task_routes={"perception": "vision"})
-    result = asyncio.run(router.perceive("perception", payload, b"img"))
+    result = asyncio.run(router.perceive("perception", payload, b"img", model="vision-test"))
     assert result.media_ref == payload.media_ref
     assert result.findings == []
     assert captured["bytes"] == b"img"
     with pytest.raises(ModelProviderError):
-        asyncio.run(router.perceive("perception", payload, b"wrong-size"))
+        asyncio.run(router.perceive("perception", payload, b"wrong-size", model="vision-test"))
 
 
 def test_audio_perception_input_requires_duration_metadata():
@@ -296,3 +296,57 @@ def test_audio_perception_input_requires_duration_metadata():
             consent_granted=True,
             size_bytes=100,
         )
+
+
+def test_openai_compatible_vision_provider_sends_image_payload_and_validates_findings():
+    from datetime import datetime, timezone
+    from app.ai.contracts import PerceptionInput
+
+    seen = {}
+    async def handler(request):
+        import json
+        body = json.loads(request.content)
+        seen["body"] = body
+        return httpx.Response(200, json={
+            "model": "vision-model-v1",
+            "choices": [{"message": {"content": json.dumps({"findings": [{
+                "kind": "observation",
+                "statement": "A table is visible.",
+                "confidence": 0.88,
+                "uncertainty": "The far edge is partly occluded.",
+                "evidence_status": "unverified_observation"
+            }]})}}],
+        })
+
+    provider = OpenAICompatibleProvider(
+        base_url="https://models.example.test/v1",
+        api_key="vision-secret",
+        transport=httpx.MockTransport(handler),
+        modalities=["text", "image"],
+    )
+    perception_input = PerceptionInput(
+        modality="image",
+        media_ref="media:vision-fixture",
+        mime_type="image/png",
+        captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        source="camera-front",
+        consent_granted=True,
+        size_bytes=8,
+    )
+    result = asyncio.run(provider.perceive(perception_input, b"12345678", model="vision-model"))
+    assert provider.capabilities.supports("image")
+    assert result.provider == "openai_compatible"
+    assert result.model == "vision-model-v1"
+    assert result.findings[0].evidence_status == "unverified_observation"
+    image_part = seen["body"]["messages"][1]["content"][1]
+    assert image_part["type"] == "image_url"
+    assert image_part["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_openai_compatible_provider_rejects_image_when_not_explicitly_enabled():
+    provider = OpenAICompatibleProvider(
+        base_url="https://models.example.test/v1",
+        api_key="vision-secret",
+    )
+    assert provider.capabilities.supports("text")
+    assert not provider.capabilities.supports("image")
