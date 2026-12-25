@@ -7,6 +7,7 @@ from app.ai.context import CognitionContextError, build_cognition_context
 from app.database import SessionLocal
 from app.main import app
 from app.models import MemoryConsolidationCandidateRecord, MemoryEmbeddingRecord
+from app.ai.memory_retrieval import memory_content_fingerprint
 
 client = TestClient(app)
 
@@ -174,12 +175,12 @@ def test_context_can_use_explicit_hybrid_embedding_query():
             MemoryEmbeddingRecord(
                 embedding_id=str(uuid4()), memory_id=first["memory_id"], entity_id=entity_id,
                 provider="context-test", model="v1", dimensions=2,
-                content_sha256="a" * 64, vector=[1.0, 0.0],
+                content_sha256=memory_content_fingerprint("A calm blue room."), vector=[1.0, 0.0],
             ),
             MemoryEmbeddingRecord(
                 embedding_id=str(uuid4()), memory_id=second["memory_id"], entity_id=entity_id,
                 provider="context-test", model="v1", dimensions=2,
-                content_sha256="b" * 64, vector=[0.0, 1.0],
+                content_sha256=memory_content_fingerprint("A loud red street."), vector=[0.0, 1.0],
             ),
         ])
         db.commit()
