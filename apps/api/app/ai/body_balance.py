@@ -12,7 +12,7 @@ from ..models import (
     BalanceControlProposalRecord, BodyBalanceFrameRecord, BodyBalanceProfileRecord, BodyPoseRecord,
     BodyRigRecord, SimulationSessionRecord,
 )
-from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _normalize_quaternion, _qmul, _qrotate
+from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _normalize_quaternion, _qmul, _qrotate, apply_body_pose
 
 
 class BodyBalanceError(ValueError):
