@@ -1,8 +1,10 @@
 """Bounded, auditable muscle-actuator approximation for sandbox bodies.
 
 This is not a validated human muscle model. It uses first-order activation
-dynamics and a smooth isometric force-length curve to produce joint torque
-proposals inside the simulation sandbox. torque_axis_xyz is a signed,
+dynamics, a smooth force-length curve, and a bounded phenomenological
+force-velocity multiplier to produce joint torque proposals inside the
+simulation sandbox. Its force-velocity response is not a calibrated Hill
+model. torque_axis_xyz is a signed,
 normalized axis in the target joint rotational coordinate basis; opposite
 axis directions can represent opposing muscle torque proposals.
 """
