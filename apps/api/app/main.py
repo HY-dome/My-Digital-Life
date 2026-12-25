@@ -16,6 +16,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
+from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_image, store_temporary_media
 from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
@@ -664,6 +665,91 @@ def revoke_perception_image(entity_id: str, media_ref: str):
     if not discard_temporary_media(entity_id=entity_id, media_ref=media_ref):
         raise HTTPException(status_code=404, detail="Temporary media not found")
     return {"status": "discarded", "media_ref": media_ref, "retained": False}
+
+
+@app.post("/api/v1/life/{entity_id}/media/{media_ref}/perceive")
+async def perceive_temporary_image(entity_id: str, media_ref: str):
+    """Consume one explicitly uploaded image, run a declared vision model, and store evidence."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+
+    raw_models = os.getenv("AI_AGENT_MODELS_JSON", "").strip()
+    try:
+        role_models = json.loads(raw_models) if raw_models else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail="AI_AGENT_MODELS_JSON must be valid JSON") from exc
+    model = role_models.get("perception") if isinstance(role_models, dict) else None
+    if not isinstance(model, str) or not model:
+        raise HTTPException(status_code=503, detail="A perception model must be configured in AI_AGENT_MODELS_JSON")
+
+    from .ai.media import consume_temporary_media
+    media = consume_temporary_media(entity_id=entity_id, media_ref=media_ref)
+    if media is None:
+        raise HTTPException(status_code=404, detail="Temporary media not found or expired")
+
+    perception_input = PerceptionInput(
+        modality="image",
+        media_ref=media.media_ref,
+        mime_type=media.mime_type,
+        captured_at=media.captured_at,
+        source=media.source,
+        consent_granted=True,
+        size_bytes=media.size_bytes,
+    )
+    try:
+        router = build_router_from_environment()
+        result = await router.perceive(
+            "perception",
+            perception_input,
+            media.content,
+            model=model,
+        )
+    except (ModelProviderError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Configured vision provider could not process this image") from exc
+
+    stored_ids = []
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        for finding in result.findings:
+            record = MemoryRecord(
+                memory_id=str(uuid4()),
+                entity_id=entity_id,
+                memory_type="episodic",
+                memory_tier="long_term",
+                content=finding.statement,
+                importance=0.6,
+                confidence=finding.confidence,
+                source=f"perception:{result.provider}:{media.source}",
+                occurred_at=media.captured_at,
+                expires_at=None,
+                context={
+                    "schema": "digital-life.perception.v1",
+                    "modality": result.modality,
+                    "media_ref": result.media_ref,
+                    "source": media.source,
+                    "provider": result.provider,
+                    "model": result.model,
+                    "finding_kind": finding.kind,
+                    "uncertainty": finding.uncertainty,
+                    "evidence_status": finding.evidence_status,
+                    "raw_media_persisted": False,
+                },
+                is_archived=False,
+                recall_count=0,
+            )
+            db.add(record)
+            stored_ids.append(record.memory_id)
+        db.commit()
+
+    return {
+        "media_ref": result.media_ref,
+        "provider": result.provider,
+        "model": result.model,
+        "findings": [finding.model_dump(mode="json") for finding in result.findings],
+        "memory_ids": stored_ids,
+        "raw_media_persisted": False,
+        "all_findings_are_verified_facts": False,
+    }
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
