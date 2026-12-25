@@ -230,22 +230,28 @@ export class MhrMotionPlaybackController {
   }
 
   private schedule(generation: number): void {
-    this.frameHandle = this.scheduler.requestFrame((timestamp) => {
+    this.frameHandle = this.scheduler.requestFrame(() => {
       this.frameHandle = null;
-      void this.tick(timestamp, generation);
+      void this.tick(generation);
     });
   }
 
-  private async tick(timestamp: number, generation: number): Promise<void> {
+  private async tick(generation: number): Promise<void> {
     if (generation !== this.generation || this.currentState !== "playing") return;
+    const dispatchTimestamp = this.scheduler.now();
+    if (!Number.isFinite(dispatchTimestamp)) {
+      this.stop();
+      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      return;
+    }
     const elapsed = this.elapsedMs;
     const isFinalSample = elapsed >= this.clip.durationMs;
     const interval = this.options.minDispatchIntervalMs ?? 80;
     let appliedFinalSample = false;
-    if (!this.activeRequest && (isFinalSample || timestamp - this.lastDispatchAt >= interval)) {
+    if (!this.activeRequest && (isFinalSample || dispatchTimestamp - this.lastDispatchAt >= interval)) {
       const request = new AbortController();
       this.activeRequest = request;
-      this.lastDispatchAt = timestamp;
+      this.lastDispatchAt = dispatchTimestamp;
       const sample = sampleMhrMotionClip(this.clip, isFinalSample ? this.clip.durationMs : elapsed);
       try {
         await this.onFrame(sample, request.signal);
