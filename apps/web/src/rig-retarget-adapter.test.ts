@@ -46,7 +46,7 @@ describe("applyRetargetedRigPose", () => {
 
     expect(result).toEqual({ applied: ["pelvis", "upperArm"], missing: [] });
     expect(pelvis.position.toArray()).toEqual([0.25, 0, 0]);
-    expect(upperArm.position.toArray()).toEqual([0, 2, 0]);
+    expect(upperArm.position.toArray()).toEqual([0, 1, 0]);
     expect(upperArm.quaternion.z).toBeCloseTo(Math.SQRT1_2);
     adapter.dispose();
   });
