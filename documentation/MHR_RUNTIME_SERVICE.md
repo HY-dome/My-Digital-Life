@@ -114,3 +114,9 @@ The web client includes `apps/web/src/rig-structure-analysis.ts`. Given an expli
 
 These are diagnostics, not proof of anatomical equivalence. Local segment length is measured from the supplied parent-relative position and does not include a reconstructed world-space scale chain. Ratios must not be copied blindly into translation-scale settings. A rig can have compatible topology and still differ in joint axes, roll, proportions, skin weights, or deformation behavior. Tests cover hierarchy mismatches, unmapped joints, length ratios, zero-length segments, malformed skeletons, and quaternion angular differences.
 
+## Coordinate-basis calibration
+
+The browser client now includes `apps/web/src/coordinate-basis-calibration.ts`. It accepts source and target 3×3 coordinate-basis matrices in row-major order, where each matrix describes its axes in a shared reference frame. It validates finite values, orthonormal rows, and a right-handed determinant of +1, then computes the proper source-to-target rotation as `targetBasisᵀ × sourceBasis`. The result includes an XYZW quaternion suitable for the existing retargeter's `sourceToTargetBasis` field, the corresponding matrix, and an angular correction diagnostic. A vector conversion helper uses that quaternion.
+
+Left-handed bases and reflections are intentionally rejected: a quaternion represents a proper rotation, not a reflection. If the source and target coordinate systems differ in handedness, that must be resolved by an explicit geometry/axis conversion stage rather than silently forced into quaternion conjugation. This module does not infer axis conventions from GLB metadata and does not calibrate anatomical joint roll. The matrices must be measured or declared from trusted asset metadata. Tests cover identity, a 90-degree axis rotation, non-orthogonal matrices, reflections, non-finite input, and invalid vectors.
+
