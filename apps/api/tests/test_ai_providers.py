@@ -392,7 +392,7 @@ def test_openai_compatible_provider_transcribes_and_analyzes_audio():
         base_url="https://models.example.test/v1", api_key="audio-secret",
         transport=httpx.MockTransport(handler), modalities=["text", "audio"],
     )
-    wav = b"RIFF" + b"\\x00" * 40
+wav = b"RIFF" + bytes(40)
     payload = PerceptionInput(
         modality="audio", media_ref="media:audio-test", mime_type="audio/wav",
         captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
