@@ -86,3 +86,40 @@ def test_openai_compatible_provider_does_not_leak_http_error_body():
     with pytest.raises(ModelProviderError) as error:
         asyncio.run(provider.complete(request()))
     assert "test-secret" not in str(error.value)
+
+
+def test_environment_router_supports_multiple_named_providers(monkeypatch):
+    from app.ai.router import build_router_from_environment
+
+    monkeypatch.setenv(
+        "AI_PROVIDERS_JSON",
+        '{"local_mock":{"type":"mock","response_text":"local response"},'
+        '"backup_mock":{"type":"mock","response_text":"backup response"}}',
+    )
+    monkeypatch.setenv(
+        "AI_TASK_ROUTES_JSON",
+        '{"planning":"local_mock","reflection":"backup_mock"}',
+    )
+    monkeypatch.setenv("AI_DEFAULT_PROVIDER", "local_mock")
+    router = build_router_from_environment()
+
+    planning = asyncio.run(router.complete("planning", request()))
+    reflection = asyncio.run(router.complete("reflection", request()))
+    assert planning.provider == "local_mock"
+    assert planning.content == "local response"
+    assert reflection.provider == "backup_mock"
+    assert reflection.content == "backup response"
+
+
+def test_environment_router_rejects_missing_provider_secret(monkeypatch):
+    from app.ai.router import build_router_from_environment
+
+    monkeypatch.setenv(
+        "AI_PROVIDERS_JSON",
+        '{"remote":{"type":"openai_compatible","base_url":"https://models.example.test/v1",'
+        '"api_key_env":"MISSING_AI_SECRET"}}',
+    )
+    monkeypatch.setenv("AI_TASK_ROUTES_JSON", "{}")
+    monkeypatch.delenv("MISSING_AI_SECRET", raising=False)
+    with pytest.raises(ValueError):
+        build_router_from_environment()
