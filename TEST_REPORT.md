@@ -288,3 +288,9 @@ A verification record must include the exact commit, command, environment, date,
 - Articulated-body migration `0015_articulated_body` extends `0014_simulation_ticks`. The new rig, pose, MHR conversion, FK, joint-limit and cognition-context tests are committed but not yet confirmed as executed.
 
 - Added shortest-arc quaternion SLERP for matching joint keyframes, with normalized endpoints, antipodal quaternion handling, and bounded interpolation alpha. Added midpoint, endpoint, sign-equivalence, and input-mismatch tests; execution remains pending CI evidence.
+
+
+## CI run #852 (in progress at inspection)
+
+- The API, MHR contract, containers, and human-asset-audit jobs were already marked `failure`; the web job was still queued.
+- The four completed jobs returned empty step arrays and no log URLs. No source-level test or migration error can be identified from this run. The overall run had not yet reached a verified completion state at inspection.
