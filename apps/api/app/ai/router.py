@@ -3,7 +3,7 @@
 import json
 import os
 
-from .contracts import ModelRequest, ModelResponse, ModelProvider, ModelProviderError
+from .contracts import (\n    ModelRequest, ModelResponse, ModelProvider, ModelProviderError,\n    PerceptionInput, PerceptionResult,\n)
 from .providers import MockProvider, OpenAICompatibleProvider
 
 
