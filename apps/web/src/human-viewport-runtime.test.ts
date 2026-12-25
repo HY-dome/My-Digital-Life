@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { advanceHumanViewportFrame } from "./human-viewport-runtime";
+import { advanceHumanViewportFrame, applyHumanViewportSafetyCommand } from "./human-viewport-runtime";
 
 describe("advanceHumanViewportFrame", () => {
   it("advances GLTF animation before applying the runtime pose", () => {
@@ -14,5 +14,31 @@ describe("advanceHumanViewportFrame", () => {
     const adapter = { update: vi.fn() };
     advanceHumanViewportFrame(adapter as never, null, 1 / 30, 900);
     expect(adapter.update).toHaveBeenCalledWith(1 / 30);
+  });
+});
+
+describe("applyHumanViewportSafetyCommand", () => {
+  it("pauses both GLTF animation and MHR frame runtime", () => {
+    const adapter = { setTimeScale: vi.fn(), stopAnimation: vi.fn() };
+    const runtime = { pause: vi.fn(), stop: vi.fn() };
+    expect(applyHumanViewportSafetyCommand(adapter as never, runtime as never, "PAUSE")).toBe(true);
+    expect(adapter.setTimeScale).toHaveBeenCalledWith(0);
+    expect(runtime.pause).toHaveBeenCalledOnce();
+    expect(runtime.stop).not.toHaveBeenCalled();
+  });
+
+  it("stops both GLTF animation and MHR runtime", () => {
+    const adapter = { setTimeScale: vi.fn(), stopAnimation: vi.fn() };
+    const runtime = { pause: vi.fn(), stop: vi.fn() };
+    expect(applyHumanViewportSafetyCommand(adapter as never, runtime as never, "STOP")).toBe(true);
+    expect(adapter.stopAnimation).toHaveBeenCalledOnce();
+    expect(runtime.stop).toHaveBeenCalledOnce();
+    expect(runtime.pause).not.toHaveBeenCalled();
+  });
+
+  it("does not issue runtime commands when the adapter is unavailable", () => {
+    const runtime = { pause: vi.fn(), stop: vi.fn() };
+    expect(applyHumanViewportSafetyCommand(null, runtime as never, "STOP")).toBe(false);
+    expect(runtime.stop).not.toHaveBeenCalled();
   });
 });
