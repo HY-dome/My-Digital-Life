@@ -1,0 +1,77 @@
+import pytest
+import httpx
+
+from app.ai.embeddings import EmbeddingProviderError, MockEmbeddingProvider, OpenAICompatibleEmbeddingProvider
+from app.ai.memory_retrieval import retrieve_hybrid_memories
+
+
+def test_openai_compatible_embedding_adapter_parses_vector():
+    def handler(request):
+        assert request.url.path == "/v1/embeddings"
+        assert request.headers["Authorization"] == "Bearer test-key"
+        return httpx.Response(200, json={"data": [{"embedding": [0.1, 0.2, 0.3]}]})
+    provider = OpenAICompatibleEmbeddingProvider(
+        base_url="https://embedding.example/v1",
+        api_key="test-key",
+        model="test-embedding",
+        transport=httpx.MockTransport(handler),
+    )
+    import asyncio
+    assert asyncio.run(provider.embed("test text")) == [0.1, 0.2, 0.3]
+
+
+def test_embedding_adapter_rejects_non_finite_vector():
+    def handler(request):
+        return httpx.Response(200, json={"data": [{"embedding": [0.1, float("nan")]}]})
+    provider = OpenAICompatibleEmbeddingProvider(
+        base_url="https://embedding.example/v1",
+        api_key="test-key",
+        model="test-embedding",
+        transport=httpx.MockTransport(handler),
+    )
+    import asyncio
+    with pytest.raises(EmbeddingProviderError):
+        asyncio.run(provider.embed("test text"))
+
+
+def test_mock_embedding_provider_is_explicit_and_deterministic():
+    import asyncio
+    provider = MockEmbeddingProvider({"hello": [1.0, 0.0]})
+    assert asyncio.run(provider.embed("hello")) == [1.0, 0.0]
+
+
+def test_hybrid_retrieval_uses_vectors_and_keeps_lexical_fallback():
+    from uuid import uuid4
+    from app.database import SessionLocal
+    from app.models import LifeRecord, MemoryRecord, MemoryEmbeddingRecord
+
+    with SessionLocal() as db:
+        entity_id = str(uuid4())
+        life = LifeRecord(entity_id=entity_id)
+        db.add(life)
+        db.flush()
+        first_id, second_id = str(uuid4()), str(uuid4())
+        db.add_all([
+            MemoryRecord(memory_id=first_id, entity_id=entity_id, memory_type="episodic", memory_tier="long_term", content="A quiet blue room.", importance=0.5, confidence=0.8, source="test", context={}),
+            MemoryRecord(memory_id=second_id, entity_id=entity_id, memory_type="episodic", memory_tier="long_term", content="A noisy red street.", importance=0.5, confidence=0.8, source="test", context={}),
+        ])
+        db.flush()
+        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=first_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256="a" * 64, vector=[1.0, 0.0]))
+        db.add(MemoryEmbeddingRecord(embedding_id=str(uuid4()), memory_id=second_id, entity_id=entity_id, provider="test", model="v1", dimensions=2, content_sha256="b" * 64, vector=[0.0, 1.0]))
+        db.commit()
+
+        result = retrieve_hybrid_memories(db, entity_id=entity_id, objective="unrelated topic", query_embedding=[1.0, 0.0], provider="test", model="v1")
+        assert result["retrieval"]["mode"] == "hybrid"
+        assert result["memories"][0]["memory_id"] == first_id
+        assert result["memories"][0]["retrieval_mode"] == "hybrid"
+
+        lexical = retrieve_hybrid_memories(db, entity_id=entity_id, objective="blue room")
+        assert lexical["retrieval"]["mode"] == "lexical"
+        assert all(item["retrieval_mode"] == "lexical_fallback" for item in lexical["memories"])
+
+
+def test_hybrid_retrieval_rejects_invalid_query_vector():
+    from app.database import SessionLocal
+    with SessionLocal() as db:
+        with pytest.raises(ValueError):
+            retrieve_hybrid_memories(db, entity_id="not-used", objective="search", query_embedding=[float("inf")], provider="p", model="m")
