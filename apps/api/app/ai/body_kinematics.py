@@ -112,7 +112,10 @@ def _validated_hierarchy(joints: list[dict]) -> tuple[list[dict], list[dict], li
             raise BodyKinematicsError(f"Joint {name} rest offset exceeds 100 meters")
         parents.append(parent)
         hierarchy.append({"index": index, "name": name, "parent_index": parent})
-        rest_pose.append({"local_position_m": position, "local_rotation_xyzw": rotation})
+        local_scale = joint.get("local_scale", 1.0)
+        if isinstance(local_scale, bool) or not isinstance(local_scale, (int, float)) or not math.isfinite(float(local_scale)) or not 0.001 <= float(local_scale) <= 1000:
+            raise BodyKinematicsError(f"Joint {name} local_scale must be finite and within bounds")
+        rest_pose.append({"local_position_m": position, "local_rotation_xyzw": rotation, "local_scale": float(local_scale)})
     if roots != 1:
         raise BodyKinematicsError("A body rig must have exactly one root")
     state = [0] * len(joints)
@@ -253,24 +256,30 @@ def apply_body_pose(
         norm = math.sqrt(sum(v * v for v in local_q))
         local_q = [v / norm for v in local_q]
         local_p = rest["local_position_m"]
+        local_scale = rest.get("local_scale", 1.0)
         parent = joint["parent_index"]
         if parent == -1:
             global_p = list(local_p)
             global_q = local_q
+            global_scale = local_scale
         else:
             parent_global = global_transforms[parent]
-            rotated = _qrotate(parent_global["global_rotation_xyzw"], local_p)
+            scaled_offset = [value * parent_global["global_scale"] for value in local_p]
+            rotated = _qrotate(parent_global["global_rotation_xyzw"], scaled_offset)
             global_p = [parent_global["global_position_m"][axis] + rotated[axis] for axis in range(3)]
             global_q = _qmul(parent_global["global_rotation_xyzw"], local_q)
             qnorm = math.sqrt(sum(v * v for v in global_q))
             global_q = [v / qnorm for v in global_q]
+            global_scale = parent_global["global_scale"] * local_scale
         local_transforms[index] = {
             "index": index, "name": name, "parent_index": parent,
             "local_position_m": local_p, "local_rotation_xyzw": local_q,
+            "local_scale": local_scale,
         }
         global_transforms[index] = {
             "index": index, "name": name, "parent_index": parent,
             "global_position_m": global_p, "global_rotation_xyzw": global_q,
+            "global_scale": global_scale,
         }
     current_revision = db.scalar(select(func.max(BodyPoseRecord.revision)).where(
         BodyPoseRecord.rig_id == rig_id,
@@ -290,3 +299,89 @@ def apply_body_pose(
         "joint_count": rig.joint_count, "local_transforms": local_transforms,
         "global_transforms": global_transforms, "limit_hits": limit_hits,
     }
+
+
+def register_mhr_body_rig(
+    db: Session, *, entity_id: str, simulation_id: str, object_id: str,
+    skeleton: dict, joint_limits: dict | None = None,
+) -> dict:
+    """Convert an MHR global XYZW skeleton into validated local rest transforms."""
+    if not isinstance(skeleton, dict) or skeleton.get("space") != "global":
+        raise BodyKinematicsError("MHR skeleton must declare global transform space")
+    if skeleton.get("coordinate_units") != "meters" or skeleton.get("quaternion_order") != "xyzw":
+        raise BodyKinematicsError("MHR skeleton must use meters and XYZW quaternions")
+    if skeleton.get("scale_semantics") != "uniform_multiplicative":
+        raise BodyKinematicsError("Unsupported MHR scale semantics")
+    joints = skeleton.get("joints")
+    if not isinstance(joints, list) or skeleton.get("joint_count") != len(joints):
+        raise BodyKinematicsError("MHR joint count does not match its joint list")
+    count = len(joints)
+    if not 1 <= count <= 512:
+        raise BodyKinematicsError("MHR skeleton must contain 1 to 512 joints")
+    names = set()
+    parents = []
+    positions = []
+    rotations = []
+    scales = []
+    for index, joint in enumerate(joints):
+        if not isinstance(joint, dict) or joint.get("index") != index:
+            raise BodyKinematicsError("MHR joint indices must be contiguous and ordered")
+        name = joint.get("name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise BodyKinematicsError("MHR joint names must be unique and non-empty")
+        names.add(name)
+        parent = joint.get("parent_index")
+        if isinstance(parent, bool) or not isinstance(parent, int) or parent < -1 or parent >= count or parent == index:
+            raise BodyKinematicsError(f"Invalid parent for MHR joint {name}")
+        position = _finite_vector(joint.get("global_position_m"), 3, f"{name}.global_position_m")
+        rotation = _normalize_quaternion(joint.get("global_rotation_xyzw"), f"{name}.global_rotation_xyzw")
+        scale = joint.get("global_scale")
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(float(scale)) or not 0.001 <= float(scale) <= 1000:
+            raise BodyKinematicsError(f"Invalid global scale for MHR joint {name}")
+        parents.append(parent)
+        positions.append(position)
+        rotations.append(rotation)
+        scales.append(float(scale))
+    if parents.count(-1) != 1:
+        raise BodyKinematicsError("MHR skeleton must have exactly one root")
+    state = [0] * count
+    order = []
+    def visit(index):
+        if state[index] == 1:
+            raise BodyKinematicsError("MHR skeleton hierarchy contains a cycle")
+        if state[index] == 2:
+            return
+        state[index] = 1
+        if parents[index] != -1:
+            visit(parents[index])
+        state[index] = 2
+        order.append(index)
+    for index in range(count):
+        visit(index)
+    local = [None] * count
+    for index in order:
+        parent = parents[index]
+        if parent == -1:
+            local[index] = {
+                "index": index, "name": joints[index]["name"], "parent_index": -1,
+                "local_position_m": positions[index],
+                "local_rotation_xyzw": rotations[index], "local_scale": scales[index],
+            }
+            continue
+        inverse_parent = [-rotations[parent][0], -rotations[parent][1], -rotations[parent][2], rotations[parent][3]]
+        delta = [positions[index][axis] - positions[parent][axis] for axis in range(3)]
+        local_position = [value / scales[parent] for value in _qrotate(inverse_parent, delta)]
+        local_rotation = _qmul(inverse_parent, rotations[index])
+        local[index] = {
+            "index": index, "name": joints[index]["name"], "parent_index": parent,
+            "local_position_m": local_position,
+            "local_rotation_xyzw": _normalize_quaternion(local_rotation, "MHR local rotation"),
+            "local_scale": scales[index] / scales[parent],
+        }
+    result = register_body_rig(
+        db, entity_id=entity_id, simulation_id=simulation_id, object_id=object_id,
+        joints=local, rig_format="mhr_global_converted_v1", joint_limits=joint_limits,
+    )
+    result["source_skeleton_space"] = "global"
+    result["stored_skeleton_space"] = "local"
+    return result
