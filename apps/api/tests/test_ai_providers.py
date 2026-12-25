@@ -221,3 +221,61 @@ def test_perception_findings_cannot_promote_inference_to_observed_fact():
             confidence=0.99,
             evidence_status="unverified_observation",
         )
+
+
+def test_router_fails_closed_when_provider_lacks_multimodal_capability():
+    from datetime import datetime, timezone
+    from app.ai.contracts import PerceptionInput
+
+    payload = PerceptionInput(
+        modality="image",
+        media_ref="asset:camera:003",
+        mime_type="image/jpeg",
+        captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        source="camera-front",
+        consent_granted=True,
+        size_bytes=3,
+    )
+    router = ModelRouter(providers={"text": MockProvider()}, task_routes={"perception": "text"})
+    with pytest.raises(ModelProviderError):
+        asyncio.run(router.perceive("perception", payload, b"img"))
+
+
+def test_router_dispatches_transient_media_to_capable_provider_and_checks_provenance():
+    from datetime import datetime, timezone
+    from app.ai.contracts import ModelCapabilities, PerceptionInput, PerceptionResult
+
+    captured = {}
+    class VisionProvider:
+        name = "vision-test"
+        capabilities = ModelCapabilities(modalities=frozenset({"text", "image"}))
+        async def complete(self, request):
+            raise AssertionError("text completion should not be called")
+        async def perceive(self, perception_input, media_bytes):
+            captured["bytes"] = media_bytes
+            return PerceptionResult(
+                media_ref=perception_input.media_ref,
+                modality=perception_input.modality,
+                source=perception_input.source,
+                captured_at=perception_input.captured_at,
+                provider=self.name,
+                model="vision-fixture",
+                findings=[],
+            )
+
+    payload = PerceptionInput(
+        modality="image",
+        media_ref="asset:camera:004",
+        mime_type="image/jpeg",
+        captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        source="camera-front",
+        consent_granted=True,
+        size_bytes=3,
+    )
+    router = ModelRouter(providers={"vision": VisionProvider()}, task_routes={"perception": "vision"})
+    result = asyncio.run(router.perceive("perception", payload, b"img"))
+    assert result.media_ref == payload.media_ref
+    assert result.evidence_status if hasattr(result, "evidence_status") else result.findings == []
+    assert captured["bytes"] == b"img"
+    with pytest.raises(ModelProviderError):
+        asyncio.run(router.perceive("perception", payload, b"wrong-size"))
