@@ -175,3 +175,14 @@ The web client now includes `apps/web/src/mhr-deform-client.ts`. `MhrDeformClien
 The default endpoint is `http://127.0.0.1:8892/api/v1/deform`. Browser cross-origin access is restricted by the MHR service's `MHR_CORS_ORIGINS` allowlist. Compose defaults include localhost development origins on ports 5173 and 8080. For a different deployment origin, set `MHR_CORS_ORIGINS` in the environment to a comma-separated list of exact trusted origins before starting the optional MHR profile. Do not use wildcard origins or expose the unauthenticated inference service to the public internet.
 
 Tests cover request dimensions, response skeleton validation, HTTP failures, caller cancellation, and the explicit ingestor start requirement. They use a mocked HTTP response; they do not prove that licensed MHR weights are installed or that real inference succeeds.
+
+
+## Explicit MHR-to-GLTF runtime controller
+
+`apps/web/src/mhr-rig-runtime-controller.ts` adds a caller-driven orchestration boundary across the one-shot HTTP client, frame ingestor, timestamped playback controller, approved retarget configuration, and a loaded `HumanModelAdapter`. The constructor requires all dependencies, requires ingestion and playback to share the same buffer, and rejects an empty joint-mapping list. It does not infer anatomical correspondence or construct calibration data.
+
+The controller exposes explicit `start()`, `requestFrame()`, `play()`, `pause()`, `apply()`, and `stop()` methods. `requestFrame()` performs one HTTP inference only; it does not schedule repeated requests. Concurrent requests are rejected. PAUSE aborts an in-flight request and holds the last sampled pose. STOP aborts in-flight work, stops playback, clears buffered poses, and requires an explicit restart. Lifecycle generations prevent a request completing across a pause/stop boundary from being reported as a current accepted frame.
+
+The application owns request cadence, coefficient generation, timestamps, render scheduling, model loading, and the reviewed source/target rest-pose calibration. Call `apply(timestampMs)` after `HumanModelAdapter.update(deltaSeconds)` in the render tick when both clip animation and retarget input are intentionally coordinated; otherwise disable competing clip animation while retarget playback is active. No MHR vertex payload is applied to the GLB mesh because matching vertex topology and ordering have not been established.
+
+The controller is not yet wired into `HumanViewport` and does not imply that a real MHR model or GLB asset is present. Unit tests use mocked inference responses and a synthetic one-joint rig to validate lifecycle and adapter boundaries only.
