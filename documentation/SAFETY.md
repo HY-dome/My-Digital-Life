@@ -81,3 +81,12 @@ The decision log is append-only by application contract: the review service expo
 - Muscle torque is saturated by configured per-axis limits and resulting angles are clamped to the rig's joint limits before pose persistence.
 - Joint dynamics only update sandbox pose records. They do not command hardware, robotics, avatars outside the sandbox, or real-world actuators.
 - The model is not a validated human biomechanical or clinical simulation; do not use its outputs for medical, rehabilitation, or safety-critical decisions.
+
+
+### Rigid-body physics boundary
+
+- Rigid-body mass, collision radius, restitution and friction must be explicitly configured and are bounded by the service and database constraints.
+- Physics steps require a running simulation owned by the same life, a registered rig, a persisted body pose and a timestep no greater than 50 ms.
+- Gravity is finite and bounded; ground contact prevents the configured sphere proxy from penetrating the static plane. Normal and friction impulses are computed only within the sandbox.
+- This is not a validated anatomical model or full collision engine. It must not be used for medical, rehabilitation, robotics safety, or real-world force predictions.
+- No hardware actuator or external physical system is connected.
