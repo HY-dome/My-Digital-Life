@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 from app.database import SessionLocal
 from app.models import LifeRecord, MemoryRecord, MemoryConsolidationCandidateRecord
@@ -22,8 +23,8 @@ def _add_episode(db, entity_id, memory_id, content, *, archived=False, expires_a
 
 def test_consolidation_requires_repeated_identical_evidence_and_is_entity_scoped():
     with SessionLocal() as db:
-        life = LifeRecord(entity_id="memory-consolidation-life")
-        other = LifeRecord(entity_id="memory-consolidation-other")
+        life = LifeRecord(entity_id=str(uuid4()))
+        other = LifeRecord(entity_id=str(uuid4()))
         db.add_all([life, other])
         db.flush()
         _add_episode(db, life.entity_id, "episode-a", "The blue door is closed.")
@@ -49,7 +50,7 @@ def test_consolidation_requires_repeated_identical_evidence_and_is_entity_scoped
 
 def test_consolidation_is_idempotent_and_never_promotes_memories():
     with SessionLocal() as db:
-        life = LifeRecord(entity_id="memory-consolidation-idempotent")
+        life = LifeRecord(entity_id=str(uuid4()))
         db.add(life)
         db.flush()
         _add_episode(db, life.entity_id, "repeat-a", "The room has natural light.")
