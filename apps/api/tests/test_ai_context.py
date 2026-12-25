@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from app.ai.context import CognitionContextError, build_cognition_context
 from app.database import SessionLocal
 from app.main import app
+from app.models import MemoryConsolidationCandidateRecord
 
 client = TestClient(app)
 
@@ -128,3 +129,28 @@ def test_context_builder_validates_entity_objective_and_limits():
             assert "limits" in str(error)
         else:
             raise AssertionError("excessive context limit must be rejected")
+
+
+def test_context_exposes_pending_memory_candidates_as_unverified_not_facts():
+    entity_id = create_life()
+    with SessionLocal() as db:
+        db.add(MemoryConsolidationCandidateRecord(
+            candidate_id="pending-candidate-context-test",
+            entity_id=entity_id,
+            fingerprint="a" * 64,
+            content="The blue door is closed.",
+            memory_type="semantic",
+            source_memory_ids=["episode-one", "episode-two"],
+            evidence_count=2,
+            confidence=0.8,
+            status="pending",
+        ))
+        db.commit()
+        context = build_cognition_context(db, entity_id=entity_id, objective="Observe the room")
+
+    assert context["relevant_memories"] == []
+    assert len(context["pending_memory_candidates"]) == 1
+    candidate = context["pending_memory_candidates"][0]
+    assert candidate["verification_state"] == "pending_review_not_a_fact"
+    assert candidate["source_memory_ids"] == ["episode-one", "episode-two"]
+    assert context["provenance"]["pending_memory_candidates_are_not_asserted_facts"] is True
