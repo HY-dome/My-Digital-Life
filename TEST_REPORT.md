@@ -128,3 +128,12 @@ A verification record must include the exact commit, command, environment, date,
 - Run #725 was created for the session-revocation test update.
 - All five jobs (API, web, containers, MHR contract, and human-asset audit) concluded failure, but all returned empty step lists and no log URLs.
 - No migration, pytest, TypeScript build, or container command output was available. The new persisted-session migration, logout route, and browser logout remain unverified by an executing runner.
+
+
+## Evidence-grounded memory consolidation — implementation update
+
+- Added a durable pending-candidate table and Alembic migration `0009_memory_consolidation` after `0008_user_sessions`.
+- The deterministic service scans at most 500 non-archived, non-expired episodic records for one entity and proposes a semantic-memory candidate only when at least two records have identical content after case/whitespace normalization.
+- Every candidate retains exact source memory IDs, evidence count, minimum source confidence, and a stable fingerprint for idempotency.
+- The service does not consume model-generated text, rewrite or archive source memories, or promote candidates into long-term memory. Candidate status remains pending.
+- Tests cover exact-repeat evidence, archived/expired exclusion, entity isolation, idempotency, and the no-promotion invariant. These tests have been added but are not claimed as executed; CI runner output remains unavailable.
