@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
@@ -897,6 +898,94 @@ def get_cognition_cycle(entity_id: str, cycle_id: str):
             raise HTTPException(status_code=404, detail="Cognition cycle not found")
         return audit
 
+
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/plan", response_model=PlanState)
+def create_plan_from_cognition_proposal(entity_id: str, proposal_id: str):
+    """Convert jointly owner-approved planner and safety proposals into a draft only."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id, lock=True)
+        planner = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.proposal_id == proposal_id,
+                AgentProposalRecord.entity_id == entity_id,
+                AgentProposalRecord.role == "planner",
+            )
+            .with_for_update()
+        )
+        if planner is None:
+            raise HTTPException(status_code=404, detail="Planner proposal not found")
+        if planner.status != "completed" or planner.proposal is None:
+            raise HTTPException(status_code=409, detail="Planner proposal is not complete")
+        if planner.review_status != "approved":
+            raise HTTPException(status_code=409, detail="Planner proposal requires owner approval")
+
+        safety = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.cycle_id == planner.cycle_id,
+                AgentProposalRecord.entity_id == entity_id,
+                AgentProposalRecord.role == "safety",
+                AgentProposalRecord.status == "completed",
+            )
+            .with_for_update()
+        )
+        if safety is None or safety.review_status != "approved":
+            raise HTTPException(status_code=409, detail="The safety proposal must also be approved by the owner")
+
+        existing = db.scalar(
+            select(PlanRecord).where(PlanRecord.source_proposal_id == proposal_id)
+        )
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A plan already exists for this cognition proposal")
+
+        try:
+            proposal = AgentProposal.model_validate(planner.proposal)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Stored planner proposal is invalid") from exc
+        if proposal.role != "planner" or proposal.requires_human_review is not True or proposal.side_effects_allowed is not False:
+            raise HTTPException(status_code=422, detail="Planner proposal does not satisfy the safe proposal contract")
+        if not proposal.plan_steps:
+            raise HTTPException(status_code=422, detail="Planner proposal contains no plan steps")
+
+        invalid_actions = sorted(
+            {step.action.upper() for step in proposal.plan_steps} - _PLANNING_ACTIONS
+        )
+        if invalid_actions:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported planning actions: {', '.join(invalid_actions)}",
+            )
+
+        record = PlanRecord(
+            plan_id=str(uuid4()),
+            entity_id=entity_id,
+            goal_id=None,
+            source_proposal_id=proposal_id,
+            title=proposal.summary[:200],
+            rationale=f"Derived from owner-approved cognition proposal {proposal_id}. {proposal.summary}",
+            confidence=proposal.confidence,
+            status="draft",
+            approval_required=True,
+            steps=[
+                PlanStepRecord(
+                    step_id=str(uuid4()),
+                    ordinal=index,
+                    action=step.action.upper(),
+                    description=step.description,
+                    parameters=step.parameters,
+                    status="pending",
+                    requires_approval=True,
+                )
+                for index, step in enumerate(proposal.plan_steps)
+            ],
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return PlanState.model_validate(record)
 
 
 @app.post("/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review")
