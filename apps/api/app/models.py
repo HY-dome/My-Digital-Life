@@ -195,3 +195,58 @@ class DriveEventRecord(Base):
     changes: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     snapshot: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class AgentCycleRecord(Base):
+    __tablename__ = "agent_cycles"
+    __table_args__ = (
+        Index("ix_agent_cycles_entity_created", "entity_id", "started_at"),
+        CheckConstraint("status IN ('running', 'completed', 'failed')", name="ck_agent_cycle_status"),
+    )
+
+    cycle_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    objective: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    context_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    observations: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    outcome: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    proposals: Mapped[list["AgentProposalRecord"]] = relationship(
+        back_populates="cycle", cascade="all, delete-orphan", order_by="AgentProposalRecord.ordinal"
+    )
+
+
+class AgentProposalRecord(Base):
+    __tablename__ = "agent_proposals"
+    __table_args__ = (
+        UniqueConstraint("cycle_id", "ordinal", name="uq_agent_proposal_cycle_ordinal"),
+        CheckConstraint("ordinal >= 0", name="ck_agent_proposal_ordinal"),
+        CheckConstraint("status IN ('completed', 'failed')", name="ck_agent_proposal_status"),
+        CheckConstraint("review_status IN ('pending', 'approved', 'rejected')", name="ck_agent_proposal_review_status"),
+        Index("ix_agent_proposals_entity_review", "entity_id", "review_status"),
+    )
+
+    proposal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    cycle_id: Mapped[str] = mapped_column(ForeignKey("agent_cycles.cycle_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="completed")
+    provider: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usage: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    proposal: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    cycle: Mapped[AgentCycleRecord] = relationship(back_populates="proposals")
