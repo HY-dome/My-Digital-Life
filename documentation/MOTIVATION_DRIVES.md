@@ -33,10 +33,14 @@ This makes changes auditable and gives future simulation systems provenance. The
 
 Alembic migration 0004_drive_state creates drive_states and drive_events. Database constraints enforce the [0, 1] range and unique per-entity event revisions.
 
+## Goal-ranking integration
+
+The current deterministic goal recommender uses these bounded variables to rank proposed and active goals by category. The scoring formula and category weights are documented in [Cognitive Core](COGNITIVE_CORE.md). Ranking is advisory only: it does not approve plans or execute actions.
+
 ## Next steps
 
 1. Define validated simulation events that influence each drive.
 2. Add decay/recovery dynamics with bounded rates and deterministic replay.
-3. Connect drive urgency to explainable goal scoring.
+3. Evaluate and calibrate the initial explainable goal-scoring weights against simulated scenarios.
 4. Evaluate whether drive updates produce coherent, non-oscillating goal priorities.
 5. Only then connect these signals to model-based planning agents.
