@@ -13,7 +13,7 @@ class SurfaceGeometryError(ValueError):
     """Raised when a triangle surface or query is malformed."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class TriangleMeshSurface:
     vertices_m: tuple[tuple[float, float, float], ...]
     triangles: tuple[tuple[int, int, int], ...]
@@ -26,7 +26,10 @@ def _vec3(value, label: str, *, bound: float = 100000.0) -> tuple[float, float, 
     for component in value:
         if isinstance(component, bool) or not isinstance(component, (int, float)):
             raise SurfaceGeometryError(f"{label} must contain finite bounded numbers")
-        number = float(component)
+        try:
+            number = float(component)
+        except OverflowError as exc:
+            raise SurfaceGeometryError(f"{label} must contain finite bounded numbers") from exc
         if not math.isfinite(number) or abs(number) > bound:
             raise SurfaceGeometryError(f"{label} must contain finite bounded numbers")
         result.append(number)
@@ -61,7 +64,12 @@ def build_triangle_mesh_surface(vertices_m, triangles) -> TriangleMeshSurface:
         if sum(value * value for value in cross) <= 1e-24:
             raise SurfaceGeometryError(f"triangles[{face_index}] is degenerate")
         faces.append((a, b, c))
-    return TriangleMeshSurface(vertices, tuple(faces))
+    # Keep construction behind this validator so callers cannot create an
+    # unchecked surface by invoking the dataclass constructor directly.
+    surface = object.__new__(TriangleMeshSurface)
+    object.__setattr__(surface, "vertices_m", vertices)
+    object.__setattr__(surface, "triangles", tuple(faces))
+    return surface
 
 
 def _closest_point_triangle(point, a, b, c):
