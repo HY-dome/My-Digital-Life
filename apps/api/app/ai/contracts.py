@@ -45,7 +45,7 @@ class PerceptionInput(BaseModel):
     media_ref: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9._:-]+$")
     mime_type: Literal[
         "image/jpeg", "image/png", "image/webp",
-        "audio/wav", "audio/mpeg", "audio/mp4", "audio/webm",
+        "audio/wav",
     ]
     captured_at: datetime
     source: str = Field(min_length=1, max_length=116)
