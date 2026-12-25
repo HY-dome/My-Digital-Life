@@ -249,7 +249,7 @@ class ExperienceFeedbackRecord(Base):
     goal_progress_before: Mapped[float | None] = mapped_column(Float, nullable=True)
     goal_progress_after: Mapped[float | None] = mapped_column(Float, nullable=True)
     goal_progress_delta: Mapped[float | None] = mapped_column(Float, nullable=True)
-    rules_applied: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    rules_applied: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
