@@ -20,7 +20,10 @@ const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
 
 export default function App() {
   const [apiToken, setApiToken] = useState("");
-  const [tokenInput, setTokenInput] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [bootstrapToken, setBootstrapToken] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
   const [life, setLife] = useState<LifeState | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
@@ -33,11 +36,61 @@ export default function App() {
     const response = await fetch(input, { ...init, headers });
     if (response.status === 401) {
       setApiToken("");
-      setTokenInput("");
+      setPassword("");
       setLife(null);
       setMessage("API 访问令牌无效或已失效，请重新输入。");
     }
     return response;
+  }
+
+  async function loginAccount(event: React.FormEvent) {
+    event.preventDefault();
+    setAuthBusy(true);
+    try {
+      const response = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "登录失败");
+      setApiToken(data.access_token as string);
+      setPassword("");
+      setMessage(`已登录账户：${data.user.username}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "登录失败");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function registerAccount(event: React.FormEvent) {
+    event.preventDefault();
+    setAuthBusy(true);
+    try {
+      const response = await fetch("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bootstrap_token: bootstrapToken, username, password })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "账户创建失败");
+      setBootstrapToken("");
+      const login = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password })
+      });
+      const session = await login.json();
+      if (!login.ok) throw new Error(session.detail ?? "账户已创建，但登录失败");
+      setApiToken(session.access_token as string);
+      setPassword("");
+      setMessage(`账户已创建并登录：${session.user.username}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "账户创建失败");
+    } finally {
+      setAuthBusy(false);
+    }
   }
 
   async function createLife() {
@@ -144,24 +197,33 @@ export default function App() {
     return (
       <main className="shell">
         <header className="topbar">
-          <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>SECURE SIMULATION ACCESS</small></div></div>
-          <div className="connection"><span className="pulse" /> API GATE <b>LOCKED</b></div>
+          <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>SECURE ACCOUNT ACCESS</small></div></div>
+          <div className="connection"><span className="pulse" /> ACCOUNT GATE <b>LOCKED</b></div>
         </header>
         <section className="hero">
-          <div className="eyebrow"><span /> AUTHENTICATED CONTROL PLANE</div>
-          <h1>安全访问 <em>数字生命</em></h1>
-          <p>请输入本地部署时配置的 API 访问令牌。令牌仅保存在当前页面内存中，刷新页面后需要重新输入。</p>
+          <div className="eyebrow"><span /> PERSONAL DIGITAL LIFE ACCOUNT</div>
+          <h1>登录 <em>数字生命</em></h1>
+          <p>使用独立账户访问你的数字生命实例。账户令牌只保存在当前页面内存中，刷新后需要重新登录。</p>
         </section>
         <section className="panel auth-panel">
-          <div className="panel-head"><span><Radio size={15}/> API AUTHENTICATION</span><span className="live-tag">TOKEN REQUIRED</span></div>
-          <form className="auth-form" onSubmit={(event) => { event.preventDefault(); if (tokenInput.trim().length >= 32) { setApiToken(tokenInput.trim()); setMessage("访问令牌已载入当前页面"); } }}>
-            <label htmlFor="api-token">部署 API_AUTH_TOKEN</label>
-            <input id="api-token" type="password" autoComplete="off" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)} placeholder="输入至少 32 个字符的访问令牌" />
-            <button className="primary wide" type="submit" disabled={tokenInput.trim().length < 32}>解锁控制中心</button>
+          <div className="panel-head"><span><Radio size={15}/> ACCOUNT LOGIN</span><span className="live-tag">8 HOUR SESSION</span></div>
+          <form className="auth-form" onSubmit={loginAccount}>
+            <label htmlFor="account-username">账户名称</label>
+            <input id="account-username" autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} placeholder="输入账户名称" />
+            <label htmlFor="account-password">账户密码</label>
+            <input id="account-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="至少 12 个字符" />
+            <button className="primary wide" type="submit" disabled={authBusy || username.trim().length < 3 || password.length < 12}>{authBusy ? "AUTHENTICATING..." : "登录控制中心"}</button>
           </form>
-          <p className="auth-note">不要将令牌发送给他人、粘贴到公开页面，或保存到浏览器持久化存储。此令牌是共享部署凭据，不代表独立用户身份。</p>
+          <div className="auth-divider">首次使用 · 创建账户</div>
+          <form className="auth-form" onSubmit={registerAccount}>
+            <label htmlFor="bootstrap-token">部署初始化密钥 API_AUTH_TOKEN</label>
+            <input id="bootstrap-token" type="password" autoComplete="off" value={bootstrapToken} onChange={event => setBootstrapToken(event.target.value)} placeholder="仅首次创建账户时需要" />
+            <button className="secondary wide" type="submit" disabled={authBusy || bootstrapToken.trim().length < 32 || username.trim().length < 3 || password.length < 12}>创建账户并登录</button>
+          </form>
+          <p className="auth-note">账户创建需要部署者提供的初始化密钥。密码使用 scrypt 哈希保存；登录令牌有效期为 8 小时，不会写入浏览器持久化存储。请勿通过不可信网络传输初始化密钥或密码。</p>
+          <p className="console-message">{message}</p>
         </section>
-        <footer><span>MY DIGITAL LIFE © 2026</span><span>LOCAL ACCESS · TOKEN NOT PERSISTED</span></footer>
+        <footer><span>MY DIGITAL LIFE © 2026</span><span>USER-BOUND ENTITIES · MEMORY-ONLY SESSION</span></footer>
       </main>
     );
   }
