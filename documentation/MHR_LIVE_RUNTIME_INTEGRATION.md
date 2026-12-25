@@ -91,3 +91,10 @@ The main application now mounts `MhrNativeViewport` rather than requiring the pl
 This is intentionally a **single neutral inference**, not a continuous animation loop. The standalone `MhrNativeSurfaceController` owns one persistent mesh, rejects overlapping requests and vertex-count mismatches, and exposes explicit pause/resume/stop/dispose lifecycle operations. Live pose updates, action-to-MHR parameter mapping, and continuous frame scheduling remain separate next steps. The existing GLTF `HumanViewport` remains available as a distinct path for licensed target characters and reviewed retargeting.
 
 The viewport can only show a real human surface after the user has installed the licensed MHR LOD 1 runtime assets under `runtime-assets/mhr/assets` and started the optional Compose profile. Missing assets or an unavailable runtime are reported visibly; the UI does not substitute a fake human mesh.
+
+
+## Semantic facial expression control
+
+The MHR service exposes `GET /api/v1/metadata`, sourced from the installed official MHR package's `FACE_EXPRESSION_NAMES`. The browser loads all 72 semantic names and offers a one-expression-at-a-time control. Applying a value sends a new one-shot inference with a 72-element expression vector, setting the selected coefficient and zeroing the others. The official MHR v1.x Web Viewer defines the expression coefficient range as [-1, 1]; this UI follows that range. These are artist-authored semantic blendshapes, not generic PCA dimensions.
+
+The control is deliberately explicit (select, adjust, apply) so slider movement does not flood the CPU inference service. Continuous facial animation, speech-driven visemes, and combining multiple simultaneous expressions are not implemented yet.
