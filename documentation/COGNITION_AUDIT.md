@@ -66,3 +66,9 @@ Additional control hardening: on owner-bound entities, the legacy command, execu
 
 
 Each plan step now retains its own result_detail alongside its terminal status and revision. This preserves intermediate-step reports even when the executor advances to the next step. The value remains explicitly client-reported evidence, not independently verified physical truth; the plan read model exposes it for audit.
+
+
+- Migration 0025 creates the one-time plan execution orchestration record.
+- Migration 0026 permits an active plan step to be marked cancelled during emergency stop.
+- Migration 0027 adds nullable per-step result detail so intermediate client reports are retained after the executor advances.
+- The web control center now lists approved plans, runs the read-only preflight, and requires a deliberate owner click to start. It sends exactly one action request to the MHR viewport at a time and submits a result before requesting the next step. Logging out during a plan first requests emergency stop.
