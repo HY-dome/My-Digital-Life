@@ -586,3 +586,14 @@ def test_structured_observation_rejects_naive_time_and_unknown_fields():
         },
     )
     assert unknown_field.status_code == 422
+
+    oversized_details = client.post(
+        f"/api/v1/life/{entity_id}/observations",
+        json={
+            "modality": "vision",
+            "content": "An observation.",
+            "source": "camera-front",
+            "details": {"payload": "x" * 4100},
+        },
+    )
+    assert oversized_details.status_code == 422
