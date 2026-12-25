@@ -117,3 +117,11 @@ The decision log is append-only by application contract: the review service expo
 - A proposal can execute only once. The status, resulting pose revision and execution timestamp are persisted with the pose update.
 - Execution changes only the sandbox skeleton pose. It does not call physical hardware, external services, or actuators.
 - The correction is a bounded heuristic. Execution triggers a new persisted balance measurement and reports before/after margin and stability; do not assume the correction improved stability.
+
+
+### Approved balance correction execution boundary
+
+- Only a proposal in `approved` state can be applied, and only once. The service rechecks the source pose and balance revisions before changing the sandbox pose.
+- Review and execution are internal service functions, not public API endpoints. A `reviewer_id` string is currently an audit label and is not proof of authenticated identity; do not expose these functions through HTTP until reviewer roles, ownership authorization, rate limiting and append-only decision auditing are implemented.
+- Execution affects only the persisted simulation pose. There is no physical actuator connection. The resulting balance is remeasured and stored; a measured improvement is not a guarantee of safe or human-realistic motion.
+- The correction heuristic remains experimental and must not control robots, prostheses, or real-world machinery.
