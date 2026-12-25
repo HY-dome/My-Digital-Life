@@ -1,0 +1,82 @@
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+client = TestClient(app)
+
+
+def create_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    return response.json()["entity_id"]
+
+
+def test_memory_create_search_recall_and_archive():
+    entity_id = create_life()
+    created = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "episodic",
+            "memory_tier": "long_term",
+            "content": "The character explored the northern forest and found a river.",
+            "importance": 0.9,
+            "confidence": 0.95,
+            "source": "simulation_event",
+            "context": {"region": "north", "weather": "rain"},
+        },
+    )
+    assert created.status_code == 200
+    memory = created.json()
+    assert memory["recall_count"] == 0
+    memory_id = memory["memory_id"]
+
+    found = client.get(
+        f"/api/v1/life/{entity_id}/memories",
+        params={"memory_type": "episodic", "query": "northern forest"},
+    )
+    assert found.status_code == 200
+    assert len(found.json()) == 1
+    assert found.json()[0]["memory_id"] == memory_id
+
+    recalled = client.post(
+        f"/api/v1/life/{entity_id}/memories/{memory_id}/recall"
+    )
+    assert recalled.status_code == 200
+    assert recalled.json()["recall_count"] == 1
+    assert recalled.json()["last_recalled_at"] is not None
+
+    archived = client.post(
+        f"/api/v1/life/{entity_id}/memories/{memory_id}/archive"
+    )
+    assert archived.status_code == 200
+    assert archived.json()["is_archived"] is True
+
+    hidden = client.get(f"/api/v1/life/{entity_id}/memories")
+    assert hidden.status_code == 200
+    assert hidden.json() == []
+
+    included = client.get(
+        f"/api/v1/life/{entity_id}/memories",
+        params={"include_archived": "true"},
+    )
+    assert len(included.json()) == 1
+
+
+def test_memory_requires_existing_life_and_rejects_invalid_expiry():
+    missing = client.post(
+        "/api/v1/life/not-a-real-life/memories",
+        json={"memory_type": "episodic", "content": "orphan memory"},
+    )
+    assert missing.status_code == 404
+
+    entity_id = create_life()
+    invalid = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "semantic",
+            "content": "invalid time range",
+            "occurred_at": "2026-12-25T12:00:00Z",
+            "expires_at": "2026-12-24T12:00:00Z",
+        },
+    )
+    assert invalid.status_code == 422
