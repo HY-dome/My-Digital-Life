@@ -3,7 +3,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from app.schemas import DeformRequest
+from schemas import DeformRequest
 
 
 def valid_payload():
