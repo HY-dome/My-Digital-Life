@@ -176,3 +176,83 @@ def test_simulation_step_rejects_unbounded_delta_and_velocity():
         )
         with pytest.raises(SimulationWorldError, match="Velocity components"):
             step_simulation(db, entity_id=entity_id, simulation_id=sim["simulation_id"], delta_seconds=0.1)
+
+
+
+def test_articulated_body_forward_kinematics_and_joint_limits_are_persisted():
+    import math
+    from app.ai.body_kinematics import apply_body_pose, register_body_rig
+    from app.models import BodyPoseRecord
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="humanoid",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], rig_format="generic_local_v1",
+            joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "hand", "parent_index": 0,
+                 "local_position_m": [1, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+            joint_limits={"hand": {"min": [-0.2, -0.2, -0.25], "max": [0.2, 0.2, 0.25]}},
+        )
+        pose = apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"],
+            rotations={
+                "root": [0, 0, math.sin(math.pi / 4), math.cos(math.pi / 4)],
+                "hand": [0, 0, math.sin(0.5), math.cos(0.5)],
+            },
+        )
+        stored = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"], revision=1).one()
+    hand = pose["global_transforms"][1]
+    assert pose["revision"] == 1
+    assert hand["global_position_m"][0] == pytest.approx(0.0, abs=1e-6)
+    assert hand["global_position_m"][1] == pytest.approx(1.0, abs=1e-6)
+    assert pose["limit_hits"][0]["joint"] == "hand"
+    assert pose["limit_hits"][0]["applied_euler_xyz"][2] == pytest.approx(0.25)
+    assert stored.global_transforms == pose["global_transforms"]
+
+
+def test_body_rig_rejects_cycles_and_cross_entity_access():
+    from app.ai.body_kinematics import BodyKinematicsError, apply_body_pose, register_body_rig
+
+    entity_id = create_life()
+    other_entity_id = create_life()
+    sim = make_simulation(entity_id)
+    other_sim = make_simulation(other_entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="humanoid",
+        )
+        invalid_joints = [
+            {"index": 0, "name": "root", "parent_index": 1,
+             "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            {"index": 1, "name": "child", "parent_index": 0,
+             "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+        ]
+        with pytest.raises(BodyKinematicsError, match="exactly one root"):
+            register_body_rig(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                object_id=agent["object_id"], joints=invalid_joints,
+            )
+        valid = [{
+            "index": 0, "name": "root", "parent_index": -1,
+            "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1],
+        }]
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], joints=valid,
+        )
+        with pytest.raises(BodyKinematicsError, match="not found"):
+            apply_body_pose(
+                db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+                rig_id=rig["rig_id"], rotations={},
+            )
