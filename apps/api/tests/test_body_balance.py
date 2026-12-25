@@ -172,6 +172,8 @@ def test_unstable_pose_generates_bounded_review_only_correction():
         stored = db.query(BalanceControlProposalRecord).filter_by(
             proposal_id=proposal["proposal_id"],
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Review the proposed balance correction")
     assert proposal["proposal_status"] == "pending_human_review"
     assert proposal["side_effects_allowed"] is False
     assert proposal["control_joint_name"] == "pelvis"
@@ -180,6 +182,9 @@ def test_unstable_pose_generates_bounded_review_only_correction():
     assert after.revision == before.revision
     assert stored.status == "pending"
     assert stored.source_balance_revision == 1
+    sensed = cognition["simulation_world"]["articulated_bodies"][0]["balance_control_proposal"]
+    assert sensed["proposal_id"] == proposal["proposal_id"]
+    assert sensed["status"] == "pending"
 
 
 def test_balance_correction_requires_fresh_balance_and_known_control_joint():
