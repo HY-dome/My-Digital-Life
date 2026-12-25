@@ -15,7 +15,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
-from tools.audit_human_glb import audit
+try:
+    from tools.audit_human_glb import audit
+except ModuleNotFoundError:  # direct invocation: python tools/export_mhr_asset.py
+    from audit_human_glb import audit
 
 
 def run_export(
