@@ -123,3 +123,71 @@ def test_environment_router_rejects_missing_provider_secret(monkeypatch):
     monkeypatch.delenv("MISSING_AI_SECRET", raising=False)
     with pytest.raises(ValueError):
         build_router_from_environment()
+
+
+def test_provider_capabilities_are_explicitly_text_only():
+    from app.ai.contracts import ModelCapabilities
+
+    provider = MockProvider()
+    assert provider.capabilities.supports("text")
+    assert not provider.capabilities.supports("image")
+    assert not provider.capabilities.supports("audio")
+    assert ModelCapabilities(modalities=frozenset({"text", "image"})).supports("image")
+
+
+def test_perception_input_requires_consent_timezone_and_matching_media_type():
+    from datetime import datetime, timezone
+    from pydantic import ValidationError
+    from app.ai.contracts import PerceptionInput
+
+    valid = PerceptionInput(
+        modality="image",
+        media_ref="asset:camera-front:001",
+        mime_type="image/webp",
+        captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        source="camera-front",
+        consent_granted=True,
+        size_bytes=1024,
+    )
+    assert valid.media_ref == "asset:camera-front:001"
+
+    base = valid.model_dump()
+    base["consent_granted"] = False
+    with pytest.raises(ValidationError):
+        PerceptionInput.model_validate(base)
+
+    base = valid.model_dump()
+    base["captured_at"] = datetime(2026, 12, 26, 12, 0)
+    with pytest.raises(ValidationError):
+        PerceptionInput.model_validate(base)
+
+    base = valid.model_dump()
+    base["mime_type"] = "audio/webm"
+    with pytest.raises(ValidationError):
+        PerceptionInput.model_validate(base)
+
+    base = valid.model_dump()
+    base["media_ref"] = "https://untrusted.example/media"
+    with pytest.raises(ValidationError):
+        PerceptionInput.model_validate(base)
+
+
+def test_audio_perception_input_requires_bounded_duration():
+    from datetime import datetime, timezone
+    from pydantic import ValidationError
+    from app.ai.contracts import PerceptionInput
+
+    payload = {
+        "modality": "audio",
+        "media_ref": "asset:mic:002",
+        "mime_type": "audio/webm",
+        "captured_at": datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        "source": "microphone",
+        "consent_granted": True,
+        "size_bytes": 2048,
+        "duration_ms": 10_000,
+    }
+    assert PerceptionInput.model_validate(payload).duration_ms == 10_000
+    payload["duration_ms"] = 30_001
+    with pytest.raises(ValidationError):
+        PerceptionInput.model_validate(payload)
