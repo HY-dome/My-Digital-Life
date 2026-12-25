@@ -14,3 +14,4 @@
 - Add memory API tests and document the current deterministic retrieval limits and future consolidation/vector-search milestones.
 - Automatically convert completed, failed, and cancelled action outcomes into short-term episodic records; apply default working/short-term retention windows.
 - Add persistent goal records with guarded status transitions and structured, approval-gated draft plans with ordered steps; plans are not executable.
+- Add bounded motivational drive profiles (energy, social, safety, comfort, curiosity, competence) with reasoned updates and append-only revision history.
