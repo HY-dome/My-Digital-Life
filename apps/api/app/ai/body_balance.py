@@ -202,7 +202,15 @@ def evaluate_body_balance(
         transform = transforms.get(segment["joint_name"])
         if transform is None:
             raise BodyBalanceError("A configured mass segment is missing from the latest pose")
-        offset = _qrotate(transform["global_rotation_xyzw"], segment["local_com_offset_m"])
+        # Local center-of-mass offsets live in the joint's local coordinate
+        # frame. Apply the accumulated uniform scale before rotating into
+        # world space, matching the attachment transform used by muscle dynamics.
+        global_scale = float(transform.get("global_scale", 1.0))
+        scaled_offset = [
+            component * global_scale
+            for component in segment["local_com_offset_m"]
+        ]
+        offset = _qrotate(transform["global_rotation_xyzw"], scaled_offset)
         center = [
             transform["global_position_m"][axis] + offset[axis]
             for axis in range(3)
