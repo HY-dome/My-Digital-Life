@@ -30,3 +30,4 @@
 - Add a browser token-entry gate that keeps the shared API bearer token in memory only and attaches it to life API requests; invalid credentials return the UI to the locked state.
 - Add bootstrap-authorized individual accounts, scrypt password hashing, signed eight-hour account tokens, current-account lookup, and per-user life-entity ownership enforcement.
 - Add browser account login and account creation while keeping account tokens in memory only; document remaining identity-security hardening.
+- Add persisted revocable user sessions, session-ID-bound signed tokens, per-request session validation, and server-side logout; add browser logout control.
