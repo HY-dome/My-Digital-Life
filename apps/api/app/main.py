@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
-from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, utc_now
+from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_user_id, hash_password, verify_access_token
+from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -28,6 +29,8 @@ async def require_api_bearer_token(request: Request, call_next):
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
         return await call_next(request)
+    if request.url.path in {"/api/v1/auth/register", "/api/v1/auth/login"}:
+        return await call_next(request)
 
     configured_token = os.getenv("API_AUTH_TOKEN", "")
     if len(configured_token) < 32:
@@ -38,18 +41,47 @@ async def require_api_bearer_token(request: Request, call_next):
 
     authorization = request.headers.get("authorization", "")
     scheme, separator, supplied_token = authorization.partition(" ")
-    if (
-        not separator
-        or scheme.lower() != "bearer"
-        or not secrets.compare_digest(supplied_token, configured_token)
-    ):
-        return JSONResponse(
-            status_code=401,
-            content={"detail": "A valid bearer token is required"},
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return await call_next(request)
+    if not separator or scheme.lower() != "bearer":
+        return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
+    is_admin = len(configured_token) >= 32 and secrets.compare_digest(supplied_token, configured_token)
+    user_id = None if is_admin else verify_access_token(supplied_token)
+    if not is_admin and user_id is None:
+        return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
+    if user_id is not None:
+        with SessionLocal() as db:
+            user = db.get(UserRecord, user_id)
+            if user is None or not user.is_active:
+                return JSONResponse(status_code=401, content={"detail": "User account is inactive"})
+    token = current_user_id.set(user_id)
+    try:
+        return await call_next(request)
+    finally:
+        current_user_id.reset(token)
 
+
+
+class RegisterRequest(BaseModel):
+    bootstrap_token: str = Field(min_length=32, max_length=512)
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=256)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class AuthUserState(BaseModel):
+    user_id: str
+    username: str
+    is_active: bool
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: int
+    user: AuthUserState
 
 
 class LifeState(BaseModel):
@@ -266,6 +298,9 @@ def _get_life(db, entity_id: str, *, lock: bool = False) -> LifeRecord:
     statement = select(LifeRecord).where(LifeRecord.entity_id == entity_id)
     if lock:
         statement = statement.with_for_update()
+    owner_id = current_user_id.get()
+    if owner_id is not None:
+        statement = statement.where(LifeRecord.owner_user_id == owner_id)
     state = db.scalar(statement)
     if state is None:
         raise HTTPException(status_code=404, detail="Digital life not found")
@@ -276,6 +311,44 @@ def _snapshot(state: LifeRecord) -> LifeState:
     return LifeState.model_validate(state)
 
 
+@app.post("/api/v1/auth/register", response_model=AuthUserState)
+def register_account(payload: RegisterRequest):
+    bootstrap = os.getenv("API_AUTH_TOKEN", "")
+    if len(bootstrap) < 32 or not secrets.compare_digest(payload.bootstrap_token, bootstrap):
+        raise HTTPException(status_code=403, detail="Invalid account registration bootstrap credential")
+    with SessionLocal() as db:
+        if db.scalar(select(UserRecord).where(UserRecord.username == payload.username)):
+            raise HTTPException(status_code=409, detail="Username is already registered")
+        user = UserRecord(user_id=str(uuid4()), username=payload.username, password_hash=hash_password(payload.password), is_active=True)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active)
+
+
+@app.post("/api/v1/auth/login", response_model=AuthTokenResponse)
+def login_account(payload: LoginRequest):
+    with SessionLocal() as db:
+        try:
+            user = authenticate_user(db, payload.username, payload.password)
+        except InvalidCredentials:
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+        token, expires = create_access_token(user.user_id)
+        return AuthTokenResponse(access_token=token, expires_at=expires, user=AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active))
+
+
+@app.get("/api/v1/auth/me", response_model=AuthUserState)
+def current_account():
+    user_id = current_user_id.get()
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="User account token required")
+    with SessionLocal() as db:
+        user = db.get(UserRecord, user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="User account is inactive")
+        return AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active)
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "my-digital-life-api", "version": "0.2.0"}
@@ -284,7 +357,7 @@ def health():
 @app.post("/api/v1/life", response_model=LifeState)
 def create_life():
     with SessionLocal() as db:
-        state = LifeRecord(entity_id=str(uuid4()))
+        state = LifeRecord(entity_id=str(uuid4()), owner_user_id=current_user_id.get())
         db.add(state)
         db.commit()
         db.refresh(state)
