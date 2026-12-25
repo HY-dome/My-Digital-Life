@@ -787,3 +787,22 @@ def test_plan_execution_preflight_marks_supported_simulated_plan_ready_without_d
         life = db.get(LifeRecord, entity_id)
         assert life.execution_id is None
         assert life.execution_status == "idle"
+
+
+
+def test_plan_execution_preflight_blocks_unimplemented_action_parameters():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK"])
+    with SessionLocal() as db:
+        plan = db.get(PlanRecord, plan_id)
+        plan.steps[0].parameters = {"speed": 0.7}
+        db.commit()
+
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    response = owner_client.get(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight"
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["ready"] is False
+    assert "step_0:action_parameters_not_supported_by_current_runtime" in result["blockers"]
+    assert result["execution_started"] is False
