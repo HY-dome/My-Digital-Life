@@ -515,3 +515,61 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
         assert stored.status == "draft"
         assert stored.approval_required is True
         assert stored.source_proposal_id == planner_id
+
+
+def test_structured_observation_is_persisted_with_provenance_and_uncertainty():
+    entity_id = create_life()
+    response = client.post(
+        f"/api/v1/life/{entity_id}/observations",
+        json={
+            "modality": "vision",
+            "content": "A chair is visible near the east wall.",
+            "source": "camera-front",
+            "observed_at": "2026-12-25T12:00:00Z",
+            "confidence": 0.72,
+            "uncertainty": "Object identity and distance are approximate.",
+            "details": {"label": "chair", "estimated_distance_m": 2.4},
+        },
+    )
+    assert response.status_code == 200
+    memory = response.json()
+    assert memory["memory_type"] == "episodic"
+    assert memory["memory_tier"] == "long_term"
+    assert memory["confidence"] == 0.72
+    assert memory["source"] == "observation:camera-front"
+    assert memory["context"]["schema"] == "digital-life.observation.v1"
+    assert memory["context"]["modality"] == "vision"
+    assert memory["context"]["evidence_status"] == "unverified_observation"
+    assert memory["context"]["uncertainty"] == "Object identity and distance are approximate."
+
+    listed = client.get(
+        f"/api/v1/life/{entity_id}/memories",
+        params={"memory_type": "episodic", "query": "chair"},
+    )
+    assert listed.status_code == 200
+    assert any(item["memory_id"] == memory["memory_id"] for item in listed.json())
+
+
+def test_structured_observation_rejects_naive_time_and_unknown_fields():
+    entity_id = create_life()
+    naive_time = client.post(
+        f"/api/v1/life/{entity_id}/observations",
+        json={
+            "modality": "audio",
+            "content": "A sound was detected.",
+            "source": "microphone",
+            "observed_at": "2026-12-25T12:00:00",
+        },
+    )
+    assert naive_time.status_code == 422
+
+    unknown_field = client.post(
+        f"/api/v1/life/{entity_id}/observations",
+        json={
+            "modality": "audio",
+            "content": "A sound was detected.",
+            "source": "microphone",
+            "unreviewed_truth": True,
+        },
+    )
+    assert unknown_field.status_code == 422
