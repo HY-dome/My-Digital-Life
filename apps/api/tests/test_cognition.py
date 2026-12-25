@@ -217,3 +217,28 @@ def test_goal_recommendations_exclude_paused_and_completed_goals():
     ranked = client.get(f"/api/v1/life/{entity_id}/goals/recommendations")
     assert ranked.status_code == 200
     assert ranked.json() == []
+
+
+
+def test_cognition_api_requires_explicit_agent_model_configuration(monkeypatch):
+    entity_id = create_life()
+    monkeypatch.delenv("AI_AGENT_MODELS_JSON", raising=False)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/cognition/cycles",
+        json={"objective": "Observe the room", "observations": {"scene": "room"}},
+    )
+    assert response.status_code == 503
+    assert "AI_AGENT_MODELS_JSON" in response.json()["detail"]
+
+
+def test_cognition_audit_api_is_scoped_to_life_owner():
+    entity_id = create_life()
+    missing = client.get(
+        f"/api/v1/life/{entity_id}/cognition/cycles/not-a-cycle"
+    )
+    assert missing.status_code == 404
+    other_entity = create_life()
+    cross_entity = client.get(
+        f"/api/v1/life/{other_entity}/cognition/cycles/not-a-cycle"
+    )
+    assert cross_entity.status_code == 404
