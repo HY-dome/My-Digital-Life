@@ -12,6 +12,11 @@ import {
   type MhrMotionPlaybackState,
   type MhrPoseParameterLimit
 } from "./mhr-motion-timeline";
+import {
+  MHR_MOTION_DOCUMENT_MAX_BYTES,
+  parseMhrMotionDocument,
+  serializeMhrMotionDocument
+} from "./mhr-motion-document";
 
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
@@ -39,6 +44,7 @@ export default function MhrNativeViewport() {
   const [vertexCount, setVertexCount] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
   const [expressions, setExpressions] = useState<string[]>([]);
+  const [modelFamily, setModelFamily] = useState("");
   const [selectedExpression, setSelectedExpression] = useState("");
   const [identityCoefficients, setIdentityCoefficients] = useState<number[]>(Array(45).fill(0));
   const [selectedIdentityIndex, setSelectedIdentityIndex] = useState(0);
@@ -63,6 +69,8 @@ export default function MhrNativeViewport() {
   }]);
   const [motionDurationMs, setMotionDurationMs] = useState(2000);
   const [captureTimeMs, setCaptureTimeMs] = useState(1000);
+  const [selectedMotionKeyframeTime, setSelectedMotionKeyframeTime] = useState(0);
+  const motionImportInputRef = useRef<HTMLInputElement>(null);
   const [timelinePositionMs, setTimelinePositionMs] = useState(0);
   const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
@@ -124,6 +132,7 @@ export default function MhrNativeViewport() {
     surfaceRef.current = surface;
     setSurfaceReady(false);
     setExpressions([]);
+    setModelFamily("");
     setPoseParameters([]);
     setPoseLimits([]);
     setPoseCoefficients(Array(204).fill(0));
@@ -147,6 +156,7 @@ export default function MhrNativeViewport() {
         ]);
         if (!metadataResponse.ok) throw new Error(`MHR metadata request failed with HTTP ${metadataResponse.status}`);
         const metadata = await metadataResponse.json() as {
+          model_family?: unknown;
           face_expression_names?: unknown;
           identity_coefficient_count?: unknown;
           identity_coefficient_range?: unknown;
@@ -180,6 +190,10 @@ export default function MhrNativeViewport() {
           throw new Error("MHR runtime returned invalid pose parameter metadata");
         }
         if (disposed || !response) return;
+        if (typeof metadata.model_family !== "string" || !metadata.model_family.trim()) {
+          throw new Error("MHR runtime returned invalid model family metadata");
+        }
+        setModelFamily(metadata.model_family);
         setExpressions(metadata.face_expression_names as string[]);
         setSelectedExpression((metadata.face_expression_names as string[])[0]);
         setIdentityRange(identityRange as { min: number; max: number });
@@ -328,6 +342,7 @@ export default function MhrNativeViewport() {
         .sort((left, right) => left.timeMs - right.timeMs);
       return next;
     });
+    setSelectedMotionKeyframeTime(captureTimeMs);
     setTimelinePositionMs(captureTimeMs);
     setStatus(`MOTION KEYFRAME CAPTURED · ${(captureTimeMs / 1000).toFixed(2)} S`);
   };
@@ -418,6 +433,84 @@ export default function MhrNativeViewport() {
     setPlaybackState("stopped");
   };
 
+  const selectMotionKeyframe = (frame: MhrMotionFrame) => {
+    if (playbackState === "playing" || motionInferenceBusy) return;
+    setSelectedMotionKeyframeTime(frame.timeMs);
+    setCaptureTimeMs(frame.timeMs);
+  };
+
+  const deleteSelectedMotionKeyframe = () => {
+    if (selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy) return;
+    playbackControllerRef.current?.dispose();
+    playbackControllerRef.current = null;
+    playbackClipRevisionRef.current = -1;
+    setMotionClipRevision((revision) => revision + 1);
+    setMotionFrames((frames) => frames.filter((frame) => frame.timeMs !== selectedMotionKeyframeTime));
+    setSelectedMotionKeyframeTime(0);
+    setCaptureTimeMs(0);
+    setStatus("MOTION KEYFRAME DELETED");
+  };
+
+  const exportMotionClip = () => {
+    if (motionFrames.length < 2 || !modelFamily || poseLimits.length !== 204) return;
+    try {
+      const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
+      validateMhrMotionClip(clip, { identityMin: identityRange.min, identityMax: identityRange.max, poseLimits });
+      const json = serializeMhrMotionDocument(clip, modelFamily);
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `mhr-motion-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+      setStatus("MHR MOTION JSON EXPORTED");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Motion export failed");
+    }
+  };
+
+  const importMotionClip = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (file.size > MHR_MOTION_DOCUMENT_MAX_BYTES) {
+      setError("MHR motion JSON exceeds the 8 MiB import limit");
+      return;
+    }
+    try {
+      if (!modelFamily || poseLimits.length !== 204) throw new Error("Complete MHR model metadata is required before import");
+      const source = await file.text();
+      const clip = parseMhrMotionDocument(source, modelFamily, {
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+      playbackControllerRef.current?.dispose();
+      playbackControllerRef.current = null;
+      playbackClipRevisionRef.current = -1;
+      setMotionClipRevision((revision) => revision + 1);
+      setMotionDurationMs(clip.durationMs);
+      setMotionFrames(clip.keyframes.map((frame) => ({
+        timeMs: frame.timeMs,
+        identityCoeffs: [...frame.identityCoeffs],
+        modelParameters: [...frame.modelParameters],
+        faceExpressionCoeffs: [...frame.faceExpressionCoeffs]
+      })));
+      setSelectedMotionKeyframeTime(0);
+      setCaptureTimeMs(0);
+      setTimelinePositionMs(0);
+      setPlaybackState("stopped");
+      setError("");
+      setStatus(`MHR MOTION JSON IMPORTED · ${clip.keyframes.length} KEYFRAMES`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Motion import failed");
+    }
+  };
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
 
   return (
@@ -467,7 +560,7 @@ export default function MhrNativeViewport() {
             <label>MOTION TIMELINE</label>
             <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} S</output>
           </div>
-          <input aria-label="MHR motion clip duration" type="range" min="1000" max="10000" step="250" value={motionDurationMs} onChange={(event) => {
+          <input aria-label="MHR motion clip duration" type="range" min="1000" max="600000" step="250" value={motionDurationMs} onChange={(event) => {
             const duration = Number(event.target.value);
             playbackControllerRef.current?.dispose();
             playbackControllerRef.current = null;
@@ -476,11 +569,26 @@ export default function MhrNativeViewport() {
             setMotionDurationMs(duration);
             setCaptureTimeMs((value) => Math.min(value, duration));
             setMotionFrames((frames) => frames.filter((frame) => frame.timeMs <= duration));
+            setSelectedMotionKeyframeTime((time) => Math.min(time, duration));
           }} disabled={playbackState === "playing" || motionInferenceBusy}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
           <label className="mhr-motion-time-label">CAPTURE AT {(captureTimeMs / 1000).toFixed(2)} S</label>
           <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy}/>
           <small>{motionFrames.length} KEYFRAMES · {poseLimits.filter((limit) => limit.bounded).length}/204 POSE RANGES VERIFIED</small>
+          <div className="mhr-motion-keyframes" aria-label="Captured motion keyframes">
+            {motionFrames.map((frame) => <div className={selectedMotionKeyframeTime === frame.timeMs ? "mhr-motion-keyframe selected" : "mhr-motion-keyframe"} key={frame.timeMs}>
+              <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy}>
+                {(frame.timeMs / 1000).toFixed(2)} S
+              </button>
+              <small>{frame.timeMs === 0 ? "START" : "KEYFRAME"}</small>
+            </div>)}
+          </div>
+          <div className="mhr-motion-buttons">
+            <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy}>DELETE SELECTED</button>
+            <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy}>EXPORT JSON</button>
+            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy}>IMPORT JSON</button>
+            <input ref={motionImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importMotionClip(event)} hidden />
+          </div>
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
           <div className="mhr-motion-buttons">
             <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || motionFrames.length < 2}>PLAY</button>
