@@ -83,6 +83,45 @@ describe("MHR motion timeline", () => {
     expect(playback.state).toBe("stopped");
   });
 
+  it("does not overlap inference when resumed before an aborted request settles", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let finishFirst!: () => void;
+    let calls = 0;
+    const onFrame = vi.fn(() => {
+      calls += 1;
+      if (calls === 1) return new Promise<void>((resolve) => { finishFirst = resolve; });
+      return Promise.resolve();
+    });
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { minDispatchIntervalMs: 0 });
+    playback.play();
+    now = 10;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(calls).toBe(1);
+
+    playback.pause();
+    playback.play();
+    now = 20;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(calls).toBe(1);
+
+    finishFirst();
+    await Promise.resolve();
+    await Promise.resolve();
+    now = 30;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(calls).toBe(2);
+    playback.stop();
+  });
+
   it("pauses and aborts the active frame request", async () => {
     let now = 0;
     const callbacks: Array<(timestamp: number) => void> = [];
