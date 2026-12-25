@@ -22,7 +22,7 @@ triangle indices and winding, `refit_triangle_mesh_bvh` recomputes all node
 bounds while preserving the hierarchy partition. A topology change is
 rejected and requires a full rebuild; silently reusing stale bounds is not
 supported. Refit still costs work proportional to the hierarchy and faces in
-its leaves, and has not yet been benchmarked on production MHR meshes.
+its leaves, and has not yet been benchmarked on production MHR meshes. Differential tests compare randomized closest-point and segment queries against the brute-force implementation, both before deformation and after BVH refit; these are correctness checks, not performance benchmarks.
 
 This is still a geometry query accelerator, not a collision response solver.
 It does not compute signed distance, deformable contact, friction, tendon
