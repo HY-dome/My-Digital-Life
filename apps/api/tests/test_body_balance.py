@@ -72,6 +72,8 @@ def test_center_of_mass_and_two_foot_support_polygon_are_evaluated():
         stored = db.query(BodyBalanceFrameRecord).filter_by(
             rig_id=rig["rig_id"], revision=1,
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Check whether the body is balanced")
     assert result["balance_status"] == "sandbox_estimate_only"
     assert result["total_mass_kg"] == pytest.approx(10)
     assert result["center_of_mass_xyz_m"] == pytest.approx([0, 0.8, 0])
@@ -80,6 +82,9 @@ def test_center_of_mass_and_two_foot_support_polygon_are_evaluated():
     assert result["stability_margin_m"] == pytest.approx(0.05)
     assert result["stable"] is True
     assert stored.pose_revision == 1
+    sensed_balance = cognition["simulation_world"]["articulated_bodies"][0]["balance"]
+    assert sensed_balance["stable"] is True
+    assert sensed_balance["center_of_mass_xyz_m"] == pytest.approx([0, 0.8, 0])
 
 
 def test_center_of_mass_outside_support_region_is_unstable():
