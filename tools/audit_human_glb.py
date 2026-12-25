@@ -245,8 +245,20 @@ def _validate_references(document: dict[str, Any]) -> dict[str, Any]:
                     _index(accessor_ref, len(accessors),
                            f"meshes[{mesh_index}].primitives[{primitive_index}].targets[{target_index}].{semantic}")
 
+    for buffer_index, buffer in enumerate(buffers):
+        byte_length = buffer.get("byteLength")
+        if isinstance(byte_length, bool) or not isinstance(byte_length, int) or byte_length < 0:
+            raise GlbAuditError(f"buffers[{buffer_index}].byteLength must be a non-negative integer.")
     for view_index, view in enumerate(buffer_views):
-        _index(view.get("buffer"), len(buffers), f"bufferViews[{view_index}].buffer")
+        buffer_index = _index(view.get("buffer"), len(buffers), f"bufferViews[{view_index}].buffer")
+        byte_offset = view.get("byteOffset", 0)
+        byte_length = view.get("byteLength")
+        if isinstance(byte_offset, bool) or not isinstance(byte_offset, int) or byte_offset < 0:
+            raise GlbAuditError(f"bufferViews[{view_index}].byteOffset must be a non-negative integer.")
+        if isinstance(byte_length, bool) or not isinstance(byte_length, int) or byte_length < 1:
+            raise GlbAuditError(f"bufferViews[{view_index}].byteLength must be a positive integer.")
+        if byte_offset + byte_length > buffers[buffer_index]["byteLength"]:
+            raise GlbAuditError(f"bufferViews[{view_index}] extends beyond its buffer byteLength.")
     for accessor_index, accessor in enumerate(accessors):
         if "bufferView" in accessor:
             _index(accessor["bufferView"], len(buffer_views),
@@ -258,15 +270,17 @@ def _validate_references(document: dict[str, Any]) -> dict[str, Any]:
             raise GlbAuditError(f"accessors[{accessor_index}].count must be a positive integer.")
 
     bin_length = document.get("_audit_bin_chunk_length")
+    embedded = [buffer for buffer in buffers if "uri" not in buffer]
     if bin_length is not None:
         if not buffers:
             raise GlbAuditError("A GLB BIN chunk exists but the glTF document declares no buffers.")
-        embedded = [buffer for buffer in buffers if "uri" not in buffer]
         if len(embedded) != 1:
             raise GlbAuditError("A GLB BIN chunk must correspond to exactly one buffer without a URI.")
         byte_length = embedded[0].get("byteLength")
-        if not isinstance(byte_length, int) or byte_length < 0 or byte_length > bin_length:
+        if not isinstance(byte_length, int) or isinstance(byte_length, bool) or byte_length < 0 or byte_length > bin_length:
             raise GlbAuditError("The embedded buffer byteLength exceeds the GLB BIN chunk.")
+    elif embedded:
+        raise GlbAuditError("A buffer without a URI requires a GLB BIN chunk.")
 
     for animation_index, animation in enumerate(animations):
         samplers = _object_array(animation, "samplers")
