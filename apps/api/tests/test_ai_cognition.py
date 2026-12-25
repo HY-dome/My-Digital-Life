@@ -9,7 +9,7 @@ from app.models import AgentCycleRecord, AgentProposalRecord
 from app.main import app
 from fastapi.testclient import TestClient
 
-client = TestClient(app)
+client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
 
 class RoleAwareProvider:
