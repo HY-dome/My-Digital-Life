@@ -242,3 +242,10 @@ This is intentionally separate from `POST /api/v1/deform`: the topology is invar
 **Rendering rule:** MHR's forward pass returns the evaluated/deformed surface. Pair those positions with the matching native MHR topology and render as a standalone mesh. Do not attach the same already-deformed positions to an unrelated GLTF `SkinnedMesh` and apply the MHR pose again; that risks double deformation. A separate GLTF retargeting path remains possible, but it requires its own reviewed skeleton mapping and should not also consume the already-posed MHR surface as if it were a neutral bind-pose mesh.
 
 The topology route is covered at the engine-contract level by deterministic fake-model tests. A real-asset integration test and browser rendering check remain pending until the licensed MHR assets are installed.
+
+
+## Browser-native topology adapter
+
+The web client includes `apps/web/src/mhr-topology.ts`. `MhrTopologyClient` fetches the fixed topology once, validates the encoded uint32 index buffer and all index bounds, then creates a standalone indexed `THREE.BufferGeometry` with a correctly sized position attribute. The geometry can be retained while subsequent `/api/v1/deform` responses update its position attribute through `updateMhrVertexPositionsFromResponse()`.
+
+This adapter deliberately does not attach a skeleton or create a GLTF `SkinnedMesh`: MHR's deformation response is already evaluated geometry. It also does not start a request loop or create a material, scene object, or character controller. Those remain explicit viewport/application responsibilities. Tests cover index decoding, invalid indices, configured resource ceilings, endpoint failures and persistent geometry construction.
