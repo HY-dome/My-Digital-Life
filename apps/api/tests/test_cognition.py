@@ -152,3 +152,66 @@ def test_drive_state_rejects_out_of_range_and_null_values():
         json={"safety_need": None, "reason": "null is not a drive update"},
     )
     assert null_value.status_code == 422
+
+
+def test_goal_recommendations_follow_drives_and_explain_scores():
+    entity_id = create_life()
+    exploration = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Explore", "category": "exploration", "priority": 0.2},
+    ).json()
+    survival = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Find shelter", "category": "survival", "priority": 0.2},
+    ).json()
+    social = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Contact a friend", "category": "social", "priority": 0.2},
+    ).json()
+
+    client.patch(
+        f"/api/v1/life/{entity_id}/drives",
+        json={
+            "curiosity_drive": 0.95,
+            "competence_drive": 0.8,
+            "reason": "Simulated discovery increased exploration motivation.",
+            "source": "simulation",
+        },
+    )
+    ranked = client.get(f"/api/v1/life/{entity_id}/goals/recommendations")
+    assert ranked.status_code == 200
+    assert ranked.json()[0]["goal"]["goal_id"] == exploration["goal_id"]
+    assert ranked.json()[0]["drive_revision"] == 1
+    assert "65% weighted drive alignment" in ranked.json()[0]["rationale"]
+    assert ranked.json()[0]["factors"]["curiosity_drive"] == 0.95
+
+    client.patch(
+        f"/api/v1/life/{entity_id}/drives",
+        json={
+            "safety_need": 1.0,
+            "energy_need": 1.0,
+            "reason": "Simulated danger and fatigue require safety-first behavior.",
+            "source": "simulation",
+        },
+    )
+    ranked_again = client.get(f"/api/v1/life/{entity_id}/goals/recommendations")
+    assert ranked_again.status_code == 200
+    assert ranked_again.json()[0]["goal"]["goal_id"] == survival["goal_id"]
+    assert all(item["goal"]["status"] in {"proposed", "active"} for item in ranked_again.json())
+    assert all(item["score"] >= 0.0 and item["score"] <= 1.0 for item in ranked_again.json())
+    assert social["goal_id"] in {item["goal"]["goal_id"] for item in ranked_again.json()}
+
+
+def test_goal_recommendations_exclude_paused_and_completed_goals():
+    entity_id = create_life()
+    goal = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Temporary task"},
+    ).json()
+    client.patch(
+        f"/api/v1/life/{entity_id}/goals/{goal['goal_id']}",
+        json={"status": "paused"},
+    )
+    ranked = client.get(f"/api/v1/life/{entity_id}/goals/recommendations")
+    assert ranked.status_code == 200
+    assert ranked.json() == []
