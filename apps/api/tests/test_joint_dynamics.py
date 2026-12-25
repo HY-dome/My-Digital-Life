@@ -148,3 +148,41 @@ def test_body_control_rolls_back_muscle_frames_when_joint_step_fails(monkeypatch
             )
         assert db.query(MuscleActivationFrameRecord).count() == 0
         assert db.query(JointDynamicsFrameRecord).count() == 0
+
+
+def test_opposing_muscles_cancel_joint_torque_in_the_sandbox():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        common = {
+            "entity_id": entity_id, "simulation_id": simulation["simulation_id"],
+            "rig_id": rig["rig_id"], "origin_joint": "root",
+            "insertion_joint": "upper_arm", "target_joint": "upper_arm",
+            "max_isometric_force_n": 100, "optimal_fiber_length_m": 1,
+            "tendon_slack_length_m": 0, "pennation_angle_rad": 0,
+            "moment_arm_m": 0.05, "activation_tau_s": 0.04,
+        }
+        configure_muscle_profile(
+            db, name="elbow_flexor", torque_axis_xyz=[0, 0, 1], **common,
+        )
+        configure_muscle_profile(
+            db, name="elbow_extensor", torque_axis_xyz=[0, 0, -1], **common,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            excitations={"elbow_flexor": 1.0, "elbow_extensor": 1.0},
+            delta_seconds=0.05,
+        )
+
+    joint = result["joint_state"]["joint_states"][0]
+    assert len(result["muscle_state"]["muscles"]) == 2
+    assert joint["applied_torque_nm"][2] == pytest.approx(0.0, abs=1e-10)
+    assert joint["angular_velocity_xyz_rad_s"][2] == pytest.approx(0.0, abs=1e-10)
+    assert joint["angle_xyz_rad"][2] == pytest.approx(0.0, abs=1e-10)
