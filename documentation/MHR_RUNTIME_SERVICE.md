@@ -272,3 +272,6 @@ Without model assets, the endpoint still returns the package-provided 72 face-ex
 The browser exposes a one-parameter-at-a-time pose editor when the full metadata is available. The user selects one named parameter, adjusts it within the asset-derived limits, and explicitly applies one inference. Previously applied pose and facial-expression coefficients are preserved when changing the other control group. This is a low-level parameter editor, not a semantic WALK/SIT/WAVE action system; action presets, temporal interpolation and continuous frame scheduling remain future work.
 
 The 204 model inputs are not treated as 204 independently named joint Euler angles. MHR maps the input vector through its official parameter-transform matrix into the rig's local joint parameter representation. Parameter-to-joint influence metadata is derived from that matrix and is informational; it does not itself constitute a natural-language action mapping.
+
+
+The browser also exposes all 45 identity/body-shape blendshape coefficients using the official [-3, 3] range. These are latent coefficients, not direct anthropometric measurements. Identity, pose and expression values are preserved across their respective one-shot Apply operations.
