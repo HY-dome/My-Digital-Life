@@ -6,7 +6,8 @@ from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 
 from .agents import AgentRole, AgentRun, AgentRunner, AgentTask
 from .context import build_cognition_context
@@ -140,3 +141,50 @@ class CognitionService:
             runs=runs,
             status="completed",
         )
+
+
+def read_cycle_audit(db: Session, *, entity_id: str, cycle_id: str) -> dict[str, Any] | None:
+    """Read one cycle audit, strictly scoped to the owning life entity."""
+    cycle = db.scalar(
+        select(AgentCycleRecord)
+        .options(selectinload(AgentCycleRecord.proposals))
+        .where(
+            AgentCycleRecord.cycle_id == cycle_id,
+            AgentCycleRecord.entity_id == entity_id,
+        )
+    )
+    if cycle is None:
+        return None
+    return {
+        "cycle_id": cycle.cycle_id,
+        "entity_id": cycle.entity_id,
+        "objective": cycle.objective,
+        "status": cycle.status,
+        "context_snapshot": cycle.context_snapshot,
+        "observations": cycle.observations,
+        "outcome": cycle.outcome,
+        "error": cycle.error,
+        "started_at": cycle.started_at,
+        "finished_at": cycle.finished_at,
+        "proposals": [
+            {
+                "proposal_id": item.proposal_id,
+                "ordinal": item.ordinal,
+                "role": item.role,
+                "status": item.status,
+                "provider": item.provider,
+                "model": item.model,
+                "request_id": item.request_id,
+                "duration_ms": item.duration_ms,
+                "usage": item.usage,
+                "proposal": item.proposal,
+                "error": item.error,
+                "review_status": item.review_status,
+                "reviewed_by": item.reviewed_by,
+                "review_note": item.review_note,
+                "reviewed_at": item.reviewed_at,
+                "created_at": item.created_at,
+            }
+            for item in cycle.proposals
+        ],
+    }
