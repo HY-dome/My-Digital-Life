@@ -205,7 +205,7 @@ class OpenAICompatibleProvider:
         *,
         model: str,
     ) -> PerceptionResult:
-        """Analyze a transient image using a chat-completions vision payload."""
+        """Analyze transient image or audio using the declared provider modality."""
         if perception_input.modality == "audio":
             if not self.capabilities.supports("audio"):
                 raise ModelProviderError("This provider is not configured for audio perception")
