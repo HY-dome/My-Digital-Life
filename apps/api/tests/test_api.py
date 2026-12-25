@@ -60,3 +60,42 @@ def test_reset_returns_stopped_life_to_idle_without_autonomy():
     assert response.status_code == 200
     assert response.json()["status"] == "IDLE"
     assert response.json()["autonomy_enabled"] is False
+
+
+def test_pause_and_resume_life():
+    life = client.post("/api/v1/life").json()
+    paused = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "PAUSE", "parameters": {}},
+    )
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "PAUSED"
+
+    resumed = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "RESUME", "parameters": {}},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "IDLE"
+
+
+def test_resume_is_rejected_unless_paused():
+    life = client.post("/api/v1/life").json()
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "RESUME", "parameters": {}},
+    )
+    assert response.status_code == 409
+
+
+def test_stop_cannot_be_resumed_without_reset():
+    life = client.post("/api/v1/life").json()
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "STOP", "parameters": {}},
+    )
+    response = client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "RESUME", "parameters": {}},
+    )
+    assert response.status_code == 409
