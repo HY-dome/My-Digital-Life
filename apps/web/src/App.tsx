@@ -120,6 +120,7 @@ export default function App() {
 
   async function logoutAccount() {
     try {
+      if (activePlanExecutionRef.current) await command("STOP");
       await apiFetch("/api/v1/auth/logout", { method: "POST" });
     } finally {
       setApiToken("");
@@ -385,7 +386,7 @@ export default function App() {
           <div className="panel brain-panel">
             <div className="panel-head"><span><Brain size={15}/> 03 / COGNITIVE CORE</span></div>
             <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI RUNTIME</span></div>
-            <p>动作指令已连接 MHR 视口执行桥。每种动作仍须先注册经过人工语义审查的动作片段；未注册动作会明确失败。多智能体认知、记忆检索与规划模块尚待接入。</p>
+            <p>感知、情景记忆与多智能体认知已具备基础 API。已审批计划可由主人手动启动，并按步骤请求 MHR 视口执行；动作必须绑定经过人工语义审查的片段，客户端结果仍未独立验证。自主模式保持关闭。</p>
           </div>
         </aside>
       </section>
