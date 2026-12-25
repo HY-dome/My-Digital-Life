@@ -41,7 +41,7 @@ export class MhrNativeSurfaceController {
     if (this.currentState === "ready" || this.currentState === "paused") return;
     if (this.currentState === "stopped") throw new Error("MHR surface controller is stopped");
     const geometry = await this.topologyClient.load(options);
-    if (this.currentState === "disposed" || options.signal?.aborted) {
+    if (this.state === "disposed" || options.signal?.aborted) {
       geometry.dispose();
       throw new DOMException("MHR surface initialization aborted", "AbortError");
     }
