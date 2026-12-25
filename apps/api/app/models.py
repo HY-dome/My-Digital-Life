@@ -95,6 +95,28 @@ class MemoryRecord(Base):
     life: Mapped[LifeRecord] = relationship(back_populates="memories")
 
 
+class MemoryConsolidationCandidateRecord(Base):
+    __tablename__ = "memory_consolidation_candidates"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "fingerprint", name="uq_memory_candidate_entity_fingerprint"),
+        CheckConstraint("evidence_count >= 2", name="ck_memory_candidate_evidence_count"),
+        CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_memory_candidate_confidence"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_memory_candidate_status"),
+        Index("ix_memory_candidates_entity_status", "entity_id", "status"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    memory_type: Mapped[str] = mapped_column(String(24), nullable=False, default="semantic")
+    source_memory_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    evidence_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 
 class GoalRecord(Base):
     __tablename__ = "goals"
