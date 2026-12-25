@@ -52,8 +52,10 @@ class FakeMHR:
                 minmax_max=torch.tensor([2.0, 0.5, 1.0], dtype=torch.float32),
             ),
         )
-        self.character_torch.parameter_transform.parameter_transform[0, 0] = 1.0
-        self.character_torch.parameter_transform.parameter_transform[7, 1] = 1.0
+        self.character_torch.parameter_transform.parameter_transform[0, 0] = 1.5
+        self.character_torch.parameter_transform.parameter_transform[1, 0] = -0.25
+        self.character_torch.parameter_transform.parameter_transform[3, 0] = 0.5
+        self.character_torch.parameter_transform.parameter_transform[7, 1] = -2.0
 
     def eval(self):
         return self
@@ -102,11 +104,30 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(first["min"], -2.0)
         self.assertEqual(first["max"], 2.0)
         self.assertEqual(first["joints"], ["joint_0"])
+        self.assertEqual(first["joint_influences"], [{
+            "joint": "joint_0",
+            "channels": [
+                {"channel": "translation_x", "coefficient": 1.5},
+                {"channel": "translation_y", "coefficient": -0.25},
+                {"channel": "rotation_x", "coefficient": 0.5},
+            ],
+        }])
         self.assertEqual(metadata["pose_parameters"][1]["joints"], ["joint_1"])
+        self.assertEqual(metadata["pose_parameters"][1]["joint_influences"], [{
+            "joint": "joint_1",
+            "channels": [{"channel": "translation_x", "coefficient": -2.0}],
+        }])
         self.assertEqual(metadata["pose_parameters"][2]["joints"], [])
         self.assertFalse(metadata["pose_parameters"][2]["bounded"])
         self.assertIsNone(metadata["pose_parameters"][2]["min"])
         self.assertIsNone(metadata["pose_parameters"][2]["max"])
+
+    def test_rejects_non_finite_parameter_transform_metadata(self):
+        model = FakeMHR()
+        model.character_torch.parameter_transform.parameter_transform[0, 0] = float("nan")
+        engine = MHRInference(model)
+        with self.assertRaisesRegex(RuntimeError, "finite coefficients"):
+            runtime_metadata(engine)
 
     def test_forwards_all_parameter_families_and_enables_pose_correctives(self):
         identity = [0.0] * 45
