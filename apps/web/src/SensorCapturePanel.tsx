@@ -77,6 +77,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const captureUrlRef = useRef<string | null>(null);
+  const recordingStartedAtRef = useRef<string | null>(null);
 
   function clearCapture() {
     if (uploadedMediaRef) {
@@ -210,10 +211,12 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
         }
         const url = URL.createObjectURL(blob);
         captureUrlRef.current = url;
-        setCapture({ kind: "audio", blob, url, mimeType: blob.type, size: blob.size, capturedAt: new Date().toISOString() });
+        setCapture({ kind: "audio", blob, url, mimeType: blob.type, size: blob.size, capturedAt: recordingStartedAtRef.current ?? new Date().toISOString() });
+        recordingStartedAtRef.current = null;
         setStatus("短音频片段已录制 · 仅保存在当前页面内存中，未上传或分析");
       };
       recorder.start(250);
+      recordingStartedAtRef.current = new Date().toISOString();
       setMode("recording");
       setStatus("正在录音 · 最长 10 秒 · 点击停止可提前结束");
       timerRef.current = window.setTimeout(stopRecording, MAX_AUDIO_MS);
