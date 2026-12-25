@@ -15,6 +15,7 @@ jobs:
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       DATABASE_URL: sqlite:///./ci_migrations.db
+      API_AUTH_TOKEN: ci-test-token-with-more-than-32-characters
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
