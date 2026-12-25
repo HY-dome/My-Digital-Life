@@ -188,7 +188,7 @@ def test_audio_perception_input_requires_bounded_duration():
         "duration_ms": 10_000,
     }
     assert PerceptionInput.model_validate(payload).duration_ms == 10_000
-    payload["duration_ms"] = 30_001
+    payload["duration_ms"] = 10_001
     with pytest.raises(ValidationError):
         PerceptionInput.model_validate(payload)
 
