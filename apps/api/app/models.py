@@ -226,7 +226,7 @@ class AgentProposalRecord(Base):
         UniqueConstraint("cycle_id", "ordinal", name="uq_agent_proposal_cycle_ordinal"),
         CheckConstraint("ordinal >= 0", name="ck_agent_proposal_ordinal"),
         CheckConstraint("status IN ('completed', 'failed')", name="ck_agent_proposal_status"),
-        CheckConstraint("review_status IN ('pending', 'approved', 'rejected')", name="ck_agent_proposal_review_status"),
+        CheckConstraint("review_status IN ('pending', 'approved', 'rejected', 'not_applicable')", name="ck_agent_proposal_review_status"),
         Index("ix_agent_proposals_entity_review", "entity_id", "review_status"),
     )
 
