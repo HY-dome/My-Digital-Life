@@ -17,7 +17,7 @@ from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
-from .ai.media import MediaValidationError, discard_temporary_media, read_validated_image, store_temporary_media
+from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
 from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
@@ -657,6 +657,55 @@ async def upload_perception_image(
     }
 
 
+@app.post("/api/v1/life/{entity_id}/media/audio")
+async def upload_perception_audio(
+    entity_id: str,
+    file: UploadFile = File(...),
+    source: str = Form(..., min_length=1, max_length=116),
+    captured_at: str = Form(..., min_length=1, max_length=64),
+    consent_granted: bool = Form(...),
+):
+    """Accept explicitly consented, strictly validated PCM WAV in short-lived memory."""
+    if consent_granted is not True:
+        raise HTTPException(status_code=403, detail="Explicit media consent is required")
+    if not source.strip():
+        raise HTTPException(status_code=422, detail="A non-empty capture source is required")
+    try:
+        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("timezone required")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="captured_at must be an ISO-8601 timestamp with timezone") from exc
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+    try:
+        content, detected_mime = await read_validated_audio(file)
+        duration_ms = validated_audio_duration_ms(content)
+        item = store_temporary_media(
+            entity_id=entity_id,
+            content=content,
+            mime_type=detected_mime,
+            source=source.strip(),
+            captured_at=timestamp,
+        )
+    except MediaValidationError as exc:
+        status_code = 413 if "8 MiB" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return {
+        "media_ref": item.media_ref,
+        "entity_id": item.entity_id,
+        "modality": "audio",
+        "mime_type": item.mime_type,
+        "size_bytes": item.size_bytes,
+        "duration_ms": duration_ms,
+        "source": item.source,
+        "captured_at": item.captured_at.isoformat(),
+        "expires_at": item.expires_at.isoformat(),
+        "retention": "ephemeral_memory_only",
+        "uploaded_media_is_in_long_term_memory": False,
+    }
+
+
 @app.delete("/api/v1/life/{entity_id}/media/{media_ref}")
 def revoke_perception_image(entity_id: str, media_ref: str):
     """Allow the owner to discard an unconsumed temporary image before its TTL."""
@@ -688,13 +737,14 @@ async def perceive_temporary_image(entity_id: str, media_ref: str):
         raise HTTPException(status_code=404, detail="Temporary media not found or expired")
 
     perception_input = PerceptionInput(
-        modality="image",
+        modality="audio" if media.mime_type == "audio/wav" else "image",
         media_ref=media.media_ref,
         mime_type=media.mime_type,
         captured_at=media.captured_at,
         source=media.source,
         consent_granted=True,
         size_bytes=media.size_bytes,
+        duration_ms=validated_audio_duration_ms(media.content) if media.mime_type == "audio/wav" else None,
     )
     try:
         router = build_router_from_environment()
