@@ -57,6 +57,25 @@ describe("MHR motion scheduler clock", () => {
     playback.stop();
   });
 
+  it("stops and reports an error when requesting the first animation frame throws", () => {
+    const failure = new Error("requestAnimationFrame unavailable");
+    const scheduler: MhrMotionScheduler = {
+      now: () => 0,
+      requestFrame: () => {
+        throw failure;
+      },
+      cancelFrame: () => undefined
+    };
+    const onError = vi.fn();
+    const onFrame = vi.fn(async () => undefined);
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { onError });
+
+    expect(playback.play()).toBe(false);
+    expect(playback.state).toBe("stopped");
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(failure);
+  });
+
   it("refuses to start when the scheduler clock is non-finite", () => {
     const callbacks: Array<(timestampMs: number) => void> = [];
     const scheduler: MhrMotionScheduler = {
