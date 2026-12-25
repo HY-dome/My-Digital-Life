@@ -183,3 +183,11 @@ A verification record must include the exact commit, command, environment, date,
 - Archived and expired memories are excluded, and vector lookup is scoped to the requested entity/provider/model.
 - This foundation does not automatically send memories to an external embedding provider, does not add an HTTP endpoint, and does not yet index memory content automatically. Provider invocation requires an explicit caller and configuration.
 - Tests cover adapter parsing, invalid vector rejection, deterministic mock behavior, hybrid ranking, and lexical fallback. They are committed but remain unverified until CI provides readable execution logs.
+
+
+## Hybrid retrieval integration follow-up
+
+- Added an explicit per-memory embedding indexer with content-hash caching; unchanged memories do not trigger another provider call.
+- Cognition context can now accept a caller-supplied query vector and use hybrid ranking. Without a vector, it preserves lexical-only behavior. No model provider is invoked implicitly.
+- Retrieval ignores stale, dimension-mismatched, malformed, or zero-norm stored vectors and falls back to lexical scoring for those records. Archived and expired records remain excluded.
+- The provider, indexer, retrieval, and context integration tests have been added. They are not claimed as executed because CI has not returned readable steps or logs.
