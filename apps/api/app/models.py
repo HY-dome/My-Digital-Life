@@ -173,6 +173,23 @@ class PlanRecord(Base):
     )
 
 
+class PlanReviewRecord(Base):
+    __tablename__ = "plan_reviews"
+    __table_args__ = (
+        UniqueConstraint("plan_id", name="uq_plan_review_once"),
+        CheckConstraint("decision IN ('approved', 'rejected')", name="ck_plan_review_decision"),
+        Index("ix_plan_reviews_entity_created", "entity_id", "created_at"),
+    )
+
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("plans.plan_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class PlanStepRecord(Base):
     __tablename__ = "plan_steps"
     __table_args__ = (
