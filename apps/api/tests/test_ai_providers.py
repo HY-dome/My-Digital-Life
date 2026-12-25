@@ -162,7 +162,7 @@ def test_perception_input_requires_consent_timezone_and_matching_media_type():
         PerceptionInput.model_validate(base)
 
     base = valid.model_dump()
-    base["mime_type"] = "audio/webm"
+    base["mime_type"] = "audio/wav"
     with pytest.raises(ValidationError):
         PerceptionInput.model_validate(base)
 
@@ -180,7 +180,7 @@ def test_audio_perception_input_requires_bounded_duration():
     payload = {
         "modality": "audio",
         "media_ref": "asset:mic:002",
-        "mime_type": "audio/webm",
+        "mime_type": "audio/wav",
         "captured_at": datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
         "source": "microphone",
         "consent_granted": True,
@@ -290,7 +290,7 @@ def test_audio_perception_input_requires_duration_metadata():
         PerceptionInput(
             modality="audio",
             media_ref="asset:mic:missing-duration",
-            mime_type="audio/webm",
+            mime_type="audio/wav",
             captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
             source="microphone",
             consent_granted=True,
