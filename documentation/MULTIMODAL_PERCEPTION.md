@@ -34,7 +34,7 @@ Example server-side provider configuration:
 }
 ```
 
-Set `AI_TASK_ROUTES_JSON={"perception":"vision"}` and include `{"perception":"your-vision-model"}` in `AI_AGENT_MODELS_JSON`. The endpoint persists each finding as episodic memory with provider, model, media reference, capture source/time, confidence, uncertainty, finding kind, and evidence status. Raw image bytes are never persisted. Neither an observation nor an inference is promoted to a verified fact. A failed provider call consumes the one-shot media reference; upload the image again to retry.
+Set `AI_TASK_ROUTES_JSON={"perception":"vision"}` and include `{"perception":"your-vision-model"}` in `AI_AGENT_MODELS_JSON`. The endpoint persists each finding as episodic memory with provider, model, media reference, capture source/time, confidence, uncertainty, finding kind, and evidence status. Raw image bytes are never persisted by this application. When a remote provider is configured, the image bytes are transmitted to that provider over HTTPS for analysis; configure only a provider whose data handling and retention terms you accept. Neither an observation nor an inference is promoted to a verified fact. A failed provider call consumes the one-shot media reference; upload the image again to retry.
 
 ## Deployment constraint
 
