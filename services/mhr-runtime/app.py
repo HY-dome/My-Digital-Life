@@ -114,11 +114,15 @@ class MHRInference:
         changed_vertices = perturbed_vertices[0].detach().cpu().numpy().astype(np.float64)
         base_skeleton = baseline_skeleton[0].detach().cpu().numpy().astype(np.float64)
         changed_skeleton = perturbed_skeleton[0].detach().cpu().numpy().astype(np.float64)
-        if (base_vertices.shape != changed_vertices.shape or base_skeleton.shape != (127, 8) or
+        if (base_vertices.ndim != 2 or base_vertices.shape[1] != 3 or
+                base_vertices.shape != changed_vertices.shape or len(base_vertices) != self.vertex_count or
+                len(base_vertices) > self.max_vertex_count or base_skeleton.shape != (127, 8) or
                 changed_skeleton.shape != (127, 8) or not np.isfinite(base_vertices).all() or
                 not np.isfinite(changed_vertices).all() or not np.isfinite(base_skeleton).all() or
                 not np.isfinite(changed_skeleton).all()):
             raise RuntimeError("MHR returned invalid data during pose sensitivity comparison")
+        if np.any(base_skeleton[:, 7] <= 0) or np.any(changed_skeleton[:, 7] <= 0):
+            raise RuntimeError("MHR returned invalid joint scale during pose sensitivity comparison")
 
         displacement_m = np.linalg.norm(changed_vertices - base_vertices, axis=1) / 100.0
         joint_deltas = []
