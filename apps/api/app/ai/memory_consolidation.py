@@ -15,7 +15,7 @@ from ..models import LifeRecord, MemoryConsolidationCandidateRecord, MemoryRecor
 
 
 def _canonical_content(content: str) -> str:
-    return re.sub(r"\\s+", " ", content).strip().casefold()
+    return re.sub(r"\s+", " ", content).strip().casefold()
 
 
 def _fingerprint(content: str) -> str:
