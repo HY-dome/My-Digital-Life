@@ -15,7 +15,7 @@ from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
-from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -119,6 +119,13 @@ class CognitionCycleCreate(BaseModel):
     objective: str = Field(min_length=1, max_length=2000)
     observations: dict = Field(default_factory=dict)
     outcome: dict = Field(default_factory=dict)
+
+
+class CognitionProposalReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
 
 
 class MemoryCreate(BaseModel):
@@ -889,6 +896,68 @@ def get_cognition_cycle(entity_id: str, cycle_id: str):
         if audit is None:
             raise HTTPException(status_code=404, detail="Cognition cycle not found")
         return audit
+
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review")
+def review_cognition_proposal(entity_id: str, proposal_id: str, payload: CognitionProposalReviewCreate):
+    """Record one immutable owner decision; approval never executes a proposal."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review proposals")
+        proposal = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.proposal_id == proposal_id,
+                AgentProposalRecord.entity_id == entity_id,
+            )
+            .with_for_update()
+        )
+        if proposal is None:
+            raise HTTPException(status_code=404, detail="Cognition proposal not found")
+        if proposal.status != "completed" or proposal.proposal is None:
+            raise HTTPException(status_code=409, detail="Only completed proposals can be reviewed")
+        if proposal.review_status != "pending":
+            raise HTTPException(status_code=409, detail="Cognition proposal has already been reviewed")
+        existing = db.scalar(
+            select(AgentProposalReviewRecord).where(AgentProposalReviewRecord.proposal_id == proposal_id)
+        )
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A review already exists for this proposal")
+
+        now = utc_now()
+        review = AgentProposalReviewRecord(
+            review_id=str(uuid4()),
+            proposal_id=proposal_id,
+            entity_id=entity_id,
+            reviewer_id=reviewer_id,
+            decision=payload.decision,
+            note=payload.note.strip(),
+            created_at=now,
+        )
+        db.add(review)
+        proposal.review_status = payload.decision
+        proposal.reviewed_by = reviewer_id
+        proposal.review_note = payload.note.strip()
+        proposal.reviewed_at = now
+        db.commit()
+        db.refresh(review)
+        return {
+            "review_id": review.review_id,
+            "proposal_id": review.proposal_id,
+            "entity_id": review.entity_id,
+            "reviewer_id": review.reviewer_id,
+            "decision": review.decision,
+            "note": review.note,
+            "created_at": review.created_at,
+            "side_effects_performed": False,
+            "plan_created": False,
+        }
 
 
 @app.get("/api/v1/life/{entity_id}/drives", response_model=DriveState)
