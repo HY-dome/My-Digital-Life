@@ -26,6 +26,14 @@ Reviewing a planner proposal does not create a plan or execute it. A cognition-d
 
 Plan approval is a prerequisite for a future execution workflow, not an execution API. A separate executor still needs to revalidate action names and parameters, check current safety state and stop state, require explicit execution authorization, dispatch bounded actions, and record each result before the cognition/reflection loop can claim completion.
 
+## Execution preflight boundary
+
+The endpoint \`GET /api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight\` is an owner-only, read-only readiness check. It does not dispatch actions or change the plan.
+
+The current simulated MHR executor contract supports only \`IDLE\`, \`WALK\`, \`TURN\`, \`SIT\`, \`STAND\`, \`WAVE\`, and \`LOOK\`, with empty parameter objects. Cognitive/planning actions such as \`OBSERVE\`, \`WAIT\`, \`THINK\`, \`SPEAK\`, and \`ASK_USER\` are not body-runtime actions and are reported as blockers. A plan is marked ready only when its owner approval audit is present, the plan and all steps remain in the expected approved/pending state, the life is not paused or stopped, no execution is active, autonomy remains disabled, and every step matches the current MHR action contract.
+
+A ready preflight is not an execution authorization and does not guarantee a later dispatch will succeed. The future executor must repeat all checks under a transaction/lock at start time and before each step, bind every dispatched action to its plan/step IDs, and stop on any failed, cancelled, stale, or unsafe result.
+
 ## Storage and migration
 
 Review records are append-only through the application workflow. This is not cryptographic or DBA-proof immutability; database administrators can still alter stored data. Database-level tamper evidence remains future hardening work.
