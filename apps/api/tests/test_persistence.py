@@ -8,7 +8,7 @@ def test_life_state_and_execution_history_are_persisted():
     from fastapi.testclient import TestClient
     from app.main import app
 
-    with TestClient(app) as client:
+    with TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"}) as client:
         created = client.post("/api/v1/life")
         assert created.status_code == 200
         entity_id = created.json()["entity_id"]
