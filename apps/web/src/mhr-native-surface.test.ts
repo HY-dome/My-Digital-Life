@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as THREE from "three";
+import { MhrNativeSurfaceController } from "./mhr-native-surface";
+import type { MhrDeformResponse } from "./mhr-deform-client";
+
+function makeGeometry() {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
+  geometry.setIndex([0, 1, 2]);
+  geometry.userData.mhrTopology = { vertexCount: 3, triangleCount: 1 };
+  return geometry;
+}
+
+function response(vertices: number[] = [0, 0, 0, 1, 0, 0, 0, 1, 0]): MhrDeformResponse {
+  const bytes = new ArrayBuffer(vertices.length * 4);
+  const view = new DataView(bytes);
+  vertices.forEach((value, index) => view.setFloat32(index * 4, value, true));
+  const binary = Array.from(new Uint8Array(bytes), (value) => String.fromCharCode(value)).join("");
+  return {
+    coordinate_units: "meters",
+    vertex_count: 3,
+    components_per_vertex: 3,
+    encoding: "base64-float32-little-endian",
+    vertices: btoa(binary),
+    skeleton: {} as MhrDeformResponse["skeleton"]
+  };
+}
+
+const request = {
+  identity_coeffs: Array(45).fill(0),
+  model_parameters: Array(204).fill(0),
+  face_expr_coeffs: Array(72).fill(0)
+};
+
+describe("MhrNativeSurfaceController", () => {
+  let scene: THREE.Scene;
+  let controller: MhrNativeSurfaceController;
+  let deform: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    scene = new THREE.Scene();
+    deform = vi.fn(async () => response());
+    controller = new MhrNativeSurfaceController(
+      scene,
+      { load: vi.fn(async () => makeGeometry()) },
+      { deform } as never
+    );
+  });
+
+  it("loads topology once and adds one persistent native mesh", async () => {
+    await controller.initialize();
+    const geometry = controller.mesh.geometry;
+    expect(controller.state).toBe("ready");
+    expect(scene.children).toContain(controller.mesh);
+    expect(controller.mesh.visible).toBe(true);
+    await controller.deform(request);
+    expect(controller.mesh.geometry).toBe(geometry);
+    expect(Array.from((geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    expect(deform).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not request while paused or after stop", async () => {
+    await controller.initialize();
+    controller.pause();
+    expect(await controller.deform(request)).toBeNull();
+    controller.resume();
+    controller.stop();
+    expect(await controller.deform(request)).toBeNull();
+    expect(deform).not.toHaveBeenCalled();
+    expect(controller.mesh.visible).toBe(false);
+  });
+
+  it("rejects a deformation whose vertex count differs from topology", async () => {
+    await controller.initialize();
+    deform.mockResolvedValueOnce({ ...response(), vertex_count: 4 });
+    await expect(controller.deform(request)).rejects.toThrow(/does not match/);
+  });
+
+  it("prevents concurrent inference requests", async () => {
+    await controller.initialize();
+    let finish!: (value: MhrDeformResponse) => void;
+    deform.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const first = controller.deform(request);
+    await expect(controller.deform(request)).rejects.toThrow(/already in flight/);
+    finish(response());
+    await first;
+  });
+
+  it("disposes geometry and removes the mesh", async () => {
+    await controller.initialize();
+    controller.dispose();
+    expect(controller.state).toBe("disposed");
+    expect(scene.children).not.toContain(controller.mesh);
+    await expect(controller.initialize()).rejects.toThrow(/disposed/);
+  });
+});
