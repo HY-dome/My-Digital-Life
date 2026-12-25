@@ -186,3 +186,37 @@ def test_opposing_muscles_cancel_joint_torque_in_the_sandbox():
     assert joint["applied_torque_nm"][2] == pytest.approx(0.0, abs=1e-10)
     assert joint["angular_velocity_xyz_rad_s"][2] == pytest.approx(0.0, abs=1e-10)
     assert joint["angle_xyz_rad"][2] == pytest.approx(0.0, abs=1e-10)
+
+
+def test_joint_torque_and_speed_are_clamped_to_profile_limits():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="high_force_actuator",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=1000,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.2,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[0.5, 0.5, 0.5],
+            max_speed_rad_s=[0.01, 0.01, 0.01],
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"high_force_actuator": 1.0},
+            delta_seconds=0.05,
+        )
+
+    muscle = result["muscle_state"]["muscles"][0]
+    joint = result["joint_state"]["joint_states"][0]
+    assert muscle["torque_nm"] > 0.5
+    assert joint["applied_torque_nm"][2] == pytest.approx(0.5)
+    assert joint["angular_velocity_xyz_rad_s"][2] == pytest.approx(0.01)
+    assert joint["angle_xyz_rad"][2] == pytest.approx(0.0005)
