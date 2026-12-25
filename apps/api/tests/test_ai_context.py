@@ -191,3 +191,25 @@ def test_context_can_use_explicit_hybrid_embedding_query():
         )
     assert context["relevant_memories"][0]["memory_id"] == first["memory_id"]
     assert context["provenance"]["memory_retrieval"]["mode"] == "hybrid"
+
+
+
+def test_context_includes_recent_simulated_feedback_with_evidence():
+    from app.ai.experience_feedback import apply_simulated_experience
+
+    entity_id = create_life()
+    with SessionLocal() as db:
+        apply_simulated_experience(
+            db, entity_id=entity_id, external_event_id="context-feedback-1",
+            event_type="rest_completed",
+            evidence={"simulation_id": "context-sim", "observation_ids": ["rest-observation"]},
+        )
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="Decide what to do next"
+        )
+    assert context["drives"]["energy_need"] < 0.2
+    assert len(context["recent_simulated_experiences"]) == 1
+    item = context["recent_simulated_experiences"][0]
+    assert item["source"] == "simulation"
+    assert item["evidence"]["observation_ids"] == ["rest-observation"]
+    assert context["provenance"]["recent_experience_limit"] == 8
