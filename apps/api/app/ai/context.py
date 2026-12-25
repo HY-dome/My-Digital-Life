@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -133,6 +133,28 @@ def build_cognition_context(
                     "force_n": latest_frame.force_n if latest_frame else 0.0,
                     "torque_nm": latest_frame.torque_nm if latest_frame else 0.0,
                 })
+            joint_states = []
+            joint_profiles = db.scalars(
+                select(JointDynamicsProfileRecord).where(
+                    JointDynamicsProfileRecord.entity_id == entity_id,
+                    JointDynamicsProfileRecord.rig_id == rig.rig_id,
+                ).order_by(JointDynamicsProfileRecord.joint_name).limit(128)
+            ).all()
+            for joint_profile in joint_profiles:
+                latest_joint_frame = db.scalar(
+                    select(JointDynamicsFrameRecord).where(
+                        JointDynamicsFrameRecord.entity_id == entity_id,
+                        JointDynamicsFrameRecord.rig_id == rig.rig_id,
+                        JointDynamicsFrameRecord.profile_id == joint_profile.profile_id,
+                    ).order_by(JointDynamicsFrameRecord.revision.desc()).limit(1)
+                )
+                joint_states.append({
+                    "joint_name": joint_profile.joint_name,
+                    "latest_dynamics_revision": latest_joint_frame.revision if latest_joint_frame else 0,
+                    "angle_xyz_rad": latest_joint_frame.angle_xyz_rad if latest_joint_frame else [0.0, 0.0, 0.0],
+                    "angular_velocity_xyz_rad_s": latest_joint_frame.angular_velocity_xyz_rad_s if latest_joint_frame else [0.0, 0.0, 0.0],
+                    "applied_torque_nm": latest_joint_frame.applied_torque_nm if latest_joint_frame else [0.0, 0.0, 0.0],
+                })
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
@@ -140,6 +162,7 @@ def build_cognition_context(
                 "global_transforms": latest_pose.global_transforms if latest_pose else [],
                 "joint_limit_hits": latest_pose.limit_hits if latest_pose else [],
                 "muscles": muscle_states,
+                "joint_dynamics": joint_states,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
