@@ -60,3 +60,10 @@ This remains a kinematic foundation. It does not yet provide muscle forces, inve
 
 
 For smooth motion between authored joint keyframes, `interpolate_joint_rotations` performs shortest-arc quaternion SLERP. It requires identical joint-name sets, normalizes inputs, handles antipodal quaternion representations, and rejects alpha outside [0, 1]. Interpolated rotations still pass through the same joint-limit and forward-kinematics path before being persisted.
+
+
+## Muscle activation and torque proposals
+
+Muscle profiles attach an origin and insertion to named rig joints, define a target joint, torque axis and bounded physical parameters. The sandbox activation step updates activation with a first-order response toward neural excitation, estimates musculotendon length from the latest persisted global joint transforms, evaluates a smooth isometric force-length curve around optimal fiber length, applies pennation scaling, and aggregates moment-arm torque vectors by target joint. Each muscle frame is append-only and records excitation, activation, length, normalized fiber length, force and torque. The latest bounded muscle state is made available to the cognition context.
+
+This is a deliberately simplified actuator approximation. It omits Hill-type force-velocity behavior, tendon compliance dynamics, moment-arm variation with joint angle, muscle wrapping, antagonist coordination, fatigue, reflexes, and coupled rigid-body dynamics. Torque is returned as a sandbox proposal and is not integrated into the body pose or sent to an external actuator.
