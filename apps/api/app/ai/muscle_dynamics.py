@@ -79,6 +79,44 @@ def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float]
     ]
 
 
+def _joint_moves_with_target(hierarchy: list[dict], joint_name: str, target_joint: str) -> bool:
+    """Return whether a joint is the target joint or one of its descendants.
+
+    The hierarchy is expected to be the validated, index-addressed rig
+    hierarchy. A malformed or ambiguous hierarchy is rejected rather than
+    silently guessing endpoint motion.
+    """
+    if not isinstance(hierarchy, list) or not hierarchy:
+        raise MuscleDynamicsError("A non-empty rig hierarchy is required")
+    by_name = {}
+    for item in hierarchy:
+        if not isinstance(item, dict):
+            raise MuscleDynamicsError("Rig hierarchy entries must be objects")
+        name, index, parent = item.get("name"), item.get("index"), item.get("parent_index")
+        if not isinstance(name, str) or not name or name in by_name:
+            raise MuscleDynamicsError("Rig hierarchy joint names must be unique")
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise MuscleDynamicsError("Rig hierarchy indices must be integers")
+        if isinstance(parent, bool) or not isinstance(parent, int):
+            raise MuscleDynamicsError("Rig hierarchy parent indices must be integers")
+        by_name[name] = (index, parent)
+    if joint_name not in by_name or target_joint not in by_name:
+        raise MuscleDynamicsError("Endpoint and target joints must exist in the rig hierarchy")
+    index_to_parent = {index: parent for index, parent in by_name.values()}
+    if len(index_to_parent) != len(by_name):
+        raise MuscleDynamicsError("Rig hierarchy indices must be unique")
+    cursor = by_name[joint_name][0]
+    visited = set()
+    while cursor != -1:
+        if cursor in visited or cursor not in index_to_parent:
+            raise MuscleDynamicsError("Rig hierarchy contains a cycle or missing parent")
+        visited.add(cursor)
+        if cursor == by_name[target_joint][0]:
+            return True
+        cursor = index_to_parent[cursor]
+    return False
+
+
 def _estimate_geometric_moment_arm(
     origin_m: list[float], insertion_m: list[float], pivot_m: list[float],
     axis_world: list[float], *, origin_moves: bool, insertion_moves: bool,
