@@ -243,3 +243,5 @@ def test_bvh_rebuild_recommendation_threshold_validation():
         should_rebuild_bvh(bvh, max_quality_ratio=1.0)
     with pytest.raises(SurfaceGeometryError, match="greater than 1"):
         should_rebuild_bvh(bvh, max_quality_ratio=float("nan"))
+    with pytest.raises(SurfaceGeometryError, match="greater than 1"):
+        should_rebuild_bvh(bvh, max_quality_ratio=10**1000)
