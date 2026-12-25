@@ -190,6 +190,8 @@ def test_goal_recommendations_follow_drives_and_explain_scores():
         json={
             "safety_need": 1.0,
             "energy_need": 1.0,
+            "curiosity_drive": 0.05,
+            "competence_drive": 0.1,
             "reason": "Simulated danger and fatigue require safety-first behavior.",
             "source": "simulation",
         },
