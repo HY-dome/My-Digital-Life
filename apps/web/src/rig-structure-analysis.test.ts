@@ -89,3 +89,4 @@ describe("restRotationDifference", () => {
     expect(() => restRotationDifference([0, 0, 0, 0], [0, 0, 0, 1])).toThrow(/finite, non-zero/);
   });
 });
+  });
