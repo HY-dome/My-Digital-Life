@@ -31,6 +31,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   const [capture, setCapture] = useState<CaptureRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [perceiving, setPerceiving] = useState(false);
   const [uploadedMediaRef, setUploadedMediaRef] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -213,6 +214,31 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
     }
   }
 
+  async function perceiveImage() {
+    if (!uploadedMediaRef) return;
+    setPerceiving(true);
+    try {
+      const response = await apiFetch(
+        `/api/v1/life/${encodeURIComponent(entityId)}/media/${encodeURIComponent(uploadedMediaRef)}/perceive`,
+        { method: "POST" }
+      );
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "视觉分析失败");
+      setUploadedMediaRef(null);
+      const findings = Array.isArray(data.findings) ? data.findings : [];
+      const summary = findings.slice(0, 3).map((item: { statement?: string; evidence_status?: string }) =>
+        `${item.evidence_status === "model_inference" ? "推断" : "观察"}：${item.statement ?? ""}`
+      ).join("；");
+      setStatus(findings.length
+        ? `视觉分析完成，已写入 ${data.memory_ids?.length ?? 0} 条待验证情景记忆。原始图像未长期保存。 ${summary}`
+        : "视觉模型未返回可保存的发现。原始图像未长期保存。");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "视觉分析失败");
+    } finally {
+      setPerceiving(false);
+    }
+  }
+
   return (
     <section className="sensor-capture panel" aria-label="主动传感器采集">
       <div className="panel-head"><span><Camera size={15}/> 06 / SENSOR INPUT</span><span className="live-tag">USER CONTROLLED</span></div>
@@ -227,7 +253,8 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
       {capture && <div className="sensor-result">
         {capture.kind === "image" ? <img src={capture.url} alt="本地捕获的单帧图像"/> : <audio src={capture.url} controls />}
         <div><small>{capture.kind.toUpperCase()} · {capture.mimeType} · {(capture.size / 1024).toFixed(1)} KB</small><small>{capture.capturedAt}</small></div>
-        {capture.kind === "image" && <button type="button" disabled={uploading} onClick={uploadImage}>{uploading ? "正在上传..." : "主动上传图像"}</button>}
+        {capture.kind === "image" && <button type="button" disabled={uploading || perceiving} onClick={uploadImage}>{uploading ? "正在上传..." : "主动上传图像"}</button>}
+        {uploadedMediaRef && <button type="button" disabled={perceiving} onClick={perceiveImage}>{perceiving ? "视觉分析中..." : "分析图像并写入记忆"}</button>}
         <button type="button" onClick={clearCapture}>清除本地采集</button>
       </div>}
       <p className={mode === "recording" ? "sensor-status recording" : "sensor-status"} role="status">{status}</p>
