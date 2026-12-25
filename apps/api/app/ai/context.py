@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -75,6 +75,7 @@ def build_cognition_context(
     world_observations = []
     world_events = []
     world_ticks = []
+    body_states = []
     if active_simulation is not None:
         world_objects = db.scalars(
             select(WorldObjectRecord).where(
@@ -95,6 +96,27 @@ def build_cognition_context(
                 SimulationTickRecord.simulation_id == active_simulation.simulation_id,
             ).order_by(SimulationTickRecord.tick_index.desc()).limit(5)
         ).all()
+        body_rigs = db.scalars(
+            select(BodyRigRecord).where(
+                BodyRigRecord.entity_id == entity_id,
+                BodyRigRecord.simulation_id == active_simulation.simulation_id,
+            ).order_by(BodyRigRecord.created_at.desc()).limit(5)
+        ).all()
+        for rig in body_rigs:
+            latest_pose = db.scalar(
+                select(BodyPoseRecord).where(
+                    BodyPoseRecord.entity_id == entity_id,
+                    BodyPoseRecord.simulation_id == active_simulation.simulation_id,
+                    BodyPoseRecord.rig_id == rig.rig_id,
+                ).order_by(BodyPoseRecord.revision.desc()).limit(1)
+            )
+            body_states.append({
+                "rig_id": rig.rig_id, "object_id": rig.object_id,
+                "joint_count": rig.joint_count,
+                "latest_pose_revision": latest_pose.revision if latest_pose else 0,
+                "global_transforms": latest_pose.global_transforms if latest_pose else [],
+                "joint_limit_hits": latest_pose.limit_hits if latest_pose else [],
+            })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
                 SimulationEventRecord.entity_id == entity_id,
@@ -148,6 +170,7 @@ def build_cognition_context(
                  "object_updates": item.object_updates, "collisions": item.collisions}
                 for item in world_ticks
             ],
+            "articulated_bodies": body_states,
         },
         "recent_simulated_experiences": [
             {
@@ -198,6 +221,7 @@ def build_cognition_context(
             "simulation_world_object_limit": 20,
             "simulation_world_event_limit": 12,
             "simulation_world_tick_limit": 5,
+            "articulated_body_limit": 5,
             "active_simulation_only": True,
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
