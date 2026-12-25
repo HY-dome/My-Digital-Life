@@ -4,6 +4,7 @@ import { Camera, Mic, Square, X } from "lucide-react";
 type CaptureKind = "image" | "audio";
 type CaptureRecord = {
   kind: CaptureKind;
+  blob: Blob;
   url: string;
   mimeType: string;
   size: number;
@@ -24,11 +25,12 @@ function chooseAudioMimeType() {
     .find(type => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
-export default function SensorCapturePanel() {
+export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: string; apiFetch: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> }) {
   const [mode, setMode] = useState<"idle" | "camera" | "recording">("idle");
   const [status, setStatus] = useState("传感器待命 · 不会自动开启摄像头或麦克风");
   const [capture, setCapture] = useState<CaptureRecord | null>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -120,7 +122,7 @@ export default function SensorCapturePanel() {
     clearCapture();
     const url = URL.createObjectURL(blob);
     captureUrlRef.current = url;
-    setCapture({ kind: "image", url, mimeType: blob.type, size: blob.size, capturedAt: new Date().toISOString() });
+    setCapture({ kind: "image", blob, url, mimeType: blob.type, size: blob.size, capturedAt: new Date().toISOString() });
     setStatus("单帧图像已捕获 · 仅保存在当前页面内存中，未上传或分析");
     stopCamera();
   }
@@ -160,7 +162,7 @@ export default function SensorCapturePanel() {
         }
         const url = URL.createObjectURL(blob);
         captureUrlRef.current = url;
-        setCapture({ kind: "audio", url, mimeType: blob.type, size: blob.size, capturedAt: new Date().toISOString() });
+        setCapture({ kind: "audio", blob, url, mimeType: blob.type, size: blob.size, capturedAt: new Date().toISOString() });
         setStatus("短音频片段已录制 · 仅保存在当前页面内存中，未上传或分析");
       };
       recorder.start(250);
@@ -179,10 +181,36 @@ export default function SensorCapturePanel() {
     }
   }
 
+  async function uploadImage() {
+    if (!capture || capture.kind !== "image") {
+      setStatus("目前只允许上传图像；音频仍保留在本地。");
+      return;
+    }
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.append("file", capture.blob, "camera-capture.jpg");
+      form.append("source", "camera-front");
+      form.append("captured_at", capture.capturedAt);
+      form.append("consent_granted", "true");
+      const response = await apiFetch(`/api/v1/life/${encodeURIComponent(entityId)}/media`, {
+        method: "POST",
+        body: form
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "图像上传失败");
+      setStatus(`图像已进入临时感知缓冲区 · ${data.mime_type} · 约 60 秒后自动过期 · 尚未调用 AI`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "图像上传失败");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   return (
     <section className="sensor-capture panel" aria-label="主动传感器采集">
       <div className="panel-head"><span><Camera size={15}/> 06 / SENSOR INPUT</span><span className="live-tag">USER CONTROLLED</span></div>
-      <p className="sensor-disclaimer">只有点击启动后才会请求设备权限。不会后台录制；采集内容仅用于本地预览，目前没有上传或 AI 分析接口。</p>
+      <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像可在单独点击上传后进入 60 秒临时缓冲区；音频目前仅本地预览，不上传、不分析。</p>
       <div className="sensor-actions">
         <button type="button" disabled={busy || mode !== "idle"} onClick={startCamera}><Camera size={14}/> 开启摄像头</button>
         <button type="button" disabled={busy || mode !== "idle"} onClick={startRecording}><Mic size={14}/> 录制短音频</button>
@@ -193,6 +221,7 @@ export default function SensorCapturePanel() {
       {capture && <div className="sensor-result">
         {capture.kind === "image" ? <img src={capture.url} alt="本地捕获的单帧图像"/> : <audio src={capture.url} controls />}
         <div><small>{capture.kind.toUpperCase()} · {capture.mimeType} · {(capture.size / 1024).toFixed(1)} KB</small><small>{capture.capturedAt}</small></div>
+        {capture.kind === "image" && <button type="button" disabled={uploading} onClick={uploadImage}>{uploading ? "正在上传..." : "主动上传图像"}</button>}
         <button type="button" onClick={clearCapture}>清除本地采集</button>
       </div>}
       <p className={mode === "recording" ? "sensor-status recording" : "sensor-status"} role="status">{status}</p>
