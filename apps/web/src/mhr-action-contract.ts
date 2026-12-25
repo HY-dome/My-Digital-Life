@@ -66,8 +66,9 @@ export function resolveMhrActionBinding(
   if (!binding) {
     return { available: false, action, reason: "missing-binding", detail: `No verified clip binding is registered for ${actionId}.` };
   }
-  if (binding.action !== actionId || !binding.clipId.trim() ||
-      !binding.modelFamily.trim() || !["runtime-capture", "validated-import"].includes(binding.source) ||
+  if (binding.action !== actionId || typeof binding.clipId !== "string" || !binding.clipId.trim() ||
+      typeof binding.modelFamily !== "string" || !binding.modelFamily.trim() ||
+      !["runtime-capture", "validated-import"].includes(binding.source) ||
       !["repeat", "once"].includes(binding.loop) || typeof binding.returnToIdle !== "boolean") {
     return { available: false, action, reason: "invalid-binding", detail: "Action binding metadata is incomplete or inconsistent." };
   }
