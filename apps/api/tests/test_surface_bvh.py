@@ -4,6 +4,7 @@ from app.ai.surface_bvh import (
     build_triangle_mesh_bvh,
     closest_point_on_bvh,
     segment_bvh_intersection,
+    refit_triangle_mesh_bvh,
 )
 from app.ai.surface_collision import (
     SurfaceGeometryError,
@@ -62,3 +63,30 @@ def test_bvh_rejects_invalid_leaf_size_and_non_finite_query():
         closest_point_on_bvh(bvh, [0, 10**1000, 0])
     with pytest.raises(SurfaceGeometryError, match="finite"):
         segment_bvh_intersection(bvh, [0, 0, 0], [0, 10**1000, 1])
+
+
+
+def test_bvh_refit_tracks_vertex_deformation_without_changing_topology():
+    original = multi_triangle_surface()
+    bvh = build_triangle_mesh_bvh(original, leaf_size=2)
+    moved_vertices = [list(vertex) for vertex in original.vertices_m]
+    moved_vertices[0][2] = 30
+    deformed = build_triangle_mesh_surface(moved_vertices, [list(face) for face in original.triangles])
+    refitted = refit_triangle_mesh_bvh(bvh, deformed)
+    point = [0.1, 0.1, 29]
+    actual = closest_point_on_bvh(refitted, point)
+    expected = closest_point_on_surface(deformed, point)
+    assert actual["face_index"] == expected["face_index"]
+    assert actual["point_m"] == pytest.approx(expected["point_m"])
+    assert actual["distance_m"] == pytest.approx(expected["distance_m"])
+
+
+def test_bvh_refit_rejects_topology_changes():
+    original = multi_triangle_surface()
+    bvh = build_triangle_mesh_bvh(original)
+    changed = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0, 1, 3]],
+    )
+    with pytest.raises(SurfaceGeometryError, match="topology"):
+        refit_triangle_mesh_bvh(bvh, changed)
