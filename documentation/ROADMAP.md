@@ -28,6 +28,8 @@
 - [ ] Authenticated human review workflow with append-only decision events (internal permission-gated service, individual accounts, and entity ownership implemented; reviewer-role assignment, HTTP review endpoints, and database-level tamper evidence pending)
 - [x] Basic per-user accounts, signed eight-hour access tokens, and per-entity ownership checks (runtime verification pending)
 - [ ] Password reset, email verification, bulk session revocation/cleanup, login rate limiting, MFA, and fine-grained roles (individual logout revocation implemented)
+- [x] Deterministic evidence-grounded consolidation candidate generation (identical repeated episodic evidence only; approval/promotion pending)
+- [ ] Reviewer authorization and append-only memory-candidate decisions
 - [ ] Connect agents to semantic memory retrieval and independent safety review
 - [ ] pgvector embeddings and semantic retrieval
 
