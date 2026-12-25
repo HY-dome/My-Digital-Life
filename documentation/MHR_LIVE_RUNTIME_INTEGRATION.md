@@ -117,3 +117,11 @@ The native viewport exposes the 45 MHR identity/body-shape coefficients using th
 A pure browser module now validates and samples complete MHR keyframes across identity, pose and facial-expression coefficient groups. It enforces strict timestamps, bounded clip size/duration, finite vectors, identity/expression ranges and asset-derived pose limits. Pose dimensions without explicit finite limits are locked to zero in timeline data rather than assigned guessed ranges.
 
 The playback controller is scheduler-injected for deterministic testing and drops overdue samples while an inference callback is still in flight; it never builds an unbounded inference queue. Pause/stop abort the current callback. The native viewport now exposes manual keyframe capture, clip duration, capture-time selection, and PLAY/PAUSE/STOP controls. Playback validates the clip against the currently loaded 45 identity, 204 pose and 72 expression metadata, then sends linearly interpolated samples through the persistent MHR surface. Requests are serialized; late frames are dropped instead of queued, and cancellation retains the in-flight guard until the network request settles. This remains a low-level keyframe editor, not a semantic action library; it does not prove natural human movement. Such actions require reviewed keyframes, actual MHR asset inference and visual validation.
+
+
+
+### Keyframe management and portable motion clips
+
+The timeline now includes an ordered keyframe strip, timestamp selection and deletion of non-zero keyframes while protecting the required start frame. Export/import uses the inert, versioned `mhr-motion-clip/v1` JSON document. It stores the MHR model family and coefficient dimensions (45 identity, 204 pose, 72 facial expression), but never bundles weights, mesh assets or executable code.
+
+Import enforces an 8 MiB file limit and validates the full document against the active model metadata before changing browser state. Schema/model mismatches, malformed vectors, non-finite values, invalid timestamps, clip limits and out-of-range coefficients are rejected. Explicit pose limits remain authoritative; pose dimensions without explicit limits must stay zero. This is a portable parameter animation format, not a semantic action or motion-capture format.
