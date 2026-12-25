@@ -18,7 +18,7 @@ from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -275,6 +275,10 @@ class PlanCreate(BaseModel):
     goal_id: str | None = None
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     steps: list[PlanStepCreate] = Field(min_length=1, max_length=32)
+
+
+class PlanReviewCreate(CognitionProposalReviewCreate):
+    pass
 
 
 class PlanStepState(BaseModel):
@@ -1118,6 +1122,70 @@ def list_plans(
         statement = statement.order_by(PlanRecord.created_at.desc()).limit(limit)
         return [PlanState.model_validate(record) for record in db.scalars(statement).all()]
 
+
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/review")
+def review_plan(entity_id: str, plan_id: str, payload: PlanReviewCreate):
+    """Record the owner's one-time plan decision; approval never starts execution."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review plans")
+        plan = db.scalar(
+            select(PlanRecord)
+            .options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        if plan.status != "draft" or plan.approval_required is not True:
+            raise HTTPException(status_code=409, detail="Only an unreviewed draft plan can be reviewed")
+        existing = db.scalar(select(PlanReviewRecord).where(PlanReviewRecord.plan_id == plan_id))
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A review already exists for this plan")
+
+        now = utc_now()
+        review = PlanReviewRecord(
+            review_id=str(uuid4()),
+            plan_id=plan_id,
+            entity_id=entity_id,
+            reviewer_id=reviewer_id,
+            decision=payload.decision,
+            note=payload.note.strip(),
+            created_at=now,
+        )
+        db.add(review)
+        if payload.decision == "approved":
+            plan.status = "approved"
+            plan.approval_required = False
+            for step in plan.steps:
+                step.requires_approval = False
+        else:
+            plan.status = "cancelled"
+            for step in plan.steps:
+                step.status = "skipped"
+        plan.updated_at = now
+        db.commit()
+        db.refresh(review)
+        return {
+            "review_id": review.review_id,
+            "plan_id": review.plan_id,
+            "entity_id": review.entity_id,
+            "reviewer_id": review.reviewer_id,
+            "decision": review.decision,
+            "note": review.note,
+            "created_at": review.created_at,
+            "plan_status": plan.status,
+            "approval_required": plan.approval_required,
+            "execution_started": False,
+            "side_effects_performed": False,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/cognition/cycles")
