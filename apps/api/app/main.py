@@ -1404,6 +1404,7 @@ def start_plan_execution(entity_id: str, plan_id: str):
                 "description": first.description,
             },
             "execution_started": True,
+            "action_dispatched": False,
             "dispatch_mode": "owner_authorized_simulated_mhr",
             "autonomy_enabled": False,
             "side_effects_performed": False,
@@ -1495,6 +1496,7 @@ def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, pay
                             "description": next_step.description,
                         },
                         "execution_started": True,
+                        "action_dispatched": False,
                         "result_trust": "client_reported_not_independently_verified",
                     }
             else:
