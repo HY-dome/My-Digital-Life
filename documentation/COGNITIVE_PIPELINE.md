@@ -91,3 +91,10 @@ This is a single-body translational approximation with a sphere proxy and one st
 A per-rig balance profile explicitly assigns mass and a local center-of-mass offset to selected joints, and names the joints that may serve as support points. Evaluation transforms each segment COM through the latest global joint transform, computes the mass-weighted whole-body center of mass, identifies support joints at or below the configured ground-contact tolerance, constructs their convex hull in the horizontal plane, and computes a signed distance margin from the projected COM to the support region. The append-only result records the exact pose revision used and is included in cognition context.
 
 This is a static geometric balance estimate. It does not infer body segment masses from anatomy, solve dynamic contact or friction, compute center of pressure, predict falls, or generate corrective actions. One or two support points use a configured support radius as a simplified tolerance; three or more points use the convex support polygon.
+
+
+## Review-gated balance correction proposals
+
+When a balance frame is unstable, the deterministic balance service can project the horizontal center of mass onto the configured support hull and estimate a bounded joint-rotation correction. The caller must name a valid rig joint and provide a gain and maximum angle within strict limits. The proposal records the source pose and balance revisions and is visible in cognition context. A proposal is refused if the balance evaluation is stale; a stable body produces a no-op result.
+
+This is a kinematic suggestion, not a validated controller or guarantee of recovery. The selected control joint and segment mass/COM configuration are supplied explicitly. Proposals remain pending and do not change the body pose, approve themselves, or call actuators. Applying a proposal requires a separate authenticated human-review workflow and a fresh-state check, which are not yet exposed as an HTTP endpoint.
