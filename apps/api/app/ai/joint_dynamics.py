@@ -121,6 +121,7 @@ def step_joint_dynamics(
     for muscle in muscle_profiles:
         frame = db.scalar(select(MuscleActivationFrameRecord).where(
             MuscleActivationFrameRecord.entity_id == entity_id,
+            MuscleActivationFrameRecord.simulation_id == simulation_id,
             MuscleActivationFrameRecord.rig_id == rig_id,
             MuscleActivationFrameRecord.muscle_id == muscle.muscle_id,
         ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1))
@@ -136,6 +137,9 @@ def step_joint_dynamics(
     for profile in profiles:
         previous = db.scalar(select(JointDynamicsFrameRecord).where(
             JointDynamicsFrameRecord.profile_id == profile.profile_id,
+            JointDynamicsFrameRecord.entity_id == entity_id,
+            JointDynamicsFrameRecord.simulation_id == simulation_id,
+            JointDynamicsFrameRecord.rig_id == rig_id,
         ).order_by(JointDynamicsFrameRecord.revision.desc()).limit(1))
         if previous:
             old_angle = previous.angle_xyz_rad
