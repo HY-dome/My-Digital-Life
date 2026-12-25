@@ -1,3 +1,4 @@
+import app.main  # noqa: F401
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
