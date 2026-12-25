@@ -136,3 +136,39 @@ def test_agent_plan_step_normalizes_action_case_and_rejects_unknown_actions():
     assert AgentPlanStep(action="walk").action == "WALK"
     with pytest.raises(ValidationError):
         AgentPlanStep(action="DELETE_DATABASE")
+
+
+def test_perception_agent_instruction_preserves_observation_evidence_boundaries():
+    from app.ai.contracts import ModelResponse
+
+    class CapturingProvider:
+        name = "capture"
+        def __init__(self):
+            self.request = None
+        async def complete(self, request):
+            self.request = request
+            return ModelResponse(
+                provider=self.name,
+                model=request.model,
+                content=proposal("perception", "The supplied observation is uncertain."),
+            )
+
+    provider = CapturingProvider()
+    router = ModelRouter(providers={"perception": provider}, task_routes={"perception": "perception"})
+    runner = AgentRunner(router, model_by_role={"perception": "perception-test-model"})
+    asyncio.run(runner.run(AgentTask(
+        entity_id="life-1",
+        role="perception",
+        objective="Describe the scene",
+        context={"relevant_memories": [{
+            "content": "A chair may be present.",
+            "source": "observation:camera-front",
+            "confidence": 0.6,
+            "context": {"evidence_status": "unverified_observation", "uncertainty": "partially occluded"},
+        }]},
+    )))
+    system_prompt = provider.request.messages[0].content
+    assert "evidence_status" in system_prompt
+    assert "unverified observation" in system_prompt
+    assert "confidence" in system_prompt
+    assert "uncertainty" in system_prompt
