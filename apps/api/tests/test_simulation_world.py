@@ -363,6 +363,8 @@ def test_muscle_activation_produces_bounded_auditable_joint_torque():
         stored = db.query(MuscleActivationFrameRecord).filter_by(
             muscle_id=muscle["muscle_id"], revision=1,
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Check muscle state")
     expected_activation = 1 - math.exp(-0.1 / 0.04)
     assert result["muscles"][0]["activation"] == pytest.approx(expected_activation)
     assert result["muscles"][0]["normalized_fiber_length"] == pytest.approx(1.0)
@@ -370,6 +372,9 @@ def test_muscle_activation_produces_bounded_auditable_joint_torque():
     assert result["joint_torque_vectors_nm"]["origin"][2] == pytest.approx(expected_activation * 3)
     assert result["actuator_status"] == "sandbox_proposal_only"
     assert stored.activation == pytest.approx(expected_activation)
+    body_context = cognition["simulation_world"]["articulated_bodies"][0]
+    assert body_context["muscles"][0]["name"] == "elbow-flexor"
+    assert body_context["muscles"][0]["activation"] == pytest.approx(expected_activation)
 
 
 def test_muscle_activation_rejects_unknown_muscles_and_invalid_time_step():
