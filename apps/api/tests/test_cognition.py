@@ -549,6 +549,19 @@ def test_structured_observation_is_persisted_with_provenance_and_uncertainty():
     assert listed.status_code == 200
     assert any(item["memory_id"] == memory["memory_id"] for item in listed.json())
 
+    from app.ai.context import build_cognition_context
+    with SessionLocal() as db:
+        snapshot = build_cognition_context(
+            db, entity_id=entity_id, objective="chair near east wall"
+        )
+    recalled = next(
+        item for item in snapshot["relevant_memories"]
+        if item["memory_id"] == memory["memory_id"]
+    )
+    assert recalled["source"] == "observation:camera-front"
+    assert recalled["context"]["uncertainty"] == "Object identity and distance are approximate."
+    assert recalled["context"]["evidence_status"] == "unverified_observation"
+
 
 def test_structured_observation_rejects_naive_time_and_unknown_fields():
     entity_id = create_life()
