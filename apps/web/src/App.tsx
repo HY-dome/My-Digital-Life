@@ -299,7 +299,10 @@ export default function App() {
     }
     const label = execution.action;
     if (execution.status === "completed") {
-      setMessage(`3D 动作完成：${label} · 最后一帧已由 MHR 运行时接受`);
+      const evidence = execution.poseEvidence;
+      setMessage(evidence
+        ? `动画播放结束：${label} · 已收到 ${evidence.jointCount} 个骨架关节的最终帧数据 · 姿态是否达到目标尚未验证`
+        : `动画播放结束：${label} · 未取得最终骨架证据 · 姿态未验证`);
     } else if (execution.status === "failed") {
       setMessage(`3D 动作失败：${label} · ${execution.detail ?? "未知原因"}`);
     } else if (execution.status === "cancelled") {
