@@ -14,12 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
+      DATABASE_URL: sqlite:///./ci_migrations.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - run: pip install -r apps/api/requirements.txt
+      - name: Validate database migrations
+        run: alembic upgrade head
+        working-directory: apps/api
       - run: python -m pytest -vv --tb=short tests
         working-directory: apps/api
 
