@@ -381,5 +381,5 @@ A verification record must include the exact commit, command, environment, date,
 ## CI runs #940–#945
 
 - Runs #940–#943 completed with all five jobs marked `failure`; direct job lookup for #943 returned `steps: null` and `logs_url: null` for every job.
-- Runs #944 and #945 were queued at the time of this check. No usable runner output was available to validate migration `0021_balance_execution` or the new review/execution tests.
+- Runs #944 and #945 were queued at the earlier check; run #946 subsequently completed with all five jobs marked `failure`, again with no step summaries or log URLs. No usable runner output was available to validate migration `0021_balance_execution` or the new review/execution tests.
 - The status remains **unverified**. Empty step/log metadata does not establish that the source tests failed, and no test pass is claimed.
