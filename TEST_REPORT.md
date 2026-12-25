@@ -137,3 +137,10 @@ A verification record must include the exact commit, command, environment, date,
 - Every candidate retains exact source memory IDs, evidence count, minimum source confidence, and a stable fingerprint for idempotency.
 - The service does not consume model-generated text, rewrite or archive source memories, or promote candidates into long-term memory. Candidate status remains pending.
 - Tests cover exact-repeat evidence, archived/expired exclusion, entity isolation, idempotency, and the no-promotion invariant. These tests have been added but are not claimed as executed; CI runner output remains unavailable.
+
+## Latest CI runner check — run #742
+
+- Push workflow run #742 was triggered by commit `8ce397e459105ed3d687c4058f99747a2e201fc1` on `develop`.
+- All five jobs (API, web, containers, MHR contract, and human-asset audit) concluded `failure`; the jobs endpoint returned `steps: null` and `logs_url: null` for every job.
+- This run does not provide evidence that the new migration, Python tests, web build, or container checks executed. Do not interpret the workflow conclusion as a source-code test failure or a pass.
+- At this check, `develop` was 762 commits ahead of `main` and 0 behind. `main` was not changed or merged.
