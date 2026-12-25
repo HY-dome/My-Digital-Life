@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import register_body_rig, apply_body_pose
 from app.ai.body_balance import (
     BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,
-    review_balance_correction, execute_approved_balance_correction,
+    review_balance_correction, execute_approved_balance_correction, evaluate_executed_balance_correction,
 )
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
@@ -289,6 +289,14 @@ def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
             proposal_id=proposal["proposal_id"],
         )
+        outcome = evaluate_executed_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"],
+        )
+        repeated_outcome = evaluate_executed_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            proposal_id=proposal["proposal_id"],
+        )
         after = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).order_by(
             BodyPoseRecord.revision.desc(),
         ).first()
@@ -310,6 +318,11 @@ def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
     assert result["external_actuators_connected"] is False
     assert result["body_pose_revision"] == before.revision + 1
     assert after.revision == before.revision + 1
+    assert outcome["evaluation_status"] == "measured_sandbox_outcome"
+    assert outcome["post_balance_revision"] == 2
+    assert outcome["balance_improved"] is True
+    assert repeated_outcome["evaluation_status"] == "already_evaluated"
+    assert repeated_outcome["post_balance_revision"] == outcome["post_balance_revision"]
     assert stored.status == "executed"
     assert stored.executed_pose_revision == after.revision
     assert stored.reviewed_by == "test-reviewer"
