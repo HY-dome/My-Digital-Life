@@ -477,12 +477,22 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
     planner_id = planner.proposal_id
     safety_id = safety.proposal_id
 
-    for proposal_id in (planner_id, safety_id):
-        reviewed = owner_client.post(
-            f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
-            json={"decision": "approved"},
-        )
-        assert reviewed.status_code == 200
+    planner_review = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/review",
+        json={"decision": "approved"},
+    )
+    assert planner_review.status_code == 200
+
+    blocked = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
+    )
+    assert blocked.status_code == 409
+
+    safety_review = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{safety_id}/review",
+        json={"decision": "approved"},
+    )
+    assert safety_review.status_code == 200
 
     converted = owner_client.post(
         f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
