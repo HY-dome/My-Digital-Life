@@ -101,3 +101,6 @@ Clip compatibility checks also compare the active identity range and ordered pos
 
 
 Motion clip interchange additionally fingerprints all 72 ordered facial expression names, so both pose and facial semantic mappings must match the active runtime before a clip can be imported.
+
+
+The command console now includes explicit-start browser voice input, typed-command fallback and optional spoken acknowledgements. The initial vocabulary is intentionally allowlisted (IDLE/WALK/TURN/SIT/STAND/WAVE/LOOK/PAUSE/STOP); unknown phrases are not executed. This is a deterministic command adapter, not conversational AI. Browser speech recognition may rely on a vendor service and is not guaranteed to run offline. See [Voice Control](documentation/VOICE_CONTROL.md) for supported phrases, privacy boundaries and limitations.
