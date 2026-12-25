@@ -144,4 +144,49 @@ describe("MHR motion timeline", () => {
     expect(playback.state).toBe("paused");
     expect(signal?.aborted).toBe(true);
   });
+  it("applies the final sample before reporting playback completion", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let finishFinal!: () => void;
+    const appliedTimes: number[] = [];
+    let completed = false;
+    const playback = new MhrMotionPlaybackController(
+      clip,
+      async (sample) => {
+        appliedTimes.push(sample.timeMs);
+        if (sample.timeMs === clip.durationMs) {
+          await new Promise<void>((resolve) => { finishFinal = resolve; });
+        }
+      },
+      scheduler,
+      { minDispatchIntervalMs: 5000, onComplete: () => { completed = true; } }
+    );
+
+    playback.play();
+    now = 100;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(appliedTimes).toEqual([100]);
+
+    now = clip.durationMs;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(appliedTimes).toEqual([100, clip.durationMs]);
+    expect(completed).toBe(false);
+    expect(playback.state).toBe("playing");
+
+    finishFinal();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(completed).toBe(true);
+    expect(playback.state).toBe("stopped");
+    expect(playback.elapsedMs).toBe(clip.durationMs);
+  });
+
 });
