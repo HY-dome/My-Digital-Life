@@ -124,3 +124,55 @@ def test_simulation_status_transitions_are_enforced():
             set_simulation_status(
                 db, entity_id=entity_id, simulation_id=sim["simulation_id"], status="running"
             )
+
+
+
+def test_fixed_step_moves_objects_and_records_collision_observation():
+    from app.ai.simulation_world import step_simulation
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    with SessionLocal() as db:
+        moving = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="agent",
+            properties={"velocity": {"x": 1.0, "y": 0.0, "z": 0.0}, "collision_radius": 0.5},
+            position={"x": 0.0, "y": 0.0, "z": 0.0},
+        )
+        fixed = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="prop", name="wall",
+            properties={"collision_radius": 0.5},
+            position={"x": 1.0, "y": 0.0, "z": 0.0},
+        )
+        result = step_simulation(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"], delta_seconds=0.5
+        )
+        stored = db.get(WorldObservationRecord, db.query(WorldObservationRecord).filter_by(
+            simulation_id=sim["simulation_id"], observation_type="collision"
+        ).one().observation_id)
+    assert result["tick_index"] == 1
+    assert result["simulation_time_seconds"] == pytest.approx(0.5)
+    assert result["object_updates"][0]["object_id"] == moving["object_id"]
+    assert result["object_updates"][0]["after"]["x"] == pytest.approx(0.5)
+    assert len(result["collisions"]) == 1
+    assert result["collisions"][0]["object_a"] == moving["object_id"]
+    assert result["collisions"][0]["object_b"] == fixed["object_id"]
+    assert stored.payload["penetration"] == pytest.approx(0.0)
+
+
+def test_simulation_step_rejects_unbounded_delta_and_velocity():
+    from app.ai.simulation_world import SimulationWorldError, step_simulation
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(SimulationWorldError, match="at most 1 second"):
+            step_simulation(db, entity_id=entity_id, simulation_id=sim["simulation_id"], delta_seconds=2.0)
+        add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="fast-agent",
+            properties={"velocity": {"x": 1001}},
+        )
+        with pytest.raises(SimulationWorldError, match="Velocity components"):
+            step_simulation(db, entity_id=entity_id, simulation_id=sim["simulation_id"], delta_seconds=0.1)
