@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { GltfHumanModelAdapter } from "./human-model-adapter";
 import { applyBufferedRetargetedRigPose, applyRetargetedRigPose } from "./rig-retarget-adapter";
+import { RigPosePlaybackController } from "./rig-pose-playback-controller";
 import { TimestampedRigPoseBuffer } from "./timestamped-rig-pose-buffer";
 import type { RigSkeleton } from "./rig-retargeter";
 
@@ -104,4 +105,40 @@ describe("applyRetargetedRigPose", () => {
     expect(applyBufferedRetargetedRigPose(adapter, config, buffer, 150)).toBeNull();
     adapter.dispose();
   });
+
+  it("applies playback samples, holds during pause, and ignores stopped playback", () => {
+    const root = new THREE.Group();
+    const pelvis = new THREE.Bone();
+    pelvis.name = "pelvis";
+    root.add(pelvis);
+    const adapter = new GltfHumanModelAdapter(root, []);
+    const sourceRest = rig(joint("root", -1, [0, 0, 0]));
+    const targetRest = rig(joint("pelvis", -1, [0, 0, 0]));
+    const config = {
+      sourceRest,
+      sourceCurrent: sourceRest,
+      targetRest,
+      sourceToTargetBasis: [0, 0, 0, 1] as [number, number, number, number],
+      mappings: [{ source: "root", target: "pelvis", translationScale: 1, allowTranslation: true }]
+    };
+    const playback = new RigPosePlaybackController(new TimestampedRigPoseBuffer(), 0);
+    playback.push({ timestampMs: 0, skeleton: rig(joint("root", -1, [0, 0, 0])) });
+    playback.push({ timestampMs: 100, skeleton: rig(joint("root", -1, [1, 0, 0])) });
+    expect(playback.play()).toBe(true);
+
+    expect(applyPlaybackRetargetedRigPose(adapter, config, playback, 40))
+      .toEqual({ applied: ["pelvis"], missing: [] });
+    expect(pelvis.position.x).toBeCloseTo(0.4);
+
+    playback.pause();
+    expect(applyPlaybackRetargetedRigPose(adapter, config, playback, 90))
+      .toEqual({ applied: ["pelvis"], missing: [] });
+    expect(pelvis.position.x).toBeCloseTo(0.4);
+
+    playback.stop();
+    expect(applyPlaybackRetargetedRigPose(adapter, config, playback, 95)).toBeNull();
+    expect(pelvis.position.x).toBeCloseTo(0.4);
+    adapter.dispose();
+  });
+
 });
