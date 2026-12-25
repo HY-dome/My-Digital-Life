@@ -6,11 +6,18 @@ import {
   MHR_POSE_PARAMETER_COUNT,
   validateMhrMotionClip,
   type MhrMotionClip,
-  type MhrMotionValidationOptions
+  type MhrMotionValidationOptions,
+  type MhrPoseParameterLimit
 } from "./mhr-motion-timeline";
 
 export const MHR_MOTION_DOCUMENT_SCHEMA = "mhr-motion-clip/v1";
 export const MHR_MOTION_DOCUMENT_MAX_BYTES = 8 * 1024 * 1024;
+
+export type MhrMotionDocumentValidationOptions = MhrMotionValidationOptions & {
+  identityMin: number;
+  identityMax: number;
+  poseLimits: MhrPoseParameterLimit[];
+};
 
 export type MhrMotionDocument = {
   schema: typeof MHR_MOTION_DOCUMENT_SCHEMA;
@@ -28,9 +35,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function createMhrMotionDocument(clip: MhrMotionClip, modelFamily: string): MhrMotionDocument {
-  if (!modelFamily.trim()) throw new Error("MHR model family is required for export");
-  validateMhrMotionClip(clip);
+export function createMhrMotionDocument(
+  clip: MhrMotionClip,
+  modelFamily: string,
+  options: MhrMotionDocumentValidationOptions
+): MhrMotionDocument {
+  if (typeof modelFamily !== "string" || !modelFamily.trim()) throw new Error("MHR model family is required for export");
+  validateMhrMotionClip(clip, options);
   return {
     schema: MHR_MOTION_DOCUMENT_SCHEMA,
     model: {
@@ -49,16 +60,27 @@ export function createMhrMotionDocument(clip: MhrMotionClip, modelFamily: string
   };
 }
 
-export function serializeMhrMotionDocument(clip: MhrMotionClip, modelFamily: string): string {
-  return JSON.stringify(createMhrMotionDocument(clip, modelFamily), null, 2);
+export function serializeMhrMotionDocument(
+  clip: MhrMotionClip,
+  modelFamily: string,
+  options: MhrMotionDocumentValidationOptions
+): string {
+  return JSON.stringify(createMhrMotionDocument(clip, modelFamily, options), null, 2);
 }
 
 /** Parse an inert JSON document and validate it against the currently loaded MHR model metadata. */
 export function parseMhrMotionDocument(
   source: string,
   expectedModelFamily: string,
-  options: MhrMotionValidationOptions = {}
+  options: MhrMotionDocumentValidationOptions
 ): MhrMotionClip {
+  if (typeof expectedModelFamily !== "string" || !expectedModelFamily.trim()) {
+    throw new Error("Active MHR model family is required for import");
+  }
+  if (!options || !Array.isArray(options.poseLimits) || options.poseLimits.length !== MHR_POSE_PARAMETER_COUNT ||
+      !Number.isFinite(options.identityMin) || !Number.isFinite(options.identityMax)) {
+    throw new Error("Complete active MHR identity and pose metadata is required for import");
+  }
   if (typeof source !== "string" || source.length === 0 ||
       new TextEncoder().encode(source).byteLength > MHR_MOTION_DOCUMENT_MAX_BYTES) {
     throw new Error("MHR motion JSON must be non-empty and no larger than 8 MiB");
