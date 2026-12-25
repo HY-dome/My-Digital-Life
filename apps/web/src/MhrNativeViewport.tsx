@@ -489,12 +489,13 @@ export default function MhrNativeViewport() {
       return;
     }
     try {
-      if (!modelFamily || poseLimits.length !== 204) throw new Error("Complete MHR model metadata is required before import");
+      if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204) throw new Error("Complete MHR model metadata is required before import");
       const source = await file.text();
       const clip = parseMhrMotionDocument(source, modelFamily, {
         identityMin: identityRange.min,
         identityMax: identityRange.max,
-        poseLimits
+        poseLimits,
+        poseParameterNames: poseParameters.map((parameter) => parameter.name)
       });
       playbackControllerRef.current?.dispose();
       playbackControllerRef.current = null;
