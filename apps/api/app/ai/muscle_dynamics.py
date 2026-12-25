@@ -306,6 +306,7 @@ def configure_muscle_profile(
     activation_tau_s: float = 0.04,
     moment_arm_mode: str = "fixed",
     via_points: list[dict] | None = None,
+    joint_contributions: list[dict] | None = None,
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -357,6 +358,33 @@ def configure_muscle_profile(
             "joint_name": joint_name,
             "offset_m": _vector(guide.get("offset_m"), f"via_points[{index}].offset_m"),
         })
+    if joint_contributions is None:
+        joint_contributions = []
+    if not isinstance(joint_contributions, list) or len(joint_contributions) > 16:
+        raise MuscleDynamicsError("joint_contributions must contain at most 16 targets")
+    normalized_contributions = []
+    seen_targets = set()
+    for index, contribution in enumerate(joint_contributions):
+        if not isinstance(contribution, dict):
+            raise MuscleDynamicsError("Each joint contribution must be an object")
+        target = contribution.get("target_joint")
+        if not isinstance(target, str) or target not in joint_names:
+            raise MuscleDynamicsError(f"joint_contributions[{index}] references an unknown rig joint")
+        if target in seen_targets:
+            raise MuscleDynamicsError("A muscle cannot define duplicate target joints")
+        seen_targets.add(target)
+        contribution_axis = _vector(contribution.get("torque_axis_xyz"), f"joint_contributions[{index}].torque_axis_xyz")
+        axis_length = math.sqrt(sum(value * value for value in contribution_axis))
+        if axis_length < 1e-8:
+            raise MuscleDynamicsError("Joint contribution torque axis cannot be zero")
+        normalized_contributions.append({
+            "target_joint": target,
+            "torque_axis_xyz": [value / axis_length for value in contribution_axis],
+        })
+    if normalized_contributions and moment_arm_mode != "geometric":
+        raise MuscleDynamicsError("Multi-joint contributions require geometric moment-arm mode")
+    if normalized_contributions and target_joint in seen_targets:
+        raise MuscleDynamicsError("Legacy target_joint must not duplicate a multi-joint target")
     existing = db.scalar(select(MuscleProfileRecord).where(
         MuscleProfileRecord.rig_id == rig_id, MuscleProfileRecord.name == name.strip(),
     ))
@@ -371,6 +399,7 @@ def configure_muscle_profile(
         tendon_slack_length_m=slack_length, pennation_angle_rad=pennation,
         moment_arm_m=moment_arm, moment_arm_mode=moment_arm_mode,
         via_points=normalized_via_points,
+        joint_contributions=normalized_contributions,
         activation_tau_s=tau, created_at=datetime.now(timezone.utc),
     )
     db.add(record)
@@ -381,6 +410,7 @@ def configure_muscle_profile(
         "insertion_joint": insertion_joint, "target_joint": target_joint,
         "moment_arm_mode": record.moment_arm_mode,
         "via_points": record.via_points,
+        "joint_contributions": record.joint_contributions,
     }
 
 
