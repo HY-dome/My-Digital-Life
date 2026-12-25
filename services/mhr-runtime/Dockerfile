@@ -15,6 +15,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py schemas.py ./
+COPY tests ./tests
+RUN python -m unittest discover -s tests -p 'test_*.py' -v && rm -rf tests
 RUN useradd --system --uid 10001 --create-home mhr
 USER 10001:10001
 
