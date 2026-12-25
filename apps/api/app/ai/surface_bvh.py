@@ -1,0 +1,199 @@
+"""Bounding-volume hierarchy acceleration for validated triangle surfaces."""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from app.ai.surface_collision import (
+    SurfaceGeometryError,
+    TriangleMeshSurface,
+    _closest_point_triangle,
+    _segment_triangle_hit,
+)
+
+
+@dataclass(frozen=True)
+class _BVHNode:
+    minimum: tuple[float, float, float]
+    maximum: tuple[float, float, float]
+    face_indices: tuple[int, ...] = ()
+    left: "_BVHNode | None" = None
+    right: "_BVHNode | None" = None
+
+
+def _face_bounds(surface: TriangleMeshSurface, face_index: int):
+    face = surface.triangles[face_index]
+    points = [surface.vertices_m[index] for index in face]
+    minimum = tuple(min(point[axis] for point in points) for axis in range(3))
+    maximum = tuple(max(point[axis] for point in points) for axis in range(3))
+    centroid = tuple(sum(point[axis] for point in points) / 3.0 for axis in range(3))
+    return minimum, maximum, centroid
+
+
+def _union_bounds(bounds):
+    return (
+        tuple(min(item[0][axis] for item in bounds) for axis in range(3)),
+        tuple(max(item[1][axis] for item in bounds) for axis in range(3)),
+    )
+
+
+def _point_aabb_distance_squared(point, minimum, maximum):
+    distance = 0.0
+    for axis in range(3):
+        delta = minimum[axis] - point[axis] if point[axis] < minimum[axis] else (
+            point[axis] - maximum[axis] if point[axis] > maximum[axis] else 0.0
+        )
+        distance += delta * delta
+    return distance
+
+
+def _segment_aabb_entry(start, end, minimum, maximum):
+    direction = tuple(end[axis] - start[axis] for axis in range(3))
+    t_min, t_max = 0.0, 1.0
+    for axis in range(3):
+        if abs(direction[axis]) <= 1e-15:
+            if start[axis] < minimum[axis] or start[axis] > maximum[axis]:
+                return None
+            continue
+        inverse = 1.0 / direction[axis]
+        near = (minimum[axis] - start[axis]) * inverse
+        far = (maximum[axis] - start[axis]) * inverse
+        if near > far:
+            near, far = far, near
+        t_min = max(t_min, near)
+        t_max = min(t_max, far)
+        if t_min > t_max:
+            return None
+    return t_min
+
+
+@dataclass(frozen=True)
+class TriangleMeshBVH:
+    surface: TriangleMeshSurface
+    root: _BVHNode
+    leaf_size: int
+
+
+def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8) -> TriangleMeshBVH:
+    """Build a deterministic median-split BVH over a validated triangle mesh."""
+    if not isinstance(surface, TriangleMeshSurface):
+        raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
+    if isinstance(leaf_size, bool) or not isinstance(leaf_size, int) or not 1 <= leaf_size <= 128:
+        raise SurfaceGeometryError("leaf_size must be an integer from 1 to 128")
+    face_data = [_face_bounds(surface, index) for index in range(len(surface.triangles))]
+
+    def build(indices):
+        bounds = [face_data[index] for index in indices]
+        minimum, maximum = _union_bounds(bounds)
+        if len(indices) <= leaf_size:
+            return _BVHNode(minimum, maximum, tuple(sorted(indices)))
+        extents = [maximum[axis] - minimum[axis] for axis in range(3)]
+        split_axis = max(range(3), key=lambda axis: (extents[axis], -axis))
+        ordered = sorted(indices, key=lambda index: (face_data[index][2][split_axis], index))
+        middle = len(ordered) // 2
+        left = build(ordered[:middle])
+        right = build(ordered[middle:])
+        return _BVHNode(minimum, maximum, (), left, right)
+
+    return TriangleMeshBVH(surface, build(list(range(len(surface.triangles)))), leaf_size)
+
+
+def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
+    """Nearest point query with branch-and-bound AABB pruning."""
+    if not isinstance(bvh, TriangleMeshBVH):
+        raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
+    if not isinstance(point_m, (list, tuple)) or len(point_m) != 3:
+        raise SurfaceGeometryError("point_m must contain exactly three numbers")
+    point = []
+    for value in point_m:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or abs(value) > 100000:
+            raise SurfaceGeometryError("point_m must contain finite bounded numbers")
+        point.append(float(value))
+    point = tuple(point)
+    best = None
+    best_squared = math.inf
+    stack = [bvh.root]
+    while stack:
+        node = stack.pop()
+        if _point_aabb_distance_squared(point, node.minimum, node.maximum) > best_squared:
+            continue
+        if node.face_indices:
+            for face_index in node.face_indices:
+                face = bvh.surface.triangles[face_index]
+                a, b, c = (bvh.surface.vertices_m[index] for index in face)
+                closest, barycentric = _closest_point_triangle(point, a, b, c)
+                distance_squared = sum((point[axis] - closest[axis]) ** 2 for axis in range(3))
+                if distance_squared < best_squared:
+                    ab = tuple(b[axis] - a[axis] for axis in range(3))
+                    ac = tuple(c[axis] - a[axis] for axis in range(3))
+                    normal = (
+                        ab[1] * ac[2] - ab[2] * ac[1],
+                        ab[2] * ac[0] - ab[0] * ac[2],
+                        ab[0] * ac[1] - ab[1] * ac[0],
+                    )
+                    norm = math.sqrt(sum(component * component for component in normal))
+                    best_squared = distance_squared
+                    best = {
+                        "face_index": face_index,
+                        "point_m": list(closest),
+                        "distance_m": math.sqrt(distance_squared),
+                        "barycentric": list(barycentric),
+                        "normal_xyz": [component / norm for component in normal],
+                    }
+        else:
+            children = [child for child in (node.left, node.right) if child is not None]
+            children.sort(
+                key=lambda child: _point_aabb_distance_squared(point, child.minimum, child.maximum),
+                reverse=True,
+            )
+            stack.extend(children)
+    return best
+
+
+def segment_bvh_intersection(bvh: TriangleMeshBVH, start_m, end_m) -> dict | None:
+    """Return the first segment hit using segment/AABB traversal."""
+    if not isinstance(bvh, TriangleMeshBVH):
+        raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
+    def vector(value, label):
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise SurfaceGeometryError(f"{label} must contain exactly three numbers")
+        result = []
+        for component in value:
+            if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(component) or abs(component) > 100000:
+                raise SurfaceGeometryError(f"{label} must contain finite bounded numbers")
+            result.append(float(component))
+        return tuple(result)
+    start = vector(start_m, "start_m")
+    end = vector(end_m, "end_m")
+    if sum((end[axis] - start[axis]) ** 2 for axis in range(3)) <= 1e-24:
+        raise SurfaceGeometryError("segment endpoints must be different")
+    best = None
+    stack = [bvh.root]
+    while stack:
+        node = stack.pop()
+        entry = _segment_aabb_entry(start, end, node.minimum, node.maximum)
+        if entry is None or (best is not None and entry > best["fraction"]):
+            continue
+        if node.face_indices:
+            for face_index in node.face_indices:
+                face = bvh.surface.triangles[face_index]
+                a, b, c = (bvh.surface.vertices_m[index] for index in face)
+                hit = _segment_triangle_hit(start, end, a, b, c)
+                if hit is not None and (best is None or hit[0] < best["fraction"]):
+                    fraction, barycentric = hit
+                    best = {
+                        "face_index": face_index,
+                        "fraction": fraction,
+                        "point_m": [start[axis] + fraction * (end[axis] - start[axis]) for axis in range(3)],
+                        "barycentric": list(barycentric),
+                    }
+        else:
+            children = []
+            for child in (node.left, node.right):
+                if child is not None:
+                    child_entry = _segment_aabb_entry(start, end, child.minimum, child.maximum)
+                    if child_entry is not None and (best is None or child_entry <= best["fraction"]):
+                        children.append((child_entry, child))
+            children.sort(key=lambda item: item[0], reverse=True)
+            stack.extend(child for _, child in children)
+    return best
