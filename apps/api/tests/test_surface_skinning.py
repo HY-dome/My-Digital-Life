@@ -1,7 +1,12 @@
 import pytest
 
 from app.ai.surface_collision import build_triangle_mesh_surface
-from app.ai.surface_skinning import SurfaceSkinningError, skin_surface_linear_blend
+from app.ai.surface_bvh import build_triangle_mesh_bvh, closest_point_on_bvh
+from app.ai.surface_skinning import (
+    SurfaceSkinningError,
+    skin_surface_linear_blend,
+    skin_surface_and_refit_bvh,
+)
 
 
 def _transforms(position, rotation=(0, 0, 0, 1), scale=1.0):
@@ -97,3 +102,35 @@ def test_linear_blend_skinning_blends_multiple_joint_transforms():
     assert result.vertices_m[0] == pytest.approx((1, 1, 0))
     assert result.vertices_m[1] == pytest.approx((2, 1, 0))
     assert result.vertices_m[2] == pytest.approx((1, 2, 0))
+
+
+def test_skinning_updates_surface_and_bvh_as_one_operation():
+    surface = _surface()
+    influences = [[{"joint": "root", "weight": 1.0}] for _ in surface.vertices_m]
+    bind = _transforms([0, 0, 0])
+    current = _transforms([0, 0, 2])
+    bind_bvh = build_triangle_mesh_bvh(surface, leaf_size=1)
+
+    posed_surface, posed_bvh = skin_surface_and_refit_bvh(
+        surface, influences, bind, current, bind_bvh
+    )
+
+    assert posed_bvh.surface == posed_surface
+    assert posed_surface.vertices_m[0] == pytest.approx((0, 0, 2))
+    nearest = closest_point_on_bvh(posed_bvh, [0.2, 0.2, 3])
+    assert nearest["point_m"] == pytest.approx((0.2, 0.2, 2))
+    assert nearest["distance_m"] == pytest.approx(1.0)
+
+
+def test_skinning_and_bvh_refit_rejects_bvh_from_different_bind_surface():
+    surface = _surface()
+    other_surface = build_triangle_mesh_surface(
+        [[0, 0, 1], [1, 0, 1], [0, 1, 1]],
+        [[0, 1, 2]],
+    )
+    influences = [[{"joint": "root", "weight": 1.0}] for _ in surface.vertices_m]
+    with pytest.raises(SurfaceSkinningError, match="exact bind surface"):
+        skin_surface_and_refit_bvh(
+            surface, influences, _transforms([0, 0, 0]),
+            _transforms([0, 0, 1]), build_triangle_mesh_bvh(other_surface)
+        )
