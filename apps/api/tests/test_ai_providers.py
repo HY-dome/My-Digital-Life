@@ -374,3 +374,31 @@ def test_environment_router_only_enables_vision_when_declared(monkeypatch):
     )
     text_only_router = build_router_from_environment()
     assert not text_only_router.providers["vision"].capabilities.supports("image")
+
+
+def test_openai_compatible_provider_transcribes_and_analyzes_audio():
+    from datetime import datetime, timezone
+    from app.ai.contracts import PerceptionInput
+
+    requests = []
+    async def handler(request):
+        requests.append((request.url.path, request.headers.get("content-type", "")))
+        if request.url.path.endswith("/audio/transcriptions"):
+            assert b"capture.wav" in request.content
+            return httpx.Response(200, json={"text":"A person says hello."})
+        return httpx.Response(200, json={"model":"audio-analysis-v1","choices":[{"message":{"content":__import__("json").dumps({"findings":[{"kind":"observation","statement":"The audio transcription contains a greeting.","confidence":0.78,"uncertainty":"Speech recognition may be imperfect.","evidence_status":"unverified_observation"}]})}}]})
+
+    provider = OpenAICompatibleProvider(
+        base_url="https://models.example.test/v1", api_key="audio-secret",
+        transport=httpx.MockTransport(handler), modalities=["text", "audio"],
+    )
+    wav = b"RIFF" + b"\\x00" * 40
+    payload = PerceptionInput(
+        modality="audio", media_ref="media:audio-test", mime_type="audio/wav",
+        captured_at=datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc),
+        source="microphone", consent_granted=True, size_bytes=len(wav), duration_ms=100,
+    )
+    result = asyncio.run(provider.perceive(payload, wav, model="audio-model"))
+    assert result.modality == "audio"
+    assert result.findings[0].evidence_status == "unverified_observation"
+    assert [path for path, _ in requests] == ["/v1/audio/transcriptions", "/v1/chat/completions"]
