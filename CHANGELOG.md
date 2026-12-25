@@ -31,3 +31,10 @@
 - Add bootstrap-authorized individual accounts, scrypt password hashing, signed eight-hour account tokens, current-account lookup, and per-user life-entity ownership enforcement.
 - Add browser account login and account creation while keeping account tokens in memory only; document remaining identity-security hardening.
 - Add persisted revocable user sessions, session-ID-bound signed tokens, per-request session validation, and server-side logout; add browser logout control.
+
+
+- Add deterministic, entity-scoped memory consolidation candidates from repeated identical episodic evidence, preserving source memory IDs, evidence count, minimum confidence, and an idempotent fingerprint.
+- Keep pending memory candidates separate from factual recall in the cognition context.
+- Add owner-authorized, one-time approve/reject decisions with source revalidation and provenance-preserving semantic-memory promotion; no HTTP review route or AI-side approval is exposed.
+- Add provider-neutral embedding contracts, an explicit OpenAI-compatible adapter, bounded JSON-vector storage, and lexical/hybrid retrieval with stale-vector invalidation and lexical fallback.
+- Add explicit per-memory embedding indexing with content-hash caching; external provider calls are never triggered implicitly by the cognition cycle.
