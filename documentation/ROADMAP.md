@@ -49,8 +49,9 @@
 - Weather, lighting, and time interfaces
 
 ## v0.5.0 — Body dynamics
-- Physics adapter and validated joint/action mapping
-- Balance, contact, and manipulation experiments
+- [ ] Articulated rig persistence, MHR global-to-local conversion, joint limits and forward kinematics (implemented; CI verification pending)
+- [ ] Physics adapter and validated joint/action mapping
+- [ ] Balance, contact, and manipulation experiments
 
 ## v0.6.0 — Perception and speech
 - Voice input/output and perception interfaces
