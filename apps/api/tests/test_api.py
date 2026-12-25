@@ -270,3 +270,28 @@ def test_image_upload_rejects_oversized_request_before_multipart_parsing():
         },
     )
     assert response.status_code == 413
+
+
+
+def test_temporary_image_can_be_deleted_before_expiry():
+    life = client.post("/api/v1/life").json()
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("capture.png", make_test_png(), "image/png")},
+        data={
+            "source": "camera-front",
+            "captured_at": "2026-12-26T12:00:00+00:00",
+            "consent_granted": "true",
+        },
+    )
+    assert uploaded.status_code == 200
+    media_ref = uploaded.json()["media_ref"]
+    deleted = client.delete(
+        f"/api/v1/life/{life['entity_id']}/media/{media_ref}"
+    )
+    assert deleted.status_code == 200
+    assert deleted.json()["retained"] is False
+    repeated = client.delete(
+        f"/api/v1/life/{life['entity_id']}/media/{media_ref}"
+    )
+    assert repeated.status_code == 404
