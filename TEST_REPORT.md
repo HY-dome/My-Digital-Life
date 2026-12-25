@@ -144,3 +144,15 @@ A verification record must include the exact commit, command, environment, date,
 - All five jobs (API, web, containers, MHR contract, and human-asset audit) concluded `failure`; the jobs endpoint returned `steps: null` and `logs_url: null` for every job.
 - This run does not provide evidence that the new migration, Python tests, web build, or container checks executed. Do not interpret the workflow conclusion as a source-code test failure or a pass.
 - At this check, `develop` was 762 commits ahead of `main` and 0 behind. `main` was not changed or merged.
+
+## Cognition context — pending memory candidate boundary
+
+- The read-only cognition context now exposes pending consolidation candidates in a separate `pending_memory_candidates` collection, including their source memory IDs, evidence count, confidence, and explicit `pending_review_not_a_fact` marker.
+- Pending candidates are not included in `relevant_memories`; this prevents unreviewed candidate text from being presented to agents as established memory.
+- Added a context test for the separation and provenance marker. It is committed but not verified by an executing test runner.
+
+## Latest CI runner check — run #748
+
+- Push workflow run #748 was triggered by the current `develop` update. All five jobs concluded `failure`, with `steps: null` and `logs_url: null` for every job.
+- No migration, pytest, TypeScript, asset-audit, MHR-contract, or container command output was available. The run therefore does not establish whether the source changes pass or fail.
+- At inspection, `develop` was 768 commits ahead of `main` and 0 behind. `main` remains untouched.
