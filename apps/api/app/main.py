@@ -12,6 +12,9 @@ from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.cognition import CognitionService, read_cycle_audit
+from .ai.agents import AgentRole
+from .ai.router import build_router_from_environment
 from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
@@ -108,6 +111,14 @@ class Command(BaseModel):
     parameters: dict = Field(default_factory=dict)
     request_id: str | None = Field(default=None, min_length=1, max_length=128)
 
+
+
+class CognitionCycleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str = Field(min_length=1, max_length=2000)
+    observations: dict = Field(default_factory=dict)
+    outcome: dict = Field(default_factory=dict)
 
 
 class MemoryCreate(BaseModel):
@@ -826,6 +837,58 @@ def list_plans(
         statement = statement.order_by(PlanRecord.created_at.desc()).limit(limit)
         return [PlanState.model_validate(record) for record in db.scalars(statement).all()]
 
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/cycles")
+async def run_cognition_cycle(entity_id: str, payload: CognitionCycleCreate):
+    """Run a proposal-only cognition cycle for the authenticated life owner."""
+    try:
+        model_by_role = json.loads(os.getenv("AI_AGENT_MODELS_JSON", "{}"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail="AI_AGENT_MODELS_JSON must be valid JSON") from exc
+    required_roles = {"perception", "memory", "planner", "safety", "reflection"}
+    if not isinstance(model_by_role, dict) or not required_roles.issubset(model_by_role) or any(
+        not isinstance(model_by_role[role], str) or not model_by_role[role]
+        for role in required_roles
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="All five AI agent models must be configured in AI_AGENT_MODELS_JSON",
+        )
+
+    try:
+        router = build_router_from_environment()
+        service = CognitionService(router, model_by_role=model_by_role)
+        with SessionLocal() as db:
+            _get_life(db, entity_id)
+            result = await service.run_cycle(
+                db,
+                entity_id=entity_id,
+                objective=payload.objective,
+                observations=payload.observations,
+                outcome=payload.outcome,
+            )
+            return result.model_dump(mode="json")
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Cognition provider failed; inspect the persisted cycle audit",
+        ) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/cognition/cycles/{cycle_id}")
+def get_cognition_cycle(entity_id: str, cycle_id: str):
+    """Read a cognition audit, scoped to the authenticated life owner."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        audit = read_cycle_audit(db, entity_id=entity_id, cycle_id=cycle_id)
+        if audit is None:
+            raise HTTPException(status_code=404, detail="Cognition cycle not found")
+        return audit
 
 
 @app.get("/api/v1/life/{entity_id}/drives", response_model=DriveState)
