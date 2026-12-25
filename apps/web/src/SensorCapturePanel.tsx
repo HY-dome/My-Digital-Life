@@ -245,7 +245,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
   return (
     <section className="sensor-capture panel" aria-label="主动传感器采集">
       <div className="panel-head"><span><Camera size={15}/> 06 / SENSOR INPUT</span><span className="live-tag">USER CONTROLLED</span></div>
-      <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像可在单独点击上传后进入 60 秒临时缓冲区；音频目前仅本地预览，不上传、不分析。</p>
+      <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像可单独上传到本服务的 60 秒临时缓冲区；只有再点击“分析图像并写入记忆”才会发送给已配置的视觉模型，并保存带来源和不确定性的观察记录。音频目前仅本地预览，不上传、不分析。</p>
       <div className="sensor-actions">
         <button type="button" disabled={busy || mode !== "idle"} onClick={startCamera}><Camera size={14}/> 开启摄像头</button>
         <button type="button" disabled={busy || mode !== "idle"} onClick={startRecording}><Mic size={14}/> 录制短音频</button>
