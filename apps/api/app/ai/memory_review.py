@@ -31,11 +31,11 @@ def review_memory_candidate(
     note: str = "",
 ) -> MemoryCandidateDecisionRecord:
     """Record one immutable owner decision and promote only verified evidence."""
-    if decision not in {"approved", "rejected"}:
+    if not isinstance(decision, str) or decision not in {"approved", "rejected"}:
         raise MemoryReviewError("Decision must be approved or rejected")
-    if not reviewer_id or len(reviewer_id) > 36:
+    if not isinstance(reviewer_id, str) or not reviewer_id or len(reviewer_id) > 36:
         raise MemoryReviewError("A valid account reviewer is required")
-    if len(note) > 2000:
+    if not isinstance(note, str) or len(note) > 2000:
         raise MemoryReviewError("Review note cannot exceed 2000 characters")
 
     candidate = db.scalar(
@@ -65,8 +65,10 @@ def review_memory_candidate(
     if (
         not isinstance(source_ids, list)
         or len(source_ids) < 2
-        or len(source_ids) != len(set(source_ids))
+        or len(source_ids) > 20
         or any(not isinstance(item, str) for item in source_ids)
+        or len(source_ids) != len(set(source_ids))
+        or candidate.evidence_count != len(source_ids)
     ):
         raise MemoryReviewError("Candidate source references are invalid")
 
