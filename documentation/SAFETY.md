@@ -63,3 +63,12 @@ The decision log is append-only by application contract: the review service expo
 - MHR skeleton input must declare global space, meters, XYZW quaternions, and multiplicative uniform scale; malformed or cyclic hierarchies are rejected.
 - The body kinematics service is an internal sandbox component. It does not expose real-world actuators, and no LLM proposal can directly invoke it.
 - Joint limits are configurable kinematic bounds, not clinically validated biomechanical limits. Muscle dynamics, inverse kinematics, balance and contact physics remain unimplemented.
+
+
+### Muscle actuator boundary
+
+- Muscle profiles are entity- and rig-scoped and can only be configured for a rig in a running owned simulation.
+- Excitations are finite values in [0, 1], time steps are limited to 0.25 seconds, and unknown muscle names are rejected.
+- Activation frames require a persisted body pose and are stored as revisioned audit records.
+- Calculated joint torque vectors are sandbox proposals only; no actuator, robot, or real-world device is connected.
+- Parameters are configurable simulation assumptions, not medical or biomechanical prescriptions. The simplified force-length approximation must not be represented as a validated human physiology model.
