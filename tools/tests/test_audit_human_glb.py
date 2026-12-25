@@ -205,5 +205,24 @@ class HumanGlbAuditTests(unittest.TestCase):
         self.assertFalse(report["valid_glb"])
         self.assertIn("channels[0].sampler", report["error"])
 
+    def test_rejects_embedded_buffer_without_bin_chunk(self) -> None:
+        document = human_document()
+        document["buffers"] = [{"byteLength": 8}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("requires a GLB BIN chunk", report["error"])
+
+    def test_rejects_buffer_view_outside_declared_buffer(self) -> None:
+        document = human_document()
+        document["buffers"] = [{"uri": "external.bin", "byteLength": 8}]
+        document["bufferViews"] = [{"buffer": 0, "byteOffset": 4, "byteLength": 8}]
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_fixture(make_glb(document), directory)
+            report = audit(path, min_joints=1, require_animation=False, require_morph_targets=False)
+        self.assertFalse(report["valid_glb"])
+        self.assertIn("extends beyond its buffer", report["error"])
+
 if __name__ == "__main__":
     unittest.main()
