@@ -4,11 +4,12 @@ from urllib.parse import urlparse
 
 import httpx
 
-from .contracts import ModelRequest, ModelResponse, ModelProviderError
+from .contracts import ModelCapabilities, ModelRequest, ModelResponse, ModelProviderError
 
 
 class MockProvider:
     name = "mock"
+    capabilities = ModelCapabilities()
 
     def __init__(self, response_text: str = "MOCK_PROVIDER_RESPONSE", provider_id: str = "mock") -> None:
         self.response_text = response_text
@@ -26,6 +27,8 @@ class MockProvider:
 
 
 class OpenAICompatibleProvider:
+    capabilities = ModelCapabilities()
+
     """Adapter for chat-completions-compatible endpoints.
 
     The endpoint and API key must be supplied by trusted server configuration.
