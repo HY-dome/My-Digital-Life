@@ -524,15 +524,21 @@ def evaluate_executed_balance_correction(
     ).order_by(BodyPoseRecord.revision.desc()).limit(1))
     if latest_pose is None or latest_pose.revision != proposal.executed_pose_revision:
         raise BodyBalanceError("The executed pose is no longer current; refusing an ambiguous outcome evaluation")
-    evaluate_body_balance(
-        db, entity_id=entity_id, simulation_id=simulation_id,
-        rig_id=proposal.rig_id,
-    )
     latest_balance = db.scalar(select(BodyBalanceFrameRecord).where(
         BodyBalanceFrameRecord.entity_id == entity_id,
         BodyBalanceFrameRecord.simulation_id == simulation_id,
         BodyBalanceFrameRecord.rig_id == proposal.rig_id,
     ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    if latest_balance is None or latest_balance.pose_revision != latest_pose.revision:
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=proposal.rig_id,
+        )
+        latest_balance = db.scalar(select(BodyBalanceFrameRecord).where(
+            BodyBalanceFrameRecord.entity_id == entity_id,
+            BodyBalanceFrameRecord.simulation_id == simulation_id,
+            BodyBalanceFrameRecord.rig_id == proposal.rig_id,
+        ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
     if latest_balance is None or latest_balance.pose_revision != latest_pose.revision:
         raise BodyBalanceError("Post-correction balance evaluation did not match the executed pose")
     improved = (
