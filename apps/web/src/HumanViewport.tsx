@@ -4,7 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { GltfHumanModelAdapter, type HumanModelAdapter, type HumanModelInventory } from "./human-model-adapter";
 import type { MhrRigRuntimeController } from "./mhr-rig-runtime-controller";
-import { advanceHumanViewportFrame } from "./human-viewport-runtime";
+import { advanceHumanViewportFrame, applyHumanViewportSafetyCommand } from "./human-viewport-runtime";
 import { inspectSkinnedRigPreflight, type SkinnedRigPreflight } from "./human-rig-preflight";
 import rigManifest from "./human-rig-manifest.json";
 
@@ -181,16 +181,8 @@ export default function HumanViewport({ modelUrl = "/assets/human/human.glb", ac
     requestedActionRef.current = action;
     const adapter = adapterRef.current;
     if (modelStatus !== "ready" || !adapter) return;
-    if (action === "PAUSE") {
-      adapter.setTimeScale(0);
-      runtimeControllerRef.current?.pause();
-      setAnimationStatus("ANIMATION PAUSED");
-      return;
-    }
-    if (action === "STOP") {
-      adapter.stopAnimation();
-      runtimeControllerRef.current?.stop();
-      setAnimationStatus("ANIMATION STOPPED");
+    if (applyHumanViewportSafetyCommand(adapter, runtimeControllerRef.current, action)) {
+      setAnimationStatus(action === "PAUSE" ? "ANIMATION AND MHR RUNTIME PAUSED" : "ANIMATION AND MHR RUNTIME STOPPED");
       return;
     }
     adapter.setTimeScale(1);
