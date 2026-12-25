@@ -63,3 +63,12 @@ The persistence, memory, cognition, AI adapter, agent, context, integrated cogni
 - [ ] Reconcile all documentation and release metadata with verified behavior.
 
 A verification record must include the exact commit, command, environment, date, pass/fail result, and relevant output. Never mark a check as passed based only on a workflow conclusion without readable execution evidence.
+
+
+## API authentication update
+
+- Added a fail-closed bearer-token middleware for all `/api/v1/*` routes. The configured server-side `API_AUTH_TOKEN` must be at least 32 characters; missing/short configuration returns HTTP 503, and missing/invalid bearer credentials return HTTP 401. `/health` remains public for container health checks.
+- Docker Compose now requires the API token environment variable. The example environment and deployment guide describe generating a unique secret. The token must never be embedded in browser bundles or committed.
+- Added authentication tests for public health, missing credentials, invalid credentials, missing server configuration, and valid credentials. Existing API test clients now supply the CI test token.
+- Important limitation: this is one shared deployment credential, not multi-user identity or per-entity authorization. The browser UI does not yet have a secure token-entry/login flow. Do not expose this deployment to untrusted networks until browser authentication and entity ownership are implemented.
+- CI run #670 for the authentication test commit reported all five jobs as failure, but each job returned an empty step list and no downloadable job logs (the API job log endpoint returned BlobNotFound). This provides no evidence that any test command ran. Authentication and prior code changes remain unverified by CI.
