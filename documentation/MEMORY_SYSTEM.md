@@ -19,7 +19,7 @@ This milestone establishes a durable memory store and explicit memory lifecycle 
 - `short_term`: recent information intended for near-term use.
 - `long_term`: information retained across sessions.
 
-All tiers are persisted in the current implementation. A caller may set `expires_at`; expired records are excluded from ordinary retrieval. Automated tier promotion, decay, forgetting, summarization, and consolidation are not implemented yet.
+All tiers are persisted in the current implementation. If `expires_at` is omitted, `working` records expire after 6 hours, `short_term` records after 30 days, and `long_term` records have no automatic expiry. A caller may provide a custom expiry; expired records are excluded from ordinary retrieval. Completed, failed, and cancelled action executions automatically create a short-term episodic memory with action, outcome, execution ID, and optional detail. This is deterministic event capture, not AI interpretation. Automated tier promotion, decay, forgetting, summarization, and consolidation are not implemented yet.
 
 ## Stored fields
 
