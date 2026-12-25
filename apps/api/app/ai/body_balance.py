@@ -492,3 +492,70 @@ def execute_approved_balance_correction(
         "execution_status": "sandbox_pose_updated_and_remeasured",
         "external_actuators_connected": False,
     }
+
+
+
+def evaluate_executed_balance_correction(
+    db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
+) -> dict:
+    """Measure the new balance after an approved correction was applied in the sandbox."""
+    proposal = db.scalar(select(BalanceControlProposalRecord).where(
+        BalanceControlProposalRecord.proposal_id == proposal_id,
+        BalanceControlProposalRecord.entity_id == entity_id,
+        BalanceControlProposalRecord.simulation_id == simulation_id,
+    ).with_for_update())
+    if proposal is None:
+        raise BodyBalanceError("Balance correction proposal not found for this life")
+    if proposal.status != "executed" or proposal.executed_pose_revision is None:
+        raise BodyBalanceError("Only an executed sandbox correction can be evaluated")
+    if proposal.post_balance_revision is not None:
+        return {
+            "proposal_id": proposal.proposal_id,
+            "post_balance_revision": proposal.post_balance_revision,
+            "stability_margin_before_m": proposal.stability_margin_before_m,
+            "stability_margin_after_m": proposal.stability_margin_after_m,
+            "balance_improved": proposal.balance_improved,
+            "evaluation_status": "already_evaluated",
+        }
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    if latest_pose is None or latest_pose.revision != proposal.executed_pose_revision:
+        raise BodyBalanceError("The executed pose is no longer current; refusing an ambiguous outcome evaluation")
+    evaluate_body_balance(
+        db, entity_id=entity_id, simulation_id=simulation_id,
+        rig_id=proposal.rig_id,
+    )
+    latest_balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation_id,
+        BodyBalanceFrameRecord.rig_id == proposal.rig_id,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    if latest_balance is None or latest_balance.pose_revision != latest_pose.revision:
+        raise BodyBalanceError("Post-correction balance evaluation did not match the executed pose")
+    improved = (
+        latest_balance.stability_margin_m > proposal.stability_margin_before_m + 1e-6
+        or (latest_balance.stable and proposal.stability_margin_before_m < 0)
+    )
+    proposal.post_balance_revision = latest_balance.revision
+    proposal.stability_margin_after_m = latest_balance.stability_margin_m
+    proposal.balance_improved = bool(improved)
+    proposal.evaluation_note = (
+        "Measured improvement in sandbox geometric stability margin."
+        if improved else
+        "No measurable improvement; do not assume the correction is beneficial."
+    )
+    db.commit()
+    return {
+        "proposal_id": proposal.proposal_id,
+        "source_pose_revision": proposal.source_pose_revision,
+        "executed_pose_revision": proposal.executed_pose_revision,
+        "post_balance_revision": latest_balance.revision,
+        "stability_margin_before_m": proposal.stability_margin_before_m,
+        "stability_margin_after_m": latest_balance.stability_margin_m,
+        "stable_after": latest_balance.stable,
+        "balance_improved": bool(improved),
+        "evaluation_status": "measured_sandbox_outcome",
+    }
