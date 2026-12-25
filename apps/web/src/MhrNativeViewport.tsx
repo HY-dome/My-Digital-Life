@@ -13,6 +13,17 @@ import {
   type MhrPoseParameterLimit
 } from "./mhr-motion-timeline";
 import {
+  resolveMhrActionBinding,
+  MHR_CLIP_ACTIONS,
+  type MhrActionBinding,
+  type MhrClipAction
+} from "./mhr-action-contract";
+import {
+  createMhrActionExecution,
+  transitionMhrActionExecution,
+  type MhrActionExecution
+} from "./mhr-action-execution";
+import {
   MHR_MOTION_DOCUMENT_MAX_BYTES,
   parseMhrMotionDocument,
   serializeMhrMotionDocument
@@ -37,7 +48,16 @@ type MhrPoseParameter = {
   joints: string[];
 };
 
-export default function MhrNativeViewport() {
+export type MhrViewportActionRequest = { requestId: string; action: string } | null;
+export type MhrNativeViewportProps = {
+  actionRequest?: MhrViewportActionRequest;
+  onActionExecution?: (execution: MhrActionExecution) => void;
+};
+
+export default function MhrNativeViewport({
+  actionRequest = null,
+  onActionExecution
+}: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
   const [error, setError] = useState("");
@@ -76,6 +96,13 @@ export default function MhrNativeViewport() {
   const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
   const [motionClipRevision, setMotionClipRevision] = useState(0);
+  const [actionBindings, setActionBindings] = useState<Partial<Record<MhrClipAction, MhrActionBinding>>>({});
+  const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
+  const [bindingReviewer, setBindingReviewer] = useState("");
+  const [bindingNotes, setBindingNotes] = useState("");
+  const [bindingLoop, setBindingLoop] = useState<"once" | "repeat">("once");
+  const [activeExecution, setActiveExecution] = useState<MhrActionExecution | null>(null);
+  const handledRequestRef = useRef<string | null>(null);
   const playbackClipRevisionRef = useRef(-1);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
@@ -529,6 +556,139 @@ export default function MhrNativeViewport() {
     }
   };
 
+  useEffect(() => {
+    if (!actionRequest || handledRequestRef.current === actionRequest.requestId) return;
+    handledRequestRef.current = actionRequest.requestId;
+    const publish = (execution: MhrActionExecution) => {
+      setActiveExecution(execution);
+      onActionExecution?.(execution);
+    };
+    if (actionRequest.action === "PAUSE") {
+      const controller = playbackControllerRef.current;
+      if (!controller || controller.state !== "playing") return;
+      controller.pause();
+      setTimelinePositionMs(controller.elapsedMs);
+      setPlaybackState("paused");
+      return;
+    }
+    if (actionRequest.action === "STOP") {
+      playbackControllerRef.current?.stop();
+      setTimelinePositionMs(0);
+      setPlaybackState("stopped");
+      if (activeExecution && ["queued", "running"].includes(activeExecution.status)) {
+        try {
+          publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
+        } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
+      }
+      return;
+    }
+    if (!MHR_CLIP_ACTIONS.includes(actionRequest.action as MhrClipAction)) return;
+    const action = actionRequest.action as MhrClipAction;
+    const resolution = resolveMhrActionBinding(action, actionBindings, {
+      modelFamily,
+      identityMin: identityRange.min,
+      identityMax: identityRange.max,
+      poseLimits
+    });
+    if (!resolution.available) {
+      const unavailable = createMhrActionExecution(actionRequest.requestId, action, "unbound");
+      publish(transitionMhrActionExecution(unavailable, "failed", resolution.detail));
+      setError(resolution.detail);
+      return;
+    }
+    const surface = surfaceRef.current;
+    if (!surface || !surfaceReady || motionInferenceBusy) {
+      const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
+      publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable or busy."));
+      return;
+    }
+    playbackControllerRef.current?.dispose();
+    const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
+    const running = transitionMhrActionExecution(queued, "running");
+    publish(running);
+    setError("");
+    setPlaybackState("playing");
+    const controller = new MhrMotionPlaybackController(
+      resolution.binding.clip,
+      async (sample, signal) => {
+        setMotionInferenceBusy(true);
+        try {
+          const result = await surface.deform({
+            identity_coeffs: sample.identity_coeffs,
+            model_parameters: sample.model_parameters,
+            face_expr_coeffs: sample.face_expr_coeffs
+          }, { signal });
+          if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
+          if (signal.aborted || !result) return;
+          setIdentityCoefficients(sample.identity_coeffs);
+          setPoseCoefficients(sample.model_parameters);
+          setExpressionCoefficients(sample.face_expr_coeffs);
+          setTimelinePositionMs(sample.timeMs);
+        } finally {
+          setMotionInferenceBusy(false);
+        }
+      },
+      {
+        requestFrame: (callback) => window.requestAnimationFrame(callback),
+        cancelFrame: (handle) => window.cancelAnimationFrame(handle),
+        now: () => performance.now()
+      },
+      {
+        minDispatchIntervalMs: 80,
+        onError: (cause) => {
+          setPlaybackState("stopped");
+          const detail = cause instanceof Error ? cause.message : "MHR action playback failed";
+          setError(detail);
+          publish(transitionMhrActionExecution(running, "failed", detail));
+        },
+        onComplete: () => {
+          setPlaybackState("stopped");
+          setStatus(`ACTION ${action} COMPLETED · FINAL FRAME APPLIED`);
+          publish(transitionMhrActionExecution(running, "completed", "Final MHR frame was accepted by the active surface runtime."));
+        }
+      }
+    );
+    playbackControllerRef.current = controller;
+    controller.play();
+  }, [actionRequest?.requestId, actionRequest?.action]);
+
+  const registerCurrentClip = () => {
+    if (!modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
+        !bindingReviewer.trim() || !bindingNotes.trim() || playbackState === "playing") {
+      setError("A valid clip, complete MHR metadata, reviewer and semantic review notes are required.");
+      return;
+    }
+    const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
+    const binding: MhrActionBinding = {
+      action: bindingAction,
+      clipId: `capture-${bindingAction.toLowerCase()}-${Date.now()}`,
+      modelFamily,
+      source: "runtime-capture",
+      loop: bindingLoop,
+      returnToIdle: false,
+      semanticReview: {
+        status: "human-reviewed",
+        reviewer: bindingReviewer.trim(),
+        reviewedAt: new Date().toISOString(),
+        notes: bindingNotes.trim()
+      },
+      clip
+    };
+    const result = resolveMhrActionBinding(bindingAction, { ...actionBindings, [bindingAction]: binding }, {
+      modelFamily,
+      identityMin: identityRange.min,
+      identityMax: identityRange.max,
+      poseLimits
+    });
+    if (!result.available) {
+      setError(result.detail);
+      return;
+    }
+    setActionBindings((existing) => ({ ...existing, [bindingAction]: binding }));
+    setError("");
+    setStatus(`ACTION CLIP REGISTERED · ${bindingAction}`);
+  };
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
 
   return (
@@ -573,6 +733,22 @@ export default function MhrNativeViewport() {
           <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={!selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
         </section>}
 
+        {poseParameters.length === 204 && <section className="mhr-motion-control">
+          <label>ACTION BINDING REGISTRY</label>
+          <small>Current captured timeline only. A human semantic review is required; this record is a curator attestation, not automated proof of action meaning.</small>
+          <select aria-label="Action label" value={bindingAction} onChange={(event) => setBindingAction(event.target.value as MhrClipAction)}>
+            {MHR_CLIP_ACTIONS.filter((action) => action !== "IDLE").map((action) => <option key={action} value={action}>{action}</option>)}
+          </select>
+          <input aria-label="Semantic reviewer" placeholder="Reviewer identifier" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
+          <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
+          <select aria-label="Action loop mode" value={bindingLoop} onChange={(event) => setBindingLoop(event.target.value as "once" | "repeat")}>
+            <option value="once">PLAY ONCE</option>
+            <option value="repeat">REPEAT (reserved; one-shot playback currently)</option>
+          </select>
+          <button className="mhr-retry" onClick={registerCurrentClip} disabled={!surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
+          <small>{Object.keys(actionBindings).length} ACTION BINDINGS REGISTERED IN THIS VIEWPORT SESSION</small>
+          {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
+        </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
             <label>MOTION TIMELINE</label>
