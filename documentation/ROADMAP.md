@@ -50,6 +50,7 @@
 
 ## v0.5.0 — Body dynamics
 - [ ] Articulated rig persistence, MHR global-to-local conversion, joint limits, forward kinematics and quaternion keyframe interpolation (implemented; CI verification pending)
+- [ ] Bounded muscle actuator approximation, activation dynamics, force-length response and auditable joint torque proposals (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
 - [ ] Balance, contact, and manipulation experiments
 
