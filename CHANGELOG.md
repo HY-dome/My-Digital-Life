@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Enforce a numerical-stability floor for finite-difference step size before calculating per-parameter-unit sensitivity values.
+
+
 - Normalize finite-difference joint and mesh response magnitudes per parameter unit and validate every asset-bounded baseline pose coefficient before running either inference.
 - Add regression coverage for unrelated out-of-range baseline coefficients and normalized sensitivity metrics.
 
