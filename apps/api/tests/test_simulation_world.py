@@ -297,3 +297,22 @@ def test_mhr_global_skeleton_is_converted_and_reconstructed_as_local_rig():
     assert pose["global_transforms"][1]["global_position_m"] == pytest.approx([1, 0, 0])
     assert pose["global_transforms"][1]["global_rotation_xyzw"] == pytest.approx(root_rotation)
     assert pose["global_transforms"][1]["global_scale"] == pytest.approx(1.0)
+
+
+
+def test_joint_keyframe_interpolation_uses_shortest_arc_slerp():
+    import math
+    from app.ai.body_kinematics import BodyKinematicsError, interpolate_joint_rotations
+
+    start = {"root": [0, 0, 0, 1], "arm": [0, 0, 0, 1]}
+    end = {"root": [0, 0, 1, 0], "arm": [0, 0, -1, 0]}
+    midpoint = interpolate_joint_rotations(start, end, 0.5)
+    expected = math.sqrt(0.5)
+    assert midpoint["root"] == pytest.approx([0, 0, expected, expected])
+    assert midpoint["arm"] == pytest.approx([0, 0, expected, expected])
+    assert interpolate_joint_rotations(start, end, 0.0)["root"] == pytest.approx(start["root"])
+    assert interpolate_joint_rotations(start, end, 1.0)["root"] == pytest.approx(end["root"])
+    with pytest.raises(BodyKinematicsError, match="same joint names"):
+        interpolate_joint_rotations(start, {"root": end["root"]}, 0.5)
+    with pytest.raises(BodyKinematicsError, match="between 0 and 1"):
+        interpolate_joint_rotations(start, end, 1.5)
