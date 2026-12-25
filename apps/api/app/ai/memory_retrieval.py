@@ -87,7 +87,12 @@ def retrieve_hybrid_memories(
         semantic = None
         if semantic_available and memory.memory_id in vectors:
             row = vectors[memory.memory_id]
-            if row.dimensions == len(query_embedding) and isinstance(row.vector, list) and len(row.vector) == row.dimensions:
+            if (
+                row.dimensions == len(query_embedding)
+                and isinstance(row.vector, list)
+                and len(row.vector) == row.dimensions
+                and row.content_sha256 == memory_content_fingerprint(memory.content)
+            ):
                 try:
                     stored_vector = [float(value) for value in row.vector]
                 except (TypeError, ValueError):
