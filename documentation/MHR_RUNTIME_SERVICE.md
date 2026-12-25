@@ -145,3 +145,12 @@ This module is deliberately transport-agnostic. It does not open a WebSocket, cr
 
 
 The retarget adapter also exposes `applyBufferedRetargetedRigPose()`. It samples the buffer at the caller's render timestamp and supplies that interpolated source skeleton as `sourceCurrent` to the approved retarget configuration. If no safe sample exists, it returns `null` and leaves the model untouched; it does not replay the last pose or extrapolate. The caller remains responsible for feeding frames and choosing a render timestamp on the same clock as the frame timestamps.
+
+
+## Deterministic rig pose playback controls
+
+`apps/web/src/rig-pose-playback-controller.ts` adds a caller-clock-driven playback state machine around `TimestampedRigPoseBuffer`. It exposes `stopped`, `playing`, and `paused` states, a configurable presentation delay (0–2000 ms), and explicit `play()`, `pause()`, `stop()`, and `reset()` operations. Playback cannot start without buffered frames. Sampling subtracts the presentation delay from the caller's clock and preserves the buffer's no-extrapolation / maximum-gap rules.
+
+PAUSE holds the last successfully sampled pose and returns an independent clone; it does not advance the presented pose as the caller's clock moves. STOP and RESET clear buffered frames and the held sample, so a stale pose cannot be replayed after stopping. A stopped controller may accept new frames for preloading, but playback must be started explicitly again. `applyPlaybackRetargetedRigPose()` connects this controller to the approved retarget adapter; null samples leave the model untouched. The controller does not own a transport, wall clock, render loop, or network connection, and is not yet wired into `HumanViewport`. The application must call it from its own render/update loop using the same timestamp domain as incoming frames.
+
+Tests cover startup gating, presentation delay, pause hold, stop clearing, sample immutability, and invalid clock/delay values. These deterministic controls are not evidence of a live MHR stream or autonomous motion.
