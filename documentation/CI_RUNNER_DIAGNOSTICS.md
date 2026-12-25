@@ -13,6 +13,13 @@ Last inspected: 2026-12-26 (UTC)
 - Job logs were unavailable because the log-download endpoint returned `BlobNotFound`.
 - The workflow definition is present and active. This evidence does not establish a source-code test failure: no test or build step ran.
 
+## Follow-up after physics regression-test commit
+
+- Follow-up run: `51826139584`, triggered by commit `4f9371752b28a618dcc23d90d21bd34af6cc835b`.
+- All five jobs again completed as failures within seconds, with `runner_id: 0`, empty runner names, and empty step lists.
+- This run therefore also provides no evidence that the source tests or builds executed.
+- The associated source change fixes center-of-mass offset scaling and adds a regression test; its test result remains unverified until a runner executes the workflow.
+
 ## Interpretation
 
 The observed failure occurs before a GitHub-hosted runner executes workflow steps. It is therefore an Actions runner allocation / repository Actions availability problem until proven otherwise, not a valid failing test report.
