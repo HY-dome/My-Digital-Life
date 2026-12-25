@@ -44,7 +44,7 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Reset failed");
       setLife(data as LifeState);
-      setActionRequest({ requestId: crypto.randomUUID(), action: "STOP" });
+      setActionRequest({ requestId: crypto.randomUUID(), action: "RESET" });
       setMessage("实例已重置；3D 视口已收到停止请求，自主模式仍然关闭");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "重置失败");
