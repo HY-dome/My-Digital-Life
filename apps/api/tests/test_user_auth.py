@@ -73,3 +73,17 @@ def test_other_user_cannot_mutate_an_owned_life(monkeypatch):
         headers={"Authorization": f"Bearer {token_b}"},
     )
     assert foreign_reset.status_code == 404
+
+
+def test_logout_revokes_session_immediately(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    username = "session-revoke-test"
+    assert register(username).status_code == 200
+    token = login(username).json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    before = client.get("/api/v1/auth/me", headers=headers)
+    assert before.status_code == 200
+    logged_out = client.post("/api/v1/auth/logout", headers=headers)
+    assert logged_out.status_code == 200
+    after = client.get("/api/v1/auth/me", headers=headers)
+    assert after.status_code == 401
