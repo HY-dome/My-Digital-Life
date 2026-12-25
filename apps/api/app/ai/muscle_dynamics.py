@@ -247,6 +247,7 @@ def configure_muscle_profile(
     origin_offset_m: list[float] | None = None,
     insertion_offset_m: list[float] | None = None,
     activation_tau_s: float = 0.04,
+    moment_arm_mode: str = "fixed",
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -278,6 +279,8 @@ def configure_muscle_profile(
     slack_length = _bounded_number(tendon_slack_length_m, "tendon_slack_length_m", 0, 2)
     pennation = _bounded_number(pennation_angle_rad, "pennation_angle_rad", 0, 1.499)
     moment_arm = _bounded_number(moment_arm_m, "moment_arm_m", 0.001, 0.2)
+    if moment_arm_mode not in {"fixed", "geometric"}:
+        raise MuscleDynamicsError("moment_arm_mode must be fixed or geometric")
     tau = _bounded_number(activation_tau_s, "activation_tau_s", 0.01, 2)
     origin_offset = _vector(origin_offset_m or [0, 0, 0], "origin_offset_m")
     insertion_offset = _vector(insertion_offset_m or [0, 0, 0], "insertion_offset_m")
@@ -293,8 +296,8 @@ def configure_muscle_profile(
         origin_offset_m=origin_offset, insertion_offset_m=insertion_offset,
         max_isometric_force_n=maximum_force, optimal_fiber_length_m=optimal_length,
         tendon_slack_length_m=slack_length, pennation_angle_rad=pennation,
-        moment_arm_m=moment_arm, activation_tau_s=tau,
-        created_at=datetime.now(timezone.utc),
+        moment_arm_m=moment_arm, moment_arm_mode=moment_arm_mode,
+        activation_tau_s=tau, created_at=datetime.now(timezone.utc),
     )
     db.add(record)
     db.commit()
@@ -302,6 +305,7 @@ def configure_muscle_profile(
         "muscle_id": record.muscle_id, "rig_id": rig_id, "entity_id": entity_id,
         "name": record.name, "origin_joint": origin_joint,
         "insertion_joint": insertion_joint, "target_joint": target_joint,
+        "moment_arm_mode": record.moment_arm_mode,
     }
 
 
@@ -374,7 +378,19 @@ def step_muscle_activation(
             activation * profile.max_isometric_force_n * force_length
             * force_velocity * math.cos(profile.pennation_angle_rad)
         )
-        torque = force * profile.moment_arm_m
+        if profile.moment_arm_mode == "geometric":
+            moment_arm = _estimate_profile_geometric_moment_arm(
+                rig.hierarchy, latest_pose.global_transforms,
+                origin_joint=profile.origin_joint,
+                insertion_joint=profile.insertion_joint,
+                target_joint=profile.target_joint,
+                origin_offset_m=profile.origin_offset_m,
+                insertion_offset_m=profile.insertion_offset_m,
+                torque_axis_xyz=profile.torque_axis_xyz,
+            )
+        else:
+            moment_arm = profile.moment_arm_m
+        torque = force * moment_arm
         torque_vector = [component * torque for component in profile.torque_axis_xyz]
         joint_torque = torque_by_joint.setdefault(profile.target_joint, [0.0, 0.0, 0.0])
         for axis in range(3):
@@ -401,8 +417,9 @@ def step_muscle_activation(
             "fiber_velocity_m_s": fiber_velocity,
             "force_length_factor": force_length,
             "force_velocity_factor": force_velocity,
-            "force_n": force, "torque_nm": torque,
-            "target_joint": profile.target_joint,
+            "force_n": force, "moment_arm_m": moment_arm,
+            "moment_arm_mode": profile.moment_arm_mode,
+            "torque_nm": torque, "target_joint": profile.target_joint,
         })
     if commit:
         db.commit()
