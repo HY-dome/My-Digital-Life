@@ -72,3 +72,10 @@ A verification record must include the exact commit, command, environment, date,
 - Added authentication tests for public health, missing credentials, invalid credentials, missing server configuration, and valid credentials. Existing API test clients now supply the CI test token.
 - Important limitation: this is one shared deployment credential, not multi-user identity or per-entity authorization. The browser UI does not yet have a secure token-entry/login flow. Do not expose this deployment to untrusted networks until browser authentication and entity ownership are implemented.
 - CI run #670 for the authentication test commit reported all five jobs as failure, but each job returned an empty step list and no downloadable job logs (the API job log endpoint returned BlobNotFound). This provides no evidence that any test command ran. Authentication and prior code changes remain unverified by CI.
+
+
+## Browser API token entry
+
+- Added a password-style token entry gate to the web control center. The token remains in React component memory only, is not persisted in localStorage/sessionStorage, and is attached to API requests using the Authorization bearer header.
+- A 401 response clears the in-memory token and returns the UI to the locked entry screen.
+- This supports the shared deployment token only. It does not establish per-user identity, role assignment, or entity ownership. Browser/API integration still requires successful web build and end-to-end test evidence.
