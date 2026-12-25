@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm, _force_velocity_factor
+from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -334,3 +334,30 @@ def test_joint_dynamics_ignores_history_from_another_simulation():
     assert joint["applied_torque_nm"] == pytest.approx([0.0, 0.0, 0.0])
     assert joint["angle_xyz_rad"] == pytest.approx([0.0, 0.0, 0.0])
     assert joint["angular_velocity_xyz_rad_s"] == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_joint_hierarchy_identifies_target_descendants_and_fixed_ancestors():
+    hierarchy = [
+        {"index": 0, "name": "root", "parent_index": -1},
+        {"index": 1, "name": "shoulder", "parent_index": 0},
+        {"index": 2, "name": "upper_arm", "parent_index": 1},
+        {"index": 3, "name": "forearm", "parent_index": 2},
+        {"index": 4, "name": "other_branch", "parent_index": 0},
+    ]
+    assert _joint_moves_with_target(hierarchy, "shoulder", "shoulder") is True
+    assert _joint_moves_with_target(hierarchy, "forearm", "shoulder") is True
+    assert _joint_moves_with_target(hierarchy, "root", "shoulder") is False
+    assert _joint_moves_with_target(hierarchy, "other_branch", "shoulder") is False
+
+
+def test_joint_hierarchy_rejects_cycles_and_unknown_endpoints():
+    hierarchy = [
+        {"index": 0, "name": "root", "parent_index": 1},
+        {"index": 1, "name": "child", "parent_index": 0},
+    ]
+    from app.ai.muscle_dynamics import MuscleDynamicsError
+
+    with pytest.raises(MuscleDynamicsError, match="cycle"):
+        _joint_moves_with_target(hierarchy, "child", "root")
+    with pytest.raises(MuscleDynamicsError, match="must exist"):
+        _joint_moves_with_target(hierarchy, "missing", "root")
