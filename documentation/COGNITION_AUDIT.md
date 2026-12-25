@@ -1,21 +1,37 @@
-# Cognition Audit Records
+# Cognition and Plan Audit Records
 
 ## Data model
 
 - `agent_cycles` records one bounded cognitive pass, its entity, objective, context snapshot, supplied observations/outcome, lifecycle status, timestamps, and failure summary.
 - `agent_proposals` records each completed role in pipeline order, provider/model, provider request ID, elapsed milliseconds, usage metadata, strict proposal JSON, and current review summary.
-- `agent_proposal_reviews` records the human decision as a separate event: proposal, entity, reviewer subject, approved/rejected decision, note, and timestamp. A unique proposal constraint permits one final decision per proposal.
-- Each successfully generated proposal starts in `pending` review. Failed role rows use `not_applicable` because no proposal exists to review.
+- `agent_proposal_reviews` records one owner decision for a completed proposal. A unique proposal constraint permits one final decision per proposal.
+- `plans` and `plan_steps` store ordered, non-executable draft plans. Cognition-derived plans retain their source planner proposal ID.
+- `plan_reviews` records one owner decision for a plan, including reviewer subject, approved/rejected decision, note, and timestamp. A unique plan constraint permits one final decision per plan.
 
-## Review boundary
+## Proposal review boundary
 
-`review_proposal` is an internal service function, not an HTTP endpoint. It requires a principal carrying the `agent_proposals:review` permission, scopes the proposal lookup by both proposal and entity, accepts only completed proposals, and allows only one final decision. The principal must come from a trusted authentication/authorization layer; this repository does not yet provide that layer, so callers must not construct principals from untrusted request fields.
+`POST /api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review` accepts a final `approved` or `rejected` decision. It requires an authenticated account that owns the life entity, scopes the proposal lookup by proposal and entity, accepts only completed proposals, and allows only one final decision.
 
-The review event is append-only by application workflow: the service inserts a decision event and updates the proposal's denormalized current-status fields in one transaction. The service offers no edit/delete operation. This is not cryptographic or DBA-proof immutability; database administrators can still alter stored data. Database-level tamper evidence and authenticated identity integration remain future hardening work.
+Reviewing a planner proposal does not create a plan or execute it. A cognition-derived plan can be created only after both the planner proposal and the safety proposal from the same cycle have been approved by the owner.
 
-## Execution boundary
+## Plan review boundary
 
-Approval is not execution. It does not create a plan, enable autonomy, call a body controller, write memories/goals/drives, or perform external side effects. Rejected proposals remain recorded. No review HTTP route is exposed until authentication and per-entity authorization are implemented.
+`POST /api/v1/life/{entity_id}/plans/{plan_id}/review` accepts one owner decision for an unreviewed draft plan.
+
+- The request must use an authenticated account that owns the life entity. The bootstrap/admin API token is not sufficient to approve a plan.
+- Approval changes the plan status to `approved`, clears the plan-level approval flag, and clears the step approval flags. It does not start an execution, enable autonomy, dispatch a body command, or perform external side effects.
+- Rejection changes the plan status to `cancelled` and marks its pending steps `skipped`.
+- A plan can receive only one final decision. Review events are stored separately in `plan_reviews`; there is no edit/delete API.
+- The endpoint returns `execution_started: false` and `side_effects_performed: false` to make the boundary explicit.
+
+Plan approval is a prerequisite for a future execution workflow, not an execution API. A separate executor still needs to revalidate action names and parameters, check current safety state and stop state, require explicit execution authorization, dispatch bounded actions, and record each result before the cognition/reflection loop can claim completion.
+
+## Storage and migration
+
+Review records are append-only through the application workflow. This is not cryptographic or DBA-proof immutability; database administrators can still alter stored data. Database-level tamper evidence remains future hardening work.
+
+- Migration `0006_agent_review` creates proposal review events.
+- Migration `0024_plan_reviews` creates owner plan review events and their unique constraint/entity-time index.
 
 ## Existing audit behavior
 
@@ -24,7 +40,3 @@ Completed proposals are committed after each role. If a later role fails, earlie
 ## Data minimization and limits
 
 Observations and outcomes are bounded to 8,000 serialized characters each; objectives are bounded to 2,000 characters. Context snapshots are stored because they are necessary to explain what information informed a proposal. Do not place credentials, secrets, or unnecessary personal data in observations.
-
-## Migration
-
-Migration `0006_agent_review` follows `0005_agent_audit` and creates the review-event table, unique constraint, and entity/time index.
