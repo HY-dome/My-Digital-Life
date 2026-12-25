@@ -76,6 +76,11 @@ export class MhrRigRuntimeController {
         return { accepted: false, reason: "lifecycle-changed" };
       }
       return result;
+    } catch (error) {
+      if (generation !== this.generation || this.ingestor.state !== "running") {
+        return { accepted: false, reason: "lifecycle-changed" };
+      }
+      throw error;
     } finally {
       if (this.activeRequest === controller) this.activeRequest = null;
     }
