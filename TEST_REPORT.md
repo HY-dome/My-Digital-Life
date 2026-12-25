@@ -103,3 +103,11 @@ A verification record must include the exact commit, command, environment, date,
 
 - Updated the container smoke test to send the configured bearer token when creating a life entity. The workflow job supplies a dedicated non-production CI token, overriding the example environment value.
 - Workflow run #705, triggered by the CI workflow update, concluded failure for all five jobs. Each job returned no step list and no log URL, so no command execution can be verified. Later account/auth commits have not yet produced a readable test run in the connector results.
+
+
+## Latest CI runner check — run #714
+
+- Run #714 was created for the account-authentication and CI smoke-test update.
+- At the latest inspection, all five jobs (API, web, containers, MHR contract, and human-asset audit) had concluded failure, but every job returned an empty step list and no log URL.
+- This is consistent with the earlier runner/provisioning issue: there is no readable evidence that migration, pytest, TypeScript build, or container smoke-test commands executed.
+- The new account-authentication, ownership migration, frontend login, and test changes therefore remain unverified. Do not interpret this run as a source-level test failure or a pass.
