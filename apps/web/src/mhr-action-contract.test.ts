@@ -26,6 +26,12 @@ const binding: MhrActionBinding = {
   source: "runtime-capture",
   loop: "once",
   returnToIdle: true,
+  semanticReview: {
+    status: "human-reviewed",
+    reviewer: "test-curator",
+    reviewedAt: "2026-12-25T00:00:00.000Z",
+    notes: "Synthetic test fixture; semantic label is explicitly human-attested for contract testing."
+  },
   clip
 };
 
@@ -54,6 +60,13 @@ describe("MHR action binding contract", () => {
   it("rejects malformed binding metadata without throwing", () => {
     const malformed = { ...binding, clipId: null } as unknown as MhrActionBinding;
     expect(resolveMhrActionBinding("WAVE", { WAVE: malformed }, metadata)).toMatchObject({
+      available: false, reason: "invalid-binding"
+    });
+  });
+
+  it("requires an explicit human semantic review record", () => {
+    const unreviewed = { ...binding, semanticReview: undefined } as unknown as MhrActionBinding;
+    expect(resolveMhrActionBinding("WAVE", { WAVE: unreviewed }, metadata)).toMatchObject({
       available: false, reason: "invalid-binding"
     });
   });
