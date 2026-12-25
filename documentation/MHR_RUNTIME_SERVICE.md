@@ -256,3 +256,8 @@ This adapter deliberately does not attach a skeleton or create a GLTF `SkinnedMe
 The main React application mounts `apps/web/src/MhrNativeViewport.tsx`. It creates the Three.js scene, camera, lighting and orbit controls; loads the native MHR topology; performs one neutral inference request; and displays the returned evaluated vertices. `VITE_MHR_API_URL` may override the default local service base URL. The viewport exposes a retry action when the runtime is not ready.
 
 The viewport is not yet a real-time animated character. It intentionally does not invent pose-to-action mappings or issue background inference requests. The existing GLTF viewer remains a separate workflow for licensed third-party meshes and explicitly reviewed retarget configurations.
+
+
+## Facial expression metadata endpoint
+
+`GET /api/v1/metadata` returns MHR v1.x coefficient dimensions and the official 72 semantic facial expression names from `mhr.FACE_EXPRESSION_NAMES`. The facial expression UI uses the upstream viewer's documented [-1, 1] coefficient range and submits one selected expression per explicit inference request. This route does not require model weight files, but it does require the MHR Python package to be installed.
