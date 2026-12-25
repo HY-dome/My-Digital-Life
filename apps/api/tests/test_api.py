@@ -295,3 +295,94 @@ def test_temporary_image_can_be_deleted_before_expiry():
         f"/api/v1/life/{life['entity_id']}/media/{media_ref}"
     )
     assert repeated.status_code == 404
+
+
+
+def test_uploaded_image_perception_persists_unverified_episodic_evidence(monkeypatch):
+    import json
+    from datetime import datetime
+    from app.ai.contracts import ModelCapabilities, PerceptionResult
+    from app.ai.router import ModelRouter
+
+    class VisionFixture:
+        name = "vision-fixture"
+        capabilities = ModelCapabilities(modalities=frozenset({"text", "image"}))
+
+        async def complete(self, request):
+            raise AssertionError("vision route must not call text completion")
+
+        async def perceive(self, perception_input, media_bytes, *, model):
+            assert media_bytes == make_test_png()
+            return PerceptionResult(
+                media_ref=perception_input.media_ref,
+                modality="image",
+                source=perception_input.source,
+                captured_at=perception_input.captured_at,
+                provider=self.name,
+                model=model,
+                findings=[{
+                    "kind": "observation",
+                    "statement": "A small test image contains a visible table-like shape.",
+                    "confidence": 0.82,
+                    "uncertainty": "Synthetic fixture; shape classification is approximate.",
+                    "evidence_status": "unverified_observation",
+                }, {
+                    "kind": "inference",
+                    "statement": "The shape may be a table.",
+                    "confidence": 0.61,
+                    "uncertainty": "The image is a synthetic fixture.",
+                    "evidence_status": "model_inference",
+                }],
+            )
+
+    roles = {"perception": "vision-test-model"}
+    monkeypatch.setenv("AI_AGENT_MODELS_JSON", json.dumps(roles))
+    router = ModelRouter(
+        providers={"vision": VisionFixture()},
+        task_routes={"perception": "vision"},
+    )
+    monkeypatch.setattr("app.main.build_router_from_environment", lambda: router)
+
+    life = client.post("/api/v1/life").json()
+    uploaded = client.post(
+        f"/api/v1/life/{life['entity_id']}/media",
+        files={"file": ("capture.png", make_test_png(), "image/png")},
+        data={
+            "source": "camera-front",
+            "captured_at": "2026-12-26T12:00:00+00:00",
+            "consent_granted": "true",
+        },
+    )
+    assert uploaded.status_code == 200
+    media_ref = uploaded.json()["media_ref"]
+
+    perceived = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive"
+    )
+    assert perceived.status_code == 200
+    result = perceived.json()
+    assert result["provider"] == "vision-fixture"
+    assert result["model"] == "vision-test-model"
+    assert len(result["memory_ids"]) == 2
+    assert result["raw_media_persisted"] is False
+    assert result["all_findings_are_verified_facts"] is False
+
+    memories = client.get(
+        f"/api/v1/life/{life['entity_id']}/memories",
+        params={"memory_type": "episodic", "limit": 20},
+    )
+    assert memories.status_code == 200
+    perception_memories = [
+        item for item in memories.json()
+        if item["source"].startswith("perception:vision-fixture:")
+    ]
+    assert len(perception_memories) == 2
+    assert {item["context"]["evidence_status"] for item in perception_memories} == {
+        "unverified_observation", "model_inference"
+    }
+    assert all(item["context"]["raw_media_persisted"] is False for item in perception_memories)
+
+    repeated = client.post(
+        f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive"
+    )
+    assert repeated.status_code == 404
