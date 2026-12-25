@@ -98,3 +98,12 @@ The decision log is append-only by application contract: the review service expo
 - Balance results are static geometric estimates tied to a persisted pose revision. They are not a validated human stability assessment, fall-risk assessment, or clinical measure.
 - The support radius is a simplified geometric tolerance; no foot-ground friction cone, center-of-pressure solver, or dynamic contact constraints are implemented.
 - The balance evaluator only records state and informs cognition. It does not autonomously command corrective movement or external actuators.
+
+
+### Balance correction proposal controls
+
+- Corrections are proposals only. The service never changes the body pose or calls an actuator.
+- The target joint must exist in the entity-owned rig; gain is limited to `(0, 1]` and maximum angular correction to `(0, 0.35]` radians.
+- A proposal requires a balance frame computed from the exact latest pose revision. Stale evaluations are rejected.
+- Every proposal records its source pose/balance revisions and starts in `pending` review state. No public review or apply endpoint is available yet.
+- This geometric correction heuristic is experimental and must not be used to control a physical robot, human prosthesis, or other hardware.
