@@ -18,8 +18,9 @@
 - [ ] PostgreSQL life-state and execution-event persistence (implemented; runtime verification pending)
 - [ ] Typed durable memory records, retention, and lifecycle API (implemented; runtime verification pending)
 - [ ] Persistent goals and approval-gated draft plans (implemented; runtime verification pending)
-- [ ] Bounded motivational drive state and audit history (implemented; runtime verification pending)
-- [ ] Explainable drive-aware goal ranking (implemented; runtime verification pending)
+- [x] Bounded motivational drive state and audit history (runtime verification pending)
+- [x] Deterministic simulator feedback rules for drive adaptation and verified goal progress (runtime verification pending)
+- [x] Explainable drive-aware goal ranking (runtime verification pending)
 - [ ] Provider-neutral multi-model adapters (adapter/router foundation implemented; external model integration and runtime verification pending)
 - [ ] Typed proposal-only agent roles and bounded coordinator (implemented; runtime verification pending)
 - [ ] Read-only entity-scoped memory/goal/drive context builder (implemented; runtime verification pending)
@@ -31,7 +32,8 @@
 - [x] Deterministic evidence-grounded consolidation candidate generation (identical repeated episodic evidence only; approval/promotion pending)
 - [x] Keep pending memory candidates separate from factual recall in cognition context
 - [x] Owner-authorized append-only memory-candidate decisions and provenance-checked promotion service (internal service only; HTTP workflow pending)
-- [ ] Connect agents to semantic memory retrieval and independent safety review
+- [x] Connect cognition context to optional semantic memory retrieval and recent simulation feedback history
+- [ ] Connect agents to independent safety review
 - [x] Provider-neutral embedding contract, explicit per-memory indexing, and bounded JSON-vector hybrid retrieval adapter (no pgvector extension assumed)
 - [x] Optional hybrid retrieval integrated into cognition context; lexical-only remains default
 - [x] Embedding privacy, explicit external-provider opt-in, and stale-vector invalidation documented
