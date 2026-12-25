@@ -301,7 +301,25 @@ class AgentProposalReviewRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
-class UserSessionRecord(Base):
+class MemoryCandidateDecisionRecord(Base):
+    __tablename__ = "memory_candidate_decisions"
+    __table_args__ = (
+        UniqueConstraint("candidate_id", name="uq_memory_candidate_decision_once"),
+        CheckConstraint("decision IN ('approved', 'rejected')", name="ck_memory_candidate_decision"),
+        Index("ix_memory_candidate_decisions_entity_created", "entity_id", "created_at"),
+    )
+
+    decision_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    candidate_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    source_memory_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class UserSessionRecord(Base)
     __tablename__ = "user_sessions"
     session_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False, index=True)
