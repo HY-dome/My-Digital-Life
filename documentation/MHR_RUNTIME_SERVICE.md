@@ -298,3 +298,12 @@ The document also records the active identity coefficient range and the ordered 
 
 
 The portable motion document also fingerprints the ordered 72 official facial expression names. This prevents a clip from silently applying expression coefficients to a changed semantic ordering even when the expression vector still has 72 values. The runtime metadata endpoint exposes the MHR family identifier even when model assets are not loaded; actual pose mapping checks still require the loaded asset-derived metadata.
+
+
+## Asset-derived pose-parameter to joint-transform channel map
+
+The loaded MHR asset's official parameter-transform matrix is now exposed at finer granularity by `GET /api/v1/metadata`. Each of the 204 pose parameters retains its affected-joint list and additionally reports the exact non-zero transform channels and coefficients for each affected joint. The channel names are `translation_x/y/z` and `rotation_x/y/z/w`, matching the seven-value per-joint parameter-transform layout in the MHR runtime.
+
+These are raw coefficients from the asset matrix, not degrees, radians, normalized anatomical measurements, or direct joint-angle values. Quaternion channels are not Euler angles. A non-zero coefficient establishes a mathematical dependency in the model's linear parameter-transform matrix; it does not by itself establish a perceptually meaningful or isolated anatomical movement. The map therefore supports inspection and controlled calibration experiments, but does not authorize automatic WALK/SIT/STAND/WAVE target-pose verification.
+
+The metadata endpoint rejects non-finite transform-matrix coefficients rather than publishing a misleading influence map. Deterministic fake-model tests cover channel indexing, signed coefficient preservation, and non-finite matrix rejection. They validate the adapter logic, not the contents of a user's licensed MHR asset files.
