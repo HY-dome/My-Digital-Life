@@ -385,3 +385,34 @@ def register_mhr_body_rig(
     result["source_skeleton_space"] = "global"
     result["stored_skeleton_space"] = "local"
     return result
+
+
+
+def interpolate_joint_rotations(
+    start: dict[str, list[float]], end: dict[str, list[float]], alpha: float,
+) -> dict[str, list[float]]:
+    """Shortest-arc quaternion SLERP for a complete pair of joint keyframes."""
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(float(alpha)) or not 0.0 <= float(alpha) <= 1.0:
+        raise BodyKinematicsError("Interpolation alpha must be finite and between 0 and 1")
+    if not isinstance(start, dict) or not isinstance(end, dict) or set(start) != set(end):
+        raise BodyKinematicsError("Keyframes must contain the same joint names")
+    result = {}
+    t = float(alpha)
+    for name in sorted(start):
+        a = _normalize_quaternion(start[name], f"{name}.start_rotation")
+        b = _normalize_quaternion(end[name], f"{name}.end_rotation")
+        dot = sum(a[index] * b[index] for index in range(4))
+        if dot < 0.0:
+            b = [-value for value in b]
+            dot = -dot
+        dot = min(1.0, max(-1.0, dot))
+        if dot > 0.9995:
+            blended = [a[index] + t * (b[index] - a[index]) for index in range(4)]
+        else:
+            theta = math.acos(dot)
+            sin_theta = math.sin(theta)
+            left = math.sin((1.0 - t) * theta) / sin_theta
+            right = math.sin(t * theta) / sin_theta
+            blended = [left * a[index] + right * b[index] for index in range(4)]
+        result[name] = _normalize_quaternion(blended, f"{name}.interpolated_rotation")
+    return result
