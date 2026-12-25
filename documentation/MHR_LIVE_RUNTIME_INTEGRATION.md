@@ -125,3 +125,6 @@ The playback controller is scheduler-injected for deterministic testing and drop
 The timeline now includes an ordered keyframe strip, timestamp selection and deletion of non-zero keyframes while protecting the required start frame. Export/import uses the inert, versioned `mhr-motion-clip/v1` JSON document. It stores the MHR model family and coefficient dimensions (45 identity, 204 pose, 72 facial expression), but never bundles weights, mesh assets or executable code.
 
 Import enforces an 8 MiB file limit and validates the full document against the active model metadata before changing browser state. Schema/model mismatches, malformed vectors, non-finite values, invalid timestamps, clip limits and out-of-range coefficients are rejected. Explicit pose limits remain authoritative; pose dimensions without explicit limits must stay zero. This is a portable parameter animation format, not a semantic action or motion-capture format.
+
+
+For stronger compatibility checks, each clip also carries the active identity range and ordered pose parameter names. Import requires exact equality with the loaded runtime metadata, not merely matching vector lengths; this guards against a different pose-parameter mapping under the same nominal MHR version. The UI serializes import against timeline editing so a delayed file read cannot overwrite concurrent edits.
