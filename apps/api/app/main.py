@@ -908,12 +908,16 @@ def _is_finite_mhr_number(value) -> bool:
 
 
 def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
-    if len(source.encode("utf-8")) > _MHR_REGISTRY_MAX_BYTES:
+    try:
+        encoded_size = len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="MHR action registry contains invalid Unicode") from exc
+    if encoded_size > _MHR_REGISTRY_MAX_BYTES:
         raise HTTPException(status_code=413, detail="MHR action registry exceeds the 8 MiB limit")
     try:
         document = json.loads(source)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=422, detail="MHR action registry must be valid JSON") from exc
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise HTTPException(status_code=422, detail="MHR action registry must be valid, bounded JSON") from exc
     if not isinstance(document, dict) or set(document) != {"format", "version", "modelFamily", "bindings"}:
         raise HTTPException(status_code=422, detail="MHR action registry document shape is invalid")
     model_family = document.get("modelFamily")
