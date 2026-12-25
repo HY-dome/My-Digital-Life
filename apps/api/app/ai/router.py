@@ -116,7 +116,7 @@ def build_router_from_environment() -> ModelRouter:
                 or not isinstance(base_url, str)
                 or not isinstance(modalities, list)
                 or not modalities
-                or any(item not in {"text", "image"} for item in modalities)
+                or any(item not in {"text", "image", "audio"} for item in modalities)
             ):
                 raise ValueError(
                     f"Provider {provider_id} requires base_url, api_key_env, and valid modalities"
