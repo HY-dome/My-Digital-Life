@@ -218,14 +218,17 @@ def should_rebuild_bvh(
     max_quality_ratio: float = 2.0,
 ) -> bool:
     """Recommend rebuilding after refit when normalized hierarchy cost degrades."""
-    if (
-        isinstance(max_quality_ratio, bool)
-        or not isinstance(max_quality_ratio, (int, float))
-        or not math.isfinite(max_quality_ratio)
-        or max_quality_ratio <= 1.0
-    ):
+    if isinstance(max_quality_ratio, bool) or not isinstance(max_quality_ratio, (int, float)):
         raise SurfaceGeometryError("max_quality_ratio must be a finite number greater than 1")
-    return measure_bvh_quality(bvh)["quality_ratio"] >= max_quality_ratio
+    try:
+        threshold = float(max_quality_ratio)
+    except (OverflowError, ValueError):
+        raise SurfaceGeometryError(
+            "max_quality_ratio must be a finite number greater than 1"
+        ) from None
+    if not math.isfinite(threshold) or threshold <= 1.0:
+        raise SurfaceGeometryError("max_quality_ratio must be a finite number greater than 1")
+    return measure_bvh_quality(bvh)["quality_ratio"] >= threshold
 
 
 def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
