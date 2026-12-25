@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import LifeRecord, MemoryEmbeddingRecord, MemoryRecord
+from ..models import MemoryEmbeddingRecord, MemoryRecord
 
 
 def _terms(value: str) -> set[str]:
@@ -28,13 +28,13 @@ def _lexical_score(memory: MemoryRecord, objective_terms: set[str]) -> float:
     return round(0.55 * float(memory.importance) + 0.20 * float(memory.confidence) + 0.25 * overlap, 6)
 
 
-def _cosine(left: list[float], right: list[float]) -> float:
+def _cosine(left: list[float], right: list[float]) -> float | None:
     if len(left) != len(right) or not left:
         return 0.0
     left_norm = math.sqrt(sum(value * value for value in left))
     right_norm = math.sqrt(sum(value * value for value in right))
     if left_norm == 0 or right_norm == 0:
-        return 0.0
+        return None
     return sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)
 
 
@@ -93,7 +93,9 @@ def retrieve_hybrid_memories(
                 except (TypeError, ValueError):
                     stored_vector = []
                 if len(stored_vector) == row.dimensions and all(math.isfinite(value) for value in stored_vector):
-                    semantic = max(0.0, min(1.0, (_cosine(query_embedding, stored_vector) + 1.0) / 2.0))
+                    cosine = _cosine(query_embedding, stored_vector)
+                    if cosine is not None:
+                        semantic = max(0.0, min(1.0, (cosine + 1.0) / 2.0))
         if semantic is None:
             score = lexical
         else:
@@ -162,6 +164,8 @@ async def index_memory_embedding(db: Session, *, memory_id: str, provider) -> Me
         raise ValueError("Embedding provider returned non-numeric values") from exc
     if any(not math.isfinite(value) for value in vector):
         raise ValueError("Embedding provider returned non-finite values")
+    if math.sqrt(sum(value * value for value in vector)) == 0:
+        raise ValueError("Embedding provider returned a zero vector")
 
     if existing is None:
         existing = MemoryEmbeddingRecord(
