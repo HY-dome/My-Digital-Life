@@ -28,6 +28,11 @@ import {
   parseMhrMotionDocument,
   serializeMhrMotionDocument
 } from "./mhr-motion-document";
+import {
+  MHR_ACTION_REGISTRY_MAX_BYTES,
+  parseMhrActionRegistry,
+  serializeMhrActionRegistry
+} from "./mhr-action-registry-document";
 
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
@@ -92,6 +97,7 @@ export default function MhrNativeViewport({
   const [selectedMotionKeyframeTime, setSelectedMotionKeyframeTime] = useState(0);
   const [importingMotionClip, setImportingMotionClip] = useState(false);
   const motionImportInputRef = useRef<HTMLInputElement>(null);
+  const actionRegistryImportInputRef = useRef<HTMLInputElement>(null);
   const [timelinePositionMs, setTimelinePositionMs] = useState(0);
   const [playbackState, setPlaybackState] = useState<MhrMotionPlaybackState>("stopped");
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
@@ -513,6 +519,61 @@ export default function MhrNativeViewport({
     }
   };
 
+  const exportActionRegistry = () => {
+    if (!modelFamily || poseLimits.length !== 204) return;
+    try {
+      const json = serializeMhrActionRegistry(actionBindings, {
+        modelFamily,
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `mhr-action-registry-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+      setStatus("MHR ACTION REGISTRY EXPORTED");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Action registry export failed");
+    }
+  };
+
+  const importActionRegistry = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || importingMotionClip) return;
+    if (file.size > MHR_ACTION_REGISTRY_MAX_BYTES) {
+      setError("MHR action registry exceeds the 8 MiB import limit");
+      return;
+    }
+    setImportingMotionClip(true);
+    try {
+      if (!modelFamily || poseLimits.length !== 204) throw new Error("Complete MHR model metadata is required before registry import");
+      const source = await file.text();
+      const bindings = parseMhrActionRegistry(source, {
+        modelFamily,
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+      playbackControllerRef.current?.dispose();
+      playbackControllerRef.current = null;
+      setActionBindings(bindings);
+      setError("");
+      setStatus(`MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Action registry import failed");
+    } finally {
+      setImportingMotionClip(false);
+    }
+  };
+
   const importMotionClip = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -749,7 +810,12 @@ export default function MhrNativeViewport({
           <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
           <small>Playback mode: one-shot. Looping is not enabled until repeat scheduling is implemented.</small>
           <button className="mhr-retry" onClick={registerCurrentClip} disabled={!surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
-          <small>{Object.keys(actionBindings).length} ACTION BINDINGS REGISTERED IN THIS VIEWPORT SESSION</small>
+          <small>{Object.keys(actionBindings).length} ACTION BINDINGS LOADED IN THIS VIEWPORT SESSION</small>
+          <div className="mhr-motion-buttons">
+            <button type="button" onClick={exportActionRegistry} disabled={!modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>EXPORT REGISTRY</button>
+            <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT REGISTRY</button>
+            <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
+          </div>
           {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
