@@ -350,3 +350,27 @@ def test_openai_compatible_provider_rejects_image_when_not_explicitly_enabled():
     )
     assert provider.capabilities.supports("text")
     assert not provider.capabilities.supports("image")
+
+
+
+def test_environment_router_only_enables_vision_when_declared(monkeypatch):
+    from app.ai.router import build_router_from_environment
+
+    monkeypatch.setenv("VISION_TEST_KEY", "vision-secret")
+    monkeypatch.setenv(
+        "AI_PROVIDERS_JSON",
+        '{"vision":{"type":"openai_compatible","base_url":"https://models.example.test/v1",'
+        '"api_key_env":"VISION_TEST_KEY","modalities":["text","image"]}}',
+    )
+    monkeypatch.setenv("AI_TASK_ROUTES_JSON", '{"perception":"vision"}')
+    monkeypatch.setenv("AI_DEFAULT_PROVIDER", "vision")
+    router = build_router_from_environment()
+    assert router.providers["vision"].capabilities.supports("image")
+
+    monkeypatch.setenv(
+        "AI_PROVIDERS_JSON",
+        '{"vision":{"type":"openai_compatible","base_url":"https://models.example.test/v1",'
+        '"api_key_env":"VISION_TEST_KEY"}}',
+    )
+    text_only_router = build_router_from_environment()
+    assert not text_only_router.providers["vision"].capabilities.supports("image")
