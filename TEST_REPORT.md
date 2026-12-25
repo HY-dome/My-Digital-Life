@@ -40,7 +40,7 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 
 ## CI evidence
 
-The latest inspected completed workflow run is #522 for commit `0c903bca32abe987eb6e253bd02821f5738fce2f`. All five jobs concluded `failure` within seconds and returned no step summaries; the same pattern occurred on runs #507, #496, and #479. Fetching the API job steps also returned an empty array. These results are consistent with runner provisioning failure and contain no command output; they do not establish that the source code or tests passed or failed.
+The latest inspected completed workflow run is #534 for commit `a4db8b5f7d29b9425f393202e3506a1db422da67`. All five jobs concluded `failure` within approximately 5–7 seconds. The raw Jobs API showed `runner_id: 0`, an empty `runner_name`, and `steps: []` for every job. The same pattern occurred on runs #522, #507, #496, and #479. This is direct evidence of a runner-provisioning failure for those attempts; there is no test output to determine whether the source code passes or fails.
 
 The persistence and memory changes therefore remain unverified by an executing CI runner. The workflow now explicitly validates Alembic migrations before API tests, but that check has not yet produced execution evidence. No independent local test result has been obtained in this session.
 
