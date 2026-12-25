@@ -304,3 +304,13 @@ A verification record must include the exact commit, command, environment, date,
 - Muscle state is now included in the entity-scoped cognition context, with at most 64 profiles per rig.
 - Added tests for activation time response, force/torque calculation, persistence, invalid excitation, missing pose, invalid time step and cross-entity access. CI execution remains unverified until job logs contain actual steps.
 - This is an intentionally simplified sandbox actuator approximation, not a clinically validated Hill-type muscle model or a full body dynamics solver. Its torque outputs are proposals only and are not applied to joints or external actuators.
+
+
+## Rotational joint dynamics foundation
+
+- Added migration `0017_joint_dynamics` for per-joint diagonal inertia, viscous damping, torque/speed bounds and revisioned angular state.
+- Added `joint_dynamics.py`: consumes latest muscle activation torque proposals, saturates torque, integrates bounded angular velocity and angle with a semi-implicit Euler step, applies configured joint-angle limits, and produces a new persisted body pose.
+- Joint dynamics are explicitly configured per joint; no guessed anatomical inertias are silently assigned.
+- Cognitive context now includes latest entity-scoped muscle state and joint angle/velocity/torque state for proprioceptive reasoning.
+- Added tests for muscle-to-joint torque integration, saturation, pose revision updates, invalid parameter bounds and cross-entity access. Test execution remains pending readable CI steps/logs.
+- This is a simplified diagonal-inertia sandbox rotational model, not full multibody biomechanics. It omits translational dynamics, contact constraints, balance, tendon velocity effects and validated human inertial parameters; no external actuator is connected.
