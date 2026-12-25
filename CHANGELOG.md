@@ -72,3 +72,5 @@
 - Expose rigid-body position, velocity and ground-contact state to cognition as proprioceptive context.
 
 - Add explicit segment-mass center-of-mass estimation, support-joint contact detection and signed support-polygon stability margin for cognition.
+
+- Add human-review-only balance correction proposals with bounded joint rotation suggestions, pose freshness checks and cognition visibility.
