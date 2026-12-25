@@ -1,0 +1,56 @@
+import pytest
+
+from app.ai.surface_bvh import (
+    build_triangle_mesh_bvh,
+    closest_point_on_bvh,
+    segment_bvh_intersection,
+)
+from app.ai.surface_collision import (
+    SurfaceGeometryError,
+    build_triangle_mesh_surface,
+    closest_point_on_surface,
+    segment_surface_intersection,
+)
+
+
+def multi_triangle_surface():
+    vertices = []
+    faces = []
+    for z in range(12):
+        base = len(vertices)
+        vertices.extend([[0, 0, z], [1, 0, z], [0, 1, z]])
+        faces.append([base, base + 1, base + 2])
+    return build_triangle_mesh_surface(vertices, faces)
+
+
+def test_bvh_closest_point_matches_brute_force_for_multiple_spatial_layers():
+    surface = multi_triangle_surface()
+    bvh = build_triangle_mesh_bvh(surface, leaf_size=2)
+    for point in ([0.2, 0.2, 2.4], [0.5, -1, 8.1], [4, 4, 20]):
+        assert closest_point_on_bvh(bvh, point) == pytest.approx(
+            closest_point_on_surface(surface, point)
+        )
+
+
+def test_bvh_segment_query_matches_brute_force_first_hit():
+    surface = multi_triangle_surface()
+    bvh = build_triangle_mesh_bvh(surface, leaf_size=2)
+    expected = segment_surface_intersection(surface, [0.2, 0.2, 20], [0.2, 0.2, -1])
+    actual = segment_bvh_intersection(bvh, [0.2, 0.2, 20], [0.2, 0.2, -1])
+    assert actual["face_index"] == expected["face_index"]
+    assert actual["fraction"] == pytest.approx(expected["fraction"])
+    assert actual["point_m"] == pytest.approx(expected["point_m"])
+
+
+def test_bvh_returns_none_when_segment_misses_all_node_bounds():
+    bvh = build_triangle_mesh_bvh(multi_triangle_surface())
+    assert segment_bvh_intersection(bvh, [3, 3, 20], [3, 3, -1]) is None
+
+
+def test_bvh_rejects_invalid_leaf_size_and_non_finite_query():
+    surface = multi_triangle_surface()
+    with pytest.raises(SurfaceGeometryError, match="leaf_size"):
+        build_triangle_mesh_bvh(surface, leaf_size=0)
+    bvh = build_triangle_mesh_bvh(surface)
+    with pytest.raises(SurfaceGeometryError, match="finite"):
+        closest_point_on_bvh(bvh, [0, float("nan"), 0])
