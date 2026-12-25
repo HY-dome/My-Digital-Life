@@ -204,10 +204,6 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
 
     # MHR's 7-value local joint state is translation XYZ, quaternion XYZW, scale.
     # These are transform-channel influences, not anatomical joint angles.
-    joint_channels = (
-        "translation_x", "translation_y", "translation_z",
-        "rotation_x", "rotation_y", "rotation_z", "rotation_w", "scale"
-    )
     # The model state has seven values per joint: translation XYZ, quaternion XYZW,
     # and scale is supplied separately in the runtime state. parameter_transform
     # therefore maps to the seven state channels below.
