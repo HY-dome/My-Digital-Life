@@ -898,6 +898,15 @@ _MHR_REGISTRY_ACTIONS = {"IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"}
 _MHR_REGISTRY_MAX_BYTES = 8 * 1024 * 1024
 
 
+def _is_finite_mhr_number(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value)) and abs(value) <= 1_000_000_000
+    except (OverflowError, ValueError):
+        return False
+
+
 def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
     if len(source.encode("utf-8")) > _MHR_REGISTRY_MAX_BYTES:
         raise HTTPException(status_code=413, detail="MHR action registry exceeds the 8 MiB limit")
@@ -919,18 +928,21 @@ def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
     for action, binding in bindings.items():
         if action not in _MHR_REGISTRY_ACTIONS or not isinstance(binding, dict):
             raise HTTPException(status_code=422, detail="MHR registry contains an unsupported action binding")
+        if set(binding) != {"action", "clipId", "modelFamily", "source", "loop", "returnToIdle", "semanticReview", "clip"}:
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding shape is invalid")
         if binding.get("action") != action or binding.get("modelFamily") != model_family:
             raise HTTPException(status_code=422, detail=f"MHR {action} binding identity does not match its registry")
-        if (not isinstance(binding.get("clipId"), str) or not binding["clipId"].strip() or
+        if (not isinstance(binding.get("clipId"), str) or not binding["clipId"].strip() or len(binding["clipId"]) > 128 or
                 binding.get("source") not in {"runtime-capture", "validated-import"} or
                 binding.get("loop") not in {"repeat", "once"} or
                 not isinstance(binding.get("returnToIdle"), bool)):
             raise HTTPException(status_code=422, detail=f"MHR {action} binding metadata is invalid")
         review = binding.get("semanticReview")
-        if (not isinstance(review, dict) or review.get("status") != "human-reviewed" or
-                not isinstance(review.get("reviewer"), str) or not review["reviewer"].strip() or
-                not isinstance(review.get("notes"), str) or not review["notes"].strip() or
-                not isinstance(review.get("reviewedAt"), str)):
+        if (not isinstance(review, dict) or set(review) != {"status", "reviewer", "reviewedAt", "notes"} or
+                review.get("status") != "human-reviewed" or
+                not isinstance(review.get("reviewer"), str) or not review["reviewer"].strip() or len(review["reviewer"]) > 128 or
+                not isinstance(review.get("notes"), str) or not review["notes"].strip() or len(review["notes"]) > 2000 or
+                not isinstance(review.get("reviewedAt"), str) or len(review["reviewedAt"]) > 64):
             raise HTTPException(status_code=422, detail=f"MHR {action} semantic review metadata is incomplete")
         try:
             reviewed_at = datetime.fromisoformat(review["reviewedAt"].replace("Z", "+00:00"))
@@ -940,33 +952,31 @@ def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
             raise HTTPException(status_code=422, detail=f"MHR {action} review timestamp must include a timezone") from exc
 
         clip = binding.get("clip")
-        if not isinstance(clip, dict) or clip.get("version") != 1:
-            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip version is invalid")
+        if not isinstance(clip, dict) or set(clip) != {"version", "durationMs", "keyframes"} or clip.get("version") != 1:
+            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip version or shape is invalid")
         duration = clip.get("durationMs")
         frames = clip.get("keyframes")
-        if (not isinstance(duration, (int, float)) or isinstance(duration, bool) or
-                not math.isfinite(duration) or duration <= 0 or duration > 600_000 or
+        if (not _is_finite_mhr_number(duration) or duration <= 0 or duration > 600_000 or
                 not isinstance(frames, list) or len(frames) < 2 or len(frames) > 500):
             raise HTTPException(status_code=422, detail=f"MHR {action} motion clip duration or frame count is invalid")
         previous_time = -1.0
         for index, frame in enumerate(frames):
-            if not isinstance(frame, dict):
-                raise HTTPException(status_code=422, detail=f"MHR {action} contains an invalid keyframe")
+            if not isinstance(frame, dict) or set(frame) != {"timeMs", "identityCoeffs", "modelParameters", "faceExpressionCoeffs"}:
+                raise HTTPException(status_code=422, detail=f"MHR {action} contains an invalid keyframe shape")
             time_ms = frame.get("timeMs")
             vectors = (
                 ("identityCoeffs", 45),
                 ("modelParameters", 204),
                 ("faceExpressionCoeffs", 72),
             )
-            if (not isinstance(time_ms, (int, float)) or isinstance(time_ms, bool) or
-                    not math.isfinite(time_ms) or time_ms <= previous_time or time_ms < 0 or time_ms > duration or
+            if (not _is_finite_mhr_number(time_ms) or time_ms <= previous_time or time_ms < 0 or time_ms > duration or
                     (index == 0 and time_ms != 0)):
                 raise HTTPException(status_code=422, detail=f"MHR {action} keyframe times must increase from zero within the clip")
             previous_time = time_ms
             for key, expected_length in vectors:
                 values = frame.get(key)
                 if (not isinstance(values, list) or len(values) != expected_length or
-                        any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in values)):
+                        any(not _is_finite_mhr_number(value) for value in values)):
                     raise HTTPException(status_code=422, detail=f"MHR {action} {key} must contain {expected_length} finite numbers")
                 if key == "faceExpressionCoeffs" and any(value < -1 or value > 1 for value in values):
                     raise HTTPException(status_code=422, detail=f"MHR {action} facial expression values must be within [-1, 1]")
