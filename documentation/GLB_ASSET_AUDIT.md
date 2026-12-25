@@ -40,7 +40,7 @@ The same test suite runs as the dedicated `human-asset-audit` job in GitHub Acti
 - Node hierarchy integrity (no cycles, duplicate children or multiple parents) and valid scene roots.
 - Primitive attribute/index/material and morph-target accessor references.
 - Animation sampler/channel references, target nodes and interpolation values.
-- Accessor and bufferView references, plus embedded GLB BIN-buffer length consistency.
+- Accessor and bufferView references, bufferView byte-range bounds, and embedded GLB BIN-buffer presence/length consistency.
 
 ## Structural reference validation
 
