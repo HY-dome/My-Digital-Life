@@ -12,13 +12,12 @@ const NEUTRAL_REQUEST = {
   face_expr_coeffs: Array(72).fill(0)
 };
 
-type Props = { retryRevision?: number };
-
-export default function MhrNativeViewport({ retryRevision = 0 }: Props) {
+export default function MhrNativeViewport() {
   const hostRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
   const [error, setError] = useState("");
   const [vertexCount, setVertexCount] = useState(0);
+  const [retryRevision, setRetryRevision] = useState(0);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -123,7 +122,7 @@ export default function MhrNativeViewport({ retryRevision = 0 }: Props) {
         <span className={status.includes("READY") ? "model-indicator ready" : "model-indicator"} />
         {status}
       </div>
-      {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.</div>}
+      {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setStatus("RECONNECTING TO MHR RUNTIME"); setRetryRevision((value) => value + 1); }}>RETRY CONNECTION</button></div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT NEUTRAL INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
       <div className="viewport-help">DRAG TO ORBIT · SCROLL TO ZOOM</div>
     </div>
