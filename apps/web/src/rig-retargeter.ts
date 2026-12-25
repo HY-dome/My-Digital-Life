@@ -120,19 +120,25 @@ export function buildRetargetPose(config: RigRetargetConfig): RetargetedJoint[] 
         typeof mapping.allowTranslation !== "boolean") {
       throw new Error(`Invalid translation policy for mapping ${mapping.source}`);
     }
-    const sourceParent = config.sourceRest.joints[sourceIndex].parentIndex;
-    const targetParent = config.targetRest.joints[targetIndex].parentIndex;
-    if (sourceParent === -1 ? targetParent !== -1 :
-        !Array.from(sourceToTarget.entries()).some(([mappedSource, value]) =>
-          mappedSource === sourceParent && value.targetIndex === targetParent)) {
-      throw new Error(`Mapped parent hierarchy mismatch for ${mapping.source} -> ${mapping.target}`);
-    }
     sourceToTarget.set(sourceIndex, {
       targetIndex,
       translationScale: mapping.translationScale,
       allowTranslation: mapping.allowTranslation
     });
     mappedTargets.add(targetIndex);
+  }
+
+  // Validate hierarchy after collecting the complete map, so map entry order is irrelevant.
+  for (const mapping of config.mappings) {
+    const sourceIndex = sourceRestNames.get(mapping.source)!;
+    const targetIndex = targetNames.get(mapping.target)!;
+    const sourceParent = config.sourceRest.joints[sourceIndex].parentIndex;
+    const targetParent = config.targetRest.joints[targetIndex].parentIndex;
+    const mappedParent = sourceParent === -1 ? undefined : sourceToTarget.get(sourceParent);
+    if (sourceParent === -1 ? targetParent !== -1 :
+        !mappedParent || mappedParent.targetIndex !== targetParent) {
+      throw new Error(`Mapped parent hierarchy mismatch for ${mapping.source} -> ${mapping.target}`);
+    }
   }
 
   const output: RetargetedJoint[] = config.targetRest.joints.map((joint) => ({
