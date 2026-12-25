@@ -21,8 +21,16 @@ instance from which it was built. For vertex-only deformation with identical
 triangle indices and winding, `refit_triangle_mesh_bvh` recomputes all node
 bounds while preserving the hierarchy partition. A topology change is
 rejected and requires a full rebuild; silently reusing stale bounds is not
-supported. Refit still costs work proportional to the hierarchy and faces in
-its leaves, and has not yet been benchmarked on production MHR meshes. Differential tests compare randomized closest-point and segment queries against the brute-force implementation, both before deformation and after BVH refit; these are correctness checks, not performance benchmarks.
+supported. Each build captures a normalized SAH-like hierarchy-cost baseline.
+`measure_bvh_quality` reports the current cost and its ratio to that baseline;
+`should_rebuild_bvh` exposes a configurable threshold (default 2.0) for
+recommending a full rebuild after refit. The estimate sums internal-node AABB
+surface areas and leaf AABB areas weighted by face count, normalized by the
+root AABB surface area. It is a structural heuristic only: it does not predict
+elapsed query time, and its threshold should be calibrated with representative
+workloads before production use. Refit still costs work proportional to the
+hierarchy and faces in its leaves, and has not yet been benchmarked on
+production MHR meshes. Differential tests compare randomized closest-point and segment queries against the brute-force implementation, both before deformation and after BVH refit; these are correctness checks, not performance benchmarks.
 
 This is still a geometry query accelerator, not a collision response solver.
 It does not compute signed distance, deformable contact, friction, tendon
