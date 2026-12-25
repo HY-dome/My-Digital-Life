@@ -530,6 +530,7 @@ def send_command(entity_id: str, command: Command):
                     for step in plan.steps:
                         if step.step_id == plan_execution.current_step_id and step.status == "running":
                             step.status = "cancelled"
+                            step.result_detail = "Owner emergency stop cancelled the active step."
                             step.revision += 1
                         elif step.status == "pending":
                             step.status = "skipped"
@@ -1465,6 +1466,7 @@ def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, pay
         current.revision += 1
         current.status = payload.status
         detail = payload.detail.strip() or f"Client reported {payload.status}; outcome is not independently verified."
+        current.result_detail = detail
         if payload.status == "completed":
             next_step = next((step for step in sorted(plan.steps, key=lambda item: item.ordinal) if step.status == "pending"), None)
             if next_step is not None:
