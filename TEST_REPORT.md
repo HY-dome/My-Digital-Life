@@ -2,7 +2,7 @@
 
 Last reviewed: 2026-12-25
 Target branch: `develop`
-Current verification status: **database persistence implementation committed; automated execution evidence still pending**
+Current verification status: **persistent life, memory, goal/plan, and drive foundations committed; automated execution evidence still pending**
 
 ## Latest implementation
 
