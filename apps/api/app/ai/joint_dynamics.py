@@ -16,7 +16,7 @@ from ..models import (
     BodyPoseRecord, BodyRigRecord, JointDynamicsFrameRecord, JointDynamicsProfileRecord,
     MuscleActivationFrameRecord, MuscleProfileRecord, SimulationSessionRecord,
 )
-from .body_kinematics import _euler_xyz_to_quaternion, apply_body_pose
+from .body_kinematics import _euler_xyz_to_quaternion, _quaternion_to_euler_xyz, apply_body_pose
 
 
 class JointDynamicsError(ValueError):
@@ -136,8 +136,13 @@ def step_joint_dynamics(
         previous = db.scalar(select(JointDynamicsFrameRecord).where(
             JointDynamicsFrameRecord.profile_id == profile.profile_id,
         ).order_by(JointDynamicsFrameRecord.revision.desc()).limit(1))
-        old_angle = previous.angle_xyz_rad if previous else [0.0, 0.0, 0.0]
-        old_velocity = previous.angular_velocity_xyz_rad_s if previous else [0.0, 0.0, 0.0]
+        if previous:
+            old_angle = previous.angle_xyz_rad
+            old_velocity = previous.angular_velocity_xyz_rad_s
+        else:
+            initial_rotation = current_rotations.get(profile.joint_name, [0.0, 0.0, 0.0, 1.0])
+            old_angle = _quaternion_to_euler_xyz(initial_rotation)
+            old_velocity = [0.0, 0.0, 0.0]
         requested_torque = torque_by_joint.get(profile.joint_name, [0.0, 0.0, 0.0])
         applied_torque = [
             max(-profile.max_torque_nm[i], min(profile.max_torque_nm[i], requested_torque[i]))
