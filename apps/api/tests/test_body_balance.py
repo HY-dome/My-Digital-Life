@@ -303,6 +303,11 @@ def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
         stored = db.query(BalanceControlProposalRecord).filter_by(
             proposal_id=proposal["proposal_id"],
         ).one()
+        from app.ai.context import build_cognition_context
+        cognition = build_cognition_context(
+            db, entity_id=entity_id,
+            objective="Inspect the result of the approved balance correction",
+        )
         with pytest.raises(BodyBalanceError, match="approved, unexecuted"):
             execute_approved_balance_correction(
                 db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
@@ -326,6 +331,10 @@ def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
     assert stored.status == "executed"
     assert stored.executed_pose_revision == after.revision
     assert stored.reviewed_by == "test-reviewer"
+    sensed_proposal = cognition["simulation_world"]["articulated_bodies"][0]["balance_control_proposal"]
+    assert sensed_proposal["status"] == "executed"
+    assert sensed_proposal["executed_pose_revision"] == after.revision
+    assert sensed_proposal["executed_at"] is not None
 
 
 def test_rejected_proposal_cannot_be_executed():
