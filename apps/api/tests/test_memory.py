@@ -126,3 +126,35 @@ def test_archived_memory_cannot_be_recalled():
         f"/api/v1/life/{entity_id}/memories/{memory['memory_id']}/recall"
     )
     assert recalled.status_code == 409
+
+
+def test_completed_action_creates_short_term_episodic_memory():
+    entity_id = create_life()
+    started = client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "WALK", "request_id": "memory-from-action-1", "parameters": {}},
+    )
+    assert started.status_code == 200
+
+    completed = client.post(
+        f"/api/v1/life/{entity_id}/executions/memory-from-action-1",
+        json={"status": "running", "revision": 1},
+    )
+    assert completed.status_code == 200
+    completed = client.post(
+        f"/api/v1/life/{entity_id}/executions/memory-from-action-1",
+        json={"status": "completed", "revision": 2, "detail": "Reached the river."},
+    )
+    assert completed.status_code == 200
+
+    memories = client.get(
+        f"/api/v1/life/{entity_id}/memories",
+        params={"memory_type": "episodic", "memory_tier": "short_term"},
+    )
+    assert memories.status_code == 200
+    assert len(memories.json()) == 1
+    memory = memories.json()[0]
+    assert memory["source"] == "action_execution"
+    assert memory["content"] == "Action WALK completed."
+    assert memory["context"]["detail"] == "Reached the river."
+    assert memory["expires_at"] is not None
