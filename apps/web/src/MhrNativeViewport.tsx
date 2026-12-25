@@ -469,6 +469,10 @@ export default function MhrNativeViewport() {
           </div>
           <input aria-label="MHR motion clip duration" type="range" min="1000" max="10000" step="250" value={motionDurationMs} onChange={(event) => {
             const duration = Number(event.target.value);
+            playbackControllerRef.current?.dispose();
+            playbackControllerRef.current = null;
+            playbackClipRevisionRef.current = -1;
+            setMotionClipRevision((revision) => revision + 1);
             setMotionDurationMs(duration);
             setCaptureTimeMs((value) => Math.min(value, duration));
             setMotionFrames((frames) => frames.filter((frame) => frame.timeMs <= duration));
@@ -480,7 +484,7 @@ export default function MhrNativeViewport() {
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
           <div className="mhr-motion-buttons">
             <button onClick={playMotion} disabled={playbackState === "playing" || motionInferenceBusy || motionFrames.length < 2}>PLAY</button>
-            <button onClick={pauseMotion} disabled={playbackState !== "playing" || motionInferenceBusy}>PAUSE</button>
+            <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
           </div>
           <small>Only captured, metadata-validated keyframes are played. Unbounded pose parameters remain zero.</small>
