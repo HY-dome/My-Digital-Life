@@ -8,3 +8,17 @@
 6. External device, account, payment, vehicle, or physical-world control is out of scope unless separately designed with explicit permissions and safeguards.
 7. Simulated heart rate, fatigue, hydration, and other physiology values are fictional state variables, not measurements.
 8. Never commit credentials. Use environment variables and secret managers.
+
+
+## Global MHR deformation safety gate
+
+The native MHR surface controller is the final enforcement point for all mesh deformation requests.
+
+- `ready`: accepts a single deformation request at a time.
+- `paused`: rejects new requests and aborts any in-flight inference. The surface can only reopen through the explicit RESUME command.
+- `stopped`: rejects new requests, aborts in-flight inference, hides the surface and remains locked until the explicit RESET flow calls `reset()`.
+- `disposed`: aborts outstanding work and permanently rejects initialization or deformation.
+
+A response that arrives after PAUSE or STOP must never be applied to the mesh. The controller checks its current state and its internal abort signal again after inference returns. UI-level disabled controls are supplementary; the controller and each viewport execution entry point enforce the state independently.
+
+The backend accepts PAUSE, RESUME and STOP as synchronous control commands. RESUME is valid only from PAUSED; STOP cannot be resumed and requires RESET. Action execution events are sent back to the life API with a request ID and monotonically increasing revision. The API rejects stale request IDs, out-of-order revisions and invalid lifecycle transitions; duplicate revisions are idempotent. A late cancellation event must never change a STOPPED life back to IDLE.
