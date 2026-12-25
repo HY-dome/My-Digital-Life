@@ -108,6 +108,7 @@ def apply_simulated_experience(
             existing.event_type == event_type
             and existing.evidence == normalized_evidence
             and existing.goal_id == goal_id
+            and existing.goal_progress_delta == float(progress_delta)
             and existing.goal_progress_after is not None
             and is_goal_step
         ) if is_goal_step else (
@@ -128,6 +129,7 @@ def apply_simulated_experience(
             "goal_id": existing.goal_id,
             "goal_progress_before": existing.goal_progress_before,
             "goal_progress_after": existing.goal_progress_after,
+            "goal_progress_delta": existing.goal_progress_delta,
             "rules_applied": existing.rules_applied,
             "created_at": existing.created_at,
             "duplicate": True,
@@ -186,6 +188,7 @@ def apply_simulated_experience(
         drive_after=after,
         goal_progress_before=goal_before,
         goal_progress_after=goal_after,
+        goal_progress_delta=float(progress_delta) if is_goal_step else None,
         rules_applied=applied,
         created_at=created_at,
     )
@@ -213,6 +216,7 @@ def apply_simulated_experience(
         "goal_id": goal_id,
         "goal_progress_before": goal_before,
         "goal_progress_after": goal_after,
+        "goal_progress_delta": float(progress_delta) if is_goal_step else None,
         "rules_applied": applied,
         "created_at": feedback.created_at,
         "duplicate": False,
