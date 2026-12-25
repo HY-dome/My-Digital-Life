@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from app.ai.cognition import CognitionService
+from app.ai.cognition import CognitionService, read_cycle_audit
 from app.ai.contracts import ModelResponse
 from app.ai.router import ModelRouter
 from app.database import SessionLocal
@@ -98,6 +98,9 @@ def test_cognition_cycle_uses_persisted_context_and_runs_safety_last():
         assert all(item.provider == "role-aware-test" for item in proposals)
         assert all(item.duration_ms is not None for item in proposals)
         assert proposals[-1].role == "safety"
+        audit = read_cycle_audit(db, entity_id=entity_id, cycle_id=result.cycle_id)
+        assert audit is not None and len(audit["proposals"]) == 4
+        assert read_cycle_audit(db, entity_id="wrong-entity", cycle_id=result.cycle_id) is None
 
 
 def test_reflection_requires_a_supplied_outcome():
