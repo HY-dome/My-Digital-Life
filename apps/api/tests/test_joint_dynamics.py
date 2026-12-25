@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
+from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_polyline_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -329,6 +329,42 @@ def test_profile_geometric_moment_arm_uses_rig_hierarchy_and_pose_transforms():
     )
     assert moment_arm == pytest.approx(1 / math.sqrt(2), rel=1e-6)
 
+
+
+def test_polyline_moment_arm_accounts_for_individual_guide_point_motion():
+    points = [[0, 1, 0], [1, 1, 0], [2, 0, 0]]
+    moving = _estimate_polyline_geometric_moment_arm(
+        points, [0, 0, 1], [0, 0, 0], [False, False, True],
+    )
+    rigidly_moving = _estimate_polyline_geometric_moment_arm(
+        points, [0, 0, 1], [0, 0, 0], [True, True, True],
+    )
+    assert moving == pytest.approx(math.sqrt(2), rel=1e-6)
+    assert rigidly_moving == pytest.approx(0.0, abs=1e-9)
+
+
+def test_profile_geometric_moment_arm_includes_skeletal_guide_points():
+    hierarchy = [
+        {"index": 0, "name": "root", "parent_index": -1},
+        {"index": 1, "name": "joint", "parent_index": 0},
+        {"index": 2, "name": "endpoint", "parent_index": 1},
+    ]
+    transforms = [
+        {"name": "root", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+        {"name": "joint", "global_position_m": [0, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+        {"name": "endpoint", "global_position_m": [2, 0, 0],
+         "global_rotation_xyzw": [0, 0, 0, 1], "global_scale": 1},
+    ]
+    result = _estimate_profile_geometric_moment_arm(
+        hierarchy, transforms, origin_joint="root",
+        insertion_joint="endpoint", target_joint="joint",
+        origin_offset_m=[0, 1, 0], insertion_offset_m=[0, 0, 0],
+        torque_axis_xyz=[0, 0, 1],
+        via_points=[{"joint_name": "root", "offset_m": [1, 1, 0]}],
+    )
+    assert result == pytest.approx(math.sqrt(2), rel=1e-6)
 
 def test_profile_geometric_moment_arm_rotates_local_axis_into_world_space():
     hierarchy = [
