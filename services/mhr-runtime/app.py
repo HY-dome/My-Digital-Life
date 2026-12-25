@@ -184,7 +184,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
         limit_max = np.asarray(limits.minmax_max.detach().cpu().numpy(), dtype=np.float32)
         if limit_indices.shape != limit_min.shape or limit_indices.shape != limit_max.shape:
             raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions")
-        if np.any(limit_indices < 0) or np.any(limit_indices >= matrix.shape[1]):
+        if np.any(limit_indices < 0) or np.any(limit_indices >= len(all_names)):
             raise RuntimeError("MHR parameter limits reference an invalid model parameter")
         if not np.isfinite(limit_min).all() or not np.isfinite(limit_max).all():
             raise RuntimeError("MHR pose parameter limits must be finite")
