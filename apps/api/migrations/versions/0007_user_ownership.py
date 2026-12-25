@@ -14,12 +14,14 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("username"))
     op.create_index("ix_users_username", "users", ["username"], unique=True)
-    op.add_column("lives", sa.Column("owner_user_id", sa.String(36), nullable=True))
-    op.create_foreign_key("fk_lives_owner_user_id_users", "lives", "users", ["owner_user_id"], ["user_id"], ondelete="SET NULL")
-    op.create_index("ix_lives_owner_user_id", "lives", ["owner_user_id"])
+    with op.batch_alter_table("lives", recreate="always") as batch:
+        batch.add_column(sa.Column("owner_user_id", sa.String(36), nullable=True))
+        batch.create_foreign_key("fk_lives_owner_user_id_users", "users", ["owner_user_id"], ["user_id"], ondelete="SET NULL")
+        batch.create_index("ix_lives_owner_user_id", ["owner_user_id"])
 def downgrade():
-    op.drop_index("ix_lives_owner_user_id", table_name="lives")
-    op.drop_constraint("fk_lives_owner_user_id_users", "lives", type_="foreignkey")
-    op.drop_column("lives", "owner_user_id")
+    with op.batch_alter_table("lives", recreate="always") as batch:
+        batch.drop_index("ix_lives_owner_user_id")
+        batch.drop_constraint("fk_lives_owner_user_id_users", type_="foreignkey")
+        batch.drop_column("owner_user_id")
     op.drop_index("ix_users_username", table_name="users")
     op.drop_table("users")
