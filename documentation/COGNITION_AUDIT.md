@@ -63,3 +63,6 @@ The current executor is therefore a manually started, sequential simulation orch
 
 
 Additional control hardening: on owner-bound entities, the legacy command, execution-result, autonomy, and reset routes now require the owning account; the bootstrap/admin bearer cannot operate another user's life. Current MHR commands reject non-empty parameters rather than silently accepting unsupported movement controls. Reset is blocked while a plan execution is active; the owner must pause/resume or emergency-stop it first. Emergency stop records the active step as cancelled, which is represented by migration 0026.
+
+
+Each plan step now retains its own result_detail alongside its terminal status and revision. This preserves intermediate-step reports even when the executor advances to the next step. The value remains explicitly client-reported evidence, not independently verified physical truth; the plan read model exposes it for audit.
