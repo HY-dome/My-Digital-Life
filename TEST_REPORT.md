@@ -12,7 +12,8 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - Alembic owns PostgreSQL schema evolution and the API container applies migrations before Uvicorn starts.
 - `lives` persists entity identity, lifecycle status, autonomy gate, revision, last action, and active execution metadata.
 - `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.
-- `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.\n- `goals`, `plans`, and `plan_steps` persist goal status/progress and ordered draft plans. Plan and step approval are forced on; no plan executor exists.
+- `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
+- `goals`, `plans`, and `plan_steps` persist goal status/progress and ordered draft plans. Plan and step approval are forced on; no plan executor exists.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
 - API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, and approval-gated plan creation.
