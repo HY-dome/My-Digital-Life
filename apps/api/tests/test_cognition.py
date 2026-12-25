@@ -4,7 +4,7 @@ from uuid import uuid4
 from app.main import app
 from app.ai.auth import create_access_token
 from app.database import SessionLocal
-from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord
+from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord
 
 client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
@@ -806,3 +806,100 @@ def test_plan_execution_preflight_blocks_unimplemented_action_parameters():
     assert result["ready"] is False
     assert "step_0:action_parameters_not_supported_by_current_runtime" in result["blockers"]
     assert result["execution_started"] is False
+
+
+
+def test_plan_execution_requires_owner_and_advances_one_step_at_a_time():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+    denied = client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    assert denied.status_code == 403
+
+    started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    assert started.status_code == 200
+    first = started.json()
+    assert first["status"] == "running"
+    assert first["revision"] == 1
+    assert first["current_step"]["action"] == "WALK"
+    assert first["execution_started"] is True
+    assert first["side_effects_performed"] is False
+    assert first["autonomy_enabled"] is False
+    assert first["result_trust"] == "client_reported_not_independently_verified"
+
+    duplicate = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    assert duplicate.status_code == 409
+
+    premature = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
+        json={"status": "completed", "revision": 2},
+    )
+    assert premature.status_code == 409
+
+    first_result = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
+        json={"status": "completed", "revision": 1, "detail": "MHR client reports WALK completed."},
+    )
+    assert first_result.status_code == 200
+    second = first_result.json()
+    assert second["status"] == "running"
+    assert second["revision"] == 2
+    assert second["next_step"]["action"] == "WAVE"
+
+    second_result = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
+        json={"status": "completed", "revision": 2, "detail": "MHR client reports WAVE completed."},
+    )
+    assert second_result.status_code == 200
+    final = second_result.json()
+    assert final["status"] == "completed"
+    assert final["next_step"] is None
+
+    with SessionLocal() as db:
+        plan = db.get(PlanRecord, plan_id)
+        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
+        life = db.get(LifeRecord, entity_id)
+        assert plan.status == "completed"
+        assert [step.status for step in plan.steps] == ["completed", "completed"]
+        assert execution.status == "completed"
+        assert execution.current_step_id is None
+        assert life.execution_status == "completed"
+        memory = db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").one()
+        assert memory.context["result_trust"] == "client_reported_not_independently_verified"
+
+
+def test_plan_execution_failure_skips_remaining_steps_and_is_terminal():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+    started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+    assert started.status_code == 200
+    execution_id = started.json()["execution_id"]
+
+    failed = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
+        json={"status": "failed", "revision": 1, "detail": "MHR runtime reported a motion error."},
+    )
+    assert failed.status_code == 200
+    assert failed.json()["status"] == "failed"
+
+    replay = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
+        json={"status": "completed", "revision": 1},
+    )
+    assert replay.status_code == 409
+
+    with SessionLocal() as db:
+        plan = db.get(PlanRecord, plan_id)
+        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
+        assert plan.status == "failed"
+        assert [step.status for step in plan.steps] == ["failed", "skipped"]
+        assert execution.status == "failed"
+
+
+def test_admin_token_cannot_control_or_report_actions_for_owner_bound_life():
+    entity_id, _, _, _ = _create_reviewed_plan_for_preflight(["WALK"])
+    command = client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        json={"action": "WAVE", "request_id": "admin-should-not-control", "parameters": {}},
+    )
+    assert command.status_code == 403
