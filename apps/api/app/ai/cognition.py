@@ -144,7 +144,10 @@ class CognitionService:
                 status="failed",
                 model=self.runner.model_by_role.get(active_role),
                 error="Agent step failed; raw exception details are intentionally redacted.",
-                review_status="pending",
+                review_status="not_applicable",
+                review_note="No proposal was produced for this failed role.",
+                reviewed_by="system",
+                reviewed_at=_utc_now(),
                 created_at=_utc_now(),
             ))
             db.commit()
