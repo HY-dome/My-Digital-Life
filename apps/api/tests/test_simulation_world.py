@@ -433,3 +433,113 @@ def test_muscle_activation_rejects_unknown_muscles_and_invalid_time_step():
                 db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
                 rig_id=rig["rig_id"], excitations={}, delta_seconds=0.02,
             )
+
+
+
+def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
+    from app.ai.body_kinematics import register_body_rig, apply_body_pose
+    from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation
+    from app.ai.joint_dynamics import configure_joint_dynamics, step_joint_dynamics
+    from app.models import JointDynamicsFrameRecord, BodyPoseRecord
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="dynamics-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "hand", "parent_index": 0,
+                 "local_position_m": [0.1, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], name="rotator",
+            origin_joint="root", insertion_joint="hand", target_joint="root",
+            max_isometric_force_n=100, optimal_fiber_length_m=0.05,
+            tendon_slack_length_m=0.05, pennation_angle_rad=0,
+            moment_arm_m=0.03, torque_axis_xyz=[0, 0, 1],
+            activation_tau_s=0.01,
+        )
+        step_muscle_activation(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"rotator": 1.0},
+            delta_seconds=0.1,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="root",
+            inertia_kg_m2=[0.01, 0.01, 0.01],
+            damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[0.2, 0.2, 0.2],
+            max_speed_rad_s=[2, 2, 2],
+        )
+        result = step_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], delta_seconds=0.01,
+        )
+        state = db.query(JointDynamicsFrameRecord).filter_by(
+            rig_id=rig["rig_id"], revision=1,
+        ).one()
+        pose = db.query(BodyPoseRecord).filter_by(
+            rig_id=rig["rig_id"], revision=2,
+        ).one()
+    assert result["dynamics_status"] == "sandbox_simulation_only"
+    assert state.applied_torque_nm[2] == pytest.approx(0.2)
+    assert state.angular_velocity_xyz_rad_s[2] == pytest.approx(0.2)
+    assert state.angle_xyz_rad[2] == pytest.approx(0.002)
+    assert result["body_pose_revision"] == 2
+    assert pose.global_transforms[1]["global_position_m"] != pytest.approx([0.1, 0, 0])
+
+
+def test_joint_dynamics_rejects_invalid_profile_and_unowned_rig():
+    from app.ai.body_kinematics import register_body_rig, apply_body_pose
+    from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_joint_dynamics
+
+    entity_id = create_life()
+    other_entity_id = create_life()
+    sim = make_simulation(entity_id)
+    other_sim = make_simulation(other_entity_id)
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="joint-dynamics-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], joints=[{
+                "index": 0, "name": "root", "parent_index": -1,
+                "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1],
+            }],
+        )
+        with pytest.raises(JointDynamicsError, match="outside supported bounds"):
+            configure_joint_dynamics(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                rig_id=rig["rig_id"], joint_name="root",
+                inertia_kg_m2=[0, 1, 1], damping_nm_s_rad=[0, 0, 0],
+                max_torque_nm=[1, 1, 1], max_speed_rad_s=[1, 1, 1],
+            )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        with pytest.raises(JointDynamicsError, match="not found"):
+            step_joint_dynamics(
+                db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+                rig_id=rig["rig_id"], delta_seconds=0.01,
+            )
+        with pytest.raises(JointDynamicsError, match="between 0.001 and 0.05"):
+            step_joint_dynamics(
+                db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+                rig_id=rig["rig_id"], delta_seconds=0.2,
+            )
