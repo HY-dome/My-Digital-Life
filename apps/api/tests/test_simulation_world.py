@@ -439,7 +439,7 @@ def test_muscle_activation_rejects_unknown_muscles_and_invalid_time_step():
 def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
     from app.ai.body_kinematics import register_body_rig, apply_body_pose
     from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation
-    from app.ai.joint_dynamics import configure_joint_dynamics, step_joint_dynamics
+    from app.ai.joint_dynamics import configure_joint_dynamics, step_body_control
     from app.models import JointDynamicsFrameRecord, BodyPoseRecord
 
     entity_id = create_life()
@@ -471,11 +471,6 @@ def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
             moment_arm_m=0.03, torque_axis_xyz=[0, 0, 1],
             activation_tau_s=0.01,
         )
-        step_muscle_activation(
-            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
-            rig_id=rig["rig_id"], excitations={"rotator": 1.0},
-            delta_seconds=0.1,
-        )
         configure_joint_dynamics(
             db, entity_id=entity_id, simulation_id=sim["simulation_id"],
             rig_id=rig["rig_id"], joint_name="root",
@@ -484,9 +479,10 @@ def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
             max_torque_nm=[0.2, 0.2, 0.2],
             max_speed_rad_s=[2, 2, 2],
         )
-        result = step_joint_dynamics(
+        result = step_body_control(
             db, entity_id=entity_id, simulation_id=sim["simulation_id"],
-            rig_id=rig["rig_id"], delta_seconds=0.01,
+            rig_id=rig["rig_id"], excitations={"rotator": 1.0},
+            delta_seconds=0.01,
         )
         state = db.query(JointDynamicsFrameRecord).filter_by(
             rig_id=rig["rig_id"], revision=1,
@@ -496,11 +492,13 @@ def test_muscle_torque_drives_bounded_joint_dynamics_and_new_body_pose():
         ).one()
         from app.ai.context import build_cognition_context
         cognition = build_cognition_context(db, entity_id=entity_id, objective="Inspect proprioception")
-    assert result["dynamics_status"] == "sandbox_simulation_only"
+    assert result["control_status"] == "sandbox_only"
+    assert result["muscle_state"]["muscles"][0]["activation"] > 0
+    assert result["joint_state"]["dynamics_status"] == "sandbox_simulation_only"
     assert state.applied_torque_nm[2] == pytest.approx(0.2)
     assert state.angular_velocity_xyz_rad_s[2] == pytest.approx(0.2)
     assert state.angle_xyz_rad[2] == pytest.approx(0.002)
-    assert result["body_pose_revision"] == 2
+    assert result["joint_state"]["body_pose_revision"] == 2
     assert pose.global_transforms[1]["global_position_m"] != pytest.approx([0.1, 0, 0])
     proprioception = cognition["simulation_world"]["articulated_bodies"][0]["joint_dynamics"][0]
     assert proprioception["joint_name"] == "root"
