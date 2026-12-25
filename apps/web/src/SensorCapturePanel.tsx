@@ -71,7 +71,11 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
 
   useEffect(() => () => {
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    if (recorderRef.current && recorderRef.current.state !== "inactive") {\n      recorderRef.current.onstop = null;\n      recorderRef.current.onerror = null;\n      recorderRef.current.stop();\n    }
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.onstop = null;
+      recorderRef.current.onerror = null;
+      recorderRef.current.stop();
+    }
     stopStream(streamRef.current);
     if (captureUrlRef.current) URL.revokeObjectURL(captureUrlRef.current);
   }, []);
@@ -249,7 +253,8 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
       <div className="sensor-actions">
         <button type="button" disabled={busy || mode !== "idle"} onClick={startCamera}><Camera size={14}/> 开启摄像头</button>
         <button type="button" disabled={busy || mode !== "idle"} onClick={startRecording}><Mic size={14}/> 录制短音频</button>
-        {mode === "camera" && <button type="button" onClick={takePhoto}><Camera size={14}/> 捕获单帧</button>}\n        {mode === "recording" && <button type="button" className="sensor-stop" onClick={stopRecording}><Square size={13}/> 停止录音</button>}
+        {mode === "camera" && <button type="button" onClick={takePhoto}><Camera size={14}/> 捕获单帧</button>}
+        {mode === "recording" && <button type="button" className="sensor-stop" onClick={stopRecording}><Square size={13}/> 停止录音</button>}
         {mode === "camera" && <button type="button" className="sensor-stop" onClick={() => { stopCamera(); setStatus("摄像头已停止"); }}><X size={13}/> 关闭摄像头</button>}
       </div>
       <video ref={videoRef} className={mode === "camera" ? "sensor-video visible" : "sensor-video"} muted playsInline aria-label="本地摄像头预览" />
