@@ -643,8 +643,14 @@ export default function MhrNativeViewport({
           identityMax: identityRange.max,
           poseLimits
         });
-        await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-        let cloudStatus = "LOCAL";
+        let localStatus = "LOCAL SAVE FAILED";
+        try {
+          await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
+          localStatus = "LOCAL SAVED";
+        } catch {
+          // Cloud persistence remains independent of browser storage availability.
+        }
+        let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
         if (registrySyncRef.current) {
           try {
             const revision = await registrySyncRef.current.save(modelFamily, json);
@@ -653,7 +659,7 @@ export default function MhrNativeViewport({
             cloudStatus = "CLOUD SYNC FAILED";
           }
         }
-        setRegistryStorageStatus(`${cloudStatus} · ${Object.keys(bindings).length} BINDINGS SAVED`);
+        setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(bindings).length} BINDINGS`);
       } catch (storageError) {
         setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
         persistenceError = storageError instanceof Error ? storageError.message : "Local action registry save failed";
@@ -887,8 +893,14 @@ export default function MhrNativeViewport({
         identityMax: identityRange.max,
         poseLimits
       });
-      await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-      let cloudStatus = "LOCAL";
+      let localStatus = "LOCAL SAVE FAILED";
+      try {
+        await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
+        localStatus = "LOCAL SAVED";
+      } catch {
+        // Cloud persistence remains independent of browser storage availability.
+      }
+      let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
       if (registrySyncRef.current) {
         try {
           const revision = await registrySyncRef.current.save(modelFamily, json);
@@ -897,9 +909,9 @@ export default function MhrNativeViewport({
           cloudStatus = "CLOUD SYNC FAILED";
         }
       }
-      setRegistryStorageStatus(`${cloudStatus} · ${Object.keys(nextBindings).length} BINDINGS SAVED`);
+      setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} BINDINGS`);
       setError("");
-      setStatus(`ACTION CLIP REGISTERED AND SAVED · ${bindingAction}`);
+      setStatus(`ACTION CLIP REGISTERED · ${bindingAction}`);
     } catch (storageError) {
       setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
       setError(storageError instanceof Error ? storageError.message : "Local action registry save failed");
