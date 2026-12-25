@@ -820,6 +820,11 @@ def test_plan_execution_requires_owner_and_advances_one_step_at_a_time():
     assert started.status_code == 200
     first = started.json()
     assert first["status"] == "running"
+    unauthenticated_result = client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
+        json={"status": "completed", "revision": 1},
+    )
+    assert unauthenticated_result.status_code == 403
     assert first["revision"] == 1
     assert first["current_step"]["action"] == "WALK"
     assert first["execution_started"] is True
@@ -869,6 +874,11 @@ def test_plan_execution_requires_owner_and_advances_one_step_at_a_time():
         memory = db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").one()
         assert memory.context["result_trust"] == "client_reported_not_independently_verified"
 
+    listed = owner_client.get(f"/api/v1/life/{entity_id}/plans")
+    assert listed.status_code == 200
+    listed_plan = next(item for item in listed.json() if item["plan_id"] == plan_id)
+    assert listed_plan["steps"][0]["result_detail"] == "MHR client reports WALK completed."
+
 
 def test_plan_execution_failure_skips_remaining_steps_and_is_terminal():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
@@ -914,6 +924,8 @@ def test_plan_execution_pause_resume_and_emergency_stop_are_owner_controlled():
     started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
     assert started.status_code == 200
     execution_id = started.json()["execution_id"]
+    active_reset = owner_client.post(f"/api/v1/life/{entity_id}/reset")
+    assert active_reset.status_code == 409
 
     paused = owner_client.post(
         f"/api/v1/life/{entity_id}/commands",
