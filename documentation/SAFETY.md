@@ -46,7 +46,10 @@ The API also supports bootstrap-authorized user accounts with scrypt password ha
 - Consolidation candidates are unverified suggestions, not facts. They remain separate from recalled memories until explicitly reviewed.
 - The current internal review service permits only the account that owns the life entity to approve or reject its candidate. It does not expose an HTTP route.
 - Approval revalidates every source ID, entity boundary, episodic type, archive/expiry status, and content fingerprint immediately before promotion.
-- Approval creates a long-term semantic memory and an immutable decision record in one database transaction. The promoted memory retains candidate ID, decision ID, reviewer ID, and all source memory IDs.
-- Rejection writes an immutable decision record but does not create a memory.
+- Approval creates a long-term semantic memory and a decision record in one database transaction. The promoted memory retains candidate ID, decision ID, reviewer ID, and all source memory IDs.
+- Rejection writes a decision record but does not create a memory.
 - A candidate can receive only one decision. No AI agent can approve, reject, or promote memory.
 - This is an owner-review baseline, not a multi-role moderation system. Public review endpoints, reviewer roles, rate limits, and database-level tamper-evident audit storage remain pending.
+
+
+The decision log is append-only by application contract: the review service exposes no update or delete operation, and the unique candidate constraint prevents a second decision. Direct database administrators can still modify stored rows; database triggers, cryptographic hash chaining, and external tamper-evident storage are not yet implemented.
