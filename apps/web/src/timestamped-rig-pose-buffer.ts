@@ -74,9 +74,21 @@ export class TimestampedRigPoseBuffer {
     if (!Number.isFinite(timestampMs)) {
       throw new Error("Sample timestamp must be finite");
     }
+    if (this.frames.length === 0) return null;
+    const exactIndex = this.frames.findIndex((frame) => frame.timestampMs === timestampMs);
+    if (exactIndex >= 0) {
+      const exact = this.frames[exactIndex];
+      return {
+        timestampMs,
+        skeleton: this.cloneFrame(exact).skeleton,
+        fromTimestampMs: timestampMs,
+        toTimestampMs: timestampMs,
+        alpha: 0
+      };
+    }
     if (this.frames.length < 2) return null;
 
-    let upperIndex = this.frames.findIndex((frame) => frame.timestampMs >= timestampMs);
+    let upperIndex = this.frames.findIndex((frame) => frame.timestampMs > timestampMs);
     if (upperIndex < 0) return null;
     if (upperIndex === 0) {
       if (this.frames[0].timestampMs !== timestampMs) return null;
