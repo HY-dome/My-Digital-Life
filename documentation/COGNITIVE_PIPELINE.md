@@ -50,3 +50,10 @@ The cognition context reads only the latest active simulation for the requested 
 ## Deterministic world stepping
 
 The sandbox supports a deterministic kinematic tick service. Each tick is bounded to at most one second and 100 active objects; objects with an explicit velocity vector are advanced in stable object-ID order. Bounded collision radii are checked pairwise, and overlaps create persisted collision observations plus a tick audit record. This is a kinematic prototype only: it does not yet model forces, mass, friction, articulated bodies, muscle actuation, or continuous collision detection.
+
+
+## Articulated body kinematics
+
+The `body_kinematics` service attaches one validated rig to an active agent object in a running simulation. Rig definitions preserve a single-root acyclic hierarchy, local rest translations, XYZW quaternions, and uniform local scale. MHR global skeletons can be converted into local transforms using parent inverse rotation and parent scale. Pose requests are bounded to known joints; requested delta rotations are converted to XYZ Euler angles, clamped against configured per-joint limits, and composed with the rest pose. Forward kinematics produces persisted local and global transform snapshots, including propagated uniform scale and a list of limit hits. Cognition receives only the latest pose for rigs in the active simulation belonging to the requested life entity.
+
+This remains a kinematic foundation. It does not yet provide muscle forces, inverse kinematics, joint torque, balance, contact resolution, skinning/mesh deformation from these stored poses, or physical actuator control. No public pose endpoint is exposed; pose generation remains an internal sandbox service.
