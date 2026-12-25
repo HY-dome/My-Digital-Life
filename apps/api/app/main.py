@@ -16,7 +16,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
-from .ai.media import MediaValidationError, read_validated_image, store_temporary_media
+from .ai.media import MediaValidationError, discard_temporary_media, read_validated_image, store_temporary_media
 from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
 
 
@@ -654,6 +654,16 @@ async def upload_perception_image(
         "retention": "ephemeral_memory_only",
         "uploaded_media_is_in_long_term_memory": False,
     }
+
+
+@app.delete("/api/v1/life/{entity_id}/media/{media_ref}")
+def revoke_perception_image(entity_id: str, media_ref: str):
+    """Allow the owner to discard an unconsumed temporary image before its TTL."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+    if not discard_temporary_media(entity_id=entity_id, media_ref=media_ref):
+        raise HTTPException(status_code=404, detail="Temporary media not found")
+    return {"status": "discarded", "media_ref": media_ref, "retained": False}
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
