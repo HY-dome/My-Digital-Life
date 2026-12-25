@@ -223,3 +223,11 @@ create a runtime controller. A valid bind pose means the stored Three.js skeleto
 metadata is structurally readable; it does not prove that the rig is anatomically
 suitable or compatible with MHR. Tests use synthetic Three.js rigs and do not replace
 inspection of the actual production GLB.
+
+
+Viewport safety-command propagation: `PAUSE` now pauses both the GLTF animation mixer
+and the injected MHR runtime controller (aborting any in-flight one-shot request while
+retaining its buffered pose according to controller semantics). `STOP` stops the mixer
+and stops the MHR controller, aborting in-flight work and clearing buffered poses. A
+subsequent runtime start remains an explicit caller action; the viewport does not
+automatically restart inference when another visual action is selected.
