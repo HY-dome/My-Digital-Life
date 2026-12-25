@@ -69,7 +69,10 @@ def _transform_map(transforms, label):
         scale = item.get("global_scale")
         if isinstance(scale, bool) or not isinstance(scale, (int, float)):
             raise SurfaceSkinningError(f"{label}.{name}.global_scale must be positive and finite")
-        scale = float(scale)
+        try:
+            scale = float(scale)
+        except OverflowError as exc:
+            raise SurfaceSkinningError(f"{label}.{name}.global_scale must be positive and finite") from exc
         if not math.isfinite(scale) or not 1e-6 <= scale <= 1e6:
             raise SurfaceSkinningError(f"{label}.{name}.global_scale must be positive and finite")
         result[name] = (position, rotation, scale)
@@ -113,7 +116,10 @@ def skin_surface_linear_blend(
                 raise SurfaceSkinningError(f"vertex {vertex_index} references an unknown joint")
             if isinstance(weight, bool) or not isinstance(weight, (int, float)):
                 raise SurfaceSkinningError(f"vertex {vertex_index} weights must be finite and nonnegative")
-            weight = float(weight)
+            try:
+                weight = float(weight)
+            except OverflowError as exc:
+                raise SurfaceSkinningError(f"vertex {vertex_index} weights must be finite and nonnegative") from exc
             if not math.isfinite(weight) or weight < 0.0 or weight > 1.0:
                 raise SurfaceSkinningError(f"vertex {vertex_index} weights must be finite and nonnegative")
             bind_position, bind_rotation, bind_scale = bind[joint]
