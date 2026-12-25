@@ -90,4 +90,4 @@ The native MHR viewport now includes a 45-coefficient identity/body-shape editor
 
 
 
-A validated MHR keyframe timeline engine is now available in the browser codebase. It interpolates complete identity/pose/expression coefficient vectors and refuses out-of-range or unbounded pose edits. Playback scheduling prevents overlapping inference callbacks and drops late samples. The engine is tested but is not yet wired into the viewport UI; no pre-authored semantic action clips are claimed.
+A validated MHR keyframe timeline is now integrated into the native browser viewport. Capture the current identity/pose/expression values at selected times, then PLAY, PAUSE or STOP the clip. Playback validates against active model metadata and drops late frames rather than building an inference queue. It is a low-level manual keyframe editor, not a library of pre-authored semantic actions; actual movement quality requires separately installed MHR assets and visual validation.
