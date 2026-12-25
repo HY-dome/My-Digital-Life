@@ -24,7 +24,7 @@ The API waits for PostgreSQL health, then runs Alembic migrations before startin
 docker compose --env-file .env.example --profile mhr up --build
 ```
 
-Copy `.env.example` to `.env` and replace the local database password before using a persistent development environment. Never commit `.env`. Do not expose these unauthenticated prototype services directly to the public internet.
+Copy `.env.example` to `.env` and change both `POSTGRES_PASSWORD` and the matching password embedded in `DATABASE_URL` before using a persistent development environment. Never commit `.env`. Do not expose these unauthenticated prototype services directly to the public internet.
 
 ## API development without Docker
 
