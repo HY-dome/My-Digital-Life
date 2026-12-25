@@ -1,3 +1,4 @@
+import app.main  # noqa: F401
 import pytest
 import httpx
 
