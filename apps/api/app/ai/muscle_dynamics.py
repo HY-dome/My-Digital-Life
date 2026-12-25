@@ -2,7 +2,9 @@
 
 This is not a validated human muscle model. It uses first-order activation
 dynamics and a smooth isometric force-length curve to produce joint torque
-proposals inside the simulation sandbox.
+proposals inside the simulation sandbox. torque_axis_xyz is a signed,
+normalized axis in the target joint rotational coordinate basis; opposite
+axis directions can represent opposing muscle torque proposals.
 """
 from __future__ import annotations
 
