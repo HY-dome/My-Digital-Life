@@ -5,6 +5,7 @@ from app.ai.cognition import CognitionService
 from app.ai.contracts import ModelResponse
 from app.ai.router import ModelRouter
 from app.database import SessionLocal
+from app.models import AgentCycleRecord, AgentProposalRecord
 from app.main import app
 from fastapi.testclient import TestClient
 
@@ -87,6 +88,16 @@ def test_cognition_cycle_uses_persisted_context_and_runs_safety_last():
     assert result.requires_human_review is True
     assert result.side_effects_performed is False
     assert all(run.proposal.side_effects_allowed is False for run in result.runs)
+    assert result.cycle_id
+    with SessionLocal() as db:
+        cycle = db.get(AgentCycleRecord, result.cycle_id)
+        proposals = db.query(AgentProposalRecord).filter_by(cycle_id=result.cycle_id).order_by(AgentProposalRecord.ordinal).all()
+        assert cycle is not None and cycle.status == "completed"
+        assert len(proposals) == 4
+        assert all(item.review_status == "pending" for item in proposals)
+        assert all(item.provider == "role-aware-test" for item in proposals)
+        assert all(item.duration_ms is not None for item in proposals)
+        assert proposals[-1].role == "safety"
 
 
 def test_reflection_requires_a_supplied_outcome():
@@ -132,3 +143,40 @@ def test_cognition_cycle_rejects_oversized_or_non_json_observations():
             assert "JSON-serializable" in str(error)
         else:
             raise AssertionError("non-JSON observations must be rejected")
+
+
+
+def test_failed_cognition_cycle_keeps_completed_proposals_and_failure_reason():
+    class FailingProvider(RoleAwareProvider):
+        async def complete(self, request):
+            if request.model == "memory-test-model":
+                raise RuntimeError("simulated provider outage")
+            return await super().complete(request)
+
+    provider = FailingProvider()
+    roles = ("perception", "memory", "planner", "safety")
+    service = CognitionService(
+        ModelRouter(
+            providers={"test": provider},
+            task_routes={role: "test" for role in roles},
+        ),
+        model_by_role={role: f"{role}-test-model" for role in roles},
+    )
+    entity_id = create_life()
+    with SessionLocal() as db:
+        try:
+            asyncio.run(service.run_cycle(
+                db, entity_id=entity_id, objective="Observe and assess"
+            ))
+        except RuntimeError as error:
+            assert "simulated provider outage" in str(error)
+        else:
+            raise AssertionError("provider failure must be surfaced")
+
+    with SessionLocal() as db:
+        cycle = db.query(AgentCycleRecord).filter_by(entity_id=entity_id).one()
+        proposals = db.query(AgentProposalRecord).filter_by(cycle_id=cycle.cycle_id).all()
+        assert cycle.status == "failed"
+        assert "simulated provider outage" in cycle.error
+        assert [item.role for item in proposals] == ["perception"]
+        assert proposals[0].review_status == "pending"
