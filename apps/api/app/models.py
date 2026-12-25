@@ -692,3 +692,32 @@ class BodyBalanceFrameRecord(Base):
     stability_margin_m: Mapped[float] = mapped_column(Float, nullable=False)
     stable: Mapped[bool] = mapped_column(Boolean, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class BalanceControlProposalRecord(Base):
+    __tablename__ = "balance_control_proposals"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "revision", name="uq_balance_control_proposal_revision"),
+        CheckConstraint("revision >= 1", name="ck_balance_control_proposal_revision"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_balance_control_proposal_status"),
+        Index("ix_balance_control_proposals_entity_status", "entity_id", "status"),
+    )
+
+    proposal_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("body_balance_profiles.profile_id", ondelete="CASCADE"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_balance_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_pose_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    control_joint_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    requested_rotation_xyzw: Mapped[list] = mapped_column(JSON, nullable=False)
+    correction_rad_xyz: Mapped[list] = mapped_column(JSON, nullable=False)
+    stability_margin_before_m: Mapped[float] = mapped_column(Float, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    reviewed_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
