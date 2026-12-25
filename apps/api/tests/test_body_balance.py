@@ -3,7 +3,8 @@ from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import register_body_rig, apply_body_pose
 from app.ai.body_balance import (
-    BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,\n    review_balance_correction, execute_approved_balance_correction,
+    BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,
+    review_balance_correction, execute_approved_balance_correction,
 )
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
