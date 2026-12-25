@@ -18,11 +18,13 @@ try:
     runtime_module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runtime_module)
     MHRInference = runtime_module.MHRInference
+    runtime_metadata = runtime_module.runtime_metadata
 except ModuleNotFoundError as exc:
     if exc.name not in {"torch", "fastapi"}:
         raise
     torch = None
     MHRInference = None
+    runtime_metadata = None
     DeformRequest = None
 
 
@@ -64,6 +66,15 @@ class MHRInferenceTests(unittest.TestCase):
             model_parameters=[0.0] * 204,
             face_expr_coeffs=[0.0] * 72,
         )
+
+    def test_exposes_official_semantic_face_expression_metadata(self):
+        metadata = runtime_metadata()
+        self.assertEqual(metadata["identity_coefficient_count"], 45)
+        self.assertEqual(metadata["model_parameter_count"], 204)
+        self.assertEqual(metadata["face_expression_count"], 72)
+        self.assertEqual(len(metadata["face_expression_names"]), 72)
+        self.assertEqual(metadata["face_expression_names"][24], "jawDrop")
+        self.assertEqual(metadata["face_expression_range"], {"min": -1.0, "max": 1.0})
 
     def test_returns_frontend_contract_and_meter_vertices(self):
         result = self.engine.deform(self.request)
