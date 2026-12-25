@@ -40,7 +40,18 @@ class FakeMHR:
                 rest_vertices=torch.zeros((3, 3)),
                 faces=torch.tensor([[0, 1, 2]], dtype=torch.int64),
             ),
+            parameter_transform=SimpleNamespace(
+                parameter_names=[f"pose_{i}" for i in range(204)] + [f"shape_{i}" for i in range(117)],
+                parameter_transform=torch.zeros((127 * 7, 321), dtype=torch.float32),
+            ),
+            parameter_limits=SimpleNamespace(
+                minmax_parameter_index=torch.tensor([0, 1], dtype=torch.int64),
+                minmax_min=torch.tensor([-2.0, -0.5], dtype=torch.float32),
+                minmax_max=torch.tensor([2.0, 0.5], dtype=torch.float32),
+            ),
         )
+        self.character_torch.parameter_transform.parameter_transform[0, 0] = 1.0
+        self.character_torch.parameter_transform.parameter_transform[7, 1] = 1.0
 
     def eval(self):
         return self
@@ -75,6 +86,19 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(len(metadata["face_expression_names"]), 72)
         self.assertEqual(metadata["face_expression_names"][24], "jawDrop")
         self.assertEqual(metadata["face_expression_range"], {"min": -1.0, "max": 1.0})
+        self.assertFalse(metadata["pose_metadata_available"])
+
+    def test_exposes_asset_derived_pose_names_limits_and_joint_influences(self):
+        metadata = runtime_metadata(self.engine)
+        self.assertTrue(metadata["pose_metadata_available"])
+        self.assertEqual(len(metadata["pose_parameters"]), 204)
+        first = metadata["pose_parameters"][0]
+        self.assertEqual(first["name"], "pose_0")
+        self.assertEqual(first["min"], -2.0)
+        self.assertEqual(first["max"], 2.0)
+        self.assertEqual(first["joints"], ["joint_0"])
+        self.assertEqual(metadata["pose_parameters"][1]["joints"], ["joint_1"])
+        self.assertEqual(metadata["pose_parameters"][2]["joints"], [])
 
     def test_returns_frontend_contract_and_meter_vertices(self):
         result = self.engine.deform(self.request)
