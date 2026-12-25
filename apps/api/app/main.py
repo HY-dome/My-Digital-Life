@@ -1,9 +1,9 @@
 from uuid import uuid4
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 
 from .database import Base, SessionLocal, engine
@@ -48,6 +48,13 @@ class MemoryCreate(BaseModel):
     occurred_at: datetime | None = None
     expires_at: datetime | None = None
     context: dict = Field(default_factory=dict)
+
+    @field_validator("occurred_at", "expires_at")
+    @classmethod
+    def require_timezone_aware_datetime(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Memory timestamps must include a timezone")
+        return value
 
 
 class MemoryState(BaseModel):
@@ -285,6 +292,10 @@ def list_memories(
             statement = statement.where(MemoryRecord.content.contains(query, autoescape=True))
         if not include_archived:
             statement = statement.where(MemoryRecord.is_archived.is_(False))
+        now = datetime.now(timezone.utc)
+        statement = statement.where(
+            (MemoryRecord.expires_at.is_(None)) | (MemoryRecord.expires_at > now)
+        )
         statement = statement.order_by(
             MemoryRecord.importance.desc(),
             MemoryRecord.created_at.desc(),
