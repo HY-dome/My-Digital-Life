@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
-import { inspectThreeRig } from "./three-rig-inspector";
+import { inspectThreeRig, inspectThreeRigBindPose } from "./three-rig-inspector";
 
 describe("inspectThreeRig", () => {
   it("extracts root and child local transforms", () => {
@@ -69,4 +69,37 @@ describe("inspectThreeRig", () => {
     root.add(first, second);
     expect(() => inspectThreeRig(root)).toThrow(/unique/);
   });
+
+  it("extracts stored bind pose rather than the currently animated bone pose", () => {
+    const root = new THREE.Group();
+    const pelvis = new THREE.Bone();
+    pelvis.name = "pelvis";
+    pelvis.position.set(0, 1, 0);
+    const spine = new THREE.Bone();
+    spine.name = "spine";
+    spine.position.set(0, 0.5, 0);
+    root.add(pelvis);
+    pelvis.add(spine);
+    root.updateMatrixWorld(true);
+
+    const inverses = [pelvis, spine].map((bone) => bone.matrixWorld.clone().invert());
+    const skeleton = new THREE.Skeleton([pelvis, spine], inverses);
+    pelvis.position.y = 3;
+    spine.position.y = 2;
+
+    const result = inspectThreeRigBindPose(root, skeleton);
+    expect(result.joints[0].position[1]).toBeCloseTo(1);
+    expect(result.joints[1].position[1]).toBeCloseTo(0.5);
+    expect(result.joints.map((joint) => joint.parentIndex)).toEqual([-1, 0]);
+  });
+
+  it("rejects mismatched bind inverse counts", () => {
+    const root = new THREE.Group();
+    const bone = new THREE.Bone();
+    bone.name = "root";
+    root.add(bone);
+    const skeleton = new THREE.Skeleton([bone], []);
+    expect(() => inspectThreeRigBindPose(root, skeleton)).toThrow(/valid bound/);
+  });
+
 });
