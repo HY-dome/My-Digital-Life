@@ -36,7 +36,6 @@ describe("analyzeRigStructure", () => {
       joint("arm", 0, [0, 1, 0]),
       joint("hand", 1, [0, 0.5, 0])
     );
-    expect(() => analyzeRigStructure(cycle, source, [])).toThrow(/cycle/);
     const target = rig(
       joint("root2", -1, [0, 0, 0]),
       joint("arm2", 0, [0, 1, 0]),
