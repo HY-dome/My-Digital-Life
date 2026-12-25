@@ -213,6 +213,13 @@ def test_joint_torque_and_speed_are_clamped_to_profile_limits():
             rig_id=rig["rig_id"], excitations={"high_force_actuator": 1.0},
             delta_seconds=0.05,
         )
+        stored_frame = db.query(MuscleActivationFrameRecord).filter_by(
+            simulation_id=simulation["simulation_id"],
+            entity_id=entity_id,
+        ).one()
+        assert stored_frame.fiber_velocity_m_s == pytest.approx(0.0)
+        assert stored_frame.force_length_factor == pytest.approx(1.0)
+        assert stored_frame.force_velocity_factor == pytest.approx(1.0)
 
     muscle = result["muscle_state"]["muscles"][0]
     joint = result["joint_state"]["joint_states"][0]
