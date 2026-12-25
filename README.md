@@ -107,3 +107,8 @@ Semantic action bindings are now connected to the browser viewport through a req
 
 
 The command console now includes explicit-start browser voice input, typed-command fallback and optional spoken acknowledgements. The initial vocabulary is intentionally allowlisted (IDLE/WALK/TURN/SIT/STAND/WAVE/LOOK/PAUSE/STOP); unknown phrases are not executed. This is a deterministic command adapter, not conversational AI. Browser speech recognition may rely on a vendor service and is not guaranteed to run offline. See [Voice Control](documentation/VOICE_CONTROL.md) for supported phrases, privacy boundaries and limitations.
+
+
+## Local deployment security
+
+The default Compose port publishing is loopback-only: the web UI is bound to `127.0.0.1:${WEB_PORT:-8080}`, while the API, MHR runtime, PostgreSQL and Redis are also bound only to localhost. This prototype has no user authentication yet. Do not expose the web port directly to the public internet or change the bind address to `0.0.0.0` until an authenticated reverse-proxy/access-control layer and production deployment review are in place. For remote access during development, use a private VPN or SSH tunnel rather than publishing unauthenticated services.
