@@ -186,3 +186,24 @@ The controller exposes explicit `start()`, `requestFrame()`, `play()`, `pause()`
 The application owns request cadence, coefficient generation, timestamps, render scheduling, model loading, and the reviewed source/target rest-pose calibration. Call `apply(timestampMs)` after `HumanModelAdapter.update(deltaSeconds)` in the render tick when both clip animation and retarget input are intentionally coordinated; otherwise disable competing clip animation while retarget playback is active. No MHR vertex payload is applied to the GLB mesh because matching vertex topology and ordering have not been established.
 
 The controller is not yet wired into `HumanViewport` and does not imply that a real MHR model or GLB asset is present. Unit tests use mocked inference responses and a synthetic one-joint rig to validate lifecycle and adapter boundaries only.
+
+
+## HumanViewport runtime bridge
+
+The browser viewport accepts an optional `createRuntimeController(adapter)` factory and
+an `onRuntimeControllerReady(controller)` callback. The factory runs only after a GLTF
+model has loaded and its `GltfHumanModelAdapter` has been created. A caller can use the
+callback to retain the controller and explicitly call `start()`, supply MHR coefficient
+requests, and request individual frames; the viewport never starts inference itself.
+
+Each render tick advances the GLTF animation mixer first and then calls the runtime
+controller's `apply(performance.now())`. Incoming MHR frame timestamps must therefore
+use the browser `performance.now()` clock domain. The bridge is nullable and preserves
+the ordinary GLTF-only render path when no controller is supplied.
+
+The viewport owns a controller returned by its factory: it calls `stop()` on unmount or
+when the model viewport is recreated, aborting in-flight work and clearing buffered poses.
+The callback receives `null` during cleanup. The runtime remains opt-in; no coefficient
+source, automatic request loop, GLB/MHR vertex correspondence, reviewed joint mapping,
+or production model weights are supplied by this bridge. Callers must construct the
+controller with a validated, reviewed retarget configuration and valid MHR inputs.
