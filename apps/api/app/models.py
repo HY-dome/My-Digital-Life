@@ -282,6 +282,25 @@ class WorldObservationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class SimulationTickRecord(Base):
+    __tablename__ = "simulation_ticks"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "tick_index", name="uq_simulation_tick_index"),
+        CheckConstraint("tick_index >= 1", name="ck_simulation_tick_index"),
+        CheckConstraint("delta_seconds > 0 AND delta_seconds <= 1", name="ck_simulation_tick_delta"),
+        Index("ix_simulation_ticks_simulation_created", "simulation_id", "created_at"),
+    )
+
+    tick_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    tick_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    delta_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    object_updates: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    collisions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class SimulationEventRecord(Base):
     __tablename__ = "simulation_events"
     __table_args__ = (
