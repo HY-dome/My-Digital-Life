@@ -1,0 +1,123 @@
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from app.ai.context import CognitionContextError, build_cognition_context
+from app.database import SessionLocal
+from app.main import app
+
+client = TestClient(app)
+
+
+def create_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    return response.json()["entity_id"]
+
+
+def test_context_builder_uses_scoped_relevant_nonexpired_memories_and_goals():
+    entity_id = create_life()
+    other_entity_id = create_life()
+
+    relevant = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "episodic",
+            "memory_tier": "long_term",
+            "content": "The forest trail near the river was safe and clearly marked.",
+            "importance": 0.9,
+            "confidence": 0.95,
+        },
+    ).json()
+    irrelevant = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "semantic",
+            "memory_tier": "long_term",
+            "content": "A distant city has a large library.",
+            "importance": 0.4,
+            "confidence": 0.9,
+        },
+    ).json()
+    archived = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "episodic",
+            "memory_tier": "long_term",
+            "content": "The forest contains an archived observation.",
+            "importance": 1.0,
+        },
+    ).json()
+    client.post(
+        f"/api/v1/life/{entity_id}/memories/{archived['memory_id']}/archive"
+    )
+
+    expired = client.post(
+        f"/api/v1/life/{entity_id}/memories",
+        json={
+            "memory_type": "semantic",
+            "memory_tier": "long_term",
+            "content": "Forest trail expired record.",
+            "importance": 1.0,
+            "expires_at": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+        },
+    )
+    assert expired.status_code == 200
+
+    foreign = client.post(
+        f"/api/v1/life/{other_entity_id}/memories",
+        json={
+            "memory_type": "episodic",
+            "memory_tier": "long_term",
+            "content": "Forest trail from another digital life.",
+            "importance": 1.0,
+        },
+    ).json()
+
+    active_goal = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Explore forest trail", "category": "exploration", "priority": 0.8},
+    ).json()
+    paused_goal = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Paused forest task"},
+    ).json()
+    client.patch(
+        f"/api/v1/life/{entity_id}/goals/{paused_goal['goal_id']}",
+        json={"status": "paused"},
+    )
+
+    with SessionLocal() as db:
+        context = build_cognition_context(
+            db,
+            entity_id=entity_id,
+            objective="Explore the safe forest trail near the river",
+        )
+
+    memory_ids = [item["memory_id"] for item in context["relevant_memories"]]
+    assert memory_ids[0] == relevant["memory_id"]
+    assert irrelevant["memory_id"] in memory_ids
+    assert archived["memory_id"] not in memory_ids
+    assert foreign["memory_id"] not in memory_ids
+    assert len(memory_ids) == 2
+    assert [item["goal_id"] for item in context["candidate_goals"]] == [active_goal["goal_id"]]
+    assert context["drives"]["curiosity_drive"] == 0.5
+    assert context["provenance"]["database_reads_only"] is True
+
+
+def test_context_builder_validates_entity_objective_and_limits():
+    with SessionLocal() as db:
+        try:
+            build_cognition_context(db, entity_id="missing-life", objective="Observe")
+        except CognitionContextError as error:
+            assert "not found" in str(error)
+        else:
+            raise AssertionError("missing entity must be rejected")
+
+        entity_id = create_life()
+        try:
+            build_cognition_context(db, entity_id=entity_id, objective=" ")
+        except CognitionContextError as error:
+            assert "Objective" in str(error)
+        else:
+            raise AssertionError("empty objective must be rejected")
