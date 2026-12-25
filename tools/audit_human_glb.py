@@ -25,7 +25,6 @@ def load_glb(path: Path) -> dict[str, Any]:
     data = path.read_bytes()
     if len(data) < 20:
         raise GlbAuditError("File is too small to be a valid GLB 2.0 container.")
-
     magic, version, declared_length = struct.unpack_from("<4sII", data, 0)
     if magic != GLB_MAGIC:
         raise GlbAuditError("Invalid GLB magic; expected 'glTF'.")
@@ -38,14 +37,20 @@ def load_glb(path: Path) -> dict[str, Any]:
 
     offset = 12
     document = None
+    chunk_index = 0
+    bin_chunk_length = None
     while offset < len(data):
         if offset + 8 > len(data):
             raise GlbAuditError("Truncated GLB chunk header.")
         chunk_length, chunk_type = struct.unpack_from("<II", data, offset)
         offset += 8
+        if chunk_length % 4:
+            raise GlbAuditError("GLB chunk length must be aligned to four bytes.")
         end = offset + chunk_length
         if end > len(data):
             raise GlbAuditError("GLB chunk extends beyond the declared container.")
+        if chunk_index == 0 and chunk_type != JSON_CHUNK:
+            raise GlbAuditError("The first GLB chunk must be the JSON chunk.")
         if chunk_type == JSON_CHUNK:
             if document is not None:
                 raise GlbAuditError("Multiple JSON chunks found.")
@@ -53,13 +58,21 @@ def load_glb(path: Path) -> dict[str, Any]:
                 document = json.loads(data[offset:end].decode("utf-8").rstrip(" \t\r\n\0"))
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise GlbAuditError(f"Invalid glTF JSON chunk: {exc}") from exc
+        elif chunk_type == 0x004E4942:
+            if bin_chunk_length is not None:
+                raise GlbAuditError("Multiple GLB BIN chunks found.")
+            if chunk_index != 1:
+                raise GlbAuditError("The GLB BIN chunk, when present, must follow JSON.")
+            bin_chunk_length = chunk_length
         offset = end
+        chunk_index += 1
 
     if not isinstance(document, dict):
         raise GlbAuditError("No valid JSON chunk found.")
     asset = document.get("asset")
     if not isinstance(asset, dict) or asset.get("version") != "2.0":
         raise GlbAuditError("JSON chunk is not a glTF 2.0 asset.")
+    document["_audit_bin_chunk_length"] = bin_chunk_length
     return document
 
 
@@ -82,12 +95,227 @@ def _list_value(value: Any, label: str) -> list[Any]:
     return value
 
 
+def _index(value: Any, size: int, label: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value >= size:
+        raise GlbAuditError(f"{label} references invalid index {value!r} (array size {size}).")
+    return value
+
+
+def _validate_graph(nodes: list[dict[str, Any]]) -> tuple[list[int | None], list[list[int]]]:
+    parents: list[int | None] = [None] * len(nodes)
+    children_by_node: list[list[int]] = []
+    for parent_index, node in enumerate(nodes):
+        children = _list_value(node.get("children"), f"nodes[{parent_index}].children")
+        checked: list[int] = []
+        if len(set(children)) != len(children):
+            raise GlbAuditError(f"nodes[{parent_index}].children contains duplicate indices.")
+        for child in children:
+            child_index = _index(child, len(nodes), f"nodes[{parent_index}].children")
+            if parents[child_index] is not None:
+                raise GlbAuditError(
+                    f"Node {child_index} has multiple parents ({parents[child_index]} and {parent_index})."
+                )
+            parents[child_index] = parent_index
+            checked.append(child_index)
+        children_by_node.append(checked)
+
+    state = [0] * len(nodes)
+
+    def visit(node_index: int) -> None:
+        if state[node_index] == 1:
+            raise GlbAuditError(f"Node hierarchy contains a cycle at node {node_index}.")
+        if state[node_index] == 2:
+            return
+        state[node_index] = 1
+        for child in children_by_node[node_index]:
+            visit(child)
+        state[node_index] = 2
+
+    for node_index in range(len(nodes)):
+        visit(node_index)
+    return parents, children_by_node
+
+
+def _is_ancestor(ancestor: int, node: int, parents: list[int | None]) -> bool:
+    current = parents[node]
+    while current is not None:
+        if current == ancestor:
+            return True
+        current = parents[current]
+    return False
+
+
+def _validate_references(document: dict[str, Any]) -> dict[str, Any]:
+    nodes = _object_array(document, "nodes")
+    meshes = _object_array(document, "meshes")
+    skins = _object_array(document, "skins")
+    scenes = _object_array(document, "scenes")
+    animations = _object_array(document, "animations")
+    accessors = _object_array(document, "accessors")
+    buffer_views = _object_array(document, "bufferViews")
+    buffers = _object_array(document, "buffers")
+    parents, _ = _validate_graph(nodes)
+
+    for node_index, node in enumerate(nodes):
+        if "mesh" in node:
+            _index(node["mesh"], len(meshes), f"nodes[{node_index}].mesh")
+        if "skin" in node:
+            _index(node["skin"], len(skins), f"nodes[{node_index}].skin")
+            if "mesh" not in node:
+                raise GlbAuditError(f"nodes[{node_index}] declares a skin but has no mesh.")
+        if "skin" in node and "mesh" in node:
+            skin = skins[node["skin"]]
+            if not skin.get("joints"):
+                raise GlbAuditError(f"nodes[{node_index}] references a skin with no joints.")
+
+    for skin_index, skin in enumerate(skins):
+        joints = _list_value(skin.get("joints"), f"skins[{skin_index}].joints")
+        if not joints:
+            raise GlbAuditError(f"skins[{skin_index}].joints must not be empty.")
+        checked_joints = [
+            _index(joint, len(nodes), f"skins[{skin_index}].joints") for joint in joints
+        ]
+        if len(set(checked_joints)) != len(checked_joints):
+            raise GlbAuditError(f"skins[{skin_index}].joints contains duplicate node indices.")
+        if "skeleton" in skin:
+            skeleton_root = _index(skin["skeleton"], len(nodes), f"skins[{skin_index}].skeleton")
+            for joint in checked_joints:
+                if joint != skeleton_root and not _is_ancestor(skeleton_root, joint, parents):
+                    raise GlbAuditError(
+                        f"skins[{skin_index}].skeleton node {skeleton_root} is not an ancestor of joint {joint}."
+                    )
+        if "inverseBindMatrices" in skin:
+            accessor_index = _index(
+                skin["inverseBindMatrices"], len(accessors),
+                f"skins[{skin_index}].inverseBindMatrices"
+            )
+            accessor = accessors[accessor_index]
+            if accessor.get("type") != "MAT4":
+                raise GlbAuditError(
+                    f"skins[{skin_index}].inverseBindMatrices accessor must have type MAT4."
+                )
+            if accessor.get("count", 0) < len(checked_joints):
+                raise GlbAuditError(
+                    f"skins[{skin_index}].inverseBindMatrices accessor has fewer matrices than joints."
+                )
+
+    for scene_index, scene in enumerate(scenes):
+        roots = _list_value(scene.get("nodes"), f"scenes[{scene_index}].nodes")
+        if len(set(roots)) != len(roots):
+            raise GlbAuditError(f"scenes[{scene_index}].nodes contains duplicate roots.")
+        for root in roots:
+            root_index = _index(root, len(nodes), f"scenes[{scene_index}].nodes")
+            if parents[root_index] is not None:
+                raise GlbAuditError(
+                    f"scenes[{scene_index}] root node {root_index} already has a parent."
+                )
+    if "scene" in document:
+        _index(document["scene"], len(scenes), "scene")
+
+    for mesh_index, mesh in enumerate(meshes):
+        primitives = _object_array(mesh, "primitives")
+        if not primitives:
+            raise GlbAuditError(f"meshes[{mesh_index}].primitives must not be empty.")
+        for primitive_index, primitive in enumerate(primitives):
+            attributes = primitive.get("attributes", {})
+            if not isinstance(attributes, dict) or not attributes:
+                raise GlbAuditError(
+                    f"meshes[{mesh_index}].primitives[{primitive_index}].attributes must be a non-empty object."
+                )
+            for semantic, accessor_ref in attributes.items():
+                _index(accessor_ref, len(accessors),
+                       f"meshes[{mesh_index}].primitives[{primitive_index}].attributes.{semantic}")
+            if "indices" in primitive:
+                _index(primitive["indices"], len(accessors),
+                       f"meshes[{mesh_index}].primitives[{primitive_index}].indices")
+            if "material" in primitive:
+                materials = _object_array(document, "materials")
+                _index(primitive["material"], len(materials),
+                       f"meshes[{mesh_index}].primitives[{primitive_index}].material")
+            targets = _list_value(
+                primitive.get("targets"),
+                f"meshes[{mesh_index}].primitives[{primitive_index}].targets"
+            )
+            for target_index, target in enumerate(targets):
+                if not isinstance(target, dict):
+                    raise GlbAuditError(
+                        f"meshes[{mesh_index}].primitives[{primitive_index}].targets[{target_index}] must be an object."
+                    )
+                for semantic, accessor_ref in target.items():
+                    _index(accessor_ref, len(accessors),
+                           f"meshes[{mesh_index}].primitives[{primitive_index}].targets[{target_index}].{semantic}")
+
+    for view_index, view in enumerate(buffer_views):
+        _index(view.get("buffer"), len(buffers), f"bufferViews[{view_index}].buffer")
+    for accessor_index, accessor in enumerate(accessors):
+        if "bufferView" in accessor:
+            _index(accessor["bufferView"], len(buffer_views),
+                   f"accessors[{accessor_index}].bufferView")
+        if "count" in accessor and (
+            isinstance(accessor["count"], bool) or not isinstance(accessor["count"], int)
+            or accessor["count"] < 1
+        ):
+            raise GlbAuditError(f"accessors[{accessor_index}].count must be a positive integer.")
+
+    bin_length = document.get("_audit_bin_chunk_length")
+    if bin_length is not None:
+        if not buffers:
+            raise GlbAuditError("A GLB BIN chunk exists but the glTF document declares no buffers.")
+        embedded = [buffer for buffer in buffers if "uri" not in buffer]
+        if len(embedded) != 1:
+            raise GlbAuditError("A GLB BIN chunk must correspond to exactly one buffer without a URI.")
+        byte_length = embedded[0].get("byteLength")
+        if not isinstance(byte_length, int) or byte_length < 0 or byte_length > bin_length:
+            raise GlbAuditError("The embedded buffer byteLength exceeds the GLB BIN chunk.")
+
+    for animation_index, animation in enumerate(animations):
+        samplers = _object_array(animation, "samplers")
+        channels = _object_array(animation, "channels")
+        if not samplers or not channels:
+            raise GlbAuditError(
+                f"animations[{animation_index}] must contain samplers and channels."
+            )
+        for sampler_index, sampler in enumerate(samplers):
+            _index(sampler.get("input"), len(accessors),
+                   f"animations[{animation_index}].samplers[{sampler_index}].input")
+            _index(sampler.get("output"), len(accessors),
+                   f"animations[{animation_index}].samplers[{sampler_index}].output")
+            interpolation = sampler.get("interpolation", "LINEAR")
+            if interpolation not in {"LINEAR", "STEP", "CUBICSPLINE"}:
+                raise GlbAuditError(
+                    f"animations[{animation_index}].samplers[{sampler_index}] has invalid interpolation {interpolation!r}."
+                )
+        for channel_index, channel in enumerate(channels):
+            _index(channel.get("sampler"), len(samplers),
+                   f"animations[{animation_index}].channels[{channel_index}].sampler")
+            target = channel.get("target")
+            if not isinstance(target, dict):
+                raise GlbAuditError(
+                    f"animations[{animation_index}].channels[{channel_index}].target must be an object."
+                )
+            if "node" in target:
+                _index(target["node"], len(nodes),
+                       f"animations[{animation_index}].channels[{channel_index}].target.node")
+            if target.get("path") not in {"translation", "rotation", "scale", "weights"}:
+                raise GlbAuditError(
+                    f"animations[{animation_index}].channels[{channel_index}] has an invalid target path."
+                )
+
+    return {
+        "node_parent_count": sum(parent is not None for parent in parents),
+        "validated_skin_count": len(skins),
+        "validated_animation_count": len(animations),
+        "validated_accessor_count": len(accessors),
+    }
+
+
 def inspect_document(document: dict[str, Any]) -> dict[str, Any]:
     nodes = _object_array(document, "nodes")
     meshes = _object_array(document, "meshes")
     skins = _object_array(document, "skins")
     animations = _object_array(document, "animations")
     scenes = _object_array(document, "scenes")
+    validation = _validate_references(document)
 
     joint_counts = []
     for index, skin in enumerate(skins):
@@ -133,6 +361,7 @@ def inspect_document(document: dict[str, Any]) -> dict[str, Any]:
         "scene_count": len(scenes),
         "extensions_used": extensions_used,
         "extensions_required": extensions_required,
+        "reference_validation": validation,
     }
 
 
@@ -155,14 +384,14 @@ def audit(path: Path, min_joints: int, require_animation: bool,
         return report
 
     checks = [
-        ("valid_glb", True, "Valid GLB 2.0 container and glTF JSON."),
+        ("valid_glb", True, "Valid GLB 2.0 container, JSON and validated structural references."),
         ("has_skin", summary["skin_count"] > 0, "At least one skinned rig is present."),
         ("minimum_joint_count", summary["max_joint_count"] >= min_joints,
          f"Maximum skin joint count is at least {min_joints}."),
     ]
     if require_animation:
         checks.append(("has_animation", summary["animation_count"] > 0,
-                       "At least one animation clip is present."))
+                       "At least one structurally valid animation clip is present."))
     if require_morph_targets:
         checks.append(("has_morph_targets", summary["morph_target_count"] > 0,
                        "At least one morph target is present."))
