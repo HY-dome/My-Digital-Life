@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
+from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.simulation_world import add_world_object, create_simulation
@@ -113,3 +114,37 @@ def test_body_control_does_not_commit_muscle_activation_without_joint_profile():
                 delta_seconds=0.05,
             )
         assert db.query(MuscleActivationFrameRecord).count() == 0
+
+
+def test_body_control_rolls_back_muscle_frames_when_joint_step_fails(monkeypatch):
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="elbow_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+
+        def fail_joint_step(*args, **kwargs):
+            raise JointDynamicsError("simulated downstream failure")
+
+        monkeypatch.setattr(joint_dynamics, "step_joint_dynamics", fail_joint_step)
+        with pytest.raises(JointDynamicsError, match="simulated downstream failure"):
+            step_body_control(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
+                delta_seconds=0.05,
+            )
+        assert db.query(MuscleActivationFrameRecord).count() == 0
+        assert db.query(JointDynamicsFrameRecord).count() == 0
