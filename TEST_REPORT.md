@@ -14,10 +14,11 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.
 - `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
 - `goals`, `plans`, and `plan_steps` persist goal status/progress and ordered draft plans. Plan and step approval are forced on; no plan executor exists.
-- `drive_states` and `drive_events` persist six bounded motivational variables and an append-only revision history. These are abstract simulation signals; no automatic drive dynamics or goal-priority evaluator exists.
+- `drive_states` and `drive_events` persist six bounded motivational variables and an append-only revision history. These are abstract simulation signals; no automatic drive dynamics exists.
+- The goal recommender ranks proposed/active goals with a deterministic 35% user-priority + 65% category-weighted drive-alignment score and returns its factors/rationale. It is advisory only and cannot execute plans.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
-- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, and bounded drive-state updates with audit history.
+- API tests now include a fresh-session persistence check, single-active-execution enforcement, memory create/search/recall/archive/expiry/timezone/action-outcome capture cases, goal lifecycle transitions, approval-gated plan creation, bounded drive-state updates with audit history, and deterministic drive-aware goal ranking.
 - CI now runs `alembic upgrade head` against SQLite before the API test suite.
 - Compose waits for PostgreSQL health before starting the API; the API image runs `alembic upgrade head` before Uvicorn.
 
