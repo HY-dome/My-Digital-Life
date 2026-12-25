@@ -57,3 +57,5 @@
 - Add persisted articulated body rigs and versioned body pose history.
 - Convert MHR global joint transforms to validated local rest transforms and propagate uniform scale through deterministic forward kinematics.
 - Enforce configurable per-joint angular bounds and supply latest entity-scoped body pose snapshots to cognitive context.
+
+- Add shortest-arc quaternion SLERP for continuous articulated motion between joint keyframes.
