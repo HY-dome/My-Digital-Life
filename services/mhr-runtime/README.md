@@ -2,6 +2,10 @@
 
 This isolated CPU-first service adapts Meta's official PyTorch-only MHR API to the web application's `/api/v1/deform` contract.
 
+## Canonical runtime entry point
+
+`app.py` at this directory's root is the sole runtime implementation and is the module launched by the Docker image as `app:app`. The former `app/main.py` and `app/schemas.py` copies were removed because they implemented a second, divergent API path that was not used by the image or CI contract checks. The remaining `app/skeleton.py` module is a separately tested serialization utility; it is not an ASGI entry point. Keep Docker, CI, local commands, and future runtime changes aligned with the root `app.py` and `schemas.py` contract.
+
 ## Prepare model assets
 
 The pinned MHR release supports converted PyTorch-only assets without PyMomentum. Use a Python 3.12 environment and download LOD 1 into the host-mounted directory:
