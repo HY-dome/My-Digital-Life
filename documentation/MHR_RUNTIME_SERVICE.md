@@ -307,3 +307,12 @@ The loaded MHR asset's official parameter-transform matrix is now exposed at fin
 These are raw coefficients from the asset matrix, not degrees, radians, normalized anatomical measurements, or direct joint-angle values. Quaternion channels are not Euler angles. A non-zero coefficient establishes a mathematical dependency in the model's linear parameter-transform matrix; it does not by itself establish a perceptually meaningful or isolated anatomical movement. The map therefore supports inspection and controlled calibration experiments, but does not authorize automatic WALK/SIT/STAND/WAVE target-pose verification.
 
 The metadata endpoint rejects non-finite transform-matrix coefficients rather than publishing a misleading influence map. Deterministic fake-model tests cover channel indexing, signed coefficient preservation, and non-finite matrix rejection. They validate the adapter logic, not the contents of a user's licensed MHR asset files.
+
+
+## Single-parameter finite-difference sensitivity experiment
+
+The optional runtime endpoint `POST /api/v1/pose-sensitivity` compares two forward passes using the same identity and facial-expression inputs: a caller-supplied baseline pose vector and a second vector with exactly one selected, asset-bounded pose parameter perturbed by a non-zero delta. The request is limited to a single parameter index (0–203) and a delta strictly between -1 and 1; both baseline and perturbed values must remain inside that parameter's explicit MHR asset limits. Unbounded parameters are rejected.
+
+The response reports per-joint translation deltas in meters, shortest-arc quaternion angular distance in degrees, scale deltas, and RMS/maximum evaluated-vertex displacement in meters. It also returns the asset-derived linear transform-channel coefficients for context. This is a model finite-difference experiment, not an anatomical measurement: quaternion angular distance is not a named joint angle, and mesh displacement does not establish semantic motion quality, balance, contact, muscle force, or injury safety. No calibration result is persisted; callers must explicitly save and review experiment output outside this endpoint.
+
+The endpoint runs two serial in-process model evaluations under the runtime lock. It does not schedule background experiments or expose an arbitrary batch interface. Deterministic fake-model tests verify the comparison arithmetic and reject unbounded parameters, invalid ranges, and zero deltas; real MHR asset behavior remains unverified until licensed assets are installed.
