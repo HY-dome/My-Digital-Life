@@ -289,7 +289,15 @@ export default function MhrNativeViewport({
                 setActionBindings(restored);
                 setRegistryStorageStatus(`${restoredRevision === null ? "LOCAL" : "CLOUD"} REGISTRY RESTORED · ${Object.keys(restored).length} BINDINGS`);
               }
-              await saveMhrActionRegistryLocally(storageNamespace, metadata.model_family, restoredDocument, window.indexedDB);
+              let localRestoreStatus = "LOCAL COPY SAVED";
+              try {
+                await saveMhrActionRegistryLocally(storageNamespace, metadata.model_family, restoredDocument, window.indexedDB);
+              } catch {
+                localRestoreStatus = "LOCAL COPY UNAVAILABLE";
+              }
+              if (!disposed && restoredRevision !== null && localRestoreStatus !== "LOCAL COPY SAVED") {
+                setRegistryStorageStatus(`CLOUD REGISTRY RESTORED · ${localRestoreStatus}`);
+              }
               if (restoredRevision === null && registrySyncRef.current) {
                 try {
                   const revision = await registrySyncRef.current.save(
