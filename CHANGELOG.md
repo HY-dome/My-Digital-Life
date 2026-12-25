@@ -65,3 +65,5 @@
 
 - Add bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angular state and validated body-pose updates.
 - Supply joint angles, angular velocities and applied torque to cognition as entity-scoped proprioceptive context.
+
+- Connect muscle activation, muscle force estimation, bounded joint torque integration and persisted body pose updates through one deterministic sandbox control step.
