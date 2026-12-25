@@ -4,7 +4,7 @@ from uuid import uuid4
 from app.main import app
 from app.ai.auth import create_access_token
 from app.database import SessionLocal
-from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord
+from app.models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, LifeRecord, MemoryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord
 
 client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
 
