@@ -775,6 +775,7 @@ async def perceive_temporary_image(entity_id: str, media_ref: str):
                 context={
                     "schema": "digital-life.perception.v1",
                     "modality": result.modality,
+                    "duration_ms": perception_input.duration_ms,
                     "media_ref": result.media_ref,
                     "source": media.source,
                     "provider": result.provider,
