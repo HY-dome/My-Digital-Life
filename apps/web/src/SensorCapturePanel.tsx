@@ -286,7 +286,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
       const data = await response.json();
       if (!response.ok) {
         if (response.status === 404 || response.status === 502) setUploadedMediaRef(null);
-        throw new Error(data.detail ?? "视觉分析失败");
+        throw new Error(data.detail ?? "媒体分析失败");
       }
       setUploadedMediaRef(null);
       const findings = Array.isArray(data.findings) ? data.findings : [];
@@ -294,10 +294,10 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
         `${item.evidence_status === "model_inference" ? "推断" : "观察"}：${item.statement ?? ""}`
       ).join("；");
       setStatus(findings.length
-        ? `视觉分析完成，已写入 ${data.memory_ids?.length ?? 0} 条待验证情景记忆。原始图像未长期保存。 ${summary}`
-        : "视觉模型未返回可保存的发现。原始图像未长期保存。");
+        ? `媒体分析完成，已写入 ${data.memory_ids?.length ?? 0} 条待验证情景记忆。原始媒体未长期保存。 ${summary}`
+        : "模型未返回可保存的发现。原始媒体未长期保存。");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "视觉分析失败");
+      setStatus(error instanceof Error ? error.message : "媒体分析失败");
     } finally {
       setPerceiving(false);
     }
