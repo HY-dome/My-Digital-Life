@@ -172,3 +172,21 @@ def test_stopped_life_remains_stopped_after_late_execution_event():
     )
     assert response.status_code == 200
     assert response.json()["status"] == "STOPPED"
+
+
+def test_reset_invalidates_previous_execution_events():
+    life = client.post("/api/v1/life").json()
+    request_id = "execution-test-reset"
+    client.post(
+        f"/api/v1/life/{life['entity_id']}/commands",
+        json={"action": "WALK", "request_id": request_id, "parameters": {}},
+    )
+    reset = client.post(f"/api/v1/life/{life['entity_id']}/reset")
+    assert reset.status_code == 200
+    assert reset.json()["execution_id"] is None
+    assert reset.json()["execution_status"] == "idle"
+    stale = client.post(
+        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
+        json={"status": "running", "revision": 1},
+    )
+    assert stale.status_code == 409
