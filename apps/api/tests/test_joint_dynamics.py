@@ -96,6 +96,56 @@ def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
     assert latest_pose.revision == result["joint_state"]["body_pose_revision"]
     assert latest_pose.global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
 
+
+def test_geometric_moment_arm_mode_drives_torque_from_current_pose():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configured = configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="geometry_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+            origin_offset_m=[0, 0, 0], insertion_offset_m=[1, 0, 0],
+            moment_arm_mode="geometric",
+        )
+        result = step_muscle_activation(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"geometry_flexor": 1.0},
+            delta_seconds=0.05,
+        )
+
+    muscle = result["muscles"][0]
+    assert configured["moment_arm_mode"] == "geometric"
+    assert muscle["moment_arm_mode"] == "geometric"
+    assert abs(muscle["moment_arm_m"]) > 0.1
+    assert muscle["torque_nm"] == pytest.approx(
+        muscle["force_n"] * muscle["moment_arm_m"]
+    )
+
+
+def test_fixed_moment_arm_mode_remains_backward_compatible():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        result = configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="legacy_fixed",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+        )
+        assert result["moment_arm_mode"] == "fixed"
+        profile = db.query(MuscleProfileRecord).filter_by(
+            rig_id=rig["rig_id"], name="legacy_fixed",
+        ).one()
+        assert profile.moment_arm_mode == "fixed"
+
 def test_body_control_does_not_commit_muscle_activation_without_joint_profile():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
