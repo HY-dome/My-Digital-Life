@@ -135,3 +135,17 @@ class ModelProvider(Protocol):
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
         """Return one completion or raise ModelProviderError."""
+
+
+class MultimodalPerceptionProvider(Protocol):
+    """Provider that accepts transient media bytes for a declared modality."""
+
+    name: str
+    capabilities: ModelCapabilities
+
+    async def perceive(
+        self,
+        perception_input: PerceptionInput,
+        media_bytes: bytes,
+    ) -> PerceptionResult:
+        """Analyze consented media without persisting the raw bytes."""
