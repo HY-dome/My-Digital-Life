@@ -250,3 +250,20 @@ class AgentProposalRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     cycle: Mapped[AgentCycleRecord] = relationship(back_populates="proposals")
+
+
+class AgentProposalReviewRecord(Base):
+    __tablename__ = "agent_proposal_reviews"
+    __table_args__ = (
+        UniqueConstraint("proposal_id", name="uq_agent_proposal_review_once"),
+        CheckConstraint("decision IN ('approved', 'rejected')", name="ck_agent_proposal_review_decision"),
+        Index("ix_agent_proposal_reviews_entity_created", "entity_id", "created_at"),
+    )
+
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    proposal_id: Mapped[str] = mapped_column(ForeignKey("agent_proposals.proposal_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
