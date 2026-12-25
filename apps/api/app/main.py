@@ -1,8 +1,11 @@
 from uuid import uuid4
+import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -17,6 +20,36 @@ if engine.dialect.name == "sqlite":
     Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="My Digital Life API", version="0.2.0")
+
+
+@app.middleware("http")
+async def require_api_bearer_token(request: Request, call_next):
+    # Health checks stay public; every life/data API route fails closed when
+    # the deployment has not been configured with a server-side secret.
+    if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+
+    configured_token = os.getenv("API_AUTH_TOKEN", "")
+    if len(configured_token) < 32:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "API authentication is not configured"},
+        )
+
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not secrets.compare_digest(supplied_token, configured_token)
+    ):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "A valid bearer token is required"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return await call_next(request)
+
 
 
 class LifeState(BaseModel):
