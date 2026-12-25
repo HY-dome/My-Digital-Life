@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -110,12 +110,36 @@ def build_cognition_context(
                     BodyPoseRecord.rig_id == rig.rig_id,
                 ).order_by(BodyPoseRecord.revision.desc()).limit(1)
             )
+            muscle_states = []
+            muscle_profiles = db.scalars(
+                select(MuscleProfileRecord).where(
+                    MuscleProfileRecord.entity_id == entity_id,
+                    MuscleProfileRecord.rig_id == rig.rig_id,
+                ).order_by(MuscleProfileRecord.name).limit(64)
+            ).all()
+            for profile in muscle_profiles:
+                latest_frame = db.scalar(
+                    select(MuscleActivationFrameRecord).where(
+                        MuscleActivationFrameRecord.entity_id == entity_id,
+                        MuscleActivationFrameRecord.rig_id == rig.rig_id,
+                        MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
+                    ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1)
+                )
+                muscle_states.append({
+                    "muscle_id": profile.muscle_id, "name": profile.name,
+                    "target_joint": profile.target_joint,
+                    "latest_activation_revision": latest_frame.revision if latest_frame else 0,
+                    "activation": latest_frame.activation if latest_frame else 0.0,
+                    "force_n": latest_frame.force_n if latest_frame else 0.0,
+                    "torque_nm": latest_frame.torque_nm if latest_frame else 0.0,
+                })
             body_states.append({
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
                 "latest_pose_revision": latest_pose.revision if latest_pose else 0,
                 "global_transforms": latest_pose.global_transforms if latest_pose else [],
                 "joint_limit_hits": latest_pose.limit_hits if latest_pose else [],
+                "muscles": muscle_states,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
