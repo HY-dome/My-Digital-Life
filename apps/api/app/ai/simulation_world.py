@@ -1,10 +1,11 @@
 """Persistent sandbox world and provenance-checked event ingestion."""
 
 import json
+import math
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -12,6 +13,7 @@ from ..models import (
     SimulationSessionRecord,
     WorldObjectRecord,
     WorldObservationRecord,
+    SimulationTickRecord,
 )
 from .experience_feedback import EVENT_RULES, apply_simulated_experience
 
@@ -226,3 +228,95 @@ def set_simulation_status(
     record.updated_at = datetime.now(timezone.utc)
     db.commit()
     return {"simulation_id": simulation_id, "status": status}
+
+
+def step_simulation(
+    db: Session, *, entity_id: str, simulation_id: str, delta_seconds: float,
+) -> dict:
+    """Advance a sandbox by one bounded deterministic kinematic time step."""
+    if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)):
+        raise SimulationWorldError("delta_seconds must be a number")
+    if not math.isfinite(float(delta_seconds)) or not 0 < float(delta_seconds) <= 1:
+        raise SimulationWorldError("delta_seconds must be greater than 0 and at most 1 second")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise SimulationWorldError("A running simulation owned by this life is required")
+    objects = db.scalars(select(WorldObjectRecord).where(
+        WorldObjectRecord.simulation_id == simulation_id,
+        WorldObjectRecord.entity_id == entity_id,
+        WorldObjectRecord.is_active.is_(True),
+    ).order_by(WorldObjectRecord.object_id).limit(101)).all()
+    if len(objects) > 100:
+        raise SimulationWorldError("A simulation step is limited to 100 active objects")
+    current_tick = db.scalar(select(func.max(SimulationTickRecord.tick_index)).where(
+        SimulationTickRecord.simulation_id == simulation_id,
+    )) or 0
+    tick_index = int(current_tick) + 1
+    dt = float(delta_seconds)
+    updates = []
+    for obj in objects:
+        props = obj.properties if isinstance(obj.properties, dict) else {}
+        velocity = props.get("velocity", {})
+        if not velocity:
+            continue
+        if not isinstance(velocity, dict):
+            raise SimulationWorldError("Object velocity must be a coordinate object")
+        before = {axis: float(obj.position.get(axis, 0.0)) for axis in ("x", "y", "z")}
+        after = {}
+        for axis in ("x", "y", "z"):
+            speed = velocity.get(axis, 0.0)
+            if isinstance(speed, bool) or not isinstance(speed, (int, float)) or not math.isfinite(float(speed)) or abs(float(speed)) > 1000:
+                raise SimulationWorldError("Velocity components must be finite and within 1000 units/second")
+            coordinate = before[axis] + float(speed) * dt
+            if not math.isfinite(coordinate) or abs(coordinate) > 100000:
+                raise SimulationWorldError("Simulation position exceeded the world coordinate bound")
+            after[axis] = round(coordinate, 6)
+        obj.position = after
+        updates.append({"object_id": obj.object_id, "before": before, "after": after})
+    collisions = []
+    timestamp = datetime.now(timezone.utc)
+    for index, first in enumerate(objects):
+        p1 = {axis: float(first.position.get(axis, 0.0)) for axis in ("x", "y", "z")}
+        r1 = first.properties.get("collision_radius", 0.5) if isinstance(first.properties, dict) else 0.5
+        if isinstance(r1, bool) or not isinstance(r1, (int, float)) or not math.isfinite(float(r1)) or not 0 <= float(r1) <= 10:
+            raise SimulationWorldError("Collision radius must be between 0 and 10")
+        for second in objects[index + 1:]:
+            p2 = {axis: float(second.position.get(axis, 0.0)) for axis in ("x", "y", "z")}
+            r2 = second.properties.get("collision_radius", 0.5) if isinstance(second.properties, dict) else 0.5
+            if isinstance(r2, bool) or not isinstance(r2, (int, float)) or not math.isfinite(float(r2)) or not 0 <= float(r2) <= 10:
+                raise SimulationWorldError("Collision radius must be between 0 and 10")
+            distance = math.sqrt(sum((p1[axis] - p2[axis]) ** 2 for axis in ("x", "y", "z")))
+            if distance <= float(r1) + float(r2):
+                collision = {
+                    "object_a": first.object_id, "object_b": second.object_id,
+                    "distance": round(distance, 6),
+                    "penetration": round(float(r1) + float(r2) - distance, 6),
+                }
+                collisions.append(collision)
+                db.add(WorldObservationRecord(
+                    observation_id=str(uuid4()), simulation_id=simulation_id,
+                    entity_id=entity_id, subject_object_id=first.object_id,
+                    observation_type="collision",
+                    payload=collision,
+                    observed_at=timestamp, created_at=timestamp,
+                ))
+    tick = SimulationTickRecord(
+        tick_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+        tick_index=tick_index, delta_seconds=dt,
+        object_updates=updates, collisions=collisions, created_at=timestamp,
+    )
+    state = dict(session.world_state or {})
+    state["tick_index"] = tick_index
+    state["simulation_time_seconds"] = round(float(state.get("simulation_time_seconds", 0.0)) + dt, 6)
+    session.world_state = state
+    session.updated_at = timestamp
+    db.add(tick)
+    db.commit()
+    return {
+        "simulation_id": simulation_id, "tick_index": tick_index,
+        "simulation_time_seconds": state["simulation_time_seconds"],
+        "delta_seconds": dt, "object_updates": updates, "collisions": collisions,
+    }
