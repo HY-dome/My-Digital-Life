@@ -121,6 +121,16 @@ class GoalState(BaseModel):
     updated_at: datetime
 
 
+class GoalRecommendation(BaseModel):
+    goal: GoalState
+    score: float
+    drive_alignment: float
+    base_priority: float
+    drive_revision: int
+    factors: dict[str, float]
+    rationale: str
+
+
 class PlanStepCreate(BaseModel):
     action: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=2000)
@@ -499,6 +509,34 @@ def archive_memory(entity_id: str, memory_id: str):
 
 
 
+_GOAL_DRIVE_WEIGHTS = {
+    "survival": {"safety_need": 0.45, "energy_need": 0.35, "comfort_need": 0.20},
+    "social": {"social_need": 0.80, "comfort_need": 0.20},
+    "exploration": {"curiosity_drive": 0.75, "competence_drive": 0.25},
+    "learning": {"curiosity_drive": 0.65, "competence_drive": 0.35},
+    "maintenance": {"energy_need": 0.60, "comfort_need": 0.40},
+    "user_directed": {"competence_drive": 0.60, "curiosity_drive": 0.40},
+}
+
+
+def _score_goal(goal: GoalRecord, drives: DriveStateRecord) -> dict:
+    weights = _GOAL_DRIVE_WEIGHTS.get(goal.category, _GOAL_DRIVE_WEIGHTS["user_directed"])
+    factors = {key: float(getattr(drives, key)) for key in weights}
+    alignment = sum(factors[key] * weight for key, weight in weights.items())
+    base_priority = float(goal.priority)
+    score = max(0.0, min(1.0, 0.35 * base_priority + 0.65 * alignment))
+    return {
+        "score": round(score, 6),
+        "drive_alignment": round(alignment, 6),
+        "base_priority": round(0.35 * base_priority, 6),
+        "factors": {key: round(value, 6) for key, value in factors.items()},
+        "rationale": (
+            f"{goal.category} goal: 35% user-set priority and 65% weighted drive alignment; "
+            f"drive revision {drives.revision}."
+        ),
+    }
+
+
 _GOAL_TRANSITIONS = {
     "proposed": {"active", "paused", "completed", "abandoned"},
     "active": {"paused", "completed", "abandoned"},
@@ -565,6 +603,39 @@ def update_goal(entity_id: str, goal_id: str, update: GoalUpdate):
         db.commit()
         db.refresh(record)
         return GoalState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/goals/recommendations", response_model=list[GoalRecommendation])
+def recommend_goals(entity_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        drives = db.get(DriveStateRecord, entity_id)
+        if drives is None:
+            drives = DriveStateRecord(entity_id=entity_id)
+            db.add(drives)
+            db.commit()
+            db.refresh(drives)
+        goals = db.scalars(
+            select(GoalRecord)
+            .where(
+                GoalRecord.entity_id == entity_id,
+                GoalRecord.status.in_({"proposed", "active"}),
+            )
+        ).all()
+        ranked = []
+        for goal in goals:
+            scored = _score_goal(goal, drives)
+            ranked.append(GoalRecommendation(
+                goal=GoalState.model_validate(goal),
+                score=scored["score"],
+                drive_alignment=scored["drive_alignment"],
+                base_priority=scored["base_priority"],
+                drive_revision=drives.revision,
+                factors=scored["factors"],
+                rationale=scored["rationale"],
+            ))
+        ranked.sort(key=lambda item: (-item.score, -item.goal.priority, item.goal.goal_id))
+        return ranked[:limit]
 
 
 @app.post("/api/v1/life/{entity_id}/plans", response_model=PlanState)
