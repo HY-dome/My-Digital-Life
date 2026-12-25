@@ -682,3 +682,108 @@ def test_plan_rejection_cancels_plan_and_skips_steps():
         assert stored.approval_required is False
         assert stored.steps[0].status == "skipped"
         assert db.query(PlanReviewRecord).filter_by(plan_id=plan.plan_id).one().decision == "rejected"
+
+
+
+def _create_reviewed_plan_for_preflight(actions):
+    with SessionLocal() as db:
+        owner = UserRecord(
+            user_id=str(uuid4()),
+            username=f"preflight-owner-{uuid4()}",
+            password_hash="test-only",
+            is_active=True,
+        )
+        life = LifeRecord(entity_id=str(uuid4()), owner_user_id=owner.user_id)
+        plan_id = str(uuid4())
+        plan = PlanRecord(
+            plan_id=plan_id,
+            entity_id=life.entity_id,
+            title="Preflight test plan",
+            rationale="A plan used to validate executor readiness.",
+            status="approved",
+            confidence=0.9,
+            approval_required=False,
+            steps=[
+                PlanStepRecord(
+                    step_id=str(uuid4()),
+                    ordinal=index,
+                    action=action,
+                    description=f"Test action {action}",
+                    parameters={},
+                    status="pending",
+                    requires_approval=False,
+                )
+                for index, action in enumerate(actions)
+            ],
+        )
+        db.add_all([owner, life, plan])
+        db.flush()
+        db.add(PlanReviewRecord(
+            review_id=str(uuid4()),
+            plan_id=plan_id,
+            entity_id=life.entity_id,
+            reviewer_id=owner.user_id,
+            decision="approved",
+            note="Owner approved for preflight.",
+        ))
+        db.commit()
+        token, expires_at, session_id = create_access_token(owner.user_id)
+        db.add(UserSessionRecord(
+            session_id=session_id,
+            user_id=owner.user_id,
+            expires_at=expires_at,
+            revoked=False,
+        ))
+        db.commit()
+        return life.entity_id, plan_id, owner.user_id, token
+
+
+def test_plan_execution_preflight_blocks_actions_not_supported_by_mhr():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "OBSERVE"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+    denied = client.get(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight"
+    )
+    assert denied.status_code == 403
+
+    response = owner_client.get(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight"
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["ready"] is False
+    assert result["execution_started"] is False
+    assert result["side_effects_performed"] is False
+    assert result["autonomy_enabled"] is False
+    assert result["steps"][0]["ready"] is True
+    assert result["steps"][1]["ready"] is False
+    assert "step_1:action_not_supported_by_mhr_runtime" in result["blockers"]
+
+    with SessionLocal() as db:
+        life = db.get(LifeRecord, entity_id)
+        plan = db.get(PlanRecord, plan_id)
+        assert life.execution_id is None
+        assert life.execution_status == "idle"
+        assert plan.status == "approved"
+
+
+def test_plan_execution_preflight_marks_supported_simulated_plan_ready_without_dispatch():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
+    owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+
+    response = owner_client.get(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight"
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["ready"] is True
+    assert result["executor_contract"] == "simulated_mhr_actions_v1"
+    assert all(step["ready"] for step in result["steps"])
+    assert result["execution_started"] is False
+    assert result["side_effects_performed"] is False
+
+    with SessionLocal() as db:
+        life = db.get(LifeRecord, entity_id)
+        assert life.execution_id is None
+        assert life.execution_status == "idle"
