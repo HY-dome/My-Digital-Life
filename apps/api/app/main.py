@@ -1,5 +1,5 @@
 from uuid import uuid4
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
@@ -218,6 +218,28 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
             status=update.status,
             detail=update.detail,
         ))
+        if update.status in {"completed", "failed", "cancelled"}:
+            event_time = utc_now()
+            memory_importance = 0.55 if update.status == "failed" else 0.35
+            db.add(MemoryRecord(
+                memory_id=str(uuid4()),
+                entity_id=entity_id,
+                memory_type="episodic",
+                memory_tier="short_term",
+                content=f"Action {state.last_action} {update.status}.",
+                importance=memory_importance,
+                confidence=1.0,
+                source="action_execution",
+                occurred_at=event_time,
+                expires_at=event_time + timedelta(days=30),
+                context={
+                    "action": state.last_action,
+                    "execution_id": request_id,
+                    "status": update.status,
+                    "revision": update.revision,
+                    "detail": update.detail,
+                },
+            ))
         db.commit()
         db.refresh(state)
         return _snapshot(state)
@@ -261,10 +283,19 @@ def create_memory(entity_id: str, memory: MemoryCreate):
         _get_life(db, entity_id)
         if memory.expires_at and memory.occurred_at and memory.expires_at <= memory.occurred_at:
             raise HTTPException(status_code=422, detail="Memory expiry must be later than its occurrence time")
+        values = memory.model_dump()
+        now = utc_now()
+        if values["memory_type"] == "episodic" and values["occurred_at"] is None:
+            values["occurred_at"] = now
+        if values["expires_at"] is None:
+            if values["memory_tier"] == "working":
+                values["expires_at"] = now + timedelta(hours=6)
+            elif values["memory_tier"] == "short_term":
+                values["expires_at"] = now + timedelta(days=30)
         record = MemoryRecord(
             memory_id=str(uuid4()),
             entity_id=entity_id,
-            **memory.model_dump(),
+            **values,
         )
         db.add(record)
         db.commit()
