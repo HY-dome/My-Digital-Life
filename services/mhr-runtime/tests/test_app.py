@@ -139,7 +139,10 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(result["response"]["changed_joint_count"], 1)
         self.assertEqual(result["response"]["joint_deltas"][0]["joint_name"], "joint_0")
         self.assertAlmostEqual(result["response"]["joint_deltas"][0]["translation_delta_m"][0], 0.05)
+        self.assertAlmostEqual(result["response"]["joint_deltas"][0]["translation_delta_m_per_parameter_unit"][0], 0.1)
+        self.assertAlmostEqual(result["response"]["joint_deltas"][0]["rotation_delta_degrees_per_parameter_unit"], 0.0)
         self.assertAlmostEqual(result["response"]["vertex_displacement_max_m"], 0.025)
+        self.assertAlmostEqual(result["response"]["vertex_displacement_max_m_per_parameter_unit"], 0.05)
 
     def test_pose_sensitivity_rejects_unbounded_or_out_of_range_parameters(self):
         from schemas import PoseSensitivityRequest
@@ -153,6 +156,16 @@ class MHRInferenceTests(unittest.TestCase):
             ).model_copy(update={"baseline": self.request.model_copy(update={
                 "model_parameters": [2.0] + [0.0] * 203
             })}))
+
+    def test_pose_sensitivity_rejects_other_bounded_baseline_values_outside_limits(self):
+        from schemas import PoseSensitivityRequest
+        invalid_pose = [0.0] * 204
+        invalid_pose[1] = 0.6  # Fake asset limit for parameter 1 is [-0.5, 0.5].
+        invalid_request = self.request.model_copy(update={"model_parameters": invalid_pose})
+        with self.assertRaisesRegex(ValueError, "Baseline pose parameter 1"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=invalid_request, parameter_index=0, delta=0.1
+            ))
 
     def test_pose_sensitivity_rejects_zero_delta(self):
         from schemas import PoseSensitivityRequest
