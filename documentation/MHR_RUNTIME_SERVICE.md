@@ -295,3 +295,6 @@ JSON import is limited to 8 MiB and is parsed as data only. The importer rejects
 
 
 The document also records the active identity coefficient range and the ordered 204 pose-parameter names. Import requires an exact match for the MHR family, dimensions, identity range and pose-name mapping, in addition to validating all coefficient values against active limits. This prevents applying a clip to a different parameter ordering even when its dimensions happen to match. Timeline editing and playback controls are locked while an import is being read and validated.
+
+
+The portable motion document also fingerprints the ordered 72 official facial expression names. This prevents a clip from silently applying expression coefficients to a changed semantic ordering even when the expression vector still has 72 values. The runtime metadata endpoint exposes the MHR family identifier even when model assets are not loaded; actual pose mapping checks still require the loaded asset-derived metadata.
