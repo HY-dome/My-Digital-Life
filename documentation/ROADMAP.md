@@ -32,7 +32,8 @@
 - [x] Keep pending memory candidates separate from factual recall in cognition context
 - [x] Owner-authorized append-only memory-candidate decisions and provenance-checked promotion service (internal service only; HTTP workflow pending)
 - [ ] Connect agents to semantic memory retrieval and independent safety review
-- [ ] pgvector embeddings and semantic retrieval
+- [x] Provider-neutral embedding contract and bounded JSON-vector hybrid retrieval adapter (no pgvector extension assumed)
+- [ ] pgvector-backed indexing and semantic retrieval at scale
 
 ## v0.4.0 — World
 - Local scene, objects, collision and navigation
