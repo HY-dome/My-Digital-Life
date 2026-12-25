@@ -246,3 +246,54 @@ def test_context_includes_only_entity_scoped_active_simulation_observations():
     assert world["recent_observations"][0]["payload"]["label"] == "water"
     assert "secret" not in str(world)
     assert context["provenance"]["active_simulation_only"] is True
+
+
+
+def test_cognition_context_includes_latest_entity_scoped_body_pose():
+    import math
+    from app.ai.body_kinematics import apply_body_pose, register_body_rig
+    from app.ai.simulation_world import add_world_object, create_simulation
+
+    entity_id = create_life()
+    other_entity_id = create_life()
+    with SessionLocal() as db:
+        sim = create_simulation(db, entity_id=entity_id, scene_name="body-context", seed=8)
+        other_sim = create_simulation(db, entity_id=other_entity_id, scene_name="other-body", seed=9)
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="life-body",
+        )
+        other_agent = add_world_object(
+            db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+            kind="agent", name="foreign-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        other_rig = register_body_rig(
+            db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+            object_id=other_agent["object_id"], joints=[
+                {"index": 0, "name": "secret-root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"],
+            rotations={"root": [0, 0, math.sin(0.1), math.cos(0.1)]},
+        )
+        apply_body_pose(
+            db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+            rig_id=other_rig["rig_id"], rotations={},
+        )
+        context = build_cognition_context(db, entity_id=entity_id, objective="Check body posture")
+    bodies = context["simulation_world"]["articulated_bodies"]
+    assert len(bodies) == 1
+    assert bodies[0]["rig_id"] == rig["rig_id"]
+    assert bodies[0]["latest_pose_revision"] == 1
+    assert bodies[0]["global_transforms"][0]["name"] == "root"
+    assert "secret-root" not in str(context)
