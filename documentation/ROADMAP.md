@@ -40,7 +40,10 @@
 - [ ] pgvector-backed indexing and semantic retrieval at scale
 
 ## v0.4.0 — World
-- Local scene, objects, collision and navigation
+- [x] Persistent simulation sessions, entity-scoped world objects, and observation/event provenance (runtime verification pending)
+- [x] Deterministic simulation event ingestion connected to drive/goal feedback (runtime verification pending)
+- [x] Bounded active-world snapshot supplied to cognition context (runtime verification pending)
+- [ ] Local scene rendering, collision and navigation
 - Optional CesiumJS Earth view
 - Weather, lighting, and time interfaces
 
