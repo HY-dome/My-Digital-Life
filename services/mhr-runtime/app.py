@@ -199,10 +199,42 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     matrix = parameter_transform.parameter_transform.detach().cpu().numpy()
     if matrix.ndim != 2 or matrix.shape[1] != len(all_names) or matrix.shape[0] != 127 * 7:
         raise RuntimeError("MHR parameter transform dimensions do not match the asset parameter names and 127-joint rig")
+    if not np.isfinite(matrix).all():
+        raise RuntimeError("MHR parameter transform must contain only finite coefficients")
+
+    # MHR's 7-value local joint state is translation XYZ, quaternion XYZW, scale.
+    # These are transform-channel influences, not anatomical joint angles.
+    joint_channels = (
+        "translation_x", "translation_y", "translation_z",
+        "rotation_x", "rotation_y", "rotation_z", "rotation_w", "scale"
+    )
+    # The model state has seven values per joint: translation XYZ, quaternion XYZW,
+    # and scale is supplied separately in the runtime state. parameter_transform
+    # therefore maps to the seven state channels below.
+    joint_channels = (
+        "translation_x", "translation_y", "translation_z",
+        "rotation_x", "rotation_y", "rotation_z", "rotation_w"
+    )
     influence = matrix[:, :204].T.reshape(204, 127, 7)
     pose_parameters = []
     for index, name in enumerate(pose_names):
-        joints = [engine.joint_names[j] for j in np.flatnonzero(np.any(influence[index] != 0, axis=1))]
+        parameter_influence = influence[index]
+        joints = []
+        joint_influences = []
+        for joint_index in np.flatnonzero(np.any(parameter_influence != 0, axis=1)):
+            channels = []
+            for channel_index, channel_name in enumerate(joint_channels):
+                coefficients = parameter_influence[joint_index, channel_index]
+                if coefficients != 0:
+                    channels.append({
+                        "channel": channel_name,
+                        "coefficient": float(coefficients),
+                    })
+            joints.append(engine.joint_names[int(joint_index)])
+            joint_influences.append({
+                "joint": engine.joint_names[int(joint_index)],
+                "channels": channels,
+            })
         pose_parameters.append({
             "index": index,
             "name": str(name),
@@ -213,6 +245,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
             "bounded": bool(bounded[index]),
             "value": 0.0,
             "joints": joints,
+            "joint_influences": joint_influences,
         })
     result["pose_metadata_available"] = True
     result["pose_parameters"] = pose_parameters
