@@ -90,7 +90,7 @@ def review_memory_candidate(
         raise MemoryReviewError("Candidate content fingerprint is invalid")
 
     decision_id = str(uuid4())
-    db.add(MemoryCandidateDecisionRecord(
+    event = MemoryCandidateDecisionRecord(
         decision_id=decision_id,
         candidate_id=candidate.candidate_id,
         entity_id=candidate.entity_id,
@@ -99,7 +99,8 @@ def review_memory_candidate(
         note=note.strip(),
         source_memory_ids=list(source_ids),
         created_at=now,
-    ))
+    )
+    db.add(event)
 
     if decision == "approved":
         db.add(MemoryRecord(
@@ -126,7 +127,5 @@ def review_memory_candidate(
 
     candidate.status = decision
     db.commit()
-    db.refresh(db.scalar(select(MemoryCandidateDecisionRecord).where(
-        MemoryCandidateDecisionRecord.decision_id == decision_id
-    )))
-    return db.get(MemoryCandidateDecisionRecord, decision_id)
+    db.refresh(event)
+    return event
