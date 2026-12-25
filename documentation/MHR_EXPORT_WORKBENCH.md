@@ -4,7 +4,7 @@ Status: reproducible export wrapper added; **the MHR environment and export have
 
 ## Why it is separate
 
-The current API container uses Python 3.11. The current MHR project requires Python 3.12 or newer, and the official glTF export utility requires PyMomentum. Keep MHR in an isolated Python 3.12+ workbench. Do not add MHR/PyTorch/PyMomentum dependencies to `apps/api`.
+The current API container uses Python 3.11. The official glTF export utility requires PyMomentum; upstream recommends Pixi, and its PyPI wheel guidance currently covers Python 3.12 and 3.13. Keep MHR in an isolated Python 3.12+ workbench. Do not add MHR/PyTorch/PyMomentum dependencies to `apps/api`. On Linux, avoid PyMomentum 0.1.114 or older; upstream documents a crash issue and requires `pymomentum-core` 0.1.115 or newer for the pip extra.
 
 ## Upstream
 
@@ -22,7 +22,7 @@ On a machine with Git and Pixi installed:
 ```bash
 git clone https://github.com/facebookresearch/MHR.git third_party/MHR
 cd third_party/MHR
-git checkout <reviewed-tag-or-commit>
+git checkout 137525d1f27011afe65e475b9b3071518d43f954
 pixi install
 pixi run download-assets
 ```
