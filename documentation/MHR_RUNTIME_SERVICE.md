@@ -134,3 +134,11 @@ This is a software calibration pipeline, not an automatic anatomical rig solver.
 
 The integration does not make the viewport infer a source skeleton, select mappings, or run MHR inference automatically. Callers must supply validated skeleton snapshots, an approved mapping, and a coordinate calibration. It also does not guarantee visually correct skin deformation: a real target GLB with matching bone names, skin weights, bind pose, and verified axis conventions is still required. The integration tests use synthetic Three.js bones to verify the data path and unit conversion; they are not a substitute for testing a licensed production human asset.
 
+
+## Timestamped pose buffering and interpolation
+
+The browser client includes `apps/web/src/timestamped-rig-pose-buffer.ts`, a bounded buffer for timestamped local-rig frames. Frames must retain the same joint names and parent indices in the same order. Accepted frames are cloned so a producer cannot mutate buffered data after submission. Duplicate timestamps replace the newest frame; older out-of-order frames are rejected; capacity is bounded (default 12 frames).
+
+`sample(timestampMs)` interpolates local positions and positive scales linearly and rotations with quaternion slerp. It returns the two source timestamps and interpolation fraction for diagnostics. It returns null when fewer than two frames exist, when the requested time would require extrapolation, or when the bracketing frames exceed the configured maximum gap (default 250 ms). Invalid transforms, duplicate names, multiple roots, and cyclic or malformed hierarchies are rejected before buffering.
+
+This module is deliberately transport-agnostic. It does not open a WebSocket, create an MHR inference stream, estimate clock offset, or schedule rendering. The caller must provide timestamped frames on a consistent clock, sample at the desired render time, assign the sampled skeleton to the approved retarget configuration's `sourceCurrent`, and then call `applyRetargetedRigPose()`. This keeps missing-frame behavior explicit rather than inventing motion or extrapolating stale poses. Unit tests cover interpolation, duplicate/out-of-order timestamps, capacity, large gaps, topology changes, invalid transforms, and input immutability.
