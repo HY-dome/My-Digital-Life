@@ -127,6 +127,22 @@ def test_geometric_moment_arm_mode_drives_torque_from_current_pose():
     )
 
 
+
+def test_muscle_profile_rejects_unknown_moment_arm_mode():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(ValueError, match="moment_arm_mode must be fixed or geometric"):
+            configure_muscle_profile(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], name="invalid_mode",
+                origin_joint="root", insertion_joint="upper_arm",
+                target_joint="upper_arm", max_isometric_force_n=100,
+                optimal_fiber_length_m=1, tendon_slack_length_m=0,
+                pennation_angle_rad=0, moment_arm_m=0.05,
+                torque_axis_xyz=[0, 0, 1], moment_arm_mode="automatic",
+            )
+
 def test_fixed_moment_arm_mode_remains_backward_compatible():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
