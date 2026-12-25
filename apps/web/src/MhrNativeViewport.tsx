@@ -402,9 +402,7 @@ export default function MhrNativeViewport({
       validateMhrMotionClip(clip, {
         identityMin: identityRange.min,
         identityMax: identityRange.max,
-        poseLimits,
-        poseParameterNames: poseParameters.map((parameter) => parameter.name),
-        faceExpressionNames: expressions
+        poseLimits
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Motion clip validation failed");
