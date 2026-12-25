@@ -79,3 +79,6 @@ Roadmap checkboxes represent verified work only. Implemented work without reprod
 
 - [x] Single-body translational sandbox physics: explicit mass/radius, gravity, static ground contact, restitution/friction impulses and root translation propagated into joint world transforms (implementation committed; CI verification pending).
 - [ ] Multi-body collision detection, contact manifolds, articulated contact constraints and validated center-of-mass/mass distribution.
+
+- [x] Explicit segment-mass center-of-mass estimation and support-polygon stability margin (implementation committed; CI verification pending).
+- [ ] Dynamic balance controller: foot contact constraints, center-of-pressure estimation, corrective posture planning and fall recovery.
