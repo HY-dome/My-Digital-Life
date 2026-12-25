@@ -77,3 +77,10 @@ This is a rotational sandbox approximation only. It does not solve full multibod
 
 
 `step_body_control` sequences the muscle activation update and joint dynamics step for a single bounded simulation interval. It returns both muscle force/torque estimates and the new joint/body pose revisions. The call is still a sandbox-only internal service and does not grant an AI agent direct execution authority.
+
+
+## Root translation and ground-contact sensing
+
+Each rig can be assigned an explicit rigid-body mass, collision radius, restitution and friction profile. A bounded sandbox step integrates linear velocity and root position under a configured gravity vector, then resolves contact against a static horizontal ground plane by clamping the sphere proxy against penetration, calculating a normal impulse, and limiting tangential friction impulse. The root translation is persisted with the body pose and applied to every joint's world-space transform. Cognition receives the resulting root position, linear velocity and ground-contact state as proprioceptive context.
+
+This is a single-body translational approximation with a sphere proxy and one static plane. It does not provide body-body collision, angular rigid-body dynamics, articulated contact solving, realistic foot geometry, center-of-mass estimation, or validated anatomical mass properties. World gravity defaults to `[0, -9.81, 0]`; `gravity_xyz_m_s2` and `ground_plane_y_m` can be explicitly supplied in simulation world state. No physical hardware is connected.
