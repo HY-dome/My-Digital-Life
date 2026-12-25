@@ -15,3 +15,23 @@ export function advanceHumanViewportFrame(
   adapter.update(deltaSeconds);
   runtimeController?.apply(timestampMs);
 }
+
+/** Applies safety commands to both animation and the optional MHR runtime. */
+export function applyHumanViewportSafetyCommand(
+  adapter: HumanModelAdapter | null,
+  runtimeController: MhrRigRuntimeController | null,
+  action: string
+): boolean {
+  if (!adapter) return false;
+  if (action === "PAUSE") {
+    adapter.setTimeScale(0);
+    runtimeController?.pause();
+    return true;
+  }
+  if (action === "STOP") {
+    adapter.stopAnimation();
+    runtimeController?.stop();
+    return true;
+  }
+  return false;
+}
