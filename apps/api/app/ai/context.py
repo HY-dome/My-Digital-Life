@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import DriveStateRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, MemoryRecord
+from ..models import DriveStateRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord
+from .memory_retrieval import retrieve_hybrid_memories
 
 
 class CognitionContextError(ValueError):
@@ -45,6 +46,9 @@ def build_cognition_context(
     objective: str,
     memory_limit: int = 8,
     goal_limit: int = 8,
+    query_embedding: list[float] | None = None,
+    embedding_provider: str | None = None,
+    embedding_model: str | None = None,
 ) -> dict:
     """Build a read-only context snapshot scoped to exactly one life entity."""
     if not objective.strip() or len(objective) > 2000:
@@ -57,22 +61,20 @@ def build_cognition_context(
         raise CognitionContextError("Digital life not found")
 
     now = datetime.now(timezone.utc)
-    memory_candidates = db.scalars(
-        select(MemoryRecord).where(
-            MemoryRecord.entity_id == entity_id,
-            MemoryRecord.is_archived.is_(False),
-            (MemoryRecord.expires_at.is_(None)) | (MemoryRecord.expires_at > now),
-        ).order_by(MemoryRecord.created_at.desc()).limit(100)
-    ).all()
-    objective_terms = _terms(objective)
-    ranked_memories = sorted(
-        memory_candidates,
-        key=lambda memory: (
-            -_memory_relevance(memory, objective_terms),
-            -memory.created_at.timestamp(),
-            memory.memory_id,
-        ),
-    )[:memory_limit]
+    try:
+        memory_retrieval = retrieve_hybrid_memories(
+            db,
+            entity_id=entity_id,
+            objective=objective,
+            limit=memory_limit,
+            pool_limit=100,
+            query_embedding=query_embedding,
+            provider=embedding_provider,
+            model=embedding_model,
+        )
+    except ValueError as exc:
+        raise CognitionContextError(str(exc)) from exc
+    relevant_memories = memory_retrieval["memories"]
 
     goals = db.scalars(
         select(GoalRecord).where(
@@ -107,18 +109,7 @@ def build_cognition_context(
             "revision": life.revision,
         },
         "drives": drive_snapshot,
-        "relevant_memories": [
-            {
-                "memory_id": memory.memory_id,
-                "memory_type": memory.memory_type,
-                "memory_tier": memory.memory_tier,
-                "content": memory.content,
-                "importance": float(memory.importance),
-                "confidence": float(memory.confidence),
-                "relevance_score": _memory_relevance(memory, objective_terms),
-            }
-            for memory in ranked_memories
-        ],
+        "relevant_memories": relevant_memories,
         "candidate_goals": [
             {
                 "goal_id": goal.goal_id,
@@ -142,7 +133,8 @@ def build_cognition_context(
             for item in pending_candidates
         ],
         "provenance": {
-            "memory_selection": "bounded lexical overlap + importance + confidence",
+            "memory_selection": memory_retrieval["retrieval"]["mode"],
+            "memory_retrieval": memory_retrieval["retrieval"],
             "memory_candidate_limit": 100,
             "expired_and_archived_memories_excluded": True,
             "goal_statuses_included": ["proposed", "active"],
