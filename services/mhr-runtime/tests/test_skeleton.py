@@ -44,5 +44,43 @@ class SkeletonSerializationTests(unittest.TestCase):
             serialize_skeleton_state(state, ["root"], np.array([-1]))
 
 
+    def test_rejects_parent_index_out_of_range(self):
+        parents = np.array([-1, 2], dtype=np.int32)
+        with self.assertRaisesRegex(ValueError, "invalid parent index"):
+            serialize_skeleton_state(
+                np.tile([0, 0, 0, 0, 0, 0, 1, 1], (1, 2, 1)),
+                ["root", "child"], parents
+            )
+
+    def test_rejects_multiple_roots(self):
+        with self.assertRaisesRegex(ValueError, "exactly one root"):
+            serialize_skeleton_state(
+                np.tile([0, 0, 0, 0, 0, 0, 1, 1], (1, 2, 1)),
+                ["root_a", "root_b"], np.array([-1, -1], dtype=np.int32)
+            )
+
+    def test_rejects_cyclic_parent_hierarchy(self):
+        with self.assertRaisesRegex(ValueError, "contains a cycle"):
+            serialize_skeleton_state(
+                np.tile([0, 0, 0, 0, 0, 0, 1, 1], (1, 3, 1)),
+                ["root", "a", "b"], np.array([-1, 2, 1], dtype=np.int32)
+            )
+
+    def test_rejects_self_parent(self):
+        with self.assertRaisesRegex(ValueError, "invalid parent index"):
+            serialize_skeleton_state(
+                np.tile([0, 0, 0, 0, 0, 0, 1, 1], (1, 2, 1)),
+                ["root", "child"], np.array([-1, 1], dtype=np.int32)
+            )
+
+    def test_rejects_non_positive_joint_scale(self):
+        state = np.tile([0, 0, 0, 0, 0, 0, 1, 1], (1, 2, 1)).astype(np.float32)
+        state[0, 1, 7] = 0.0
+        with self.assertRaisesRegex(ValueError, "invalid uniform scale"):
+            serialize_skeleton_state(
+                state, ["root", "child"], np.array([-1, 0], dtype=np.int32)
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
