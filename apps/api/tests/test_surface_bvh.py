@@ -80,6 +80,15 @@ def test_bvh_refit_tracks_vertex_deformation_without_changing_topology():
     assert actual["point_m"] == pytest.approx(expected["point_m"])
     assert actual["distance_m"] == pytest.approx(expected["distance_m"])
 
+    segment_start = [0.1, 0.1, 40]
+    segment_end = [0.1, 0.1, -1]
+    expected_hit = segment_surface_intersection(deformed, segment_start, segment_end)
+    actual_hit = segment_bvh_intersection(refitted, segment_start, segment_end)
+    assert actual_hit is not None
+    assert actual_hit["face_index"] == expected_hit["face_index"]
+    assert actual_hit["fraction"] == pytest.approx(expected_hit["fraction"])
+    assert actual_hit["point_m"] == pytest.approx(expected_hit["point_m"])
+
 
 def test_bvh_refit_rejects_topology_changes():
     original = multi_triangle_surface()
