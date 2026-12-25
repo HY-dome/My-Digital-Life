@@ -82,6 +82,8 @@ class OpenAICompatibleEmbeddingProvider:
             result = [float(value) for value in vector]
             if any(not math.isfinite(value) for value in result):
                 raise EmbeddingProviderError("Embedding provider returned non-finite values")
+            if not any(value != 0 for value in result):
+                raise EmbeddingProviderError("Embedding provider returned a zero vector")
             return result
         except EmbeddingProviderError:
             raise
