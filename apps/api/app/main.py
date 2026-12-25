@@ -487,13 +487,60 @@ def send_command(entity_id: str, command: Command):
             if state.status == "PAUSED":
                 raise HTTPException(status_code=409, detail="Life is already paused")
             state.status = "PAUSED"
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                state.execution_status = "paused"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="paused", detail="Owner paused plan execution",
+                ))
         elif action == "RESUME":
             if state.status != "PAUSED":
                 raise HTTPException(status_code=409, detail="Life is not paused")
             state.status = "ACTING" if state.last_action != "IDLE" else "IDLE"
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                state.execution_status = "running"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="running", detail="Owner resumed plan execution",
+                ))
         elif action == "STOP":
             state.status = "STOPPED"
             state.autonomy_enabled = False
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                plan = db.scalar(select(PlanRecord).options(selectinload(PlanRecord.steps)).where(
+                    PlanRecord.plan_id == plan_execution.plan_id,
+                ).with_for_update())
+                if plan is not None:
+                    for step in plan.steps:
+                        if step.step_id == plan_execution.current_step_id and step.status == "running":
+                            step.status = "cancelled"
+                            step.revision += 1
+                        elif step.status == "pending":
+                            step.status = "skipped"
+                    plan.status = "cancelled"
+                plan_execution.status = "cancelled"
+                plan_execution.current_step_id = None
+                plan_execution.finished_at = utc_now()
+                state.execution_status = "cancelled"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="cancelled", detail="Owner emergency stop cancelled plan execution",
+                ))
         else:
             if state.status in {"PAUSED", "STOPPED"}:
                 raise HTTPException(status_code=409, detail="Life is paused or stopped")
@@ -538,6 +585,8 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
             raise HTTPException(status_code=403, detail="Only the owning account may report execution results")
         if state.execution_id != request_id:
             raise HTTPException(status_code=409, detail="Execution request is stale or unknown")
+        if db.scalar(select(PlanExecutionRecord).where(PlanExecutionRecord.execution_id == request_id)) is not None:
+            raise HTTPException(status_code=409, detail="Plan executions must report results through the plan step-result endpoint")
         if update.revision <= state.execution_revision:
             return _snapshot(state)
         if update.revision != state.execution_revision + 1:
@@ -1332,14 +1381,14 @@ def start_plan_execution(entity_id: str, plan_id: str):
         first.status = "running"
         first.revision += 1
         life.execution_id = execution_id
-        life.execution_status = "queued"
+        life.execution_status = "running"
         life.execution_revision = 0
         life.last_action = first.action
         life.status = "ACTING"
         life.revision += 1
         life.updated_at = now
         db.add(execution)
-        db.add(ExecutionEvent(entity_id=entity_id, execution_id=execution_id, revision=0, status="queued", detail=f"plan:{plan_id};step:{first.step_id}"))
+        db.add(ExecutionEvent(entity_id=entity_id, execution_id=execution_id, revision=0, status="running", detail=f"plan:{plan_id};step:{first.step_id}"))
         db.commit()
         return {
             "execution_id": execution_id,
