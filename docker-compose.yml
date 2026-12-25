@@ -4,6 +4,7 @@ services:
       context: ./apps/api
     environment:
       APP_ENV: development
+      API_AUTH_TOKEN: ${API_AUTH_TOKEN:?Set API_AUTH_TOKEN in your .env file (32+ characters)}
       AUTONOMY_DEFAULT_ENABLED: "false"
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in your .env file}
     depends_on:
