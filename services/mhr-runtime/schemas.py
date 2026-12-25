@@ -14,3 +14,17 @@ class DeformRequest(BaseModel):
         if not all(math.isfinite(value) for value in values):
             raise ValueError("All model parameters must be finite numbers")
         return values
+
+
+class PoseSensitivityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    baseline: DeformRequest
+    parameter_index: int = Field(ge=0, le=203)
+    delta: float = Field(gt=-1.0, lt=1.0)
+
+    @field_validator("delta")
+    @classmethod
+    def finite_delta(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("Pose sensitivity delta must be finite")
+        return value
