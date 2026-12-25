@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { GltfHumanModelAdapter } from "./human-model-adapter";
-import { applyBufferedRetargetedRigPose, applyRetargetedRigPose } from "./rig-retarget-adapter";
+import { applyBufferedRetargetedRigPose, applyPlaybackRetargetedRigPose, applyRetargetedRigPose } from "./rig-retarget-adapter";
 import { RigPosePlaybackController } from "./rig-pose-playback-controller";
 import { TimestampedRigPoseBuffer } from "./timestamped-rig-pose-buffer";
 import type { RigSkeleton } from "./rig-retargeter";
