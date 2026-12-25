@@ -34,6 +34,7 @@
 - [ ] Connect agents to semantic memory retrieval and independent safety review
 - [x] Provider-neutral embedding contract, explicit per-memory indexing, and bounded JSON-vector hybrid retrieval adapter (no pgvector extension assumed)
 - [x] Optional hybrid retrieval integrated into cognition context; lexical-only remains default
+- [x] Embedding privacy, explicit external-provider opt-in, and stale-vector invalidation documented
 - [ ] pgvector-backed indexing and semantic retrieval at scale
 
 ## v0.4.0 — World
