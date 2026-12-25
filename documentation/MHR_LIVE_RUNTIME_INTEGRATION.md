@@ -67,7 +67,7 @@ The MHR runtime is a model-evaluation service, not the authority for life autono
 - The existing GLTF adapter and viewport diagnostics are implemented in the main Web app.
 - The collapsible rig inventory now displays actual bone names, mesh names, morph target names and animation clip durations after a GLB loads.
 - The current API remains an in-memory simulation prototype. PostgreSQL and Redis are provisioned but not integrated for persistence or jobs.
-- The MHR live runtime described above is a design decision and integration plan only; it has not yet been implemented or launched.
+- The isolated MHR runtime, native topology endpoint, persistent Three.js surface, one-shot inference path, semantic expression metadata and asset-derived pose metadata are implemented. CI has built the worker image and started the Compose services successfully; actual model assets are not bundled, so real-asset inference remains unverified.
 - No human GLB, MHR weights or third-party human asset is bundled in this repository.
 
 ## Upstream facts and compatibility
@@ -86,7 +86,7 @@ The independent GLTF path remains useful for licensed third-party characters, bu
 
 ## Primary browser viewport: native MHR surface
 
-The main application now mounts `MhrNativeViewport` rather than requiring the placeholder GLB. It connects to the MHR runtime (default browser endpoint `http://127.0.0.1:8892`, override with `VITE_MHR_API_URL`), fetches the LOD 1 topology once, requests one neutral deformation using zeroed 45 identity / 204 pose / 72 face-expression coefficients, and renders the resulting native indexed surface in Three.js. A retry control re-runs the connection after the runtime or model assets become available.
+The main application mounts `MhrNativeViewport` rather than requiring the placeholder GLB. It connects to the MHR runtime (default browser endpoint `http://127.0.0.1:8892`, override with `VITE_MHR_API_URL`), fetches the LOD 1 topology once, requests one neutral deformation using zeroed 45 identity / 204 pose / 72 face-expression coefficients, and renders the resulting native indexed surface in Three.js. A retry control re-runs the connection after the runtime or model assets become available. When model assets are present, the viewport also exposes asset-derived pose parameter names, ranges and affected-joint information.
 
 This is intentionally a **single neutral inference**, not a continuous animation loop. The standalone `MhrNativeSurfaceController` owns one persistent mesh, rejects overlapping requests and vertex-count mismatches, and exposes explicit pause/resume/stop/dispose lifecycle operations. Live pose updates, action-to-MHR parameter mapping, and continuous frame scheduling remain separate next steps. The existing GLTF `HumanViewport` remains available as a distinct path for licensed target characters and reviewed retargeting.
 
@@ -98,3 +98,10 @@ The viewport can only show a real human surface after the user has installed the
 The MHR service exposes `GET /api/v1/metadata`, sourced from the installed official MHR package's `FACE_EXPRESSION_NAMES`. The browser loads all 72 semantic names and offers a one-expression-at-a-time control. Applying a value sends a new one-shot inference with a 72-element expression vector, setting the selected coefficient and zeroing the others. The official MHR v1.x Web Viewer defines the expression coefficient range as [-1, 1]; this UI follows that range. These are artist-authored semantic blendshapes, not generic PCA dimensions.
 
 The control is deliberately explicit (select, adjust, apply) so slider movement does not flood the CPU inference service. Continuous facial animation, speech-driven visemes, and combining multiple simultaneous expressions are not implemented yet.
+
+
+## Asset-derived 204-dimensional pose parameter metadata
+
+The MHR service derives the 204 pose input names from the pinned package's `character_torch.parameter_transform.parameter_names`, and derives limits from `character_torch.parameter_limits`. The 204 input dimensions are transformed into the local joint parameter vector by MHR's official parameter-transform matrix; they must not be relabeled as arbitrary per-joint Euler angles. Per-parameter joint influence lists are computed from the non-zero rows of that matrix against the official 127-joint skeleton.
+
+The browser exposes one named pose parameter at a time and sends a single explicit inference when the user presses APPLY POSE PARAMETER. Existing pose and expression coefficient vectors are retained between edits. This is a low-level model control surface, not a semantic action library or continuous animation system. Without installed model assets, the metadata endpoint reports that pose metadata is unavailable rather than inventing names or ranges.
