@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ChatMessage(BaseModel):
@@ -89,6 +89,13 @@ class PerceptionFinding(BaseModel):
     uncertainty: str = Field(default="", max_length=1000)
     evidence_status: Literal["unverified_observation", "model_inference"]
 
+    @model_validator(mode="after")
+    def evidence_status_matches_kind(self):
+        expected = "unverified_observation" if self.kind == "observation" else "model_inference"
+        if self.evidence_status != expected:
+            raise ValueError("evidence_status must match finding kind")
+        return self
+
 
 class PerceptionResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -100,6 +107,13 @@ class PerceptionResult(BaseModel):
     provider: str = Field(min_length=1, max_length=128)
     model: str = Field(min_length=1, max_length=128)
     findings: list[PerceptionFinding] = Field(default_factory=list, max_length=64)
+
+    @field_validator("captured_at")
+    @classmethod
+    def require_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("captured_at must include a timezone")
+        return value
 
 
 class ModelResponse(BaseModel):
