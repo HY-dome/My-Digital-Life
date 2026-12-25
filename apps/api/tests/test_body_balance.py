@@ -303,7 +303,10 @@ def test_review_and_explicit_execution_update_only_the_approved_sandbox_pose():
     assert reviewed["status"] == "approved"
     assert reviewed["side_effects_allowed"] is False
     assert still_before.revision == before.revision
-    assert result["execution_status"] == "sandbox_pose_updated"
+    assert result["execution_status"] == "sandbox_pose_updated_and_remeasured"
+    assert isinstance(result["stability_margin_after_m"], float)
+    assert isinstance(result["stability_margin_improved"], bool)
+    assert result["post_execution_balance_revision"] == 2
     assert result["external_actuators_connected"] is False
     assert result["body_pose_revision"] == before.revision + 1
     assert after.revision == before.revision + 1
