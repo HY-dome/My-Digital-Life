@@ -35,7 +35,7 @@ describe("MhrDeformClient", () => {
     const client = new MhrDeformClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
     await expect(client.deform(request)).resolves.toMatchObject({ vertex_count: 1, skeleton: { joint_count: 1 } });
     expect(fetchImpl).toHaveBeenCalledOnce();
-    expect(fetchImpl.mock.calls[0][1]).toMatchObject({ method: "POST" });
+    expect(fetchImpl).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "POST" }));
   });
 
   it("rejects malformed request dimensions before network access", async () => {
