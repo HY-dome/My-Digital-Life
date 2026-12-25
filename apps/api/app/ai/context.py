@@ -1,8 +1,5 @@
 """Deterministic, provenance-aware context assembly for cognitive agents."""
 
-import re
-from datetime import datetime, timezone
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,31 +9,6 @@ from .memory_retrieval import retrieve_hybrid_memories
 
 class CognitionContextError(ValueError):
     """Raised when context cannot be safely assembled for a life entity."""
-
-
-def _terms(value: str) -> set[str]:
-    lowered = value.casefold()
-    terms = set(re.findall(r"[a-z0-9_]{2,}", lowered))
-    for phrase in re.findall(r"[\u4e00-\u9fff]+", lowered):
-        if len(phrase) == 1:
-            terms.add(phrase)
-        else:
-            terms.update(phrase[index:index + 2] for index in range(len(phrase) - 1))
-    return terms
-
-
-def _memory_relevance(memory: MemoryRecord, objective_terms: set[str]) -> float:
-    memory_terms = _terms(memory.content)
-    overlap = (
-        len(memory_terms & objective_terms) / len(objective_terms)
-        if objective_terms else 0.0
-    )
-    return round(
-        0.55 * float(memory.importance)
-        + 0.20 * float(memory.confidence)
-        + 0.25 * overlap,
-        6,
-    )
 
 
 def build_cognition_context(
@@ -60,7 +32,6 @@ def build_cognition_context(
     if life is None:
         raise CognitionContextError("Digital life not found")
 
-    now = datetime.now(timezone.utc)
     try:
         memory_retrieval = retrieve_hybrid_memories(
             db,
