@@ -224,6 +224,24 @@ def step_body_control(
     ).limit(1))
     if has_joint_profile is None:
         raise JointDynamicsError("No joint dynamics profiles are configured for this rig")
+    configured_joint_names = set(db.scalars(select(JointDynamicsProfileRecord.joint_name).where(
+        JointDynamicsProfileRecord.entity_id == entity_id,
+        JointDynamicsProfileRecord.rig_id == rig_id,
+    )).all())
+    configured_muscles = db.scalars(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.entity_id == entity_id,
+        MuscleProfileRecord.rig_id == rig_id,
+    )).all()
+    for muscle in configured_muscles:
+        target_names = [muscle.target_joint] + [
+            item["target_joint"] for item in (muscle.joint_contributions or [])
+        ]
+        missing_targets = set(target_names) - configured_joint_names
+        if missing_targets:
+            raise JointDynamicsError(
+                "Joint dynamics profiles are missing for muscle targets: "
+                + ", ".join(sorted(missing_targets))
+            )
     has_pose = db.scalar(select(BodyPoseRecord.pose_id).where(
         BodyPoseRecord.entity_id == entity_id,
         BodyPoseRecord.simulation_id == simulation_id,
