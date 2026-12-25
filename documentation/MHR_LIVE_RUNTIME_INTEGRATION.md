@@ -110,3 +110,10 @@ The browser exposes one named pose parameter at a time and sends a single explic
 ## Identity coefficient control
 
 The native viewport exposes the 45 MHR identity/body-shape coefficients using the official [-3, 3] coefficient range. These are latent shape blendshape coefficients, not named anatomical measurements such as height, shoulder width or weight. Each explicit Apply action performs one inference while preserving the current 204 pose parameters and 72 facial-expression coefficients. The three coefficient groups are kept separate in the request and in browser state.
+
+
+## Validated coefficient keyframe timeline
+
+A pure browser module now validates and samples complete MHR keyframes across identity, pose and facial-expression coefficient groups. It enforces strict timestamps, bounded clip size/duration, finite vectors, identity/expression ranges and asset-derived pose limits. Pose dimensions without explicit finite limits are locked to zero in timeline data rather than assigned guessed ranges.
+
+The playback controller is scheduler-injected for deterministic testing and drops overdue samples while an inference callback is still in flight; it never builds an unbounded inference queue. Pause/stop abort the current callback. This is a timeline engine foundation only: it is not yet wired to the React viewport, and it does not provide authored semantic actions or prove natural human movement. Such actions require reviewed keyframes, actual MHR asset inference and visual validation.
