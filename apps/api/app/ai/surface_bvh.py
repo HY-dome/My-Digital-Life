@@ -68,11 +68,20 @@ def _segment_aabb_entry(start, end, minimum, maximum):
     return t_min
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class TriangleMeshBVH:
     surface: TriangleMeshSurface
     root: _BVHNode
     leaf_size: int
+
+
+def _make_bvh(surface: TriangleMeshSurface, root: _BVHNode, leaf_size: int) -> TriangleMeshBVH:
+    """Create a BVH only from validated builder/refit paths."""
+    bvh = object.__new__(TriangleMeshBVH)
+    object.__setattr__(bvh, "surface", surface)
+    object.__setattr__(bvh, "root", root)
+    object.__setattr__(bvh, "leaf_size", leaf_size)
+    return bvh
 
 
 def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8) -> TriangleMeshBVH:
@@ -96,7 +105,7 @@ def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8)
         right = build(ordered[middle:])
         return _BVHNode(minimum, maximum, (), left, right)
 
-    return TriangleMeshBVH(surface, build(list(range(len(surface.triangles)))), leaf_size)
+    return _make_bvh(surface, build(list(range(len(surface.triangles)))), leaf_size)
 
 
 
@@ -123,7 +132,7 @@ def refit_triangle_mesh_bvh(bvh: TriangleMeshBVH, updated_surface: TriangleMeshS
         maximum = tuple(max(left.maximum[axis], right.maximum[axis]) for axis in range(3))
         return _BVHNode(minimum, maximum, (), left, right)
 
-    return TriangleMeshBVH(updated_surface, refit(bvh.root), bvh.leaf_size)
+    return _make_bvh(updated_surface, refit(bvh.root), bvh.leaf_size)
 
 
 def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
@@ -144,7 +153,10 @@ def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
                 a, b, c = (bvh.surface.vertices_m[index] for index in face)
                 closest, barycentric = _closest_point_triangle(point, a, b, c)
                 distance_squared = sum((point[axis] - closest[axis]) ** 2 for axis in range(3))
-                if distance_squared < best_squared:
+                if distance_squared < best_squared or (
+                    distance_squared == best_squared
+                    and (best is None or face_index < best["face_index"])
+                ):
                     ab = tuple(b[axis] - a[axis] for axis in range(3))
                     ac = tuple(c[axis] - a[axis] for axis in range(3))
                     normal = (
@@ -191,7 +203,11 @@ def segment_bvh_intersection(bvh: TriangleMeshBVH, start_m, end_m) -> dict | Non
                 face = bvh.surface.triangles[face_index]
                 a, b, c = (bvh.surface.vertices_m[index] for index in face)
                 hit = _segment_triangle_hit(start, end, a, b, c)
-                if hit is not None and (best is None or hit[0] < best["fraction"]):
+                if hit is not None and (
+                    best is None
+                    or hit[0] < best["fraction"]
+                    or (hit[0] == best["fraction"] and face_index < best["face_index"])
+                ):
                     fraction, barycentric = hit
                     best = {
                         "face_index": face_index,
