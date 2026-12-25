@@ -19,3 +19,10 @@ No application test suite has been run yet because the executable application sc
 - [ ] Browser end-to-end smoke test
 
 Results must include command, environment, date, pass/fail, and relevant logs.
+
+
+## 2026-12-25 update — MHR safety and execution synchronization
+
+The develop branch now includes an abortable native MHR surface gate, global PAUSE/RESUME/STOP/RESET wiring, and backend execution-event synchronization. Added coverage for in-flight inference aborts, late-response rejection, reset-only recovery, pause/resume control semantics, execution revision ordering, idempotent event replay and STOPPED-state preservation.
+
+GitHub Actions run #457 for commit `9eb2d773b307a671c395b583128cc36bd1137495` reported all five jobs as failed immediately with empty step summaries; log retrieval returned `BlobNotFound`. This is an infrastructure/diagnostic limitation, not evidence that the test assertions passed or failed. The latest changes therefore remain unverified by CI until a run with readable job steps/logs completes.
