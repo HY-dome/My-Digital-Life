@@ -316,3 +316,10 @@ The optional runtime endpoint `POST /api/v1/pose-sensitivity` compares two forwa
 The response reports per-joint translation deltas in meters, shortest-arc quaternion angular distance in degrees, scale deltas, and RMS/maximum evaluated-vertex displacement in meters. It also returns the asset-derived linear transform-channel coefficients for context. This is a model finite-difference experiment, not an anatomical measurement: quaternion angular distance is not a named joint angle, and mesh displacement does not establish semantic motion quality, balance, contact, muscle force, or injury safety. No calibration result is persisted; callers must explicitly save and review experiment output outside this endpoint.
 
 The endpoint runs two serial in-process model evaluations under the runtime lock. It does not schedule background experiments or expose an arbitrary batch interface. Deterministic fake-model tests verify the comparison arithmetic and reject unbounded parameters, invalid ranges, and zero deltas; real MHR asset behavior remains unverified until licensed assets are installed.
+
+
+### Finite-difference normalization and baseline validity
+
+Sensitivity responses additionally report directional joint translation and scale change per unit of the selected parameter, angular and vertex-displacement magnitudes per absolute parameter unit, alongside the raw finite-step differences. These normalized values are local finite-difference estimates for the exact selected step; they are not global derivatives and may vary with the baseline pose, parameter range, correctives, and step size.
+
+Before either forward pass, every asset-bounded pose parameter in the baseline vector is checked against its own declared limits. This prevents an apparently isolated experiment from starting with unrelated invalid pose inputs. Unbounded parameters retain the runtime's existing policy and are not assigned invented limits.
