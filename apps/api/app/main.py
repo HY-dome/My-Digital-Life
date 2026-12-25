@@ -206,7 +206,7 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
                 state.status = "PAUSED"
             elif update.status == "running":
                 state.status = "ACTING"
-            elif update.status in {"completed", "failed", "cancelled"}:
+            elif update.status in {"completed", "failed", "cancelled"} and state.last_action != "IDLE":
                 state.status = "IDLE"
 
         state.revision += 1
@@ -281,8 +281,6 @@ def reset_life(entity_id: str):
 def create_memory(entity_id: str, memory: MemoryCreate):
     with SessionLocal() as db:
         _get_life(db, entity_id)
-        if memory.expires_at and memory.occurred_at and memory.expires_at <= memory.occurred_at:
-            raise HTTPException(status_code=422, detail="Memory expiry must be later than its occurrence time")
         values = memory.model_dump()
         now = utc_now()
         if values["memory_type"] == "episodic" and values["occurred_at"] is None:
@@ -292,6 +290,8 @@ def create_memory(entity_id: str, memory: MemoryCreate):
                 values["expires_at"] = now + timedelta(hours=6)
             elif values["memory_tier"] == "short_term":
                 values["expires_at"] = now + timedelta(days=30)
+        if values["expires_at"] and values["occurred_at"] and values["expires_at"] <= values["occurred_at"]:
+            raise HTTPException(status_code=422, detail="Memory expiry must be later than its occurrence time")
         record = MemoryRecord(
             memory_id=str(uuid4()),
             entity_id=entity_id,
