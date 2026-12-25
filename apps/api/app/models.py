@@ -12,6 +12,10 @@ def utc_now() -> datetime:
 
 class LifeRecord(Base):
     __tablename__ = "lives"
+    __table_args__ = (
+        CheckConstraint("status IN ('IDLE', 'ACTING', 'PAUSED', 'STOPPED')", name="ck_life_status"),
+        CheckConstraint("execution_status IN ('idle', 'queued', 'running', 'paused', 'completed', 'failed', 'cancelled')", name="ck_life_execution_status"),
+    )
 
     entity_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="IDLE")
