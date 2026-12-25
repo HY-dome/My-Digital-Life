@@ -314,3 +314,5 @@ A verification record must include the exact commit, command, environment, date,
 - Cognitive context now includes latest entity-scoped muscle state and joint angle/velocity/torque state for proprioceptive reasoning.
 - Added tests for muscle-to-joint torque integration, saturation, pose revision updates, invalid parameter bounds and cross-entity access. Test execution remains pending readable CI steps/logs.
 - This is a simplified diagonal-inertia sandbox rotational model, not full multibody biomechanics. It omits translational dynamics, contact constraints, balance, tendon velocity effects and validated human inertial parameters; no external actuator is connected.
+
+- Added `step_body_control` as the deterministic sandbox bridge: one bounded timestep updates muscle excitation/activation, computes force and torque, advances configured joint rotational dynamics, and persists the resulting body pose. The combined-loop test now exercises this complete path.
