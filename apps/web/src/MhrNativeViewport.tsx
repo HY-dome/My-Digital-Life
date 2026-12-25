@@ -335,7 +335,7 @@ export default function MhrNativeViewport() {
           <button className="mhr-retry" onClick={() => void applyExpression()} disabled={applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
         </section>
       </div>}
-      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT NEUTRAL INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
+      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT PARAMETRIC INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
       <div className="viewport-help">DRAG TO ORBIT · SCROLL TO ZOOM</div>
     </div>
   );
