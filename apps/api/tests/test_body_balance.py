@@ -1,0 +1,136 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.ai.body_kinematics import register_body_rig, apply_body_pose
+from app.ai.body_balance import (
+    BodyBalanceError, configure_body_balance, evaluate_body_balance,
+)
+from app.ai.simulation_world import add_world_object, create_simulation
+from app.database import SessionLocal
+from app.main import app
+from app.models import BodyBalanceFrameRecord
+
+
+client = TestClient(app, headers={
+    "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+})
+
+
+def create_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    return response.json()["entity_id"]
+
+
+def make_balance_rig(entity_id):
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="balance-test",
+            seed=31, world_state={"ground_plane_y_m": 0.0},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="balance-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "pelvis", "parent_index": -1,
+                 "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "left_foot", "parent_index": 0,
+                 "local_position_m": [-0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 2, "name": "right_foot", "parent_index": 0,
+                 "local_position_m": [0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        return simulation, rig
+
+
+def test_center_of_mass_and_two_foot_support_polygon_are_evaluated():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[
+                {"joint_name": "pelvis", "mass_kg": 8, "local_com_offset_m": [0, 0, 0]},
+                {"joint_name": "left_foot", "mass_kg": 1, "local_com_offset_m": [0, 0, 0]},
+                {"joint_name": "right_foot", "mass_kg": 1, "local_com_offset_m": [0, 0, 0]},
+            ],
+            support_joint_names=["left_foot", "right_foot"],
+            support_radius_m=0.05,
+        )
+        result = evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+        stored = db.query(BodyBalanceFrameRecord).filter_by(
+            rig_id=rig["rig_id"], revision=1,
+        ).one()
+    assert result["balance_status"] == "sandbox_estimate_only"
+    assert result["total_mass_kg"] == pytest.approx(10)
+    assert result["center_of_mass_xyz_m"] == pytest.approx([0, 0.8, 0])
+    assert len(result["support_contacts"]) == 2
+    assert result["support_hull_xz_m"] == [[-0.5, 0.0], [0.5, 0.0]]
+    assert result["stability_margin_m"] == pytest.approx(0.05)
+    assert result["stable"] is True
+    assert stored.pose_revision == 1
+
+
+def test_center_of_mass_outside_support_region_is_unstable():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[
+                {"joint_name": "pelvis", "mass_kg": 8, "local_com_offset_m": [1, 0, 0]},
+                {"joint_name": "left_foot", "mass_kg": 1},
+                {"joint_name": "right_foot", "mass_kg": 1},
+            ],
+            support_joint_names=["left_foot", "right_foot"],
+            support_radius_m=0.05,
+        )
+        result = evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+    assert result["center_of_mass_xyz_m"][0] == pytest.approx(0.8)
+    assert result["stability_margin_m"] < 0
+    assert result["stable"] is False
+
+
+def test_balance_configuration_rejects_unknown_joints_and_cross_entity_access():
+    entity_id = create_life()
+    other_entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    other_simulation, _ = make_balance_rig(other_entity_id)
+    with SessionLocal() as db:
+        with pytest.raises(BodyBalanceError, match="unique joints"):
+            configure_body_balance(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"],
+                segments=[
+                    {"joint_name": "pelvis", "mass_kg": 5},
+                    {"joint_name": "pelvis", "mass_kg": 5},
+                ],
+                support_joint_names=["left_foot"],
+            )
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[{"joint_name": "pelvis", "mass_kg": 10}],
+            support_joint_names=["left_foot"],
+        )
+        with pytest.raises(BodyBalanceError, match="not configured"):
+            evaluate_body_balance(
+                db, entity_id=other_entity_id,
+                simulation_id=other_simulation["simulation_id"],
+                rig_id=rig["rig_id"],
+            )
