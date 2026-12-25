@@ -17,6 +17,7 @@ from ..models import (
     MuscleActivationFrameRecord, MuscleProfileRecord, SimulationSessionRecord,
 )
 from .body_kinematics import _euler_xyz_to_quaternion, _quaternion_to_euler_xyz, apply_body_pose
+from .muscle_dynamics import step_muscle_activation
 
 
 class JointDynamicsError(ValueError):
@@ -192,4 +193,28 @@ def step_joint_dynamics(
         "rig_id": rig_id, "delta_seconds": dt,
         "joint_states": result_frames, "body_pose_revision": pose["revision"],
         "dynamics_status": "sandbox_simulation_only",
+    }
+
+
+
+def step_body_control(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    excitations: dict[str, float], delta_seconds: float,
+) -> dict:
+    """Advance muscle activation and rotational joints as one sandbox control step."""
+    if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
+        raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
+    muscle_state = step_muscle_activation(
+        db, entity_id=entity_id, simulation_id=simulation_id,
+        rig_id=rig_id, excitations=excitations,
+        delta_seconds=float(delta_seconds),
+    )
+    joint_state = step_joint_dynamics(
+        db, entity_id=entity_id, simulation_id=simulation_id,
+        rig_id=rig_id, delta_seconds=float(delta_seconds),
+    )
+    return {
+        "rig_id": rig_id, "muscle_state": muscle_state,
+        "joint_state": joint_state,
+        "control_status": "sandbox_only",
     }
