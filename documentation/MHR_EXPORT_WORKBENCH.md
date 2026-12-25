@@ -24,10 +24,10 @@ git clone https://github.com/facebookresearch/MHR.git third_party/MHR
 cd third_party/MHR
 git checkout 137525d1f27011afe65e475b9b3071518d43f954
 pixi install
-pixi run download-assets
+mhr-download-assets --release v1.2.2 --dest .
 ```
 
-The upstream Pixi environment defines the Python 3.12 toolchain and PyMomentum dependency. The asset download is a separate action; review the asset terms and preserve the downloaded release metadata before using it.
+The upstream Pixi environment defines the Python 3.12 toolchain and PyMomentum dependency. The explicit `--release v1.2.2` pin prevents the default `latest` alias from drifting away from the reviewed source checkout. This legacy archive supplies the FBX/exporter assets; the separate PyTorch runtime service uses converted LOD bundles and is prepared with `mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr`. Review the exact asset terms and preserve the downloaded release metadata before using either set.
 
 ## Export with provenance capture
 
