@@ -121,6 +121,9 @@ def build_router_from_environment() -> ModelRouter:
                 raise ValueError(
                     f"Provider {provider_id} requires base_url, api_key_env, and valid modalities"
                 )
+            transcription_model = config.get("audio_transcription_model")
+            if transcription_model is not None and (not isinstance(transcription_model, str) or not transcription_model.strip()):
+                raise ValueError(f"Provider {provider_id} audio_transcription_model must be a non-empty string")
             api_key = os.getenv(key_env, "")
             providers[provider_id] = OpenAICompatibleProvider(
                 base_url=base_url,
