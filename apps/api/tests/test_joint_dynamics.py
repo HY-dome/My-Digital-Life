@@ -1,4 +1,6 @@
 import math
+from datetime import datetime, timezone
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -277,3 +279,58 @@ def test_force_velocity_factor_rejects_non_finite_velocity():
 
     with pytest.raises(MuscleDynamicsError, match="finite number"):
         _force_velocity_factor(float("nan"), 0.1)
+
+
+def test_joint_dynamics_ignores_history_from_another_simulation():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        muscle = configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="isolated_muscle",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        joint_profile = configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        other_simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="foreign-history-test",
+            seed=44, world_state={},
+        )
+        now = datetime.now(timezone.utc)
+        db.add(MuscleActivationFrameRecord(
+            frame_id=str(uuid4()), muscle_id=muscle["muscle_id"],
+            rig_id=rig["rig_id"], simulation_id=other_simulation["simulation_id"],
+            entity_id=entity_id, revision=999, excitation=1.0, activation=1.0,
+            musculotendon_length_m=1.0, normalized_fiber_length=1.0,
+            fiber_velocity_m_s=0.0, force_length_factor=1.0,
+            force_velocity_factor=1.0, force_n=100.0, torque_nm=5.0,
+            created_at=now,
+        ))
+        db.add(JointDynamicsFrameRecord(
+            frame_id=str(uuid4()), profile_id=joint_profile["profile_id"],
+            rig_id=rig["rig_id"], simulation_id=other_simulation["simulation_id"],
+            entity_id=entity_id, revision=999,
+            applied_torque_nm=[0.0, 0.0, 5.0],
+            angle_xyz_rad=[1.0, 0.0, 0.0],
+            angular_velocity_xyz_rad_s=[0.0, 0.0, 1.0],
+            created_at=now,
+        ))
+        db.commit()
+
+        result = joint_dynamics.step_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], delta_seconds=0.05,
+        )
+
+    joint = result["joint_states"][0]
+    assert joint["applied_torque_nm"] == pytest.approx([0.0, 0.0, 0.0])
+    assert joint["angle_xyz_rad"] == pytest.approx([0.0, 0.0, 0.0])
+    assert joint["angular_velocity_xyz_rad_s"] == pytest.approx([0.0, 0.0, 0.0])
