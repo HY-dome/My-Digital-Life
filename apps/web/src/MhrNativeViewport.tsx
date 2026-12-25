@@ -395,7 +395,6 @@ export default function MhrNativeViewport() {
           const expressionIndex = expressions.indexOf(selectedExpression);
           setExpressionValue(expressionIndex >= 0 ? sample.face_expr_coeffs[expressionIndex] ?? 0 : 0);
           setTimelinePositionMs(sample.timeMs);
-          if (sample.timeMs >= clip.durationMs) setPlaybackState("stopped");
         } finally {
           setMotionInferenceBusy(false);
         }
@@ -411,6 +410,10 @@ export default function MhrNativeViewport() {
           setError(cause instanceof Error ? cause.message : "MHR motion playback failed");
           playbackControllerRef.current?.stop();
           setPlaybackState("stopped");
+        },
+        onComplete: () => {
+          setPlaybackState("stopped");
+          setStatus("MHR MOTION PLAYBACK COMPLETED · FINAL FRAME APPLIED");
         }
       }
     );
