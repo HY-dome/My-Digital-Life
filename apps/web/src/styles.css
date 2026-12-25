@@ -125,3 +125,5 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mhr-expression-control output{text-align:right;color:#8ce8df}
 .mhr-expression-control .mhr-retry{margin:0}
 .mhr-expression-control .mhr-retry:disabled{opacity:.5;cursor:wait}
+
+.model-hint .mhr-retry{pointer-events:auto}
