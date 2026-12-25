@@ -755,7 +755,7 @@ async def perceive_temporary_image(entity_id: str, media_ref: str):
             model=model,
         )
     except (ModelProviderError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail="Configured vision provider could not process this image") from exc
+        raise HTTPException(status_code=502, detail="Configured perception provider could not process this media") from exc
 
     stored_ids = []
     with SessionLocal() as db:
