@@ -1,0 +1,129 @@
+import asyncio
+import json
+
+import pytest
+
+from app.ai.agents import AgentCoordinator, AgentRunner, AgentTask
+from app.ai.contracts import ModelProviderError
+from app.ai.providers import MockProvider
+from app.ai.router import ModelRouter
+
+
+def proposal(role, summary, **extra):
+    return json.dumps({
+        "role": role,
+        "summary": summary,
+        "findings": ["Only supplied context was considered."],
+        "relevant_goal_ids": [],
+        "plan_steps": [],
+        "confidence": 0.8,
+        "requires_human_review": True,
+        "side_effects_allowed": False,
+        **extra,
+    })
+
+
+def make_runner(responses):
+    providers = {
+        role: MockProvider(text, provider_id=role)
+        for role, text in responses.items()
+    }
+    router = ModelRouter(
+        providers=providers,
+        task_routes={role: role for role in providers},
+    )
+    return AgentRunner(
+        router,
+        model_by_role={role: f"{role}-test-model" for role in providers},
+    )
+
+
+def test_agent_runner_returns_typed_non_executable_proposal():
+    runner = make_runner({
+        "planner": proposal("planner", "Prepare a reversible exploration plan."),
+    })
+    result = asyncio.run(runner.run(AgentTask(
+        entity_id="life-1",
+        role="planner",
+        objective="Explore the safe area",
+        context={"safety_status": "ready"},
+    )))
+    assert result.proposal.role == "planner"
+    assert result.proposal.requires_human_review is True
+    assert result.proposal.side_effects_allowed is False
+    assert result.proposal.summary.startswith("Prepare")
+    assert result.provider == "planner"
+
+
+def test_agent_runner_rejects_role_mismatch_and_side_effect_permission():
+    wrong_role = make_runner({
+        "planner": proposal("safety", "Wrong role response."),
+    })
+    with pytest.raises(ModelProviderError):
+        asyncio.run(wrong_role.run(AgentTask(
+            entity_id="life-1", role="planner", objective="Plan safely"
+        )))
+
+    unsafe = make_runner({
+        "planner": proposal(
+            "planner",
+            "Unsafe response.",
+            side_effects_allowed=True,
+        ),
+    })
+    with pytest.raises(ModelProviderError):
+        asyncio.run(unsafe.run(AgentTask(
+            entity_id="life-1", role="planner", objective="Plan safely"
+        )))
+
+
+def test_agent_runner_rejects_invalid_json_and_oversized_context():
+    invalid = make_runner({"reflection": "not-json"})
+    with pytest.raises(ModelProviderError):
+        asyncio.run(invalid.run(AgentTask(
+            entity_id="life-1", role="reflection", objective="Reflect"
+        )))
+
+    valid = make_runner({
+        "reflection": proposal("reflection", "Review completed."),
+    })
+    with pytest.raises(ValueError):
+        asyncio.run(valid.run(AgentTask(
+            entity_id="life-1",
+            role="reflection",
+            objective="Reflect",
+            context={"large": "x" * 17_000},
+        )))
+
+
+def test_agent_coordinator_runs_bounded_sequence_and_carries_proposals():
+    runner = make_runner({
+        "perception": proposal("perception", "The supplied scene is clear."),
+        "safety": proposal("safety", "No hazards were identified in supplied data."),
+    })
+    coordinator = AgentCoordinator(runner)
+    results = asyncio.run(coordinator.run_sequence(
+        entity_id="life-1",
+        objective="Assess a simulated room",
+        roles=["perception", "safety"],
+        context={"scene": {"objects": ["table", "chair"]}},
+    ))
+    assert [item.proposal.role for item in results] == ["perception", "safety"]
+    assert all(item.proposal.requires_human_review for item in results)
+    assert all(not item.proposal.side_effects_allowed for item in results)
+
+
+def test_agent_coordinator_rejects_duplicate_or_unbounded_sequences():
+    coordinator = AgentCoordinator(make_runner({
+        "planner": proposal("planner", "Draft only."),
+    }))
+    with pytest.raises(ValueError):
+        asyncio.run(coordinator.run_sequence(
+            entity_id="life-1", objective="Plan", roles=["planner", "planner"]
+        ))
+    with pytest.raises(ValueError):
+        asyncio.run(coordinator.run_sequence(
+            entity_id="life-1",
+            objective="Plan",
+            roles=["planner", "planner", "planner", "planner", "planner", "planner"],
+        ))
