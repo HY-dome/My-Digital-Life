@@ -93,8 +93,12 @@ class CognitionService:
             roles.append("reflection")
 
         runs: list[AgentRun] = []
+        active_role: AgentRole = roles[0]
+        active_ordinal = 0
         try:
             for ordinal, role in enumerate(roles):
+                active_role = role
+                active_ordinal = ordinal
                 task = AgentTask(
                     entity_id=entity_id,
                     role=role,
@@ -125,8 +129,20 @@ class CognitionService:
                 runs.append(run)
         except Exception as exc:
             cycle_record.status = "failed"
-            cycle_record.error = f"{type(exc).__name__}: {str(exc)[:1000]}"
+            cycle_record.error = f"role={active_role}; error_type={type(exc).__name__}; details_redacted=true"
             cycle_record.finished_at = _utc_now()
+            db.add(AgentProposalRecord(
+                proposal_id=str(uuid4()),
+                cycle_id=cycle_id,
+                entity_id=entity_id,
+                ordinal=active_ordinal,
+                role=active_role,
+                status="failed",
+                model=self.runner.model_by_role.get(active_role),
+                error="Agent step failed; raw exception details are intentionally redacted.",
+                review_status="pending",
+                created_at=_utc_now(),
+            ))
             db.commit()
             raise
 
