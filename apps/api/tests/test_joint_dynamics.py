@@ -1,0 +1,92 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.ai.body_kinematics import apply_body_pose, register_body_rig
+from app.ai.joint_dynamics import configure_joint_dynamics, step_body_control
+from app.ai.muscle_dynamics import configure_muscle_profile
+from app.ai.simulation_world import add_world_object, create_simulation
+from app.database import SessionLocal
+from app.main import app
+from app.models import BodyPoseRecord, JointDynamicsFrameRecord, MuscleActivationFrameRecord
+
+
+client = TestClient(app, headers={
+    "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+})
+
+
+def create_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    return response.json()["entity_id"]
+
+
+def make_rig(entity_id):
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="joint-dynamics-test",
+            seed=43, world_state={},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="joint-dynamics-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "upper_arm", "parent_index": 0,
+                 "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        return simulation, rig
+
+
+def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="elbow_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
+            delta_seconds=0.05,
+        )
+        muscle_frame = db.query(MuscleActivationFrameRecord).one()
+        joint_frame = db.query(JointDynamicsFrameRecord).one()
+        latest_pose = db.query(BodyPoseRecord).filter_by(
+            rig_id=rig["rig_id"],
+        ).order_by(BodyPoseRecord.revision.desc()).first()
+
+    muscle = result["muscle_state"]["muscles"][0]
+    joint = result["joint_state"]["joint_states"][0]
+    assert result["control_status"] == "sandbox_only"
+    assert muscle["activation"] == pytest.approx(1 - __import__("math").exp(-0.05 / 0.04))
+    assert muscle["force_n"] > 0
+    assert muscle["torque_nm"] > 0
+    assert joint["applied_torque_nm"][2] == pytest.approx(muscle["torque_nm"])
+    assert joint["angular_velocity_xyz_rad_s"][2] > 0
+    assert joint["angle_xyz_rad"][2] > 0
+    assert muscle_frame.activation == pytest.approx(muscle["activation"])
+    assert joint_frame.angle_xyz_rad[2] == pytest.approx(joint["angle_xyz_rad"][2])
+    assert latest_pose.revision == result["joint_state"]["body_pose_revision"]
+    assert latest_pose.global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
