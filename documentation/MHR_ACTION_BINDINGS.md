@@ -12,7 +12,8 @@ The low-level motion timeline stores and plays captured coefficient keyframes. I
 - Non-IDLE clips must contain changing pose or facial-expression channels.
 - `src/mhr-action-execution.ts` defines the lifecycle: `queued -> running -> paused -> running`, followed by `completed|failed|cancelled`. A queued execution may also be failed or cancelled before it starts. A running execution may be paused; a paused execution may resume, fail, or be cancelled. Terminal states cannot be reopened.
 - `MhrNativeViewport.tsx` now exposes a request/callback bridge. The console passes a unique request ID and action; the viewport resolves the reviewed binding, runs its clip, and reports lifecycle snapshots to the console.
-- The registry currently lives only in the mounted viewport's React session state. It is not persisted across reloads and is not a shipped action library.
+- `src/mhr-action-registry-document.ts` defines a versioned, model-family-scoped JSON registry format with 8 MiB import/export limits and full binding validation.
+- The viewport can export the current registry and import a previously exported registry after validating it against the active runtime metadata. The active registry still lives in React session state; it is not automatically persisted across reloads and is not a shipped action library.
 - `IDLE` can be registered as an explicitly reviewed static clip; other non-IDLE actions must contain changing pose or facial-expression channels.
 - Pause is represented as a distinct execution state. STOP can cancel an execution whether it is queued, running, or paused.
 - Every lifecycle transition increments a revision. Failure and cancellation require an explanatory reason.
@@ -33,7 +34,7 @@ The current repository does not ship a pre-authored, semantically reviewed WALK/
 
 ## Remaining integration work
 
-1. Persist the curated binding registry with schema versioning, model-family scoping, and safe import/export.
+1. Add durable local/server-side persistence for curated registries, retaining the existing versioned import/export as the portable backup path.
 2. Add resume controls and define how backend life-state transitions correspond to browser playback state.
 3. Verify final-frame application and completion acknowledgement against real MHR assets.
 4. Add end-to-end tests with licensed runtime assets and human-reviewed motion clips.
