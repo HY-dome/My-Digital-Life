@@ -34,7 +34,10 @@ class FakeMHR:
                 joint_names=[f"joint_{i}" for i in range(127)],
                 joint_parents=torch.tensor(parents, dtype=torch.int32),
             ),
-            mesh=SimpleNamespace(rest_vertices=torch.zeros((3, 3))),
+            mesh=SimpleNamespace(
+                rest_vertices=torch.zeros((3, 3)),
+                faces=torch.tensor([[0, 1, 2]], dtype=torch.int64),
+            ),
         )
 
     def eval(self):
@@ -73,6 +76,21 @@ class MHRInferenceTests(unittest.TestCase):
             vertices.reshape(3, 3),
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         )
+
+    def test_returns_exact_native_triangle_topology(self):
+        result = self.engine.topology()
+        self.assertEqual(result["vertex_count"], 3)
+        self.assertEqual(result["triangle_count"], 1)
+        self.assertEqual(result["index_count"], 3)
+        self.assertEqual(result["encoding"], "base64-uint32-little-endian")
+        indices = np.frombuffer(base64.b64decode(result["indices"]), dtype="<u4")
+        np.testing.assert_array_equal(indices, [0, 1, 2])
+
+    def test_rejects_invalid_triangle_topology(self):
+        model = FakeMHR()
+        model.character_torch.mesh.faces = torch.tensor([[0, 1, 3]], dtype=torch.int64)
+        with self.assertRaisesRegex(RuntimeError, "invalid vertex"):
+            MHRInference(model)
 
     def test_returns_127_global_joints_with_parent_metadata(self):
         result = self.engine.deform(self.request)
