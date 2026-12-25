@@ -3,11 +3,11 @@
 ## v0.1.0 — Browser prototype and safe runtime
 - [x] Repository foundation and initial API/client scaffold
 - [x] Explicit autonomy-off default and synchronous pause/stop commands in prototype API
-- [x] Install/build verification and automated CI
+- [ ] Install/build verification with readable test output
 - [ ] Add a properly licensed rigged GLB/glTF human asset and record its provenance
 - [x] Three.js GLTF loader and orbit/zoom viewer integration (model asset still pending)
 - [ ] WebSocket event stream and persistent snapshots
-- [x] Docker Compose smoke test
+- [ ] Verified Docker Compose end-to-end smoke test
 
 ## v0.2.0 — Human representation
 - Skeleton and animation retargeting
@@ -15,9 +15,11 @@
 - Model LOD and asset provenance
 
 ## v0.3.0 — Cognition and memory
-- Provider-neutral multi-model adapters
-- Agent coordinator, perception, planning, memory, reflection
-- PostgreSQL and pgvector persistence
+- [ ] PostgreSQL life-state and execution-event persistence (implemented; runtime verification pending)
+- [ ] Typed durable memory records and lifecycle API (implemented; runtime verification pending)
+- [ ] Provider-neutral multi-model adapters
+- [ ] Agent coordinator, perception, planning, memory consolidation, and reflection
+- [ ] pgvector embeddings and semantic retrieval
 
 ## v0.4.0 — World
 - Local scene, objects, collision and navigation
@@ -47,4 +49,4 @@
 - License and asset audit
 - Reproducible release build and test report
 
-Roadmap checkboxes represent verified work only. Planned items remain unchecked.
+Roadmap checkboxes represent verified work only. Implemented work without reproducible test evidence remains unchecked.
