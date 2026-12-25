@@ -642,6 +642,22 @@ export default function MhrNativeViewport({
       setStatus("MHR SURFACE PAUSED · ALL DEFORMATION INPUTS BLOCKED");
       return;
     }
+    if (actionRequest.action === "RESUME") {
+      surfaceRef.current?.resume();
+      setSafetyState("ready");
+      const controller = playbackControllerRef.current;
+      if (controller?.state === "paused") {
+        controller.play();
+        setPlaybackState("playing");
+        if (activeExecution?.status === "paused") {
+          publish(transitionMhrActionExecution(activeExecution, "running", "Resumed by user command."));
+        }
+      } else {
+        setPlaybackState("stopped");
+      }
+      setStatus("MHR SURFACE RESUMED · DEFORMATION INPUTS ENABLED");
+      return;
+    }
     if (actionRequest.action === "STOP") {
       playbackControllerRef.current?.stop();
       surfaceRef.current?.stop();
