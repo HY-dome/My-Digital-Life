@@ -74,3 +74,5 @@
 - Add explicit segment-mass center-of-mass estimation, support-joint contact detection and signed support-polygon stability margin for cognition.
 
 - Add human-review-only balance correction proposals with bounded joint rotation suggestions, pose freshness checks and cognition visibility.
+
+- Add reviewer approval/rejection and one-time, revision-checked sandbox execution for balance-correction proposals; persist execution pose revision and expose review/execution audit state to cognition.
