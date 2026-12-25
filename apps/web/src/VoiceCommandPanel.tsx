@@ -38,6 +38,7 @@ export default function VoiceCommandPanel({ disabled, onCommand }: Props) {
   useEffect(() => () => {
     recognitionRef.current?.stop();
     recognitionRef.current = null;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
   function speak(message: string) {
