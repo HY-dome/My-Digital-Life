@@ -35,7 +35,7 @@ docker compose down --volumes
 - The browser UI supports individual account login and bootstrap-authorized account creation. Passwords are stored as scrypt hashes; signed account tokens expire after eight hours and remain in page memory only. Life entities created by account sessions are owner-scoped.
 - `API_AUTH_TOKEN` remains a privileged deployment-admin credential and account-registration bootstrap secret. It bypasses entity ownership checks. Keep it out of the browser login form except during first-account registration, and never share it.
 - Existing life records created before the ownership migration have a null owner and remain accessible only to the trusted deployment administrator; they are not automatically assigned to a new user.
-- Account security is still a baseline: no password reset, email verification, token revocation list, login rate limiting, MFA, or fine-grained role management. Keep the stack localhost/VPN-only. HTTPS is mandatory before remote access.
+- Account security is still a baseline: individual sessions can be revoked at logout, but password reset, email verification, login rate limiting, MFA, bulk revocation, expired-session cleanup, and fine-grained role management are not implemented. Keep the stack localhost/VPN-only. HTTPS is mandatory before remote access.
 
 ## Existing local database upgrades
 
