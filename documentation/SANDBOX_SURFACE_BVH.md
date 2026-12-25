@@ -7,7 +7,9 @@ volume hierarchy over a validated `TriangleMeshSurface`.
   longest node axis, and stores bounded-size leaves.
 - Closest-point traversal uses point-to-AABB lower bounds for branch pruning.
 - Segment traversal uses segment/AABB slab tests and prunes nodes whose entry
-  fraction is later than the best triangle hit already found.
+  fraction is later than the best triangle hit already found. Bounds include a
+  scale-aware tolerance matching the narrow-phase triangle test, preventing
+  broad-phase false negatives for accepted near-edge hits.
 - Query results preserve the closest-point and segment-hit result structures
   from `surface_collision.py`. Exact-distance and exact-fraction ties resolve
   to the lowest face index, matching the brute-force query order.
