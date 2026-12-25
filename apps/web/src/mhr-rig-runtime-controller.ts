@@ -1,5 +1,5 @@
 import type { HumanModelAdapter } from "./human-model-adapter";
-import { MhrDeformClient, type MhrDeformRequest, type MhrFrameRequestResult } from "./mhr-deform-client";
+import { MhrDeformClient, type MhrDeformRequest, type MhrDeformResponse, type MhrFrameRequestResult } from "./mhr-deform-client";
 import type { MhrRigFrameIngestor } from "./mhr-rig-frame-ingestor";
 import { RigPosePlaybackController } from "./rig-pose-playback-controller";
 import { applyPlaybackRetargetedRigPose } from "./rig-retarget-adapter";
@@ -19,7 +19,9 @@ export class MhrRigRuntimeController {
     readonly ingestor: MhrRigFrameIngestor,
     readonly playback: RigPosePlaybackController,
     readonly adapter: HumanModelAdapter,
-    readonly retargetConfig: Omit<RigRetargetConfig, "sourceCurrent">
+    readonly retargetConfig: Omit<RigRetargetConfig, "sourceCurrent">,
+    /** Optional callback for a caller-verified MHR-topology geometry target. */
+    readonly applyVertexPayload?: (response: MhrDeformResponse) => void
   ) {
     if (!client || !ingestor || !playback || !adapter || !retargetConfig) {
       throw new Error("MHR runtime controller requires client, ingestor, playback, adapter and reviewed retarget config");
@@ -70,7 +72,8 @@ export class MhrRigRuntimeController {
     this.activeRequest = controller;
     try {
       const result = await this.client.requestAndIngest(request, this.ingestor, timestampMs, {
-        signal: controller.signal
+        signal: controller.signal,
+        beforeIngest: this.applyVertexPayload
       });
       if (generation !== this.generation || this.ingestor.state !== "running") {
         return { accepted: false, reason: "lifecycle-changed" };
