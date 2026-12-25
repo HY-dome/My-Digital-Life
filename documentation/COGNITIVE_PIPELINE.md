@@ -1,0 +1,34 @@
+# Integrated Cognitive Pipeline
+
+## Purpose
+
+CognitionService connects the existing entity-scoped database context builder to the provider-neutral, proposal-only cognitive agents. It is an internal application service; it is not exposed as an HTTP endpoint while API authentication and usage controls are absent.
+
+## Cycle
+
+1. Build a read-only snapshot for exactly one entity_id: life status and autonomy gate, six motivational signals, active/proposed goals, and relevant non-archived/non-expired memories.
+2. Pass bounded, JSON-serializable simulated observations alongside the snapshot to the perception agent.
+3. Pass prior proposals and supplied context through memory and planner roles.
+4. Run safety review last, so it can inspect all earlier proposals.
+5. If and only if a concrete outcome object is supplied, append reflection to assess that supplied outcome. Reflection is not run against an imagined or absent result.
+
+Every role returns a strict typed proposal. The pipeline requires human review and forbids side effects. It does not write memories, update goals or drives, approve plans, or execute body actions.
+
+## Invocation boundary
+
+The service accepts a SQLAlchemy session, entity ID, objective, optional simulated observations, and optional outcome. Model selection remains explicit through the existing model_by_role configuration and ModelRouter.
+
+No unauthenticated public route is added. A future endpoint must first have identity/authentication, per-entity authorization, request budgets, rate limits, and audit logging.
+
+## Current limitations
+
+- Memory selection remains lexical and bounded; embeddings/vector search are not implemented.
+- Agent run/proposal records are not yet persisted. The service result is currently returned to its caller only.
+- Agent proposals are not automatically converted into persisted plans.
+- Human approval and sandbox execution are separate future stages.
+- No real-world device control or autonomous operation is enabled.
+- Automated tests have been added for the orchestration contract but await a functioning CI runner or controlled local execution.
+
+## Next implementation stage
+
+Add durable agent-run and proposal audit records with migration support, explicit review status, provider/model metadata, request IDs, timing, usage, and failure details. Then add a human-review workflow that can promote an accepted proposal into an approval-gated plan without bypassing the existing execution safety gates.
