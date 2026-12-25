@@ -30,6 +30,7 @@ except ModuleNotFoundError as exc:
 
 class FakeMHR:
     def __init__(self):
+        self.last_inputs = None
         parents = [-1] + [0] * 126
         self.character_torch = SimpleNamespace(
             skeleton=SimpleNamespace(
@@ -58,6 +59,7 @@ class FakeMHR:
         return self
 
     def __call__(self, **kwargs):
+        self.last_inputs = kwargs
         vertices = torch.tensor(
             [[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]]],
             dtype=torch.float32,
@@ -105,6 +107,28 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertFalse(metadata["pose_parameters"][2]["bounded"])
         self.assertIsNone(metadata["pose_parameters"][2]["min"])
         self.assertIsNone(metadata["pose_parameters"][2]["max"])
+
+    def test_forwards_all_parameter_families_and_enables_pose_correctives(self):
+        identity = [0.0] * 45
+        pose = [0.0] * 204
+        expression = [0.0] * 72
+        identity[3] = 0.25
+        pose[17] = -0.4
+        expression[24] = 0.7
+        request = DeformRequest(
+            identity_coeffs=identity,
+            model_parameters=pose,
+            face_expr_coeffs=expression,
+        )
+
+        self.engine.deform(request)
+
+        forwarded = self.engine.model.last_inputs
+        self.assertIsNotNone(forwarded)
+        torch.testing.assert_close(forwarded["identity_coeffs"], torch.tensor([identity], dtype=torch.float32))
+        torch.testing.assert_close(forwarded["model_parameters"], torch.tensor([pose], dtype=torch.float32))
+        torch.testing.assert_close(forwarded["face_expr_coeffs"], torch.tensor([expression], dtype=torch.float32))
+        self.assertIs(forwarded["apply_correctives"], True)
 
     def test_returns_frontend_contract_and_meter_vertices(self):
         result = self.engine.deform(self.request)
