@@ -51,7 +51,11 @@ class ModelRouter:
         *,
         model: str,
     ) -> PerceptionResult:
-        provider = self._provider_for_task(task)
+        route_key = f"{task}:{perception_input.modality}"
+        provider_name = self.task_routes.get(route_key, self.task_routes.get(task, self.default_provider))
+        if provider_name is None:
+            raise ModelProviderError(f"No AI provider is configured for task: {route_key}")
+        provider = self.providers[provider_name]
         capabilities = getattr(provider, "capabilities", None)
         if capabilities is None or not capabilities.supports(perception_input.modality):
             raise ModelProviderError(
