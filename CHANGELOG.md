@@ -52,3 +52,8 @@
 
 - Add durable simulation tick history and bounded deterministic kinematic movement with collision observation generation.
 - Supply recent simulation tick and collision summaries to the cognition context.
+
+
+- Add persisted articulated body rigs and versioned body pose history.
+- Convert MHR global joint transforms to validated local rest transforms and propagate uniform scale through deterministic forward kinematics.
+- Enforce configurable per-joint angular bounds and supply latest entity-scoped body pose snapshots to cognitive context.
