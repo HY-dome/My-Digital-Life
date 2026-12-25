@@ -95,3 +95,6 @@ A validated MHR keyframe timeline is now integrated into the native browser view
 
 
 Motion timeline editing now includes a timestamp-ordered keyframe strip, keyframe selection, deletion (the required time-zero start keyframe is protected), and JSON import/export. The portable format is versioned as `mhr-motion-clip/v1` and records the MHR model family plus the 45/204/72 coefficient layout. Imports are capped at 8 MiB and validated against the active MHR metadata before replacing the current clip; malformed data, model mismatches, invalid ranges and unbounded pose edits are rejected. JSON clips contain parameters only, never model weights or licensed mesh assets.
+
+
+Clip compatibility checks also compare the active identity range and ordered pose parameter names, preventing accidental playback against a different parameter mapping with the same vector dimensions. Timeline editing is locked while an import is being validated.
