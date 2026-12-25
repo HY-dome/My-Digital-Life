@@ -367,3 +367,12 @@ A verification record must include the exact commit, command, environment, date,
 - Stable bodies return `no_correction_needed`; stale balance frames are rejected. The proposal function does not modify the pose, call actuators, or authorize side effects.
 - Cognition context now exposes the latest proposal as read-only data. Added tests for bounded pending proposals, unchanged pose revision, stale-pose rejection, unknown joints, stable no-op, persistence and cognition visibility.
 - These tests and migration remain unverified until GitHub Actions provides readable runner steps/logs.
+
+
+## Balance correction review and sandbox execution
+
+- Added migration `0021_balance_execution` to record the executed pose revision and execution timestamp, and to distinguish executed proposals from pending, approved and rejected proposals.
+- Added `review_balance_correction`: only pending proposals can be approved/rejected; the reviewer identity and note are persisted; review is rejected if the source pose or balance frame has changed.
+- Added `execute_approved_balance_correction`: requires an approved proposal, running simulation, matching entity ownership and unchanged source pose/balance revisions. It composes the bounded correction with the current joint rotation, applies it through the existing joint-limit-aware kinematics path, and atomically records the executed status and resulting pose revision.
+- Added tests for approve-without-motion, explicit execution, double-execution prevention, rejection, stale approval and cross-entity isolation. The tests are authored but not yet verified by a runner with readable output.
+- Execution is confined to the persisted sandbox skeleton pose. It does not activate external actuators, claim physically valid balance recovery, or guarantee that the next balance evaluation improves.
