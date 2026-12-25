@@ -97,3 +97,9 @@ A verification record must include the exact commit, command, environment, date,
 - Added tests for bootstrap enforcement, account login, invalid token rejection, and cross-user entity isolation. Proposal-review tests now send the shared test credential.
 - Remaining security work: password reset, email verification, revocation, rate limiting, MFA, fine-grained roles, and HTTPS deployment. These are not implemented.
 - CI runner execution is still unverified; no test result is marked as passed.
+
+
+## CI workflow authentication correction
+
+- Updated the container smoke test to send the configured bearer token when creating a life entity. The workflow job supplies a dedicated non-production CI token, overriding the example environment value.
+- Workflow run #705, triggered by the CI workflow update, concluded failure for all five jobs. Each job returned no step list and no log URL, so no command execution can be verified. Later account/auth commits have not yet produced a readable test run in the connector results.
