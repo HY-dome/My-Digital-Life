@@ -101,7 +101,8 @@ describe("inspectThreeRig", () => {
     child.name = "child";
     root.add(bone);
     bone.add(child);
-    const skeleton = new THREE.Skeleton([bone, child], [new THREE.Matrix4()]);
+    const skeleton = new THREE.Skeleton([bone, child]);
+    skeleton.boneInverses.length = 0;
     expect(() => inspectThreeRigBindPose(root, skeleton)).toThrow(/valid bound/);
   });
 
