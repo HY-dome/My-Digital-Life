@@ -208,14 +208,12 @@ export class MhrMotionPlaybackController {
     this.cancelScheduledFrame();
     this.generation += 1;
     this.activeRequest?.abort();
-    this.activeRequest = null;
   }
 
   stop(): void {
     this.cancelScheduledFrame();
     this.generation += 1;
     this.activeRequest?.abort();
-    this.activeRequest = null;
     this.elapsedBeforeStart = 0;
     this.currentState = "stopped";
   }
