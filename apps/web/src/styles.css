@@ -156,3 +156,16 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mhr-motion-keyframe button{border:0;background:transparent;color:#c2e6e9;font:9px 'IBM Plex Mono',monospace;cursor:pointer;text-align:left;padding:1px}
 .mhr-motion-keyframe small{color:#7198aa;font-size:7px}
 .mhr-motion-keyframe button:disabled{opacity:.5;cursor:not-allowed}
+
+
+.voice-command{display:grid;gap:8px;margin-top:14px;padding:12px;border:1px solid rgba(91,204,224,.28);border-radius:6px;background:rgba(4,15,29,.72);color:#8fb8c8;font:9px 'IBM Plex Mono',monospace;letter-spacing:.06em}
+.voice-command-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#79dcd6}
+.voice-toggle,.voice-command-form button{display:flex;align-items:center;justify-content:center;gap:5px;border:1px solid #294e65;border-radius:4px;background:#0b2236;color:#8ce8df;padding:6px 8px;font:8px 'IBM Plex Mono',monospace}
+.voice-command-form{display:grid;grid-template-columns:minmax(0,1fr) 34px 34px;gap:6px}
+.voice-command-form input{min-width:0;width:100%;padding:8px 10px;border:1px solid #29465c;border-radius:4px;background:#08182a;color:#d9efff;font:10px 'IBM Plex Mono',monospace;outline:none}
+.voice-command-form input:focus{border-color:#5ce6e1;box-shadow:0 0 0 2px #5ce6e122}
+.voice-command-form button:disabled{opacity:.35;cursor:not-allowed}
+.voice-command-status{margin:0;color:#9bb2c7;line-height:1.5;overflow-wrap:anywhere}
+.voice-command-status.listening{color:#70e5c7}
+.voice-command small{color:#657f99;font-size:8px;line-height:1.5}
+@media(max-width:560px){.voice-command{padding:9px}.voice-command-form{grid-template-columns:minmax(0,1fr) 32px 32px}}
