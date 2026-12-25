@@ -22,3 +22,10 @@ The native MHR surface controller is the final enforcement point for all mesh de
 A response that arrives after PAUSE or STOP must never be applied to the mesh. The controller checks its current state and its internal abort signal again after inference returns. UI-level disabled controls are supplementary; the controller and each viewport execution entry point enforce the state independently.
 
 The backend accepts PAUSE, RESUME and STOP as synchronous control commands. RESUME is valid only from PAUSED; STOP cannot be resumed and requires RESET. Action execution events are sent back to the life API with a request ID and monotonically increasing revision. The API rejects stale request IDs, out-of-order revisions and invalid lifecycle transitions; duplicate revisions are idempotent. A late cancellation event must never change a STOPPED life back to IDLE.
+
+
+## API authentication baseline
+
+Every `/api/v1/*` request requires an `Authorization: Bearer <token>` header. The API reads the token only from the server-side `API_AUTH_TOKEN` environment variable and compares it using a constant-time comparison. The token must be at least 32 characters. If it is absent or too short, data API requests fail closed with HTTP 503; missing or invalid credentials receive HTTP 401. The `/health` endpoint remains public for container health checks.
+
+This is a single shared deployment credential, not multi-user authentication. It does not establish per-user identity, entity ownership, roles, token rotation, or revocation. Do not expose the service to untrusted networks. The browser UI does not yet include a secure login/token-entry flow; authenticated browser integration is a separate required milestone. Do not embed the server token in Vite variables, JavaScript bundles, URLs, or source control.
