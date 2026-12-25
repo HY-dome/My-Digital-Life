@@ -210,6 +210,7 @@ export default function MhrNativeViewport() {
     try {
       const result = await surface.deform({
         ...NEUTRAL_REQUEST,
+        identity_coeffs: identityCoefficients,
         model_parameters: poseCoefficients,
         face_expr_coeffs: coefficients
       });
@@ -236,6 +237,7 @@ export default function MhrNativeViewport() {
     try {
       const result = await surface.deform({
         ...NEUTRAL_REQUEST,
+        identity_coeffs: identityCoefficients,
         model_parameters: coefficients,
         face_expr_coeffs: expressionCoefficients
       });
