@@ -325,3 +325,13 @@ A verification record must include the exact commit, command, environment, date,
 - CI runs #881 and #882 were queued when inspected. Final validation of migrations `0016_muscle_actuation` and `0017_joint_dynamics`, and all newly added Python tests, remains pending readable runner output.
 
 - Follow-up check: runs #881 and #882 subsequently completed with all five jobs marked `failure`; their job responses also contain no steps and no log URLs. The repeated runner-level opacity remains unresolved, so source-level validation is still unknown.
+
+
+## Rigid-body translation and ground-contact foundation
+
+- Added migration `0018_rigid_body_motion`, including a nullable `body_poses.root_position_m` field for backwards-compatible world-space root translation, plus rigid-body profile and frame tables.
+- Added `rigid_body_physics.py` with explicit mass, collision-radius, restitution and friction configuration; bounded gravity integration; a static horizontal ground plane; non-penetration clamping; normal impulse and bounded Coulomb-style tangential friction estimates.
+- `apply_body_pose` now persists root translation and offsets every joint's world-space transform, so whole-body translation is reflected in the articulated skeleton rather than only in a separate scalar.
+- Cognition context now includes root position, linear velocity, mass/radius and ground-contact state for each configured rigid body.
+- Added tests for free-fall integration, transformed joint positions, ground penetration correction, normal impulse, friction impulse, context visibility, parameter bounds and entity isolation. These tests have been authored but not yet verified by a CI run with readable steps/logs.
+- Scope is intentionally limited to a single body's translational motion and a static plane. It is not a full 3D contact solver: no body-body collision, angular rigid-body integration, articulated contact constraints, center-of-mass estimation from real anatomy, or validated mass distribution is included.
