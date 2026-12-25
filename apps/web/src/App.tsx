@@ -93,6 +93,17 @@ export default function App() {
     }
   }
 
+  async function logoutAccount() {
+    try {
+      await apiFetch("/api/v1/auth/logout", { method: "POST" });
+    } finally {
+      setApiToken("");
+      setLife(null);
+      setActionRequest(null);
+      setMessage("已安全退出账户");
+    }
+  }
+
   async function createLife() {
     setBusy(true);
     try {
@@ -232,7 +243,7 @@ export default function App() {
     <main className="shell">
       <header className="topbar">
         <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>VIRTUAL LIFE SIMULATION / 0.1.0</small></div></div>
-        <div className="connection"><span className="pulse" /> SIMULATION CORE <b>LOCAL</b></div>
+        <div className="connection"><span className="pulse" /> SIMULATION CORE <b>LOCAL</b><button className="logout-button" onClick={logoutAccount}>退出账户</button></div>
       </header>
 
       <section className="hero">
