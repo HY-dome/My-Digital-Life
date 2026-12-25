@@ -58,3 +58,7 @@ def test_bvh_rejects_invalid_leaf_size_and_non_finite_query():
     bvh = build_triangle_mesh_bvh(surface)
     with pytest.raises(SurfaceGeometryError, match="finite"):
         closest_point_on_bvh(bvh, [0, float("nan"), 0])
+    with pytest.raises(SurfaceGeometryError, match="finite"):
+        closest_point_on_bvh(bvh, [0, 10**1000, 0])
+    with pytest.raises(SurfaceGeometryError, match="finite"):
+        segment_bvh_intersection(bvh, [0, 0, 0], [0, 10**1000, 1])
