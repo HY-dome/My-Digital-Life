@@ -79,6 +79,7 @@ describe("analyzeRigStructure", () => {
       joint("arm", 2, [0, 1, 0]),
       joint("hand", 1, [0, 0.5, 0])
     );
+    expect(() => analyzeRigStructure(cycle, source, [])).toThrow(/cycle/);
   });
 });
 
