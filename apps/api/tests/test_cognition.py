@@ -316,7 +316,7 @@ def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
     with SessionLocal() as db:
         owner = UserRecord(
             user_id=str(uuid4()),
-            username="review-owner",
+            username=f"review-{uuid4()}",
             password_hash="test-only",
             is_active=True,
         )
@@ -365,6 +365,12 @@ def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
     entity_id = life.entity_id
     proposal_id = proposal.proposal_id
     cycle_id = cycle.cycle_id
+
+    admin_review = client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
+        json={"decision": "approved"},
+    )
+    assert admin_review.status_code == 403
 
     approved = owner_client.post(
         f"/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review",
