@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm
+from app.ai.muscle_dynamics import configure_muscle_profile, _estimate_geometric_moment_arm, _force_velocity_factor
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -249,3 +249,24 @@ def test_geometric_moment_arm_rejects_zero_rotation_axis():
             pivot_m=[0, 0, 0], axis_world=[0, 0, 0],
             origin_moves=False, insertion_moves=True,
         )
+
+
+def test_force_velocity_factor_is_isometric_at_zero_velocity():
+    assert _force_velocity_factor(0.0, 0.1) == pytest.approx(1.0)
+
+
+def test_force_velocity_factor_reduces_shortening_force_and_reaches_zero_at_limit():
+    assert _force_velocity_factor(-0.5, 0.1) == pytest.approx(0.5)
+    assert _force_velocity_factor(-1.0, 0.1) == pytest.approx(0.0)
+
+
+def test_force_velocity_factor_increases_lengthening_force_with_a_hard_cap():
+    assert 1.0 < _force_velocity_factor(0.025, 0.1) < 1.5
+    assert _force_velocity_factor(10.0, 0.1) == pytest.approx(1.5)
+
+
+def test_force_velocity_factor_rejects_non_finite_velocity():
+    from app.ai.muscle_dynamics import MuscleDynamicsError
+
+    with pytest.raises(MuscleDynamicsError, match="finite number"):
+        _force_velocity_factor(float("nan"), 0.1)
