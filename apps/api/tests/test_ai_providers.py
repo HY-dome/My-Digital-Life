@@ -191,3 +191,33 @@ def test_audio_perception_input_requires_bounded_duration():
     payload["duration_ms"] = 30_001
     with pytest.raises(ValidationError):
         PerceptionInput.model_validate(payload)
+
+
+def test_perception_findings_cannot_promote_inference_to_observed_fact():
+    from pydantic import ValidationError
+    from app.ai.contracts import PerceptionFinding
+
+    observed = PerceptionFinding(
+        kind="observation",
+        statement="A chair-like shape is visible.",
+        confidence=0.7,
+        uncertainty="partially occluded",
+        evidence_status="unverified_observation",
+    )
+    inferred = PerceptionFinding(
+        kind="inference",
+        statement="The object may be a chair.",
+        confidence=0.6,
+        uncertainty="shape is ambiguous",
+        evidence_status="model_inference",
+    )
+    assert observed.evidence_status == "unverified_observation"
+    assert inferred.evidence_status == "model_inference"
+
+    with pytest.raises(ValidationError):
+        PerceptionFinding(
+            kind="inference",
+            statement="The object is definitely a chair.",
+            confidence=0.99,
+            evidence_status="unverified_observation",
+        )
