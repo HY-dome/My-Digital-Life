@@ -33,8 +33,15 @@ rig or rigid-body integration.
 - Basic explicit linear-blend surface skinning is available separately in
   `surface_skinning.py`; it requires caller-supplied bind/current joint
   transforms and per-vertex weights. It is not an anatomical skin model.
-- No tendon wrapping, sliding, friction, or bone-surface constraint is
-  implemented yet.
+- A one-sided bone-surface clearance primitive is available in
+  `surface_constraints.py`. It queries a bone BVH and pushes surface vertices
+  along caller-supplied outward directions to satisfy a minimum signed gap.
+  It is a position correction only: it does not infer anatomical inside/outside,
+  distribute strain, preserve volume, solve contact forces, or prevent all
+  self-intersections. Direction fields must be validated against the chosen
+  anatomical asset before use.
+- No tendon wrapping, sliding, friction, or full deformable contact solver is
+  implemented.
 - Geometry must be supplied from an explicitly verified asset/topology path.
   Vertex-count equality alone is not proof of mesh correspondence.
 - The implementation is sandbox-only and is not a controller for real bodies
