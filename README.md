@@ -55,7 +55,7 @@ tests/
 
 ## Quick start
 
-The development environment is being assembled in stages. See [MHR Runtime Service](documentation/MHR_RUNTIME_SERVICE.md) for the optional isolated CPU inference worker. See [Container Deployment](documentation/CONTAINER_DEPLOYMENT.md) for the Docker Compose stack, [Development](documentation/DEVELOPMENT.md) for current setup, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the isolated human-model export procedure.
+Start the local stack with Docker Compose from the repository root: `docker compose --env-file .env.example up --build`, then open `http://127.0.0.1:8080`. The default port binding is localhost-only. The optional MHR inference worker requires separately obtained, license-compliant assets; start it with `docker compose --env-file .env.example --profile mhr up --build` after placing the expected files under `runtime-assets/mhr/assets/`. See [MHR Runtime Service](documentation/MHR_RUNTIME_SERVICE.md) for the isolated CPU inference worker, [Container Deployment](documentation/CONTAINER_DEPLOYMENT.md) for the Compose stack, [Development](documentation/DEVELOPMENT.md) for local setup and test commands, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the export procedure.
 
 ## Safety
 
