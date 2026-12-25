@@ -106,6 +106,7 @@ def test_context_builder_uses_scoped_relevant_nonexpired_memories_and_goals():
 
 
 def test_context_builder_validates_entity_objective_and_limits():
+    entity_id = create_life()
     with SessionLocal() as db:
         try:
             build_cognition_context(db, entity_id="missing-life", objective="Observe")
@@ -114,10 +115,16 @@ def test_context_builder_validates_entity_objective_and_limits():
         else:
             raise AssertionError("missing entity must be rejected")
 
-        entity_id = create_life()
         try:
             build_cognition_context(db, entity_id=entity_id, objective=" ")
         except CognitionContextError as error:
             assert "Objective" in str(error)
         else:
             raise AssertionError("empty objective must be rejected")
+
+        try:
+            build_cognition_context(db, entity_id=entity_id, objective="Observe", memory_limit=13)
+        except CognitionContextError as error:
+            assert "limits" in str(error)
+        else:
+            raise AssertionError("excessive context limit must be rejected")
