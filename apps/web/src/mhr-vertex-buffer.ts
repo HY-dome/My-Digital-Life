@@ -85,6 +85,8 @@ export function updateMhrVertexPositions(
   } else {
     geometry.setAttribute("position", new THREE.BufferAttribute(values, 3));
   }
+  // The deformed positions invalidate shading normals as well as bounds.
+  geometry.computeVertexNormals();
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
