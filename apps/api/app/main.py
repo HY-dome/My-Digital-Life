@@ -34,6 +34,16 @@ async def require_api_bearer_token(request: Request, call_next):
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
         return await call_next(request)
+    if request.url.path.endswith("/media"):
+        # Multipart parsing happens before the endpoint receives UploadFile.
+        # Require a bounded Content-Length to prevent unbounded parser spooling.
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
     if request.url.path in {"/api/v1/auth/register", "/api/v1/auth/login"}:
         return await call_next(request)
 
