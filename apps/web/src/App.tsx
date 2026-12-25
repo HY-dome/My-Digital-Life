@@ -280,7 +280,7 @@ export default function App() {
         </aside>
       </section>
 
-      {life && <SensorCapturePanel />}
+      {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
       <section className="lower-grid">
         <div className="panel controls">
