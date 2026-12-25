@@ -38,3 +38,10 @@ Add durable agent-run and proposal audit records with migration support, explici
 The internal `apply_simulated_experience` rule engine accepts only allowlisted simulator events and requires a stable event ID plus simulation and observation provenance. Fixed, bounded rules update motivational drives; a verified goal-step event may advance only an active goal by at most 0.25 per event. Every event writes an immutable feedback record and a drive revision event in the same transaction. Replayed event IDs are idempotent; reuse with a different payload is rejected.
 
 The normal LLM cognition cycle does not call this service and cannot supply arbitrary drive deltas. The simulator/integration layer must call it only after validating a completed sandbox event. Recent feedback evidence and before/after state are included in the next cognition context. No HTTP route or real-world actuator is exposed.
+
+
+## Persistent simulation world
+
+The internal simulation_world service stores sandbox sessions, typed world objects, bounded JSON observations, and allowlisted events. An event is accepted only when every observation ID resolves to a persisted observation in the same simulation and entity. Events are stored before feedback application and exact retries are idempotent. Session transitions are explicit; observations and objects can only be added while the session is running.
+
+The cognition context reads only the latest active simulation for the requested entity, with hard limits of 20 objects, 12 observations, and 12 events. No HTTP endpoint, public event ingestion, real-world sensor, or actuator is exposed. This is a persistent world-state/event foundation, not yet a 3D renderer or physics engine.
