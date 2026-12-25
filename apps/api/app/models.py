@@ -561,3 +561,42 @@ class MuscleActivationFrameRecord(Base):
     force_n: Mapped[float] = mapped_column(Float, nullable=False)
     torque_nm: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class JointDynamicsProfileRecord(Base):
+    __tablename__ = "joint_dynamics_profiles"
+    __table_args__ = (
+        UniqueConstraint("rig_id", "joint_name", name="uq_joint_dynamics_rig_joint"),
+        Index("ix_joint_dynamics_profiles_entity_rig", "entity_id", "rig_id"),
+    )
+
+    profile_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    joint_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    inertia_kg_m2: Mapped[list] = mapped_column(JSON, nullable=False)
+    damping_nm_s_rad: Mapped[list] = mapped_column(JSON, nullable=False)
+    max_torque_nm: Mapped[list] = mapped_column(JSON, nullable=False)
+    max_speed_rad_s: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class JointDynamicsFrameRecord(Base):
+    __tablename__ = "joint_dynamics_frames"
+    __table_args__ = (
+        UniqueConstraint("profile_id", "revision", name="uq_joint_dynamics_frame_revision"),
+        CheckConstraint("revision >= 1", name="ck_joint_dynamics_frame_revision"),
+        Index("ix_joint_dynamics_frames_entity_created", "entity_id", "created_at"),
+    )
+
+    frame_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("joint_dynamics_profiles.profile_id", ondelete="CASCADE"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    applied_torque_nm: Mapped[list] = mapped_column(JSON, nullable=False)
+    angle_xyz_rad: Mapped[list] = mapped_column(JSON, nullable=False)
+    angular_velocity_xyz_rad_s: Mapped[list] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
