@@ -11,7 +11,8 @@ The API has moved from a process-local `_lives` dictionary to SQLAlchemy-backed 
 - PostgreSQL is the Docker Compose database; SQLite is the local development/test backend.
 - Alembic owns PostgreSQL schema evolution and the API container applies migrations before Uvicorn starts.
 - `lives` persists entity identity, lifecycle status, autonomy gate, revision, last action, and active execution metadata.
-- `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.\n- `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
+- `execution_events` records queued/running/paused/completed/failed/cancelled transitions with execution IDs, monotonic revisions, timestamps, and optional detail. Overlapping actions are rejected while an execution is queued, running, or paused.
+- `memory_records` stores typed episodic, semantic, procedural, and autobiographical memories with working/short-term/long-term tiers, retention expiry, importance/confidence, structured context, recall counts, and archive status. Terminal action outcomes automatically produce short-term episodic records.
 - A unique constraint prevents duplicate event revisions for the same execution.
 - Reset clears the active execution pointer but preserves prior execution history.
 - API tests now include a fresh-session persistence check, single-active-execution enforcement, and memory create/search/recall/archive/expiry/timezone/action-outcome capture cases.
