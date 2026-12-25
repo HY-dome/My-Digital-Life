@@ -1,5 +1,6 @@
 import type { HumanModelAdapter, PoseSnapshot } from "./human-model-adapter";
 import { buildRetargetPose, type RigRetargetConfig } from "./rig-retargeter";
+import type { TimestampedRigPoseBuffer } from "./timestamped-rig-pose-buffer";
 
 /**
  * Runs the approved rig retargeter and applies its local meter transforms to a
@@ -37,4 +38,28 @@ export function applyRetargetedRigPose(
     },
     joints
   });
+}
+
+
+/**
+ * Samples a timestamped source-rig buffer and applies the retargeted pose.
+ * Returns null when the buffer cannot provide a safe sample (startup, gap,
+ * or extrapolation); it never reuses a stale pose implicitly.
+ */
+export function applyBufferedRetargetedRigPose(
+  adapter: HumanModelAdapter,
+  config: RigRetargetConfig,
+  buffer: TimestampedRigPoseBuffer,
+  renderTimestampMs: number
+): { applied: string[]; missing: string[] } | null {
+  if (!buffer || typeof buffer.sample !== "function") {
+    throw new Error("A timestamped rig pose buffer is required");
+  }
+  const sample = buffer.sample(renderTimestampMs);
+  if (!sample) return null;
+  return applyRetargetedRigPose(
+    adapter,
+    { ...config, sourceCurrent: sample.skeleton },
+    sample.timestampMs
+  );
 }
