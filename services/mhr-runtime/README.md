@@ -15,6 +15,16 @@ mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 
 The command pins the asset release to `v1.2.2`, matching the `mhr==1.2.2` Python package and the upstream source commit recorded in this project. The downloader extracts files into `runtime-assets/mhr/assets/`. The runtime expects `rig.npz` and `lod1.npz` there. For converted LOD assets, the upstream downloader checks each downloaded bundle against the SHA-256 values in that release’s manifest before extraction. Do not omit `--release v1.2.2`: the downloader otherwise defaults to `latest`, which could silently pair newer assets with the pinned runtime package.
 
+After the download completes, run the project's local preflight from the repository root:
+
+```bash
+python tools/verify_mhr_runtime_assets.py \
+  --assets runtime-assets/mhr/assets \
+  --json-out runtime-assets/mhr-preflight.json
+```
+
+This loads the pinned MHR package through the same runtime adapter, performs a neutral-pose inference, checks the 127-joint output and vertex count, and records SHA-256 hashes for the two required NPZ files. It does not download files or copy model assets into Git. A successful preflight is a runtime smoke test, not a visual/anatomical or legal acceptance decision.
+
 Do not commit downloaded weights. Preserve the release manifest and review the exact model-asset terms before redistribution. The MHR repository declares Apache-2.0 for its source; this project does not assume that the source license automatically grants redistribution rights for every separately distributed asset.
 
 ## Start
