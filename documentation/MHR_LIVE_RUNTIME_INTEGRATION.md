@@ -75,3 +75,10 @@ The MHR runtime is a model-evaluation service, not the authority for life autono
 The official MHR repository describes 45 identity coefficients, 204 pose/model parameters and 72 facial-expression coefficients. The documented typical ranges are approximately -3..3 for identity and -1..1 for expression. These are model parameter ranges, not generic glTF morph-target constraints.
 
 The official Web Viewer README documents Python 3.12+, Node/npm, a local Flask server, official MHR model assets and a Three.js browser client. It binds to 127.0.0.1 by default. The upstream repository declares Apache-2.0 for its code, but each model asset and downloadable release component still requires its own terms review.
+
+
+## Native MHR surface rendering path
+
+The runtime now exposes the model's native triangle topology separately from per-frame deformation data. The browser-side `MhrTopologyClient` creates a persistent indexed `BufferGeometry`; each accepted deformation response can then update its position attribute. This is the preferred first browser-rendering path because it displays the evaluated MHR surface directly and avoids pretending that the repository's missing placeholder GLB is a compatible target rig.
+
+The independent GLTF path remains useful for licensed third-party characters, but only after explicit MHR-to-target joint calibration and visual validation. Do not combine already-deformed MHR vertices with a second skinning pass on a target GLTF mesh.
