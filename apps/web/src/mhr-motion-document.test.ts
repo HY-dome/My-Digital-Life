@@ -16,7 +16,8 @@ const frame = (timeMs: number, identity = 0) => ({
 const clip: MhrMotionClip = { version: 1, durationMs: 1000, keyframes: [frame(0), frame(1000, 1)] };
 const family = "MHR v1.2.2";
 const validLimits = Array.from({ length: 204 }, () => ({ bounded: true, min: -3, max: 3 }));
-const validation = { identityMin: -3, identityMax: 3, poseLimits: validLimits };
+const poseParameterNames = Array.from({ length: 204 }, (_, index) => `pose_${index}`);
+const validation = { identityMin: -3, identityMax: 3, poseLimits: validLimits, poseParameterNames };
 
 describe("MHR motion JSON document", () => {
   it("exports a versioned, self-describing document with copied coefficient arrays", () => {
@@ -26,7 +27,9 @@ describe("MHR motion JSON document", () => {
       family,
       identityCoefficientCount: 45,
       poseParameterCount: 204,
-      faceExpressionCount: 72
+      faceExpressionCount: 72,
+      identityCoefficientRange: { min: -3, max: 3 },
+      poseParameterNames
     });
     expect(document.keyframes).not.toBe(clip.keyframes);
     expect(serializeMhrMotionDocument(clip, family, validation)).toContain('"schema": "mhr-motion-clip/v1"');
@@ -59,7 +62,17 @@ describe("MHR motion JSON document", () => {
     const document = createMhrMotionDocument(clip, family, validation);
     const limits = Array.from({ length: 204 }, () => ({ bounded: true, min: -0.25, max: 0.25 }));
     const outside = { ...document, keyframes: [frame(0), { ...frame(1000), modelParameters: Array(204).fill(0.5) }] };
-    expect(() => parseMhrMotionDocument(JSON.stringify(outside), family, { identityMin: -3, identityMax: 3, poseLimits: limits })).toThrow(/explicit MHR range/);
+    expect(() => parseMhrMotionDocument(JSON.stringify(outside), family, { identityMin: -3, identityMax: 3, poseLimits: limits, poseParameterNames })).toThrow(/explicit MHR range/);
+  });
+
+  it("rejects a clip created for a different pose parameter mapping", () => {
+    const document = createMhrMotionDocument(clip, family, validation);
+    const otherNames = [...poseParameterNames];
+    otherNames[17] = "different_parameter";
+    expect(() => parseMhrMotionDocument(JSON.stringify(document), family, {
+      ...validation,
+      poseParameterNames: otherNames
+    })).toThrow(/does not match/);
   });
 
   it("requires complete active runtime limits before import", () => {
