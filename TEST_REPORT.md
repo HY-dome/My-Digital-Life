@@ -199,3 +199,8 @@ A verification record must include the exact commit, command, environment, date,
 - All five jobs concluded `failure`; each returned `steps: null` and `logs_url: null`. There is still no command-level evidence for migrations, API tests, frontend build, asset audit, MHR tests, or container checks.
 - The latest source inspection confirms the ORM now contains MemoryEmbeddingRecord and a syntactically complete UserSessionRecord declaration. This is a source inspection, not a substitute for a successful Python compile or migration run.
 - At inspection, `develop` was 797 commits ahead of `main` and 0 behind. `main` remains untouched.
+
+## Retrieval integrity follow-up
+
+- Hybrid retrieval tests now use actual SHA-256 fingerprints of indexed memory text; stale vectors are ignored when memory content changes.
+- Added coverage for indexer refresh after content changes and lexical fallback for stale vector hashes. External embedding providers are opt-in and receive memory text only when an explicit caller invokes the indexer.
