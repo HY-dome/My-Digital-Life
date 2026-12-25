@@ -32,3 +32,10 @@ The viewport prefers the cloud record, falls back to its local copy when cloud a
 2. Add action-specific semantic checks and pose-target evidence.
 3. Add authenticated, runtime-measured pose telemetry so completion is not inferred from animation playback alone.
 4. Keep hardware actuation disabled until independent physical safety validation exists.
+
+
+## Final-frame pose evidence boundary
+
+When an action clip reaches its final keyframe, the browser records the skeleton returned by the MHR deformation response: capture time, frame time, joint count, and root-joint transform. The execution result and plan-step detail retain a compact description of this response.
+
+This evidence means only that the MHR runtime returned and accepted a final deformation response. It does **not** establish that WALK, SIT, STAND, WAVE, TURN, LOOK, or IDLE reached a semantically correct target pose. No action-specific target skeleton, calibrated tolerance, or independent pose verifier is configured yet. The result therefore remains explicitly marked **pose verification: unverified**. Animation completion must not be described as verified physical action completion.
