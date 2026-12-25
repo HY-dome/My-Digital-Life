@@ -36,6 +36,15 @@ The same test suite runs as the dedicated `human-asset-audit` job in GitHub Acti
 - Mesh count and maximum morph-target count.
 - Animation count and names.
 - Scene/node counts and declared extensions.
+- Node, mesh and skin indices; unique joints; valid skeleton ancestry; inverse-bind accessor type/count.
+- Node hierarchy integrity (no cycles, duplicate children or multiple parents) and valid scene roots.
+- Primitive attribute/index/material and morph-target accessor references.
+- Animation sampler/channel references, target nodes and interpolation values.
+- Accessor and bufferView references, plus embedded GLB BIN-buffer length consistency.
+
+## Structural reference validation
+
+The auditor rejects invalid cross-references before it reports an asset as structurally valid. This includes skin joints and skeleton ancestry, skinned node mesh/skin links, node graph cycles and multiple parents, scene roots, primitive accessors, morph-target accessors, animation sampler/channel targets, and accessor/bufferView links. These checks validate index and basic type/count relationships; they do not decode every accessor payload or prove that vertex weights, geometry, animation timing, or deformation are correct.
 
 ## MHR intake profile
 
