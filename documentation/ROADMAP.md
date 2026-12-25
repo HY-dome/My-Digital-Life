@@ -49,7 +49,7 @@
 - Weather, lighting, and time interfaces
 
 ## v0.5.0 — Body dynamics
-- [ ] Articulated rig persistence, MHR global-to-local conversion, joint limits and forward kinematics (implemented; CI verification pending)
+- [ ] Articulated rig persistence, MHR global-to-local conversion, joint limits, forward kinematics and quaternion keyframe interpolation (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
 - [ ] Balance, contact, and manipulation experiments
 
