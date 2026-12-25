@@ -204,7 +204,7 @@ def _estimate_profile_geometric_moment_arm(
     axis_world = _rotate(list(rotation), axis_local)
     origin = _attachment(transforms[origin_joint], _vector(origin_offset_m, "origin_offset_m"))
     insertion = _attachment(transforms[insertion_joint], _vector(insertion_offset_m, "insertion_offset_m"))
-    pivot = _vector(target_transform.get("global_position_m"), "target pivot")
+    pivot = _vector(target_transform.get("global_position_m"), "target pivot", maximum=100000.0)
     return _estimate_geometric_moment_arm(
         origin, insertion, pivot, axis_world,
         origin_moves=_joint_moves_with_target(hierarchy, origin_joint, target_joint),
