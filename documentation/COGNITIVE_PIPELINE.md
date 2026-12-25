@@ -84,3 +84,10 @@ This is a rotational sandbox approximation only. It does not solve full multibod
 Each rig can be assigned an explicit rigid-body mass, collision radius, restitution and friction profile. A bounded sandbox step integrates linear velocity and root position under a configured gravity vector, then resolves contact against a static horizontal ground plane by clamping the sphere proxy against penetration, calculating a normal impulse, and limiting tangential friction impulse. The root translation is persisted with the body pose and applied to every joint's world-space transform. Cognition receives the resulting root position, linear velocity and ground-contact state as proprioceptive context.
 
 This is a single-body translational approximation with a sphere proxy and one static plane. It does not provide body-body collision, angular rigid-body dynamics, articulated contact solving, realistic foot geometry, center-of-mass estimation, or validated anatomical mass properties. World gravity defaults to `[0, -9.81, 0]`; `gravity_xyz_m_s2` and `ground_plane_y_m` can be explicitly supplied in simulation world state. No physical hardware is connected.
+
+
+## Center of mass and balance perception
+
+A per-rig balance profile explicitly assigns mass and a local center-of-mass offset to selected joints, and names the joints that may serve as support points. Evaluation transforms each segment COM through the latest global joint transform, computes the mass-weighted whole-body center of mass, identifies support joints at or below the configured ground-contact tolerance, constructs their convex hull in the horizontal plane, and computes a signed distance margin from the projected COM to the support region. The append-only result records the exact pose revision used and is included in cognition context.
+
+This is a static geometric balance estimate. It does not infer body segment masses from anatomy, solve dynamic contact or friction, compute center of pressure, predict falls, or generate corrective actions. One or two support points use a configured support radius as a simplified tolerance; three or more points use the convex support polygon.
