@@ -75,7 +75,11 @@ export function resolveMhrActionBinding(
   if (binding.action !== actionId || typeof binding.clipId !== "string" || !binding.clipId.trim() ||
       typeof binding.modelFamily !== "string" || !binding.modelFamily.trim() ||
       !["runtime-capture", "validated-import"].includes(binding.source) ||
-      !["repeat", "once"].includes(binding.loop) || typeof binding.returnToIdle !== "boolean") {
+      !["repeat", "once"].includes(binding.loop) || typeof binding.returnToIdle !== "boolean" ||
+      !binding.semanticReview || binding.semanticReview.status !== "human-reviewed" ||
+      typeof binding.semanticReview.reviewer !== "string" || !binding.semanticReview.reviewer.trim() ||
+      typeof binding.semanticReview.reviewedAt !== "string" || !Number.isFinite(Date.parse(binding.semanticReview.reviewedAt)) ||
+      typeof binding.semanticReview.notes !== "string" || !binding.semanticReview.notes.trim()) {
     return { available: false, action, reason: "invalid-binding", detail: "Action binding metadata is incomplete or inconsistent." };
   }
   if (binding.modelFamily !== metadata.modelFamily) {
