@@ -23,8 +23,7 @@ function config() {
 
 describe("buildRetargetPose", () => {
   it("maps identity motion to the exact target rest pose", () => {
-    const c = config();
-    const result = buildRetargetPose(c);
+    const result = buildRetargetPose(config());
     expect(result.map((j) => j.position)).toEqual([[1, 0, 0], [0, 2, 0]]);
     expect(result[0].quaternion).toEqual(I);
     expect(result[1].quaternion).toEqual(I);
@@ -33,17 +32,23 @@ describe("buildRetargetPose", () => {
   it("accepts explicit mapping entries in any order", () => {
     const c = config();
     c.mappings.reverse();
-    const result = buildRetargetPose(c);
-    expect(result.map((j) => j.name)).toEqual(["pelvis", "upperArm"]);
+    expect(buildRetargetPose(c).map((j) => j.name)).toEqual(["pelvis", "upperArm"]);
   });
 
-  it("maps rotation deltas relative to source rest onto target rest rotation", () => {
+  it("maps a rest-relative rotation delta onto a non-identity target rest rotation", () => {
     const c = config();
-    const quarter = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as [number, number, number, number];
-    c.sourceCurrent.joints[1].quaternion = quarter;
+    const sourceRestRotation = [0, Math.SQRT1_2, 0, Math.SQRT1_2] as [number, number, number, number];
+    const delta = [0, 0, Math.SQRT1_2, Math.SQRT1_2] as [number, number, number, number];
+    const targetRestRotation = [Math.SQRT1_2, 0, 0, Math.SQRT1_2] as [number, number, number, number];
+    c.sourceRest.joints[1].quaternion = sourceRestRotation;
+    const sourceRestQ = new (awaitQuaternion())(...sourceRestRotation);
+    const deltaQ = new (awaitQuaternion())(...delta);
+    c.sourceCurrent.joints[1].quaternion = sourceRestQ.multiply(deltaQ).toArray() as [number, number, number, number];
+    c.targetRest.joints[1].quaternion = targetRestRotation;
     const result = buildRetargetPose(c);
-    expect(result[1].quaternion[2]).toBeCloseTo(Math.SQRT1_2);
-    expect(result[1].quaternion[3]).toBeCloseTo(Math.SQRT1_2);
+    const expected = new (awaitQuaternion())(...targetRestRotation)
+      .multiply(new (awaitQuaternion())(...delta)).normalize().toArray();
+    result[1].quaternion.forEach((v, i) => expect(v).toBeCloseTo(expected[i]));
   });
 
   it("converts rotation and root translation through the declared basis", () => {
@@ -54,7 +59,6 @@ describe("buildRetargetPose", () => {
     const result = buildRetargetPose(c);
     expect(result[0].position[0]).toBeCloseTo(1);
     expect(result[0].position[1]).toBeCloseTo(1);
-    // A +90 degree basis around Z maps a +90 degree source Z delta unchanged.
     expect(result[1].quaternion[2]).toBeCloseTo(Math.SQRT1_2);
   });
 
@@ -67,16 +71,25 @@ describe("buildRetargetPose", () => {
     expect(result[1].position).toEqual([0, 2, 0]);
   });
 
-  it("rejects missing mappings, duplicate targets, and parent mismatch", () => {
+  it("rejects missing mappings, duplicate targets, and mapped hierarchy mismatch", () => {
     const c = config();
     c.mappings[1].source = "missing";
     expect(() => buildRetargetPose(c)).toThrow(/Missing source joint/);
     const d = config();
     d.mappings[1].target = "pelvis";
     expect(() => buildRetargetPose(d)).toThrow(/one-to-one/);
-    const e = config();
-    e.targetRest.joints[1].parentIndex = -1;
-    expect(() => buildRetargetPose(e)).toThrow(/exactly one root/);
+
+    const sourceRest = rig(joint("root", -1), joint("arm", 0), joint("hand", 1));
+    const sourceCurrent = rig(joint("root", -1), joint("arm", 0), joint("hand", 1));
+    const targetRest = rig(joint("pelvis", -1), joint("upperArm", 0), joint("handTarget", 0));
+    expect(() => buildRetargetPose({
+      sourceRest, sourceCurrent, targetRest, sourceToTargetBasis: I,
+      mappings: [
+        { source: "root", target: "pelvis", translationScale: 1, allowTranslation: true },
+        { source: "arm", target: "upperArm", translationScale: 1, allowTranslation: false },
+        { source: "hand", target: "handTarget", translationScale: 1, allowTranslation: false }
+      ]
+    })).toThrow(/Mapped parent hierarchy mismatch/);
   });
 
   it("rejects invalid quaternions, non-finite values and mismatched source topology", () => {
@@ -89,5 +102,11 @@ describe("buildRetargetPose", () => {
     const e = config();
     e.sourceCurrent.joints[1].parentIndex = -1;
     expect(() => buildRetargetPose(e)).toThrow(/exactly one root|does not match/);
+    expect(() => buildRetargetPose({ ...config(), mappings: undefined as never }))
+      .toThrow(/explicit mappings array/);
   });
 });
+
+// Keep the test's quaternion math on the same Three.js convention as production.
+import * as THREE from "three";
+function awaitQuaternion() { return THREE.Quaternion; }
