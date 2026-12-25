@@ -105,3 +105,8 @@ The control is deliberately explicit (select, adjust, apply) so slider movement 
 The MHR service derives the 204 pose input names from the pinned package's `character_torch.parameter_transform.parameter_names`, and derives limits from `character_torch.parameter_limits`. The 204 input dimensions are transformed into the local joint parameter vector by MHR's official parameter-transform matrix; they must not be relabeled as arbitrary per-joint Euler angles. Per-parameter joint influence lists are computed from the non-zero rows of that matrix against the official 127-joint skeleton.
 
 The browser exposes one named pose parameter at a time and sends a single explicit inference when the user presses APPLY POSE PARAMETER. Existing pose and expression coefficient vectors are retained between edits. This is a low-level model control surface, not a semantic action library or continuous animation system. Without installed model assets, the metadata endpoint reports that pose metadata is unavailable rather than inventing names or ranges.
+
+
+## Identity coefficient control
+
+The native viewport exposes the 45 MHR identity/body-shape coefficients using the official [-3, 3] coefficient range. These are latent shape blendshape coefficients, not named anatomical measurements such as height, shoulder width or weight. Each explicit Apply action performs one inference while preserving the current 204 pose parameters and 72 facial-expression coefficients. The three coefficient groups are kept separate in the request and in browser state.
