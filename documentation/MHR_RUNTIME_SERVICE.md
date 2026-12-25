@@ -102,3 +102,9 @@ The web client now includes `apps/web/src/three-rig-inspector.ts` with two disti
 
 Use the bind-pose path for retargeter rest data, not the current-pose inspector. The caller must choose the exact `Skeleton` associated with the target skinned mesh; a scene may contain multiple independently bound skeletons. Both paths reject duplicate/empty bone names and invalid transforms. Tests cover hierarchy extraction, intermediary nodes, current versus stored bind pose, root transforms, and invalid skeleton metadata. This still does not infer MHR-to-GLB joint mappings or activate retargeting in the viewport.
 
+## Review-only joint mapping suggestions
+
+The web client includes `apps/web/src/joint-mapping-suggestions.ts`. It compares normalized bone names, known naming aliases, and laterality markers to produce ranked candidate pairs for a human to review. Exact normalized names are marked high-confidence; known aliases are review-only; weak token matches are explicitly marked weak. Left/right mismatches are excluded.
+
+These suggestions are not anatomical proof and are not automatically converted into `RigJointMapping` entries. In particular, common labels such as `arm`, `spine`, or `root` can refer to different anatomical levels across rigs. A reviewer must verify the actual bones, hierarchy, rest orientation, and segment lengths before authoring an explicit mapping. The suggestion utility is intentionally separate from `buildRetargetPose` and does not enable viewport retargeting. Tests cover normalization, aliases, laterality, ambiguous candidates, custom aliases, and invalid names.
+
