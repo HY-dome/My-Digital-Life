@@ -45,7 +45,7 @@ export default function App() {
       if (!response.ok) throw new Error(data.detail ?? "Reset failed");
       setLife(data as LifeState);
       setActionRequest({ requestId: crypto.randomUUID(), action: "RESET" });
-      setMessage("实例已重置；3D 视口已收到停止请求，自主模式仍然关闭");
+      setMessage("实例已重置；3D 安全门禁已重新开放，自主模式仍然关闭");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "重置失败");
     } finally {
@@ -147,7 +147,8 @@ export default function App() {
           {!life ? <button className="primary wide" disabled={busy} onClick={createLife}><Play size={15}/> {busy ? "INITIALIZING..." : "创建数字生命实例"}</button> : <>
             <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
             <div className="safety-actions">
-              <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED"}><Pause size={14}/> PAUSE</button>
+              {life.status === "PAUSED" && <button onClick={() => command("RESUME")} disabled={busy}><Play size={14}/> RESUME</button>}
+              <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED" || life.status === "PAUSED"}><Pause size={14}/> PAUSE</button>
               <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>
               <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
             </div>
