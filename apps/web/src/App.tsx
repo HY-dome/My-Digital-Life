@@ -19,16 +19,24 @@ type LifeState = {
 const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
 
 export default function App() {
+  const [apiToken, setApiToken] = useState("");
+  const [tokenInput, setTokenInput] = useState("");
   const [life, setLife] = useState<LifeState | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
   const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
   const executionSyncRef = useRef<Promise<void>>(Promise.resolve());
 
+  async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${apiToken}`);
+    return fetch(input, { ...init, headers });
+  }
+
   async function createLife() {
     setBusy(true);
     try {
-      const response = await fetch("/api/v1/life", { method: "POST" });
+      const response = await apiFetch("/api/v1/life", { method: "POST" });
       if (!response.ok) throw new Error("API unavailable");
       const state = await response.json() as LifeState;
       setLife(state);
@@ -44,7 +52,7 @@ export default function App() {
     if (!life) return;
     setBusy(true);
     try {
-      const response = await fetch(`/api/v1/life/${life.entity_id}/reset`, { method: "POST" });
+      const response = await apiFetch(`/api/v1/life/${life.entity_id}/reset`, { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Reset failed");
       setLife(data as LifeState);
@@ -62,7 +70,7 @@ export default function App() {
     setBusy(true);
     try {
       const requestId = crypto.randomUUID();
-      const response = await fetch(`/api/v1/life/${life.entity_id}/commands`, {
+      const response = await apiFetch(`/api/v1/life/${life.entity_id}/commands`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, request_id: requestId, parameters: {} })
@@ -99,7 +107,7 @@ export default function App() {
     const entityId = life?.entity_id;
     if (!entityId || (execution.status === "queued" && execution.revision === 0)) return;
     executionSyncRef.current = executionSyncRef.current.then(async () => {
-      const response = await fetch(`/api/v1/life/${entityId}/executions/${encodeURIComponent(execution.requestId)}`, {
+      const response = await apiFetch(`/api/v1/life/${entityId}/executions/${encodeURIComponent(execution.requestId)}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -119,11 +127,37 @@ export default function App() {
   useEffect(() => {
     if (!life) return;
     const timer = window.setInterval(async () => {
-      const response = await fetch(`/api/v1/life/${life.entity_id}`);
+      const response = await apiFetch(`/api/v1/life/${life.entity_id}`);
       if (response.ok) setLife(await response.json() as LifeState);
     }, 2500);
     return () => window.clearInterval(timer);
   }, [life?.entity_id]);
+
+  if (!apiToken) {
+    return (
+      <main className="shell">
+        <header className="topbar">
+          <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>SECURE SIMULATION ACCESS</small></div></div>
+          <div className="connection"><span className="pulse" /> API GATE <b>LOCKED</b></div>
+        </header>
+        <section className="hero">
+          <div className="eyebrow"><span /> AUTHENTICATED CONTROL PLANE</div>
+          <h1>安全访问 <em>数字生命</em></h1>
+          <p>请输入本地部署时配置的 API 访问令牌。令牌仅保存在当前页面内存中，刷新页面后需要重新输入。</p>
+        </section>
+        <section className="panel auth-panel">
+          <div className="panel-head"><span><Radio size={15}/> API AUTHENTICATION</span><span className="live-tag">TOKEN REQUIRED</span></div>
+          <form className="auth-form" onSubmit={(event) => { event.preventDefault(); if (tokenInput.trim().length >= 32) { setApiToken(tokenInput.trim()); setMessage("访问令牌已载入当前页面"); } }}>
+            <label htmlFor="api-token">部署 API_AUTH_TOKEN</label>
+            <input id="api-token" type="password" autoComplete="off" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)} placeholder="输入至少 32 个字符的访问令牌" />
+            <button className="primary wide" type="submit" disabled={tokenInput.trim().length < 32}>解锁控制中心</button>
+          </form>
+          <p className="auth-note">不要将令牌发送给他人、粘贴到公开页面，或保存到浏览器持久化存储。此令牌是共享部署凭据，不代表独立用户身份。</p>
+        </section>
+        <footer><span>MY DIGITAL LIFE © 2026</span><span>LOCAL ACCESS · TOKEN NOT PERSISTED</span></footer>
+      </main>
+    );
+  }
 
   return (
     <main className="shell">
