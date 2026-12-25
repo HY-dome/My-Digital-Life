@@ -1,6 +1,6 @@
 # MHR Export Workbench (separate from the application API)
 
-Status: documented build procedure; **not yet executed**. No MHR model weights or generated GLB are included in this repository.
+Status: reproducible export wrapper added; **the MHR environment and export have not yet been executed**. No MHR model weights or generated GLB are included in this repository.
 
 ## Why it is separate
 
@@ -9,10 +9,11 @@ The current API container uses Python 3.11. The current MHR project requires Pyt
 ## Upstream
 
 - Source: https://github.com/facebookresearch/MHR
+- Evaluated package release: `mhr==1.2.2`; PyPI provenance identifies upstream commit `137525d1f27011afe65e475b9b3071518d43f954`.
 - Export instructions: https://github.com/facebookresearch/MHR/tree/main/tools/mhr_export
-- License declared by the upstream repository: Apache-2.0 (verify the exact release and every downloaded asset's terms before redistribution).
+- Upstream source license: Apache-2.0. The package/source license does not automatically approve redistribution of every downloaded model asset; inspect the exact asset release notices and terms.
 
-Before starting, record an immutable upstream commit and release in the project compliance registers. Do not use a moving `main` branch as the reproducible build identity.
+Use the immutable commit above as the default reviewed source identity. The wrapper requires a full 40-character SHA and refuses to export if the checkout HEAD differs. If the upstream release is changed, review its source, exporter CLI and asset notices, then update the pin and registers together. Do not use a moving `main` branch as the reproducible build identity.
 
 ## Prepare the workbench
 
@@ -27,6 +28,33 @@ pixi run download-assets
 ```
 
 The upstream Pixi environment defines the Python 3.12 toolchain and PyMomentum dependency. The asset download is a separate action; review the asset terms and preserve the downloaded release metadata before using it.
+
+## Export with provenance capture
+
+The project wrapper `tools/export_mhr_asset.py` runs the official exporter only from the exact pinned checkout, then writes a JSON provenance record containing the source commit, command, mode, output size, SHA-256, and structural audit. It does not copy the model into the web application or approve redistribution.
+
+After preparing the MHR checkout and downloading/reviewing its assets, run from the My-Digital-Life repository root:
+
+```bash
+python tools/export_mhr_asset.py \\
+  --checkout third_party/MHR \\
+  --expected-commit 137525d1f27011afe65e475b9b3071518d43f954 \\
+  --mode rest \\
+  --output runtime-assets/mhr-rest.glb
+```
+
+For motion, supply a reviewed NPZ and explicit motion settings:
+
+```bash
+python tools/export_mhr_asset.py \\
+  --checkout third_party/MHR \\
+  --expected-commit 137525d1f27011afe65e475b9b3071518d43f954 \\
+  --mode motion --input runtime-assets/reviewed-motion.npz \\
+  --fps 30 --lod 1 \\
+  --output runtime-assets/mhr-motion.glb
+```
+
+The default provenance file is written next to the GLB as `.provenance.json`. The `--asset-terms-reviewed` flag only records the operator's attestation; it does not establish legal approval. The report deliberately keeps `redistribution_approved` false. Both rest and motion exports must pass the 127-joint and morph-target structural gates; motion mode also requires an animation channel.
 
 ## Export a rest-pose GLB
 
