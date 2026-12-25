@@ -77,6 +77,12 @@ class PerceptionInput(BaseModel):
             raise ValueError("duration_ms is only valid for audio media")
         return value
 
+    @model_validator(mode="after")
+    def audio_duration_is_required(self):
+        if self.modality == "audio" and self.duration_ms is None:
+            raise ValueError("audio media requires a bounded duration_ms")
+        return self
+
 
 class PerceptionFinding(BaseModel):
     """A model-produced interpretation that remains explicitly unverified."""
