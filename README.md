@@ -20,7 +20,7 @@ An immersive, browser-based digital-life simulation platform: a persistent virtu
 | 3D | Three.js | Character, objects, local scene |
 | API | Python, FastAPI | Lifecycle, commands, snapshots |
 | Realtime | WebSocket | State and event stream |
-| Persistence | PostgreSQL, SQLAlchemy, Alembic | Life identity/state, execution history, and typed memory records; vector search is later |
+| Persistence | PostgreSQL, SQLAlchemy, Alembic | Life identity/state, execution history, typed memories, and cognition audit recordsry records; vector search is later |
 | Cache / jobs | Redis (later milestone) | Scheduling and transient state |
 | Physics | MuJoCo adapter (later milestone) | Dynamics and contact simulation |
 | Global world | CesiumJS adapter (later milestone) | Earth-scale geography |
