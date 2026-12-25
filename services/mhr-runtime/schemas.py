@@ -27,4 +27,6 @@ class PoseSensitivityRequest(BaseModel):
     def finite_delta(cls, value: float) -> float:
         if not math.isfinite(value):
             raise ValueError("Pose sensitivity delta must be finite")
+        if abs(value) < 1e-8:
+            raise ValueError("Pose sensitivity delta magnitude must be at least 1e-8 for numerical stability")
         return value
