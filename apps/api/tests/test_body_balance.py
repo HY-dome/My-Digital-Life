@@ -3,12 +3,12 @@ from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import register_body_rig, apply_body_pose
 from app.ai.body_balance import (
-    BodyBalanceError, configure_body_balance, evaluate_body_balance,
+    BodyBalanceError, configure_body_balance, evaluate_body_balance, propose_balance_correction,
 )
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyBalanceFrameRecord
+from app.models import BodyBalanceFrameRecord, BodyPoseRecord
 
 
 client = TestClient(app, headers={
@@ -139,3 +139,104 @@ def test_balance_configuration_rejects_unknown_joints_and_cross_entity_access():
                 simulation_id=other_simulation["simulation_id"],
                 rig_id=rig["rig_id"],
             )
+
+
+
+def test_unstable_pose_generates_bounded_review_only_correction():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[
+                {"joint_name": "pelvis", "mass_kg": 8, "local_com_offset_m": [1, 0, 0]},
+                {"joint_name": "left_foot", "mass_kg": 1},
+                {"joint_name": "right_foot", "mass_kg": 1},
+            ],
+            support_joint_names=["left_foot", "right_foot"],
+            support_radius_m=0.05,
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+        before = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
+        proposal = propose_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], control_joint_name="pelvis",
+            gain=0.5, max_correction_rad=0.2,
+        )
+        after = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
+        from app.models import BalanceControlProposalRecord
+        stored = db.query(BalanceControlProposalRecord).filter_by(
+            proposal_id=proposal["proposal_id"],
+        ).one()
+    assert proposal["proposal_status"] == "pending_human_review"
+    assert proposal["side_effects_allowed"] is False
+    assert proposal["control_joint_name"] == "pelvis"
+    assert abs(proposal["correction_rad_xyz"][2]) <= 0.2
+    assert proposal["source_pose_revision"] == before.revision
+    assert after.revision == before.revision
+    assert stored.status == "pending"
+    assert stored.source_balance_revision == 1
+
+
+def test_balance_correction_requires_fresh_balance_and_known_control_joint():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[{"joint_name": "pelvis", "mass_kg": 10, "local_com_offset_m": [1, 0, 0]}],
+            support_joint_names=["left_foot", "right_foot"],
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={"pelvis": [0, 0, 0.01, 0.99995]},
+        )
+        with pytest.raises(BodyBalanceError, match="stale"):
+            propose_balance_correction(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], control_joint_name="pelvis",
+            )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+        with pytest.raises(BodyBalanceError, match="control_joint_name"):
+            propose_balance_correction(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], control_joint_name="not-a-joint",
+            )
+
+
+def test_stable_body_returns_no_correction_proposal():
+    entity_id = create_life()
+    simulation, rig = make_balance_rig(entity_id)
+    with SessionLocal() as db:
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[
+                {"joint_name": "pelvis", "mass_kg": 8},
+                {"joint_name": "left_foot", "mass_kg": 1},
+                {"joint_name": "right_foot", "mass_kg": 1},
+            ],
+            support_joint_names=["left_foot", "right_foot"],
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
+        result = propose_balance_correction(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], control_joint_name="pelvis",
+        )
+    assert result["proposal_status"] == "no_correction_needed"
+    assert result["stable"] is True
