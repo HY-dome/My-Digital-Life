@@ -224,7 +224,7 @@ def make_test_wav(duration_ms=100):
         audio.setnchannels(1)
         audio.setsampwidth(2)
         audio.setframerate(16_000)
-        audio.writeframes(b"\\x00\\x00" * frame_count)
+        audio.writeframes(b"\x00\x00" * frame_count)
     return buffer.getvalue()
 
 
