@@ -472,12 +472,23 @@ def execute_approved_balance_correction(
     except Exception:
         db.rollback()
         raise
+    balance_after = evaluate_body_balance(
+        db, entity_id=entity_id, simulation_id=simulation_id,
+        rig_id=proposal.rig_id,
+    )
+    margin_before = float(proposal.stability_margin_before_m)
+    margin_after = float(balance_after["stability_margin_m"])
     return {
         "proposal_id": proposal.proposal_id,
         "status": proposal.status,
         "body_pose_revision": updated_pose["revision"],
         "control_joint_name": proposal.control_joint_name,
         "limit_hits": updated_pose["limit_hits"],
-        "execution_status": "sandbox_pose_updated",
+        "stability_margin_before_m": margin_before,
+        "stability_margin_after_m": margin_after,
+        "stability_margin_improved": margin_after > margin_before,
+        "post_execution_balance_revision": balance_after["revision"],
+        "post_execution_stable": balance_after["stable"],
+        "execution_status": "sandbox_pose_updated_and_remeasured",
         "external_actuators_connected": False,
     }
