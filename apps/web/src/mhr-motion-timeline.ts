@@ -213,7 +213,14 @@ export class MhrMotionPlaybackController {
 
   pause(): void {
     if (this.currentState !== "playing") return;
-    this.elapsedBeforeStart = this.elapsedMs;
+    const pauseTimestamp = this.scheduler.now();
+    const elapsed = this.elapsedBeforeStart + Math.max(0, pauseTimestamp - this.startedAt);
+    if (!Number.isFinite(pauseTimestamp) || !Number.isFinite(elapsed)) {
+      this.stop();
+      this.options.onError?.(new Error("MHR scheduler clock must return a finite timestamp"));
+      return;
+    }
+    this.elapsedBeforeStart = Math.min(this.clip.durationMs, elapsed);
     this.currentState = "paused";
     this.cancelScheduledFrame();
     this.generation += 1;
