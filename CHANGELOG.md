@@ -59,3 +59,6 @@
 - Enforce configurable per-joint angular bounds and supply latest entity-scoped body pose snapshots to cognitive context.
 
 - Add shortest-arc quaternion SLERP for continuous articulated motion between joint keyframes.
+
+- Add persisted muscle actuator profiles, first-order activation dynamics, force-length force estimates, pennation scaling and auditable joint torque proposals.
+- Include latest entity-scoped muscle activation and force state in cognitive context while keeping actuator output sandbox-only.
