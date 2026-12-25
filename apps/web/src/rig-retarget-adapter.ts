@@ -1,6 +1,7 @@
 import type { HumanModelAdapter, PoseSnapshot } from "./human-model-adapter";
 import { buildRetargetPose, type RigRetargetConfig } from "./rig-retargeter";
 import type { TimestampedRigPoseBuffer } from "./timestamped-rig-pose-buffer";
+import type { RigPosePlaybackController } from "./rig-pose-playback-controller";
 
 /**
  * Runs the approved rig retargeter and applies its local meter transforms to a
@@ -56,6 +57,30 @@ export function applyBufferedRetargetedRigPose(
     throw new Error("A timestamped rig pose buffer is required");
   }
   const sample = buffer.sample(renderTimestampMs);
+  if (!sample) return null;
+  return applyRetargetedRigPose(
+    adapter,
+    { ...config, sourceCurrent: sample.skeleton },
+    sample.timestampMs
+  );
+}
+
+
+/**
+ * Samples the playback state machine and applies its current source pose.
+ * PAUSE re-applies the held sample; STOP and unavailable samples leave the
+ * model untouched. The caller still owns the render loop and clock domain.
+ */
+export function applyPlaybackRetargetedRigPose(
+  adapter: HumanModelAdapter,
+  config: RigRetargetConfig,
+  playback: RigPosePlaybackController,
+  nowTimestampMs: number
+): { applied: string[]; missing: string[] } | null {
+  if (!playback || typeof playback.sample !== "function") {
+    throw new Error("A rig pose playback controller is required");
+  }
+  const sample = playback.sample(nowTimestampMs);
   if (!sample) return null;
   return applyRetargetedRigPose(
     adapter,
