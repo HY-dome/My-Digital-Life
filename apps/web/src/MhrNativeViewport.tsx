@@ -389,8 +389,8 @@ export default function MhrNativeViewport({
     if (motionInferenceBusy || safetyState !== "ready" || surfaceRef.current?.state !== "ready") return;
     if (playbackControllerRef.current && playbackClipRevisionRef.current === motionClipRevision) {
       setError("");
-      setPlaybackState("playing");
       playbackControllerRef.current.play();
+      setPlaybackState(playbackControllerRef.current.state);
       return;
     }
     if (!surface || !surfaceReady || poseLimits.length !== 204 || motionFrames.length < 2) {
@@ -455,8 +455,8 @@ export default function MhrNativeViewport({
     playbackClipRevisionRef.current = motionClipRevision;
     setError("");
     setTimelinePositionMs(0);
-    setPlaybackState("playing");
     controller.play();
+    setPlaybackState(controller.state);
   };
 
   const pauseMotion = () => {
@@ -464,7 +464,7 @@ export default function MhrNativeViewport({
     if (!controller) return;
     controller.pause();
     setTimelinePositionMs(controller.elapsedMs);
-    setPlaybackState("paused");
+    setPlaybackState(controller.state);
   };
 
   const stopMotion = () => {
