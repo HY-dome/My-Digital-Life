@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
-from app.ai.joint_dynamics import configure_joint_dynamics, step_body_control
+from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
@@ -92,3 +92,24 @@ def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
     assert joint_frame.angle_xyz_rad[2] == pytest.approx(joint["angle_xyz_rad"][2])
     assert latest_pose.revision == result["joint_state"]["body_pose_revision"]
     assert latest_pose.global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
+
+def test_body_control_does_not_commit_muscle_activation_without_joint_profile():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="elbow_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1], activation_tau_s=0.04,
+        )
+        with pytest.raises(JointDynamicsError, match="No joint dynamics profiles"):
+            step_body_control(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
+                delta_seconds=0.05,
+            )
+        assert db.query(MuscleActivationFrameRecord).count() == 0
