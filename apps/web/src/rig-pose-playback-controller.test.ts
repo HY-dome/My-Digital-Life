@@ -63,7 +63,7 @@ describe("RigPosePlaybackController", () => {
     controller.play();
     const sample = controller.sample(0);
     if (sample) sample.skeleton.joints[0].position[0] = 99;
-    expect(controller.sample(1)?.skeleton.joints[0].position[0]).toBe(0);
+    expect(controller.sample(0)?.skeleton.joints[0].position[0]).toBe(0);
     expect(() => controller.sample(Number.NaN)).toThrow(/clock timestamp/);
   });
 });
