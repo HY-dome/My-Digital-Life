@@ -1,6 +1,7 @@
 """Typed, proposal-only cognitive agents built on the provider-neutral router."""
 
 import json
+import time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -47,6 +48,8 @@ class AgentRun(BaseModel):
     provider: str
     model: str
     request_id: str
+    duration_ms: int = 0
+    usage: dict[str, int | float] = Field(default_factory=dict)
 
 
 _ROLE_INSTRUCTIONS = {
@@ -86,6 +89,7 @@ class AgentRunner:
             "objective": task.objective,
             "context": task.context,
         }
+        started = time.perf_counter()
         response = await self.router.complete(
             task.role,
             ModelRequest(
@@ -113,6 +117,8 @@ class AgentRunner:
             provider=response.provider,
             model=response.model,
             request_id=response.request_id or f"{task.entity_id}:{task.role}",
+            duration_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            usage=response.usage,
         )
 
 
