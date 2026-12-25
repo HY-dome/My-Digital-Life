@@ -127,9 +127,15 @@ def step_joint_dynamics(
         ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1))
         if frame is None:
             continue
-        torque = torque_by_joint.setdefault(muscle.target_joint, [0.0, 0.0, 0.0])
-        for axis in range(3):
-            torque[axis] += muscle.torque_axis_xyz[axis] * frame.torque_nm
+        contributions = frame.joint_torque_vectors_nm or {
+            muscle.target_joint: [component * frame.torque_nm for component in muscle.torque_axis_xyz]
+        }
+        for target_joint, vector in contributions.items():
+            if target_joint not in {profile.joint_name for profile in profiles}:
+                continue
+            torque = torque_by_joint.setdefault(target_joint, [0.0, 0.0, 0.0])
+            for axis in range(3):
+                torque[axis] += vector[axis]
 
     current_rotations = dict(latest_pose.requested_rotations or {})
     result_frames = []
