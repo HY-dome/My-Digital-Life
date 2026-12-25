@@ -48,3 +48,15 @@ Completed proposals are committed after each role. If a later role fails, earlie
 ## Data minimization and limits
 
 Observations and outcomes are bounded to 8,000 serialized characters each; objectives are bounded to 2,000 characters. Context snapshots are stored because they are necessary to explain what information informed a proposal. Do not place credentials, secrets, or unnecessary personal data in observations.
+
+
+## Sequential plan execution boundary
+
+- POST /api/v1/life/{entity_id}/plans/{plan_id}/execute is an explicit owner-only start operation. It requires the one-time owner approval record and revalidates the approved plan, every pending step, empty action parameters, supported MHR action names, life state, active execution state, and disabled autonomy while holding the life/plan row locks.
+- POST /api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result accepts one owner-authenticated client result with the expected execution revision. Only after a step is reported completed does the server make the next single step current. Failed or cancelled steps terminate the plan and mark remaining pending steps skipped. Stale/out-of-order revisions and terminal replay are rejected.
+- A plan receives at most one execution record. The first step becomes running; the response contains exactly one current step. The endpoint creates an orchestration record and audit event, but does not itself dispatch a physical action or claim an external side effect.
+- PAUSE, RESUME, and STOP remain owner-controlled for owner-bound lives. Emergency stop cancels the active plan execution, marks the current step cancelled, skips later steps, and prevents late results from reopening it. Plan executions cannot be completed through the older generic execution-update endpoint.
+- The web/MHR client result is explicitly recorded as client_reported_not_independently_verified. It is evidence supplied by the runtime client, not proof that a real-world movement occurred. A hardware actuator integration, trusted runtime attestation, and physical safety validation are not implemented.
+- The bootstrap/admin token cannot issue commands or report execution results for an owner-bound life. Legacy admin-created unowned simulation entities retain their existing admin-operated development workflow; plan execution itself always requires an authenticated owning account.
+
+The current executor is therefore a manually started, sequential simulation orchestration layer. It is not autonomous execution and does not yet establish a verified action-to-body feedback loop.
