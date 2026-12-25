@@ -72,3 +72,12 @@ The decision log is append-only by application contract: the review service expo
 - Activation frames require a persisted body pose and are stored as revisioned audit records.
 - Calculated joint torque vectors are sandbox proposals only; no actuator, robot, or real-world device is connected.
 - Parameters are configurable simulation assumptions, not medical or biomechanical prescriptions. The simplified force-length approximation must not be represented as a validated human physiology model.
+
+
+### Joint dynamics safety boundary
+
+- Joint dynamics must be explicitly configured for each driven joint with bounded positive inertia, bounded damping, torque and angular-speed limits.
+- Dynamics steps require a running simulation owned by the same life and a previously persisted body pose; the step interval is capped at 50 ms.
+- Muscle torque is saturated by configured per-axis limits and resulting angles are clamped to the rig's joint limits before pose persistence.
+- Joint dynamics only update sandbox pose records. They do not command hardware, robotics, avatars outside the sandbox, or real-world actuators.
+- The model is not a validated human biomechanical or clinical simulation; do not use its outputs for medical, rehabilitation, or safety-critical decisions.
