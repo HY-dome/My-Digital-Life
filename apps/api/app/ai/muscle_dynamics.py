@@ -105,12 +105,20 @@ def _joint_moves_with_target(hierarchy: list[dict], joint_name: str, target_join
     index_to_parent = {index: parent for index, parent in by_name.values()}
     if len(index_to_parent) != len(by_name):
         raise MuscleDynamicsError("Rig hierarchy indices must be unique")
+    if any(parent != -1 and parent not in index_to_parent for parent in index_to_parent.values()):
+        raise MuscleDynamicsError("Rig hierarchy contains a missing parent")
+    # Validate every ancestry chain before answering. Otherwise an early match
+    # at the target could conceal a malformed cycle elsewhere in that chain.
+    for start in index_to_parent:
+        cursor = start
+        visited = set()
+        while cursor != -1:
+            if cursor in visited:
+                raise MuscleDynamicsError("Rig hierarchy contains a cycle")
+            visited.add(cursor)
+            cursor = index_to_parent[cursor]
     cursor = by_name[joint_name][0]
-    visited = set()
     while cursor != -1:
-        if cursor in visited or cursor not in index_to_parent:
-            raise MuscleDynamicsError("Rig hierarchy contains a cycle or missing parent")
-        visited.add(cursor)
         if cursor == by_name[target_joint][0]:
             return True
         cursor = index_to_parent[cursor]
