@@ -5,6 +5,8 @@ from app.ai.surface_bvh import (
     closest_point_on_bvh,
     segment_bvh_intersection,
     refit_triangle_mesh_bvh,
+    measure_bvh_quality,
+    should_rebuild_bvh,
 )
 from app.ai.surface_collision import (
     SurfaceGeometryError,
@@ -210,3 +212,34 @@ def test_bvh_randomized_queries_match_brute_force_before_and_after_refit():
         deformed,
     )
     assert_bvh_queries_match_brute_force(deformed, seed=1991, bvh=refitted)
+
+
+def test_bvh_quality_baseline_is_stable_and_refit_preserves_original_baseline():
+    original = randomized_triangle_surface(seed=41, face_count=24)
+    bvh = build_triangle_mesh_bvh(original, leaf_size=2)
+    initial = measure_bvh_quality(bvh)
+    assert initial["quality_ratio"] == pytest.approx(1.0)
+    assert initial["current_quality"] == pytest.approx(initial["baseline_quality"])
+    assert should_rebuild_bvh(bvh) is False
+
+    moved_vertices = [
+        [x + 0.03 * (index % 4), y - 0.02 * (index % 3), z + 0.01 * (index % 5)]
+        for index, (x, y, z) in enumerate(original.vertices_m)
+    ]
+    deformed = build_triangle_mesh_surface(
+        moved_vertices,
+        [list(face) for face in original.triangles],
+    )
+    refitted = refit_triangle_mesh_bvh(bvh, deformed)
+    quality = measure_bvh_quality(refitted)
+    assert quality["baseline_quality"] == pytest.approx(initial["baseline_quality"])
+    assert quality["quality_ratio"] > 0.0
+    assert should_rebuild_bvh(refitted, max_quality_ratio=10**6) is False
+
+
+def test_bvh_rebuild_recommendation_threshold_validation():
+    bvh = build_triangle_mesh_bvh(multi_triangle_surface())
+    with pytest.raises(SurfaceGeometryError, match="greater than 1"):
+        should_rebuild_bvh(bvh, max_quality_ratio=1.0)
+    with pytest.raises(SurfaceGeometryError, match="greater than 1"):
+        should_rebuild_bvh(bvh, max_quality_ratio=float("nan"))
