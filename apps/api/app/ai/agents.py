@@ -1,0 +1,150 @@
+"""Typed, proposal-only cognitive agents built on the provider-neutral router."""
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .contracts import ChatMessage, ModelRequest, ModelProviderError
+from .router import ModelRouter
+
+
+AgentRole = Literal["perception", "memory", "planner", "safety", "reflection"]
+
+
+class AgentTask(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entity_id: str = Field(min_length=1, max_length=36)
+    role: AgentRole
+    objective: str = Field(min_length=1, max_length=2000)
+    context: dict = Field(default_factory=dict)
+
+
+class AgentPlanStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=2000)
+    parameters: dict = Field(default_factory=dict)
+
+
+class AgentProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: AgentRole
+    summary: str = Field(min_length=1, max_length=4000)
+    findings: list[str] = Field(default_factory=list, max_length=20)
+    relevant_goal_ids: list[str] = Field(default_factory=list, max_length=20)
+    plan_steps: list[AgentPlanStep] = Field(default_factory=list, max_length=32)
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    requires_human_review: Literal[True] = True
+    side_effects_allowed: Literal[False] = False
+
+
+class AgentRun(BaseModel):
+    proposal: AgentProposal
+    provider: str
+    model: str
+    request_id: str
+
+
+_ROLE_INSTRUCTIONS = {
+    "perception": "Interpret only the supplied simulated observations. Separate observed facts from uncertainty.",
+    "memory": "Identify relevant supplied memories. Do not invent past events or claim access to unprovided memory.",
+    "planner": "Draft ordered, reversible proposals. Do not claim to execute any action.",
+    "safety": "Review proposals for hazards, uncertainty, and policy violations. Prefer stopping or asking for human input when uncertain.",
+    "reflection": "Evaluate supplied outcomes, identify lessons, and distinguish evidence from speculation.",
+}
+
+
+class AgentRunner:
+    """Runs one cognitive role and accepts only a strict, non-executable proposal."""
+
+    def __init__(self, router: ModelRouter, *, model_by_role: dict[str, str]) -> None:
+        self.router = router
+        self.model_by_role = dict(model_by_role)
+
+    async def run(self, task: AgentTask) -> AgentRun:
+        model = self.model_by_role.get(task.role)
+        if not model:
+            raise ModelProviderError(f"No model is configured for agent role: {task.role}")
+        context_text = json.dumps(task.context, ensure_ascii=False, separators=(",", ":"))
+        if len(context_text) > 16_000:
+            raise ValueError("Agent context exceeds the 16000-character limit")
+        system_prompt = (
+            "You are a bounded cognitive sub-agent in a virtual-life simulation. "
+            "Return exactly one JSON object matching this schema: "
+            "{role, summary, findings, relevant_goal_ids, plan_steps, confidence, "
+            "requires_human_review:true, side_effects_allowed:false}. "
+            "Never claim to have executed actions, changed persistent state, or observed data "
+            "that was not supplied. Do not output markdown fences. "
+            + _ROLE_INSTRUCTIONS[task.role]
+        )
+        user_payload = {
+            "entity_id": task.entity_id,
+            "objective": task.objective,
+            "context": task.context,
+        }
+        response = await self.router.complete(
+            task.role,
+            ModelRequest(
+                model=model,
+                messages=[
+                    ChatMessage(role="system", content=system_prompt),
+                    ChatMessage(
+                        role="user",
+                        content=json.dumps(user_payload, ensure_ascii=False, separators=(",", ":")),
+                    ),
+                ],
+                temperature=0.1,
+                max_tokens=2048,
+            ),
+        )
+        try:
+            raw = json.loads(response.content)
+            proposal = AgentProposal.model_validate(raw)
+        except (json.JSONDecodeError, ValidationError, TypeError) as exc:
+            raise ModelProviderError("Agent returned an invalid proposal; no state was changed") from exc
+        if proposal.role != task.role:
+            raise ModelProviderError("Agent role mismatch; no state was changed")
+        return AgentRun(
+            proposal=proposal,
+            provider=response.provider,
+            model=response.model,
+            request_id=response.request_id or f"{task.entity_id}:{task.role}",
+        )
+
+
+class AgentCoordinator:
+    """Runs a bounded sequence of proposal-only agents; never executes their plans."""
+
+    def __init__(self, runner: AgentRunner) -> None:
+        self.runner = runner
+
+    async def run_sequence(
+        self,
+        *,
+        entity_id: str,
+        objective: str,
+        roles: list[AgentRole],
+        context: dict | None = None,
+    ) -> list[AgentRun]:
+        if not roles or len(roles) > 5:
+            raise ValueError("Agent sequence must contain between 1 and 5 roles")
+        if len(set(roles)) != len(roles):
+            raise ValueError("Agent roles cannot be repeated in one sequence")
+        shared_context = dict(context or {})
+        results: list[AgentRun] = []
+        for role in roles:
+            task = AgentTask(
+                entity_id=entity_id,
+                role=role,
+                objective=objective,
+                context={**shared_context, "prior_proposals": [
+                    item.proposal.model_dump() for item in results
+                ]},
+            )
+            result = await self.runner.run(task)
+            results.append(result)
+        return results
