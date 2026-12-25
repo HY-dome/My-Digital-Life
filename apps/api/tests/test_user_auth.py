@@ -36,3 +36,40 @@ def test_invalid_account_token_is_rejected(monkeypatch):
     monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
     response = client.get("/api/v1/auth/me", headers={"Authorization": "Bearer invalid.signed.token"})
     assert response.status_code == 401
+
+
+def test_account_password_is_stored_as_scrypt_hash(monkeypatch):
+    from app.database import SessionLocal
+    from app.models import UserRecord
+
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    username = "password-hash-test"
+    assert register(username).status_code == 200
+    with SessionLocal() as db:
+        user = db.query(UserRecord).filter_by(username=username).one()
+        assert user.password_hash.startswith("scrypt$")
+        assert PASSWORD not in user.password_hash
+
+
+def test_expired_and_tampered_tokens_are_rejected(monkeypatch):
+    from app.ai.auth import create_access_token, verify_access_token
+
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    expired, _ = create_access_token("expired-user", lifetime_seconds=-1)
+    assert verify_access_token(expired) is None
+    assert verify_access_token(expired + "tampered") is None
+
+
+def test_other_user_cannot_mutate_an_owned_life(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    assert register("ownership-mutate-a").status_code == 200
+    assert register("ownership-mutate-b").status_code == 200
+    token_a = login("ownership-mutate-a").json()["access_token"]
+    token_b = login("ownership-mutate-b").json()["access_token"]
+    created = client.post("/api/v1/life", headers={"Authorization": f"Bearer {token_a}"})
+    entity_id = created.json()["entity_id"]
+    foreign_reset = client.post(
+        f"/api/v1/life/{entity_id}/reset",
+        headers={"Authorization": f"Bearer {token_b}"},
+    )
+    assert foreign_reset.status_code == 404
