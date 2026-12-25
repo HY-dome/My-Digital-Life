@@ -20,16 +20,20 @@ async function encodePcmWav16kMono(source: Blob): Promise<Blob> {
   const context = new AudioContext();
   try {
     const decoded = await context.decodeAudioData(await source.arrayBuffer());
-    const input = decoded.getChannelData(0);
-    const outputLength = Math.max(1, Math.floor(input.length * 16000 / decoded.sampleRate));
+    const channels = Array.from({ length: decoded.numberOfChannels }, (_, channel) => decoded.getChannelData(channel));
+    const outputLength = Math.max(1, Math.floor(decoded.length * 16000 / decoded.sampleRate));
     const pcm = new Int16Array(outputLength);
     for (let i = 0; i < outputLength; i++) {
       const position = i * decoded.sampleRate / 16000;
       const left = Math.floor(position);
       const fraction = position - left;
-      const a = input[Math.min(left, input.length - 1)] ?? 0;
-      const b = input[Math.min(left + 1, input.length - 1)] ?? a;
-      const sample = Math.max(-1, Math.min(1, a + (b - a) * fraction));
+      let mixed = 0;
+      for (const channel of channels) {
+        const a = channel[Math.min(left, channel.length - 1)] ?? 0;
+        const b = channel[Math.min(left + 1, channel.length - 1)] ?? a;
+        mixed += a + (b - a) * fraction;
+      }
+      const sample = Math.max(-1, Math.min(1, mixed / channels.length));
       pcm[i] = sample < 0 ? Math.round(sample * 32768) : Math.round(sample * 32767);
     }
     const buffer = new ArrayBuffer(44 + pcm.byteLength);
