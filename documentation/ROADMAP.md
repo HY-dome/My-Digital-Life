@@ -82,3 +82,6 @@ Roadmap checkboxes represent verified work only. Implemented work without reprod
 
 - [x] Explicit segment-mass center-of-mass estimation and support-polygon stability margin (implementation committed; CI verification pending).
 - [ ] Dynamic balance controller: foot contact constraints, center-of-pressure estimation, corrective posture planning and fall recovery.
+
+- [x] Review-only balance correction proposals with source-revision freshness checks and bounded joint rotation suggestions (implementation committed; CI verification pending).
+- [ ] Human review endpoint and approved-proposal application with authorization, ownership, stale-state recheck and append-only decision audit.
