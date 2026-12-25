@@ -18,6 +18,7 @@
 - [ ] PostgreSQL life-state and execution-event persistence (implemented; runtime verification pending)
 - [ ] Typed durable memory records, retention, and lifecycle API (implemented; runtime verification pending)
 - [ ] Persistent goals and approval-gated draft plans (implemented; runtime verification pending)
+- [ ] Bounded motivational drive state and audit history (implemented; runtime verification pending)
 - [ ] Provider-neutral multi-model adapters
 - [ ] Agent coordinator, perception, planning, memory consolidation, and reflection
 - [ ] pgvector embeddings and semantic retrieval
