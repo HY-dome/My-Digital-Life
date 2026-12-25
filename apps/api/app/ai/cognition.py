@@ -1,45 +1,43 @@
-"""Integrated, read-only cognition cycle for one digital-life entity.
-
-This service connects persisted life context to the proposal-only agent pipeline.
-It deliberately does not persist agent output, mutate drives/goals/memories, approve
-plans, or execute body actions. Those capabilities require separate audited services.
-"""
+"""Integrated, durable cognition cycle for one digital-life entity."""
 
 import json
+from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from .agents import AgentCoordinator, AgentRole, AgentRun, AgentRunner
+from .agents import AgentRole, AgentRun, AgentRunner, AgentTask
 from .context import build_cognition_context
 from .router import ModelRouter
+from ..models import AgentCycleRecord, AgentProposalRecord
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class CognitionCycle(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    cycle_id: str
     entity_id: str
     objective: str
     context_snapshot: dict[str, Any]
     runs: list[AgentRun]
+    status: str = "completed"
     requires_human_review: bool = True
     side_effects_performed: bool = False
 
 
 class CognitionService:
-    """Assemble authoritative context and run a fixed-order cognitive review."""
+    """Run proposal-only agents and persist an audit trail after each role."""
 
-    PIPELINE: tuple[AgentRole, ...] = (
-        "perception",
-        "memory",
-        "planner",
-        "safety",
-    )
+    PIPELINE: tuple[AgentRole, ...] = ("perception", "memory", "planner", "safety")
 
     def __init__(self, router: ModelRouter, *, model_by_role: dict[str, str]) -> None:
         self.runner = AgentRunner(router, model_by_role=model_by_role)
-        self.coordinator = AgentCoordinator(self.runner)
 
     async def run_cycle(
         self,
@@ -50,11 +48,8 @@ class CognitionService:
         observations: dict[str, Any] | None = None,
         outcome: dict[str, Any] | None = None,
     ) -> CognitionCycle:
-        """Run a bounded cognition pass using a read-only database snapshot.
-
-        Reflection is included only when a concrete outcome is supplied. This
-        prevents the agent from inventing an outcome for an action that never ran.
-        """
+        if not objective.strip() or len(objective) > 2_000:
+            raise ValueError("objective must contain 1 to 2000 characters")
         observations = observations or {}
         outcome = outcome or {}
         for label, value in (("observations", observations), ("outcome", outcome)):
@@ -65,11 +60,21 @@ class CognitionService:
             if len(encoded) > 8_000:
                 raise ValueError(f"{label} exceeds the 8000-character limit")
 
-        snapshot = build_cognition_context(
-            db,
+        snapshot = build_cognition_context(db, entity_id=entity_id, objective=objective)
+        cycle_id = str(uuid4())
+        cycle_record = AgentCycleRecord(
+            cycle_id=cycle_id,
             entity_id=entity_id,
             objective=objective,
+            status="running",
+            context_snapshot=snapshot,
+            observations=observations,
+            outcome=outcome,
+            started_at=_utc_now(),
         )
+        db.add(cycle_record)
+        db.commit()
+
         context = {
             "cognition_snapshot": snapshot,
             "observations": observations,
@@ -86,15 +91,52 @@ class CognitionService:
         if outcome:
             roles.append("reflection")
 
-        runs = await self.coordinator.run_sequence(
-            entity_id=entity_id,
-            objective=objective,
-            roles=roles,
-            context=context,
-        )
+        runs: list[AgentRun] = []
+        try:
+            for ordinal, role in enumerate(roles):
+                task = AgentTask(
+                    entity_id=entity_id,
+                    role=role,
+                    objective=objective,
+                    context={
+                        **context,
+                        "prior_proposals": [run.proposal.model_dump() for run in runs],
+                    },
+                )
+                run = await self.runner.run(task)
+                db.add(AgentProposalRecord(
+                    proposal_id=str(uuid4()),
+                    cycle_id=cycle_id,
+                    entity_id=entity_id,
+                    ordinal=ordinal,
+                    role=role,
+                    status="completed",
+                    provider=run.provider,
+                    model=run.model,
+                    request_id=run.request_id,
+                    duration_ms=run.duration_ms,
+                    usage=run.usage,
+                    proposal=run.proposal.model_dump(mode="json"),
+                    review_status="pending",
+                    created_at=_utc_now(),
+                ))
+                db.commit()
+                runs.append(run)
+        except Exception as exc:
+            cycle_record.status = "failed"
+            cycle_record.error = f"{type(exc).__name__}: {str(exc)[:1000]}"
+            cycle_record.finished_at = _utc_now()
+            db.commit()
+            raise
+
+        cycle_record.status = "completed"
+        cycle_record.finished_at = _utc_now()
+        db.commit()
         return CognitionCycle(
+            cycle_id=cycle_id,
             entity_id=entity_id,
             objective=objective,
             context_snapshot=snapshot,
             runs=runs,
+            status="completed",
         )
