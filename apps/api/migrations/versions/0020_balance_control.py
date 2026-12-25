@@ -28,10 +28,12 @@ def upgrade() -> None:
         sa.Column("reviewed_by", sa.String(length=128), nullable=True),
         sa.Column("review_note", sa.Text(), nullable=True),
         sa.Column("reviewed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("executed_pose_revision", sa.Integer(), nullable=True),
+        sa.Column("executed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("profile_id", "revision", name="uq_balance_control_proposal_revision"),
         sa.CheckConstraint("revision >= 1", name="ck_balance_control_proposal_revision"),
-        sa.CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_balance_control_proposal_status"),
+        sa.CheckConstraint("status IN ('pending', 'approved', 'rejected', 'executed')", name="ck_balance_control_proposal_status"),
     )
     op.create_index("ix_balance_control_proposals_entity_status", "balance_control_proposals", ["entity_id", "status"])
 
