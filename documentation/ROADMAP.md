@@ -30,7 +30,7 @@
 - [ ] Password reset, email verification, bulk session revocation/cleanup, login rate limiting, MFA, and fine-grained roles (individual logout revocation implemented)
 - [x] Deterministic evidence-grounded consolidation candidate generation (identical repeated episodic evidence only; approval/promotion pending)
 - [x] Keep pending memory candidates separate from factual recall in cognition context
-- [ ] Reviewer authorization and append-only memory-candidate decisions
+- [x] Owner-authorized append-only memory-candidate decisions and provenance-checked promotion service (internal service only; HTTP workflow pending)
 - [ ] Connect agents to semantic memory retrieval and independent safety review
 - [ ] pgvector embeddings and semantic retrieval
 
