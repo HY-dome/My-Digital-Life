@@ -248,6 +248,7 @@ class ExperienceFeedbackRecord(Base):
     drive_after: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     goal_progress_before: Mapped[float | None] = mapped_column(Float, nullable=True)
     goal_progress_after: Mapped[float | None] = mapped_column(Float, nullable=True)
+    goal_progress_delta: Mapped[float | None] = mapped_column(Float, nullable=True)
     rules_applied: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
