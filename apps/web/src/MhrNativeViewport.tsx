@@ -100,7 +100,7 @@ export default function MhrNativeViewport({
   const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
   const [bindingReviewer, setBindingReviewer] = useState("");
   const [bindingNotes, setBindingNotes] = useState("");
-  const [bindingLoop, setBindingLoop] = useState<"once" | "repeat">("once");
+  const [bindingLoop] = useState<"once">("once");
   const [activeExecution, setActiveExecution] = useState<MhrActionExecution | null>(null);
   const handledRequestRef = useRef<string | null>(null);
   const playbackClipRevisionRef = useRef(-1);
@@ -650,7 +650,7 @@ export default function MhrNativeViewport({
     );
     playbackControllerRef.current = controller;
     controller.play();
-  }, [actionRequest?.requestId, actionRequest?.action]);
+  }, [actionRequest, actionBindings, modelFamily, identityRange, poseLimits, surfaceReady, motionInferenceBusy, activeExecution, onActionExecution]);
 
   const registerCurrentClip = () => {
     if (!modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
@@ -741,10 +741,7 @@ export default function MhrNativeViewport({
           </select>
           <input aria-label="Semantic reviewer" placeholder="Reviewer identifier" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
           <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
-          <select aria-label="Action loop mode" value={bindingLoop} onChange={(event) => setBindingLoop(event.target.value as "once" | "repeat")}>
-            <option value="once">PLAY ONCE</option>
-            <option value="repeat">REPEAT (reserved; one-shot playback currently)</option>
-          </select>
+          <small>Playback mode: one-shot. Looping is not enabled until repeat scheduling is implemented.</small>
           <button className="mhr-retry" onClick={registerCurrentClip} disabled={!surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
           <small>{Object.keys(actionBindings).length} ACTION BINDINGS REGISTERED IN THIS VIEWPORT SESSION</small>
           {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
