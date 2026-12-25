@@ -184,6 +184,30 @@ def test_muscle_profile_persists_valid_guide_points():
         assert profile.via_points == guides
 
 
+
+def test_muscle_fiber_length_uses_guided_polyline_not_endpoint_chord():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="guided_length",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+            via_points=[{"joint_name": "root", "offset_m": [1, 0, 0]}],
+        )
+        result = step_muscle_activation(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"guided_length": 0.8},
+            delta_seconds=0.05,
+        )
+    assert result["muscles"][0]["musculotendon_length_m"] == pytest.approx(
+        1 + math.sqrt(2)
+    )
+
 def test_muscle_profile_rejects_guide_point_outside_rig():
     entity_id = create_life()
     simulation, rig = make_rig(entity_id)
