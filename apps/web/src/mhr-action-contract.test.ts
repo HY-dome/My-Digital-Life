@@ -51,6 +51,13 @@ describe("MHR action binding contract", () => {
     }, metadata)).toMatchObject({ available: false, reason: "model-family-mismatch" });
   });
 
+  it("rejects malformed binding metadata without throwing", () => {
+    const malformed = { ...binding, clipId: null } as unknown as MhrActionBinding;
+    expect(resolveMhrActionBinding("WAVE", { WAVE: malformed }, metadata)).toMatchObject({
+      available: false, reason: "invalid-binding"
+    });
+  });
+
   it("rejects a clip that violates active MHR parameter limits", () => {
     const invalidClip = { ...clip, keyframes: [frame(0), frame(1000, 2)] };
     expect(resolveMhrActionBinding("WAVE", {
