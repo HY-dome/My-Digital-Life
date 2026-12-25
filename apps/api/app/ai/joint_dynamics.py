@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    BodyRigRecord, JointDynamicsFrameRecord, JointDynamicsProfileRecord,
+    BodyPoseRecord, BodyRigRecord, JointDynamicsFrameRecord, JointDynamicsProfileRecord,
     MuscleActivationFrameRecord, MuscleProfileRecord, SimulationSessionRecord,
 )
 from .body_kinematics import _euler_xyz_to_quaternion, apply_body_pose
@@ -105,11 +105,11 @@ def step_joint_dynamics(
     ).order_by(JointDynamicsProfileRecord.joint_name).limit(128)).all()
     if not profiles:
         raise JointDynamicsError("No joint dynamics profiles are configured for this rig")
-    latest_pose = db.scalar(select(__import__("app.models", fromlist=["BodyPoseRecord"]).BodyPoseRecord).where(
-        __import__("app.models", fromlist=["BodyPoseRecord"]).BodyPoseRecord.entity_id == entity_id,
-        __import__("app.models", fromlist=["BodyPoseRecord"]).BodyPoseRecord.simulation_id == simulation_id,
-        __import__("app.models", fromlist=["BodyPoseRecord"]).BodyPoseRecord.rig_id == rig_id,
-    ).order_by(__import__("app.models", fromlist=["BodyPoseRecord"]).BodyPoseRecord.revision.desc()).limit(1))
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
     if latest_pose is None:
         raise JointDynamicsError("A persisted body pose is required before joint dynamics")
     muscle_profiles = db.scalars(select(MuscleProfileRecord).where(
