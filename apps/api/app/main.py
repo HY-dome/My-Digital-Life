@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
-from .models import ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, utc_now
+from .models import DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, PlanRecord, PlanStepRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -162,6 +162,45 @@ class PlanState(BaseModel):
     created_at: datetime
     updated_at: datetime
     steps: list[PlanStepState]
+
+
+
+class DriveUpdate(BaseModel):
+    energy_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    social_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    safety_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    comfort_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    curiosity_drive: float | None = Field(default=None, ge=0.0, le=1.0)
+    competence_drive: float | None = Field(default=None, ge=0.0, le=1.0)
+    reason: str = Field(min_length=1, max_length=500)
+    source: Literal["user", "simulation", "agent", "system"] = "user"
+
+
+class DriveState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    entity_id: str
+    energy_need: float
+    social_need: float
+    safety_need: float
+    comfort_need: float
+    curiosity_drive: float
+    competence_drive: float
+    revision: int
+    updated_at: datetime
+
+
+class DriveEventState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    event_id: str
+    entity_id: str
+    revision: int
+    reason: str
+    source: str
+    changes: dict
+    snapshot: dict
+    created_at: datetime
 
 
 class ExecutionUpdate(BaseModel):
@@ -585,3 +624,73 @@ def list_plans(
             statement = statement.where(PlanRecord.status == status)
         statement = statement.order_by(PlanRecord.created_at.desc()).limit(limit)
         return [PlanState.model_validate(record) for record in db.scalars(statement).all()]
+
+
+
+@app.get("/api/v1/life/{entity_id}/drives", response_model=DriveState)
+def get_drives(entity_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        state = db.get(DriveStateRecord, entity_id)
+        if state is None:
+            state = DriveStateRecord(entity_id=entity_id)
+            db.add(state)
+            db.commit()
+            db.refresh(state)
+        return DriveState.model_validate(state)
+
+
+@app.patch("/api/v1/life/{entity_id}/drives", response_model=DriveState)
+def update_drives(entity_id: str, update: DriveUpdate):
+    changes = update.model_dump(exclude={"reason", "source"}, exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one drive value must be updated")
+    if any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Drive values cannot be null")
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        state = db.scalar(select(DriveStateRecord).where(
+            DriveStateRecord.entity_id == entity_id
+        ).with_for_update())
+        if state is None:
+            state = DriveStateRecord(entity_id=entity_id)
+            db.add(state)
+            db.flush()
+        for key, value in changes.items():
+            setattr(state, key, value)
+        state.revision += 1
+        state.updated_at = utc_now()
+        snapshot = {
+            "energy_need": state.energy_need,
+            "social_need": state.social_need,
+            "safety_need": state.safety_need,
+            "comfort_need": state.comfort_need,
+            "curiosity_drive": state.curiosity_drive,
+            "competence_drive": state.competence_drive,
+        }
+        db.add(DriveEventRecord(
+            event_id=str(uuid4()),
+            entity_id=entity_id,
+            revision=state.revision,
+            reason=update.reason,
+            source=update.source,
+            changes=changes,
+            snapshot=snapshot,
+        ))
+        db.commit()
+        db.refresh(state)
+        return DriveState.model_validate(state)
+
+
+@app.get("/api/v1/life/{entity_id}/drives/events", response_model=list[DriveEventState])
+def list_drive_events(
+    entity_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(DriveEventRecord).where(
+            DriveEventRecord.entity_id == entity_id
+        ).order_by(DriveEventRecord.revision.desc()).limit(limit)
+        return [DriveEventState.model_validate(event) for event in db.scalars(statement).all()]
