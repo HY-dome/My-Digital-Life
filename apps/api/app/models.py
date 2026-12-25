@@ -602,6 +602,7 @@ class MuscleProfileRecord(Base):
     tendon_slack_length_m: Mapped[float] = mapped_column(Float, nullable=False)
     pennation_angle_rad: Mapped[float] = mapped_column(Float, nullable=False)
     moment_arm_m: Mapped[float] = mapped_column(Float, nullable=False)
+    moment_arm_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="fixed")
     activation_tau_s: Mapped[float] = mapped_column(Float, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
