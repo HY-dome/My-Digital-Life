@@ -412,3 +412,30 @@ def test_openai_compatible_provider_does_not_enable_audio_by_default():
     )
     assert provider.capabilities.supports("text")
     assert not provider.capabilities.supports("audio")
+
+
+def test_router_prefers_modality_specific_perception_route():
+    from datetime import datetime, timezone
+    from app.ai.contracts import ModelCapabilities, PerceptionInput, PerceptionResult
+
+    class ImageOnly:
+        name = "image-only"
+        capabilities = ModelCapabilities(modalities=frozenset({"text", "image"}))
+        async def complete(self, request):
+            raise AssertionError
+        async def perceive(self, perception_input, media_bytes, *, model):
+            return PerceptionResult(media_ref=perception_input.media_ref, modality="image", source=perception_input.source, captured_at=perception_input.captured_at, provider=self.name, model=model, findings=[])
+
+    class AudioOnly:
+        name = "audio-only"
+        capabilities = ModelCapabilities(modalities=frozenset({"text", "audio"}))
+        async def complete(self, request):
+            raise AssertionError
+        async def perceive(self, perception_input, media_bytes, *, model):
+            return PerceptionResult(media_ref=perception_input.media_ref, modality="audio", source=perception_input.source, captured_at=perception_input.captured_at, provider=self.name, model=model, findings=[])
+
+    captured = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    audio = PerceptionInput(modality="audio", media_ref="media:route-audio", mime_type="audio/wav", captured_at=captured, source="mic", consent_granted=True, size_bytes=4, duration_ms=1)
+    router = ModelRouter(providers={"image": ImageOnly(), "audio": AudioOnly()}, task_routes={"perception":"image", "perception:audio":"audio"})
+    result = asyncio.run(router.perceive("perception", audio, b"1234", model="audio-model"))
+    assert result.provider == "audio-only"
