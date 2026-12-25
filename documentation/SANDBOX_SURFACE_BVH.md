@@ -9,7 +9,10 @@ volume hierarchy over a validated `TriangleMeshSurface`.
 - Segment traversal uses segment/AABB slab tests and prunes nodes whose entry
   fraction is later than the best triangle hit already found.
 - Query results preserve the closest-point and segment-hit result structures
-  from `surface_collision.py`.
+  from `surface_collision.py`. Exact-distance and exact-fraction ties resolve
+  to the lowest face index, matching the brute-force query order.
+- `TriangleMeshBVH` instances are created through the validated builder/refit
+  paths; direct public construction is disabled to avoid unchecked trees.
 
 The BVH is immutable after construction and belongs to the exact surface
 instance from which it was built. For vertex-only deformation with identical
