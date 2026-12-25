@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Expose the asset-derived MHR pose-parameter to per-joint transform-channel coefficient map (translation XYZ and quaternion XYZW) for review and calibration experiments.
+- Reject non-finite parameter-transform matrices and test exact channel indexing and signed coefficients with deterministic fake-model fixtures.
+
+
 - Correlate final action-frame evidence with the exact requested 204-value pose-parameter vector and returned skeleton topology using stable non-cryptographic fingerprints.
 - Validate the complete returned skeleton hierarchy before recording final-frame evidence; retain explicit unverified status pending calibrated parameter-to-joint targets and tolerances.
 
