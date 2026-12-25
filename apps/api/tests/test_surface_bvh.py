@@ -119,3 +119,19 @@ def test_bvh_cannot_be_constructed_without_validated_builder():
     from app.ai.surface_bvh import TriangleMeshBVH
     with pytest.raises(TypeError):
         TriangleMeshBVH(surface, None, 8)
+
+
+def test_bvh_segment_bounds_preserve_narrow_phase_edge_tolerance():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 1, 2]],
+    )
+    bvh = build_triangle_mesh_bvh(surface, leaf_size=1)
+    start = [-5e-11, 0.2, 1]
+    end = [-5e-11, 0.2, -1]
+    expected = segment_surface_intersection(surface, start, end)
+    actual = segment_bvh_intersection(bvh, start, end)
+    assert expected is not None
+    assert actual is not None
+    assert actual["face_index"] == expected["face_index"] == 0
+    assert actual["fraction"] == pytest.approx(expected["fraction"])
