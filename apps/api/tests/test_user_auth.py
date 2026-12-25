@@ -55,7 +55,7 @@ def test_expired_and_tampered_tokens_are_rejected(monkeypatch):
     from app.ai.auth import create_access_token, verify_access_token
 
     monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
-    expired, _ = create_access_token("expired-user", lifetime_seconds=-1)
+    expired, _, _ = create_access_token("expired-user", lifetime_seconds=-1)
     assert verify_access_token(expired) is None
     assert verify_access_token(expired + "tampered") is None
 
