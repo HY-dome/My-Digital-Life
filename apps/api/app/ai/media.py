@@ -12,12 +12,15 @@ from io import BytesIO
 from threading import RLock
 from time import monotonic
 from uuid import uuid4
+import wave
 
 from fastapi import UploadFile
 from PIL import Image, UnidentifiedImageError
 
 MAX_MEDIA_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
+MAX_AUDIO_DURATION_SECONDS = 10
+AUDIO_SAMPLE_RATE = 16_000
 MEDIA_TTL_SECONDS = 60
 MAX_ACTIVE_MEDIA_PER_LIFE = 8
 _ALLOWED_FORMATS = {
@@ -90,6 +93,43 @@ async def read_validated_image(upload: UploadFile) -> tuple[bytes, str]:
     return bytes(data), _ALLOWED_FORMATS[image_format]
 
 
+async def read_validated_audio(upload: UploadFile) -> tuple[bytes, str]:
+    """Accept only fully decodable mono 16 kHz signed 16-bit PCM WAV up to 10 seconds."""
+    data = bytearray()
+    try:
+        while True:
+            chunk = await upload.read(64 * 1024)
+            if not chunk:
+                break
+            if len(data) + len(chunk) > MAX_MEDIA_BYTES:
+                raise MediaValidationError("Audio exceeds the 8 MiB upload limit")
+            data.extend(chunk)
+    finally:
+        await upload.close()
+
+    if not data:
+        raise MediaValidationError("Audio upload is empty")
+    try:
+        with wave.open(BytesIO(data), "rb") as audio:
+            if audio.getcomptype() != "NONE":
+                raise MediaValidationError("Only uncompressed PCM WAV audio is accepted")
+            if audio.getnchannels() != 1 or audio.getsampwidth() != 2 or audio.getframerate() != AUDIO_SAMPLE_RATE:
+                raise MediaValidationError("Audio must be mono, 16 kHz, 16-bit PCM WAV")
+            frame_count = audio.getnframes()
+            if frame_count < 1 or frame_count > AUDIO_SAMPLE_RATE * MAX_AUDIO_DURATION_SECONDS:
+                raise MediaValidationError("Audio duration must be between 0 and 10 seconds")
+            decoded = audio.readframes(frame_count)
+            if len(decoded) != frame_count * 2:
+                raise MediaValidationError("Audio frame data is truncated or invalid")
+            if audio.readframes(1):
+                raise MediaValidationError("Audio contains unexpected trailing frames")
+    except MediaValidationError:
+        raise
+    except (wave.Error, EOFError, OSError, ValueError) as exc:
+        raise MediaValidationError("Uploaded file is not a valid PCM WAV audio file") from exc
+    return bytes(data), "audio/wav"
+
+
 def store_temporary_media(
     *,
     entity_id: str,
@@ -100,7 +140,7 @@ def store_temporary_media(
 ) -> TemporaryMedia:
     if not content or len(content) > MAX_MEDIA_BYTES:
         raise MediaValidationError("Media size is outside the accepted range")
-    if mime_type not in _ALLOWED_FORMATS.values():
+    if mime_type not in {*_ALLOWED_FORMATS.values(), "audio/wav"}:
         raise MediaValidationError("Unsupported media type")
     if captured_at.tzinfo is None or captured_at.utcoffset() is None:
         raise MediaValidationError("Capture timestamp must include a timezone")
