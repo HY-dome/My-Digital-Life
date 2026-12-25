@@ -40,6 +40,7 @@ export type MhrActionResolution =
         | "unsupported-action"
         | "missing-binding"
         | "invalid-binding"
+        | "invalid-runtime-metadata"
         | "model-family-mismatch"
         | "invalid-clip"
         | "no-motion-data";
@@ -68,11 +69,18 @@ export function resolveMhrActionBinding(
     return { available: false, action, reason: "unsupported-action", detail: "Action is not an MHR clip action." };
   }
   const actionId = action as MhrClipAction;
-  const binding = bindings[actionId];
+  if (!metadata || typeof metadata.modelFamily !== "string" || !metadata.modelFamily.trim() ||
+      !Number.isFinite(metadata.identityMin) || !Number.isFinite(metadata.identityMax) ||
+      metadata.identityMin >= metadata.identityMax || !Array.isArray(metadata.poseLimits) ||
+      metadata.poseLimits.length !== 204) {
+    return { available: false, action, reason: "invalid-runtime-metadata", detail: "Complete active MHR model and pose-limit metadata is required." };
+  }
+  const binding = bindings?.[actionId];
   if (!binding) {
     return { available: false, action, reason: "missing-binding", detail: `No verified clip binding is registered for ${actionId}.` };
   }
-  if (binding.action !== actionId || typeof binding.clipId !== "string" || !binding.clipId.trim() ||
+  if (!binding || typeof binding !== "object" || binding.action !== actionId ||
+      typeof binding.clipId !== "string" || !binding.clipId.trim() ||
       typeof binding.modelFamily !== "string" || !binding.modelFamily.trim() ||
       !["runtime-capture", "validated-import"].includes(binding.source) ||
       !["repeat", "once"].includes(binding.loop) || typeof binding.returnToIdle !== "boolean" ||
