@@ -38,3 +38,8 @@
 - Add owner-authorized, one-time approve/reject decisions with source revalidation and provenance-preserving semantic-memory promotion; no HTTP review route or AI-side approval is exposed.
 - Add provider-neutral embedding contracts, an explicit OpenAI-compatible adapter, bounded JSON-vector storage, and lexical/hybrid retrieval with stale-vector invalidation and lexical fallback.
 - Add explicit per-memory embedding indexing with content-hash caching; external provider calls are never triggered implicitly by the cognition cycle.
+
+
+- Add an internal deterministic simulator-feedback engine with allowlisted event rules, provenance requirements, bounded drive adaptation, and verified goal-step progression.
+- Persist each experience feedback with immutable before/after snapshots, applied rules, simulation observation IDs, and an idempotent external event key.
+- Include recent simulated experience history in the cognition context without allowing LLM agents to mutate drives or goals.
