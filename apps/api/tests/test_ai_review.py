@@ -11,7 +11,7 @@ from app.ai.review import (
     ReviewPrincipal,
     review_proposal,
 )
-from app.ai.cognition import CognitionService
+from app.ai.cognition import CognitionService, read_cycle_audit
 from app.ai.contracts import ModelResponse
 from app.ai.router import ModelRouter
 from app.database import SessionLocal
@@ -119,6 +119,13 @@ def test_review_decision_is_persisted_and_cannot_be_overwritten():
         ).all()
         assert len(events) == 1
         assert events[0].decision == "approved"
+        cycle_id = db.query(AgentProposalRecord).filter_by(
+            proposal_id=proposal_id
+        ).one().cycle_id
+        audit = read_cycle_audit(db, entity_id=events[0].entity_id, cycle_id=cycle_id)
+        assert audit is not None
+        assert len(audit["reviews"]) == 1
+        assert audit["reviews"][0]["reviewer_id"] == "human-reviewer-1"
 
 
 def test_review_is_scoped_to_entity_and_approval_does_not_execute():
