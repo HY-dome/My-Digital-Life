@@ -23,3 +23,5 @@
 - Add a durable cognition-cycle audit schema with per-role proposal records, provider/model/request metadata, latency, usage, review status, and Alembic migration 0005.
 - Persist each completed agent proposal immediately and preserve completed work when a later role fails; redact raw exception details in stored failure metadata.
 - Add an entity-scoped internal cognition audit reader and tests for successful cycles, failed-role retention, and cross-entity access rejection.
+- Add an internal permission-gated human proposal review service with one-time approve/reject decisions, entity scoping, reviewer metadata, and separate durable review-event records; approval remains non-executable.
+- Add Alembic migration 0006 for proposal review events and tests covering permissions, scope, decision conflicts, persistence, and the no-execution boundary.
