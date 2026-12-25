@@ -268,3 +268,14 @@ A verification record must include the exact commit, command, environment, date,
 - Run #831 completed with all five jobs marked `failure`.
 - The job API again returned no step details and no log URLs for any job. This remains a runner/provisioning or workflow-startup diagnostic gap; it is not evidence that the new API tests or Alembic migration failed at source level.
 - Migration chain now extends through `0014_simulation_ticks` (`0014` depends on `0013_simulation_world`, which depends on `0012_experience_feedback`). No runtime migration result is available.
+
+
+## Articulated body kinematics foundation
+
+- Added migration `0015_articulated_body` for validated body rig definitions and append-only pose revisions.
+- Added deterministic rig registration with one-root, unique-name, bounded-joint, finite-transform, and acyclic-hierarchy validation.
+- Added MHR global-to-local transform conversion using meter units, XYZW quaternions, and multiplicative uniform scale.
+- Added forward kinematics, bounded Euler-axis joint limits, limit-hit records, and persisted local/global pose snapshots.
+- Cognition context now reads up to five articulated rigs and their latest pose snapshots from the active simulation, scoped to the current entity.
+- Added tests for FK, joint limit clamping, pose persistence, MHR conversion, invalid hierarchies, and cross-entity access. Execution and migration upgrade remain unverified pending readable CI logs.
+- This is a kinematic skeleton layer only; no muscle model, inverse kinematics, contact solver, or real-world actuator is enabled.
