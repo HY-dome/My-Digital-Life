@@ -4,7 +4,8 @@ import {
   sampleMhrMotionClip,
   validateMhrMotionClip,
   type MhrMotionClip,
-  type MhrMotionScheduler
+  type MhrMotionScheduler,
+  type MhrPoseParameterLimit
 } from "./mhr-motion-timeline";
 
 const frame = (timeMs: number, identity = 0, pose = 0, expression = 0) => ({
@@ -14,7 +15,7 @@ const frame = (timeMs: number, identity = 0, pose = 0, expression = 0) => ({
   faceExpressionCoeffs: Array(72).fill(expression)
 });
 const clip: MhrMotionClip = { version: 1, durationMs: 1000, keyframes: [frame(0), frame(1000, 1, 0.5, -1)] };
-const boundedLimits = Array.from({ length: 204 }, () => ({ bounded: true, min: -1, max: 1 }));
+const boundedLimits: MhrPoseParameterLimit[] = Array.from({ length: 204 }, () => ({ bounded: true, min: -1, max: 1 }));
 
 describe("MHR motion timeline", () => {
   it("validates complete coefficient vectors against explicit metadata", () => {
@@ -53,23 +54,23 @@ describe("MHR motion timeline", () => {
 
   it("drops overdue frames instead of creating an inference backlog", async () => {
     let now = 0;
-    let callback: ((timestamp: number) => void) | null = null;
+    const callbacks: Array<(timestamp: number) => void> = [];
     let nextId = 0;
     const scheduler: MhrMotionScheduler = {
       now: () => now,
-      requestFrame: (next) => { callback = next; return ++nextId; },
-      cancelFrame: () => { callback = null; }
+      requestFrame: (next) => { callbacks.push(next); return ++nextId; },
+      cancelFrame: () => { callbacks.length = 0; }
     };
     let finish!: () => void;
     const onFrame = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { minDispatchIntervalMs: 0 });
     playback.play();
-    const firstTick = callback;
+    const firstTick = callbacks.shift();
     now = 16;
     firstTick?.(now);
     await Promise.resolve();
     expect(onFrame).toHaveBeenCalledTimes(1);
-    const nextTick = callback;
+    const nextTick = callbacks.shift();
     now = 32;
     nextTick?.(now);
     await Promise.resolve();
@@ -77,18 +78,18 @@ describe("MHR motion timeline", () => {
     finish();
     await Promise.resolve();
     await Promise.resolve();
-    expect(callback).not.toBeNull();
+    expect(callbacks.length).toBeGreaterThan(0);
     playback.stop();
     expect(playback.state).toBe("stopped");
   });
 
   it("pauses and aborts the active frame request", async () => {
     let now = 0;
-    let callback: ((timestamp: number) => void) | null = null;
+    const callbacks: Array<(timestamp: number) => void> = [];
     const scheduler: MhrMotionScheduler = {
       now: () => now,
-      requestFrame: (next) => { callback = next; return 1; },
-      cancelFrame: () => { callback = null; }
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
     };
     let signal: AbortSignal | undefined;
     const playback = new MhrMotionPlaybackController(clip, async (_sample, abortSignal) => {
@@ -96,7 +97,7 @@ describe("MHR motion timeline", () => {
       await new Promise<void>(() => undefined);
     }, scheduler);
     playback.play();
-    const tick = callback;
+    const tick = callbacks.shift();
     now = 10;
     tick?.(now);
     await Promise.resolve();
