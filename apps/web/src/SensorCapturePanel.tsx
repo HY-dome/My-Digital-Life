@@ -206,6 +206,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
         recorderRef.current = null;
         setMode("idle");
         if (!blob.size || blob.size > MAX_AUDIO_BYTES) {
+          recordingStartedAtRef.current = null;
           setStatus("音频为空或超过 5 MB 限制，已丢弃。");
           return;
         }
