@@ -33,9 +33,12 @@ const config: Omit<RigRetargetConfig, "sourceCurrent"> = {
   mappings: [{ source: "root", target: "root", translationScale: 1, allowTranslation: true }]
 };
 
-function makeController(fetchImpl = vi.fn(async () => ({
-  ok: true, status: 200, json: async () => response, text: async () => ""
-}) as Response)) {
+function makeController(
+  fetchImpl = vi.fn(async () => ({
+    ok: true, status: 200, json: async () => response, text: async () => ""
+  }) as Response),
+  applyVertexPayload?: (payload: typeof response) => void
+) {
   const buffer = new TimestampedRigPoseBuffer();
   const ingestor = new MhrRigFrameIngestor(buffer);
   const playback = new RigPosePlaybackController(buffer, 0);
@@ -43,7 +46,7 @@ function makeController(fetchImpl = vi.fn(async () => ({
   const adapter = { setPose } as unknown as HumanModelAdapter;
   const client = new MhrDeformClient({ fetchImpl: fetchImpl as typeof fetch });
   return {
-    controller: new MhrRigRuntimeController(client, ingestor, playback, adapter, config),
+    controller: new MhrRigRuntimeController(client, ingestor, playback, adapter, config, applyVertexPayload),
     buffer, ingestor, playback, setPose, fetchImpl
   };
 }
@@ -85,6 +88,29 @@ describe("MhrRigRuntimeController", () => {
       accepted: false, reason: "not-running"
     });
     expect(runtime.fetchImpl).toHaveBeenCalledOnce();
+  });
+
+
+  it("applies caller-verified MHR vertices before committing the skeleton frame", async () => {
+    const applyVertexPayload = vi.fn();
+    const runtime = makeController(undefined, applyVertexPayload);
+    runtime.controller.start();
+    await expect(runtime.controller.requestFrame(request, 100)).resolves.toMatchObject({
+      accepted: true, sequence: 1, bufferedFrames: 1
+    });
+    expect(applyVertexPayload).toHaveBeenCalledOnce();
+    expect(applyVertexPayload).toHaveBeenCalledWith(expect.objectContaining({
+      vertex_count: 1, vertices: response.vertices
+    }));
+    expect(runtime.buffer.size).toBe(1);
+  });
+
+  it("does not commit a skeleton frame when verified geometry application fails", async () => {
+    const applyVertexPayload = vi.fn(() => { throw new Error("topology mismatch"); });
+    const runtime = makeController(undefined, applyVertexPayload);
+    runtime.controller.start();
+    await expect(runtime.controller.requestFrame(request, 100)).rejects.toThrow(/topology mismatch/);
+    expect(runtime.buffer.size).toBe(0);
   });
 
   it("rejects playback with no explicit mapping", () => {
