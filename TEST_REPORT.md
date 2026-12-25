@@ -351,3 +351,10 @@ A verification record must include the exact commit, command, environment, date,
 - Balance results are persisted with the source pose revision and exposed to cognition as `stable`, `stability_margin_m`, center of mass and observed support contacts.
 - Added tests for two-foot support geometry, centered and out-of-support COM, mass validation, cross-entity access and cognitive-context visibility. CI validation is still pending because the runner has repeatedly returned failed jobs without step summaries or logs.
 - This is an explicit-parameter static balance estimate, not a dynamic balance controller. Segment masses, local COM offsets and support joints must be configured; it does not infer anatomy, solve foot-ground friction, predict falls, or generate corrective motion.
+
+
+## CI runs #902–#909
+
+- These eight runs were triggered by the recent rigid-body and balance commits. Each completed with all five jobs marked `failure`.
+- For run #909, the API job's direct step lookup returned an empty list, and downloading its job log returned a `BlobNotFound` response. The run-level metadata confirms a push-triggered run, but provides no runner step output.
+- The repeated immediate failures with empty steps/logs strongly indicate a GitHub Actions runner/provisioning or job-start issue rather than a reported test assertion. This remains an evidence-based suspicion, not a proven root cause. No code test or migration is claimed as passing.
