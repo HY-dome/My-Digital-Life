@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
+import SensorCapturePanel from "./SensorCapturePanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
@@ -278,6 +279,8 @@ export default function App() {
           </div>
         </aside>
       </section>
+
+      {life && <SensorCapturePanel />}
 
       <section className="lower-grid">
         <div className="panel controls">
