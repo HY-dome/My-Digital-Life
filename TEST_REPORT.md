@@ -261,3 +261,10 @@ A verification record must include the exact commit, command, environment, date,
 - Moving objects use an explicit velocity vector in object properties. Overlapping collision radii generate persisted collision observations and tick audit records.
 - Cognition context includes the latest five world ticks, including object position changes and collision summaries.
 - Added tests for movement, collision observation creation, and invalid time-step/velocity bounds. Runtime execution remains unverified because CI jobs still provide no step logs.
+
+
+## CI run #831
+
+- Run #831 completed with all five jobs marked `failure`.
+- The job API again returned no step details and no log URLs for any job. This remains a runner/provisioning or workflow-startup diagnostic gap; it is not evidence that the new API tests or Alembic migration failed at source level.
+- Migration chain now extends through `0014_simulation_ticks` (`0014` depends on `0013_simulation_world`, which depends on `0012_experience_feedback`). No runtime migration result is available.
