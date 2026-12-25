@@ -20,7 +20,7 @@ class Command(BaseModel):
 
 _lives: dict[str, LifeState] = {}
 _ALLOWED_ACTIONS = {"IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"}
-_CONTROL_ACTIONS = {"PAUSE", "STOP"}
+_CONTROL_ACTIONS = {"PAUSE", "RESUME", "STOP"}
 
 
 @app.get("/health")
@@ -59,7 +59,13 @@ def send_command(entity_id: str, command: Command):
         raise HTTPException(status_code=409, detail="Life is stopped; reset is required")
 
     if action == "PAUSE":
+        if state.status == "PAUSED":
+            raise HTTPException(status_code=409, detail="Life is already paused")
         state.status = "PAUSED"
+    elif action == "RESUME":
+        if state.status != "PAUSED":
+            raise HTTPException(status_code=409, detail="Life is not paused")
+        state.status = "ACTING" if state.last_action != "IDLE" else "IDLE"
     elif action == "STOP":
         state.status = "STOPPED"
         state.autonomy_enabled = False
