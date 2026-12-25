@@ -256,3 +256,44 @@ def test_body_rig_rejects_cycles_and_cross_entity_access():
                 db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
                 rig_id=rig["rig_id"], rotations={},
             )
+
+
+
+def test_mhr_global_skeleton_is_converted_and_reconstructed_as_local_rig():
+    import math
+    from app.ai.body_kinematics import apply_body_pose, register_mhr_body_rig
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    root_rotation = [0, 0, math.sin(math.pi / 4), math.cos(math.pi / 4)]
+    skeleton = {
+        "space": "global", "coordinate_units": "meters",
+        "quaternion_order": "xyzw", "scale_semantics": "uniform_multiplicative",
+        "joint_count": 2,
+        "joints": [
+            {"index": 0, "name": "root", "parent_index": -1,
+             "global_position_m": [0, 0, 0], "global_rotation_xyzw": root_rotation,
+             "global_scale": 1.0},
+            {"index": 1, "name": "hand", "parent_index": 0,
+             "global_position_m": [1, 0, 0], "global_rotation_xyzw": root_rotation,
+             "global_scale": 1.0},
+        ],
+    }
+    with SessionLocal() as db:
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="mhr-human",
+        )
+        rig = register_mhr_body_rig(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            object_id=agent["object_id"], skeleton=skeleton,
+        )
+        pose = apply_body_pose(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+    assert rig["source_skeleton_space"] == "global"
+    assert rig["stored_skeleton_space"] == "local"
+    assert pose["global_transforms"][1]["global_position_m"] == pytest.approx([1, 0, 0])
+    assert pose["global_transforms"][1]["global_rotation_xyzw"] == pytest.approx(root_rotation)
+    assert pose["global_transforms"][1]["global_scale"] == pytest.approx(1.0)
