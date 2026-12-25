@@ -294,3 +294,13 @@ A verification record must include the exact commit, command, environment, date,
 
 - The API, MHR contract, containers, and human-asset-audit jobs were already marked `failure`; the web job was still queued.
 - The four completed jobs returned empty step arrays and no log URLs. No source-level test or migration error can be identified from this run. The overall run had not yet reached a verified completion state at inspection.
+
+
+## Muscle actuation foundation
+
+- Added migration `0016_muscle_actuation` with bounded muscle profile definitions and append-only activation frames.
+- Added `muscle_dynamics.py`: explicit muscle-to-joint attachment configuration, first-order activation dynamics, a smooth isometric force-length approximation, pennation scaling, and torque-vector aggregation by target joint.
+- Every frame records excitation, activation, musculotendon length, normalized fiber length, force and torque. The service requires a current persisted body pose and a running entity-owned simulation.
+- Muscle state is now included in the entity-scoped cognition context, with at most 64 profiles per rig.
+- Added tests for activation time response, force/torque calculation, persistence, invalid excitation, missing pose, invalid time step and cross-entity access. CI execution remains unverified until job logs contain actual steps.
+- This is an intentionally simplified sandbox actuator approximation, not a clinically validated Hill-type muscle model or a full body dynamics solver. Its torque outputs are proposals only and are not applied to joints or external actuators.
