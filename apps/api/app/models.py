@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -27,6 +27,9 @@ class LifeRecord(Base):
     execution_events: Mapped[list["ExecutionEvent"]] = relationship(
         back_populates="life", cascade="all, delete-orphan", order_by="ExecutionEvent.id"
     )
+    memories: Mapped[list["MemoryRecord"]] = relationship(
+        back_populates="life", cascade="all, delete-orphan", order_by="MemoryRecord.created_at"
+    )
 
 
 class ExecutionEvent(Base):
@@ -44,3 +47,29 @@ class ExecutionEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
     life: Mapped[LifeRecord] = relationship(back_populates="execution_events")
+
+
+class MemoryRecord(Base):
+    __tablename__ = "memory_records"
+    __table_args__ = (
+        Index("ix_memory_entity_tier_created", "entity_id", "memory_tier", "created_at"),
+        Index("ix_memory_entity_kind", "entity_id", "memory_type"),
+    )
+
+    memory_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    memory_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    memory_tier: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    importance: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    source: Mapped[str] = mapped_column(String(128), nullable=False, default="user_or_agent")
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    context: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    recall_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_recalled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+    life: Mapped[LifeRecord] = relationship(back_populates="memories")
