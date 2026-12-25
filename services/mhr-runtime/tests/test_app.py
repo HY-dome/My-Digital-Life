@@ -167,6 +167,11 @@ class MHRInferenceTests(unittest.TestCase):
                 baseline=invalid_request, parameter_index=0, delta=0.1
             ))
 
+    def test_pose_sensitivity_rejects_numerically_tiny_delta(self):
+        from schemas import PoseSensitivityRequest
+        with self.assertRaisesRegex(ValueError, "at least 1e-8"):
+            PoseSensitivityRequest(baseline=self.request, parameter_index=0, delta=1e-12)
+
     def test_pose_sensitivity_rejects_zero_delta(self):
         from schemas import PoseSensitivityRequest
         with self.assertRaisesRegex(ValueError, "non-zero"):
