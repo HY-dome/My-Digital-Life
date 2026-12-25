@@ -98,3 +98,10 @@ This is a static geometric balance estimate. It does not infer body segment mass
 When a balance frame is unstable, the deterministic balance service can project the horizontal center of mass onto the configured support hull and estimate a bounded joint-rotation correction. The caller must name a valid rig joint and provide a gain and maximum angle within strict limits. The proposal records the source pose and balance revisions and is visible in cognition context. A proposal is refused if the balance evaluation is stale; a stable body produces a no-op result.
 
 This is a kinematic suggestion, not a validated controller or guarantee of recovery. The selected control joint and segment mass/COM configuration are supplied explicitly. Proposals remain pending and do not change the body pose, approve themselves, or call actuators. Applying a proposal requires a separate authenticated human-review workflow and a fresh-state check, which are not yet exposed as an HTTP endpoint.
+
+
+## Human-reviewed balance correction cycle
+
+The balance controller can generate a bounded, review-only joint rotation proposal from a fresh balance frame. A reviewer can approve or reject it; review does not change the body pose. A separate explicit execution call accepts only an approved proposal whose source pose and balance revisions still match the latest persisted state. It composes the correction with the current joint rotation and routes the result through the existing joint-limit-aware forward-kinematics path. The resulting pose revision and execution timestamp are stored on the proposal record and surfaced to cognition.
+
+This is a deterministic heuristic proposal, not a validated whole-body controller. The selected control joint and segment mass/COM/support parameters are configured inputs. A successful sandbox pose update does not establish improved stability; the next balance evaluation must measure the result. No physical actuator is connected.
