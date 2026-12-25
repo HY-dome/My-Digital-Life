@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
@@ -20,6 +20,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
   const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
+  const executionSyncRef = useRef<Promise<void>>(Promise.resolve());
 
   async function createLife() {
     setBusy(true);
@@ -57,15 +58,16 @@ export default function App() {
     if (!life) return false;
     setBusy(true);
     try {
+      const requestId = crypto.randomUUID();
       const response = await fetch(`/api/v1/life/${life.entity_id}/commands`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, parameters: {} })
+        body: JSON.stringify({ action, request_id: requestId, parameters: {} })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
-      const request = { requestId: crypto.randomUUID(), action };
+      const request = { requestId, action };
       setActionRequest(request);
       setMessage(`指令已接收：${action} · 正在请求 MHR 视口执行`);
       return true;
@@ -90,6 +92,25 @@ export default function App() {
     } else {
       setMessage(`3D 动作执行中：${label} · ${execution.status}`);
     }
+
+    const entityId = life?.entity_id;
+    if (!entityId || (execution.status === "queued" && execution.revision === 0)) return;
+    executionSyncRef.current = executionSyncRef.current.then(async () => {
+      const response = await fetch(`/api/v1/life/${entityId}/executions/${encodeURIComponent(execution.requestId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          status: execution.status,
+          revision: execution.revision,
+          detail: execution.detail
+        })
+      });
+      if (response.ok) {
+        setLife(await response.json() as LifeState);
+      } else if (response.status !== 409) {
+        setMessage(`执行状态同步失败：HTTP ${response.status}`);
+      }
+    }).catch(() => setMessage("执行状态同步失败：无法连接 API"));
   }
 
   useEffect(() => {
