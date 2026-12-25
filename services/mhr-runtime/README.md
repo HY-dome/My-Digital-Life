@@ -10,10 +10,10 @@ The pinned MHR release supports converted PyTorch-only assets without PyMomentum
 python -m venv .venv-mhr
 # Activate the environment, then:
 python -m pip install "mhr==1.2.2"
-mhr-download-assets --lod 1 --dest runtime-assets/mhr
+mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 ```
 
-The downloader extracts files into `runtime-assets/mhr/assets/`. The runtime expects `rig.npz` and `lod1.npz` there. The release downloader verifies its manifest checksums before extraction.
+The command pins the asset release to `v1.2.2`, matching the `mhr==1.2.2` Python package and the upstream source commit recorded in this project. The downloader extracts files into `runtime-assets/mhr/assets/`. The runtime expects `rig.npz` and `lod1.npz` there. For converted LOD assets, the upstream downloader checks each downloaded bundle against the SHA-256 values in that release’s manifest before extraction. Do not omit `--release v1.2.2`: the downloader otherwise defaults to `latest`, which could silently pair newer assets with the pinned runtime package.
 
 Do not commit downloaded weights. Preserve the release manifest and review the exact model-asset terms before redistribution. The MHR repository declares Apache-2.0 for its source; this project does not assume that the source license automatically grants redistribution rights for every separately distributed asset.
 
