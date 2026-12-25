@@ -155,6 +155,11 @@ class PlanRecord(Base):
     plan_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     goal_id: Mapped[str | None] = mapped_column(ForeignKey("goals.goal_id", ondelete="SET NULL"), nullable=True)
+    source_proposal_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agent_proposals.proposal_id", ondelete="SET NULL"),
+        nullable=True,
+        unique=True,
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     rationale: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
