@@ -491,24 +491,32 @@ def step_muscle_activation(
             activation * profile.max_isometric_force_n * force_length
             * force_velocity * math.cos(profile.pennation_angle_rad)
         )
-        if profile.moment_arm_mode == "geometric":
-            moment_arm = _estimate_profile_geometric_moment_arm(
-                rig.hierarchy, latest_pose.global_transforms,
-                origin_joint=profile.origin_joint,
-                insertion_joint=profile.insertion_joint,
-                target_joint=profile.target_joint,
-                origin_offset_m=profile.origin_offset_m,
-                insertion_offset_m=profile.insertion_offset_m,
-                torque_axis_xyz=profile.torque_axis_xyz,
-                via_points=profile.via_points,
-            )
-        else:
-            moment_arm = profile.moment_arm_m
-        torque = force * moment_arm
-        torque_vector = [component * torque for component in profile.torque_axis_xyz]
-        joint_torque = torque_by_joint.setdefault(profile.target_joint, [0.0, 0.0, 0.0])
-        for axis in range(3):
-            joint_torque[axis] += torque_vector[axis]
+        targets = [{"target_joint": profile.target_joint, "torque_axis_xyz": profile.torque_axis_xyz, "moment_arm_mode": profile.moment_arm_mode}]
+        targets.extend({"target_joint": item["target_joint"], "torque_axis_xyz": item["torque_axis_xyz"], "moment_arm_mode": "geometric"} for item in (profile.joint_contributions or []))
+        frame_joint_torques = {}
+        primary_moment_arm = profile.moment_arm_m
+        primary_torque = force * primary_moment_arm
+        for target_index, target in enumerate(targets):
+            if target["moment_arm_mode"] == "geometric":
+                target_moment_arm = _estimate_profile_geometric_moment_arm(
+                    rig.hierarchy, latest_pose.global_transforms,
+                    origin_joint=profile.origin_joint, insertion_joint=profile.insertion_joint,
+                    target_joint=target["target_joint"], origin_offset_m=profile.origin_offset_m,
+                    insertion_offset_m=profile.insertion_offset_m, torque_axis_xyz=target["torque_axis_xyz"],
+                    via_points=profile.via_points,
+                )
+            else:
+                target_moment_arm = profile.moment_arm_m
+            target_torque = force * target_moment_arm
+            if target_index == 0:
+                primary_moment_arm, primary_torque = target_moment_arm, target_torque
+            vector = [component * target_torque for component in target["torque_axis_xyz"]]
+            target_name = target["target_joint"]
+            frame_joint_torques[target_name] = vector
+            joint_torque = torque_by_joint.setdefault(target_name, [0.0, 0.0, 0.0])
+            for axis_index in range(3):
+                joint_torque[axis_index] += vector[axis_index]
+        torque, moment_arm = primary_torque, primary_moment_arm
         current_revision = db.scalar(select(func.max(MuscleActivationFrameRecord.revision)).where(
             MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
         )) or 0
@@ -520,7 +528,8 @@ def step_muscle_activation(
             musculotendon_length_m=mt_length, normalized_fiber_length=normalized_length,
             fiber_velocity_m_s=fiber_velocity,
             force_length_factor=force_length, force_velocity_factor=force_velocity,
-            force_n=force, torque_nm=torque, created_at=now,
+            force_n=force, torque_nm=torque,
+            joint_torque_vectors_nm=frame_joint_torques, created_at=now,
         )
         db.add(frame)
         muscle_results.append({
@@ -534,6 +543,7 @@ def step_muscle_activation(
             "force_n": force, "moment_arm_m": moment_arm,
             "moment_arm_mode": profile.moment_arm_mode,
             "torque_nm": torque, "target_joint": profile.target_joint,
+            "joint_torque_vectors_nm": frame_joint_torques,
         })
     if commit:
         db.commit()
