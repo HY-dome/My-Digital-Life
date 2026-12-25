@@ -368,7 +368,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} />
           </Suspense>
           <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
         </div>
