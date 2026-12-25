@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("detail", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("entity_id", "execution_id", "revision", name="uq_execution_event_revision"),
+        sa.CheckConstraint("status IN ('queued', 'running', 'paused', 'completed', 'failed', 'cancelled')", name="ck_execution_event_status"),
     )
     op.create_index("ix_execution_events_entity_id", "execution_events", ["entity_id"])
     op.create_index("ix_execution_events_execution_id", "execution_events", ["execution_id"])
