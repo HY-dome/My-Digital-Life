@@ -8,9 +8,7 @@ export type RigJointTransform = {
   scale: [number, number, number];
 };
 
-export type RigSkeleton = {
-  joints: RigJointTransform[];
-};
+export type RigSkeleton = { joints: RigJointTransform[] };
 
 export type RigJointMapping = {
   source: string;
@@ -82,8 +80,15 @@ function validateSkeleton(skeleton: RigSkeleton, label: string): Map<string, num
  * Retargets local animation deltas from one explicitly described rig to another.
  * Unmapped target joints remain at target rest pose. This function does not infer
  * joint correspondence, estimate rest poses, or perform mesh/skin retargeting.
+ *
+ * Quaternion convention: XYZW, with local animated rotation represented as
+ * restRotation * deltaRotation. sourceToTargetBasis conjugates that delta into
+ * the target local coordinate basis. Translation is deliberately opt-in.
  */
 export function buildRetargetPose(config: RigRetargetConfig): RetargetedJoint[] {
+  if (!config || !Array.isArray(config.mappings)) {
+    throw new Error("Retarget config must include an explicit mappings array");
+  }
   const sourceRestNames = validateSkeleton(config.sourceRest, "Source rest");
   const sourceCurrentNames = validateSkeleton(config.sourceCurrent, "Source current");
   const targetNames = validateSkeleton(config.targetRest, "Target rest");
@@ -109,6 +114,9 @@ export function buildRetargetPose(config: RigRetargetConfig): RetargetedJoint[] 
   const mappedTargets = new Set<number>();
 
   for (const mapping of config.mappings) {
+    if (!mapping || typeof mapping.source !== "string" || typeof mapping.target !== "string") {
+      throw new Error("Each joint mapping must name a source and target joint");
+    }
     const sourceIndex = sourceRestNames.get(mapping.source);
     const targetIndex = targetNames.get(mapping.target);
     if (sourceIndex === undefined) throw new Error(`Missing source joint mapping: ${mapping.source}`);
