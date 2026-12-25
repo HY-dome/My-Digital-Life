@@ -67,6 +67,8 @@ class FakeMHR:
             dtype=torch.float32,
         )
         skeleton = torch.zeros((1, 127, 8), dtype=torch.float32)
+        skeleton[:, 0, 0] = kwargs["model_parameters"][0, 0] * 10.0
+        vertices[0, 1, 0] += kwargs["model_parameters"][0, 0] * 5.0
         skeleton[:, :, 6] = 1.0  # XYZW identity quaternion.
         skeleton[:, :, 7] = 1.0  # Uniform multiplicative scale.
         skeleton[:, 1:, 0] = 10.0
@@ -121,6 +123,43 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertFalse(metadata["pose_parameters"][2]["bounded"])
         self.assertIsNone(metadata["pose_parameters"][2]["min"])
         self.assertIsNone(metadata["pose_parameters"][2]["max"])
+
+    def test_pose_sensitivity_compares_one_parameter_against_baseline(self):
+        from schemas import PoseSensitivityRequest
+        request = PoseSensitivityRequest(
+            baseline=self.request,
+            parameter_index=0,
+            delta=0.5,
+        )
+        result = self.engine.pose_sensitivity(request)
+        self.assertEqual(result["experiment"], "single_parameter_finite_difference")
+        self.assertEqual(result["verification"], "model_response_only_not_anatomical_validation")
+        self.assertEqual(result["parameter"]["name"], "pose_0")
+        self.assertEqual(result["parameter"]["perturbed_value"], 0.5)
+        self.assertEqual(result["response"]["changed_joint_count"], 1)
+        self.assertEqual(result["response"]["joint_deltas"][0]["joint_name"], "joint_0")
+        self.assertAlmostEqual(result["response"]["joint_deltas"][0]["translation_delta_m"][0], 0.05)
+        self.assertAlmostEqual(result["response"]["vertex_displacement_max_m"], 0.025)
+
+    def test_pose_sensitivity_rejects_unbounded_or_out_of_range_parameters(self):
+        from schemas import PoseSensitivityRequest
+        with self.assertRaisesRegex(ValueError, "asset-bounded"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=self.request, parameter_index=2, delta=0.1
+            ))
+        with self.assertRaisesRegex(ValueError, "asset-declared limits"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=self.request, parameter_index=0, delta=0.5
+            ).model_copy(update={"baseline": self.request.model_copy(update={
+                "model_parameters": [2.0] + [0.0] * 203
+            })}))
+
+    def test_pose_sensitivity_rejects_zero_delta(self):
+        from schemas import PoseSensitivityRequest
+        with self.assertRaisesRegex(ValueError, "non-zero"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=self.request, parameter_index=0, delta=0.1
+            ).model_copy(update={"delta": 0.0}))
 
     def test_rejects_non_finite_parameter_transform_metadata(self):
         model = FakeMHR()
