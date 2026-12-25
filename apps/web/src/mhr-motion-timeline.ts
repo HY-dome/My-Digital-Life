@@ -173,7 +173,11 @@ export class MhrMotionPlaybackController {
     readonly clip: MhrMotionClip,
     readonly onFrame: (sample: MhrMotionSample, signal: AbortSignal) => Promise<void>,
     readonly scheduler: MhrMotionScheduler,
-    readonly options: { minDispatchIntervalMs?: number; onError?: (error: unknown) => void } = {}
+    readonly options: {
+      minDispatchIntervalMs?: number;
+      onError?: (error: unknown) => void;
+      onComplete?: () => void;
+    } = {}
   ) {
     if (!clip || typeof onFrame !== "function" || !scheduler ||
         typeof scheduler.requestFrame !== "function" ||
@@ -235,12 +239,13 @@ export class MhrMotionPlaybackController {
   private async tick(timestamp: number, generation: number): Promise<void> {
     if (generation !== this.generation || this.currentState !== "playing") return;
     const elapsed = this.elapsedMs;
+    const isFinalSample = elapsed >= this.clip.durationMs;
     const interval = this.options.minDispatchIntervalMs ?? 80;
-    if (!this.activeRequest && timestamp - this.lastDispatchAt >= interval) {
+    if (!this.activeRequest && (isFinalSample || timestamp - this.lastDispatchAt >= interval)) {
       const request = new AbortController();
       this.activeRequest = request;
       this.lastDispatchAt = timestamp;
-      const sample = sampleMhrMotionClip(this.clip, elapsed);
+      const sample = sampleMhrMotionClip(this.clip, isFinalSample ? this.clip.durationMs : elapsed);
       try {
         await this.onFrame(sample, request.signal);
       } catch (error) {
@@ -254,6 +259,7 @@ export class MhrMotionPlaybackController {
       this.elapsedBeforeStart = this.clip.durationMs;
       this.currentState = "stopped";
       this.cancelScheduledFrame();
+      this.options.onComplete?.();
       return;
     }
     this.schedule(generation);
