@@ -63,5 +63,37 @@ class MhrExportWrapperTests(unittest.TestCase):
             self.assertNotEqual(first, sha256_file(path))
 
 
+
+    def test_motion_export_passes_npz_fps_and_lod(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = self.make_checkout(root)
+            motion_input = root / "motion.npz"
+            motion_input.write_bytes(b"npz-fixture")
+            output = root / "artifacts" / "motion.glb"
+
+            def fake_run(command, **kwargs):
+                if command[:3] == ["git", "rev-parse", "HEAD"]:
+                    return subprocess.CompletedProcess(command, 0, stdout="c" * 40, stderr="")
+                Path(command[command.index("--output") + 1]).write_bytes(b"glb-fixture")
+                return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+            with patch("tools.export_mhr_asset.subprocess.run", side_effect=fake_run):
+                command = run_export(checkout, "c" * 40, output, "motion",
+                                     motion_input, fps=24, lod=2)
+            self.assertEqual(command[command.index("--input") + 1], str(motion_input.resolve()))
+            self.assertEqual(command[command.index("--fps") + 1], "24")
+            self.assertEqual(command[command.index("--lod") + 1], "2")
+            self.assertTrue(output.is_file())
+
+    def test_motion_export_rejects_missing_npz(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = self.make_checkout(root)
+            with self.assertRaisesRegex(FileNotFoundError, "Motion NPZ input not found"):
+                run_export(checkout, "c" * 40, root / "motion.glb", "motion",
+                           root / "missing.npz")
+
+
 if __name__ == "__main__":
     unittest.main()
