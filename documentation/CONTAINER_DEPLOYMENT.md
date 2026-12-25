@@ -37,6 +37,16 @@ docker compose down --volumes
 - Existing life records created before the ownership migration have a null owner and remain accessible only to the trusted deployment administrator; they are not automatically assigned to a new user.
 - Account security is still a baseline: no password reset, email verification, token revocation list, login rate limiting, MFA, or fine-grained role management. Keep the stack localhost/VPN-only. HTTPS is mandatory before remote access.
 
+## Existing local database upgrades
+
+If you already have a local SQLite database from an earlier checkout, back it up before upgrading the schema. From `apps/api`, with `DATABASE_URL` pointing to that SQLite file and `API_AUTH_TOKEN` configured, run:
+
+```bash
+alembic upgrade head
+```
+
+Existing life entities retain a null owner after migration. They remain accessible through the trusted deployment-admin token and are not automatically assigned to a newly registered account.
+
 ## Current integration boundary
 
 The API persists life state, execution events, memories, goals, plans, drives, cognitive cycles, proposal reviews, user accounts, and ownership metadata through SQLAlchemy and Alembic. PostgreSQL is used by Docker Compose; SQLite is used for local tests. Redis is provisioned but is not yet used by the API.
