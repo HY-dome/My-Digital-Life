@@ -213,3 +213,36 @@ def test_context_includes_recent_simulated_feedback_with_evidence():
     assert item["source"] == "simulation"
     assert item["evidence"]["observation_ids"] == ["rest-observation"]
     assert context["provenance"]["recent_experience_limit"] == 8
+
+
+
+def test_context_includes_only_entity_scoped_active_simulation_observations():
+    from app.ai.simulation_world import create_simulation, add_world_object, record_observation
+
+    entity_id = create_life()
+    other_entity_id = create_life()
+    with SessionLocal() as db:
+        sim = create_simulation(db, entity_id=entity_id, scene_name="cognition-room", seed=4)
+        other_sim = create_simulation(db, entity_id=other_entity_id, scene_name="private-room", seed=5)
+        obj = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="resource", name="water", position={"x": 1, "y": 0, "z": 2},
+        )
+        record_observation(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            observation_type="visual", subject_object_id=obj["object_id"],
+            payload={"visible": True, "label": "water"},
+        )
+        record_observation(
+            db, entity_id=other_entity_id, simulation_id=other_sim["simulation_id"],
+            observation_type="visual", payload={"secret": "not-for-first-life"},
+        )
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="Find water"
+        )
+    world = context["simulation_world"]
+    assert world["simulation_id"] == sim["simulation_id"]
+    assert [item["name"] for item in world["objects"]] == ["water"]
+    assert world["recent_observations"][0]["payload"]["label"] == "water"
+    assert "secret" not in str(world)
+    assert context["provenance"]["active_simulation_only"] is True
