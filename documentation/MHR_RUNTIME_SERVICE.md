@@ -323,3 +323,6 @@ The endpoint runs two serial in-process model evaluations under the runtime lock
 Sensitivity responses additionally report directional joint translation and scale change per unit of the selected parameter, angular and vertex-displacement magnitudes per absolute parameter unit, alongside the raw finite-step differences. These normalized values are local finite-difference estimates for the exact selected step; they are not global derivatives and may vary with the baseline pose, parameter range, correctives, and step size.
 
 Before either forward pass, every asset-bounded pose parameter in the baseline vector is checked against its own declared limits. This prevents an apparently isolated experiment from starting with unrelated invalid pose inputs. Unbounded parameters retain the runtime's existing policy and are not assigned invented limits.
+
+
+The finite-difference delta must have magnitude of at least `1e-8` parameter units. This is a numerical-stability floor to avoid division by effectively zero when reporting per-parameter-unit estimates; it is not an anatomical or model-derived motion threshold.
