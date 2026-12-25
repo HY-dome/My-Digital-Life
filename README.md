@@ -20,7 +20,7 @@ An immersive, browser-based digital-life simulation platform: a persistent virtu
 | 3D | Three.js | Character, objects, local scene |
 | API | Python, FastAPI | Lifecycle, commands, snapshots |
 | Realtime | WebSocket | State and event stream |
-| Persistence | PostgreSQL, pgvector (later milestone) | Identity, events, memories, embeddings |
+| Persistence | PostgreSQL, SQLAlchemy, Alembic | Life identity/state and append-only execution events; memory/embeddings are later milestones |
 | Cache / jobs | Redis (later milestone) | Scheduling and transient state |
 | Physics | MuJoCo adapter (later milestone) | Dynamics and contact simulation |
 | Global world | CesiumJS adapter (later milestone) | Earth-scale geography |
@@ -71,7 +71,7 @@ No blanket license is granted to third-party models, weights, datasets, maps, so
 
 ## Current milestone
 
-See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
+The API now persists life identity/state and execution history in PostgreSQL through SQLAlchemy and Alembic migrations. SQLite remains the lightweight local/test backend. Durable semantic/episodic memory, AI cognition, multi-agent orchestration, perception, physics, and autonomous life loops are still under development. See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
 
 
 ### Native MHR browser viewport
