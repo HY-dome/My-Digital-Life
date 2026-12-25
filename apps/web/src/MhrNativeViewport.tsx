@@ -569,13 +569,16 @@ export default function MhrNativeViewport({
       controller.pause();
       setTimelinePositionMs(controller.elapsedMs);
       setPlaybackState("paused");
+      if (activeExecution?.status === "running") {
+        publish(transitionMhrActionExecution(activeExecution, "paused", "Paused by user safety command."));
+      }
       return;
     }
     if (actionRequest.action === "STOP") {
       playbackControllerRef.current?.stop();
       setTimelinePositionMs(0);
       setPlaybackState("stopped");
-      if (activeExecution && ["queued", "running"].includes(activeExecution.status)) {
+      if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
         try {
           publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
         } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
@@ -602,7 +605,7 @@ export default function MhrNativeViewport({
       publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable or busy."));
       return;
     }
-    if (activeExecution && ["queued", "running"].includes(activeExecution.status)) {
+    if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
       publish(transitionMhrActionExecution(activeExecution, "cancelled", "Superseded by a newer action request."));
     }
     playbackControllerRef.current?.dispose();
