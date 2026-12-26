@@ -85,6 +85,21 @@ class MHRInferenceTests(unittest.TestCase):
             face_expr_coeffs=[0.0] * 72,
         )
 
+    def test_merges_multiple_asset_limits_for_the_same_pose_parameter(self):
+        model = FakeMHR()
+        model.character_torch.parameter_limits.minmax_parameter_index = torch.tensor(
+            [0, 0, 1, 205], dtype=torch.int64
+        )
+        model.character_torch.parameter_limits.minmax_min = torch.tensor(
+            [-2.0, -1.0, -0.5, -1.0], dtype=torch.float32
+        )
+        model.character_torch.parameter_limits.minmax_max = torch.tensor(
+            [2.0, 1.0, 0.5, 1.0], dtype=torch.float32
+        )
+        engine = MHRInference(model)
+        self.assertEqual(engine.pose_parameter_bounds[0], (-1.0, 1.0))
+        self.assertEqual(engine.pose_parameter_bounds[1], (-0.5, 0.5))
+
     def test_exposes_official_semantic_face_expression_metadata(self):
         metadata = runtime_metadata()
         self.assertEqual(metadata["model_family"], "MHR v1.2.2")
