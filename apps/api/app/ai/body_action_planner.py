@@ -38,7 +38,7 @@ def build_body_action_plan(
         raise BodyActionPlanError("delta_seconds must be between 0.001 and 0.05 seconds")
     if isinstance(steps, bool) or not isinstance(steps, int) or not 1 <= steps <= 20:
         raise BodyActionPlanError("steps must be an integer between 1 and 20")
-    if source not in {"owner_or_agent_review", "owner_directed"}:
+    if not isinstance(source, str) or source not in {"owner_or_agent_review", "owner_directed"}:
         raise BodyActionPlanError("Unsupported action proposal source")
     if not isinstance(muscle_profiles, list) or len(muscle_profiles) > 256:
         raise BodyActionPlanError("muscle_profiles must be a bounded list")
@@ -52,6 +52,8 @@ def build_body_action_plan(
         known.add(muscle_id)
     if not isinstance(excitations, dict) or not 1 <= len(excitations) <= 64:
         raise BodyActionPlanError("excitations must target 1 to 64 configured muscles")
+    if any(not isinstance(muscle_id, str) for muscle_id in excitations):
+        raise BodyActionPlanError("Excitation keys must be muscle identifier strings")
     normalized = {}
     for muscle_id, raw_value in sorted(excitations.items()):
         if muscle_id not in known:
@@ -85,8 +87,11 @@ def verify_body_action_approval(
     if not isinstance(plan, dict) or plan.get("schema") != "digital-life.body-action-plan.v1":
         raise BodyActionPlanError("Unsupported body action plan")
     digest = plan.get("plan_sha256")
-    if not isinstance(digest, str) or len(digest) != 64 or approved_plan_sha256 != digest:
-        raise BodyActionPlanError("Explicit approval must match the exact plan hash")
+    unsigned_plan = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    canonical = json.dumps(unsigned_plan, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    actual_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    if not isinstance(digest, str) or len(digest) != 64 or digest != actual_digest or approved_plan_sha256 != digest:
+        raise BodyActionPlanError("Explicit approval must match the intact, exact plan hash")
     if isinstance(current_pose_revision, bool) or not isinstance(current_pose_revision, int) or current_pose_revision < 0:
         raise BodyActionPlanError("current_pose_revision must be a non-negative integer")
     if current_pose_revision != plan.get("expected_pose_revision"):
