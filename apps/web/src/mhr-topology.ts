@@ -174,8 +174,12 @@ export function verifyMhrGeometryTopology(
 export function updateMhrGeometryAfterTopologyCheck(
   geometry: THREE.BufferGeometry,
   topologyResponse: MhrTopologyResponse,
-  deformResponse: MhrDeformVertexResponse
+  deformResponse: MhrDeformVertexResponse,
+  compatibility: { vertexCorrespondence: "independently-verified" }
 ): MhrVertexUpdate {
+  if (!compatibility || compatibility.vertexCorrespondence !== "independently-verified") {
+    throw new Error("External MHR geometry requires independently verified vertex correspondence");
+  }
   verifyMhrGeometryTopology(geometry, topologyResponse);
   if (deformResponse.vertex_count !== topologyResponse.vertex_count) {
     throw new Error("MHR deformation vertex count does not match verified topology");
