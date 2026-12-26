@@ -8,7 +8,7 @@ const makeSkeleton = (parents: number[]): MhrGlobalSkeleton => ({
   scale_semantics: "uniform_multiplicative", joint_count: parents.length,
   joints: parents.map((parent_index, index) => ({
     index, name: `joint_${index}`, parent_index,
-    global_position_m: [0, index * 0.01, 0],
+    global_position_m: [0, index * 0.01, 0] as [number, number, number],
     global_rotation_xyzw: I,
     global_scale: 1
   }))
