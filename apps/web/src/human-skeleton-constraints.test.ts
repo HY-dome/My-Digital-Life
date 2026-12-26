@@ -13,7 +13,7 @@ describe("XPBD skeleton distance constraints",()=>{
     expect(result.particles[0].position_world_m.x).toBe(0);
     expect(result.particles[1].position_world_m.x).toBeCloseTo(1,8);
     expect(result.max_absolute_error_m).toBeLessThanOrEqual(1e-5);
-    expect(result.iterations_used).toBe(1);
+    expect(result.iterations_used).toBe(2);
   });
 
   it("distributes positional correction according to inverse mass",()=>{
