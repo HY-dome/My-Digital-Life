@@ -56,3 +56,13 @@ prevent all self-intersections, schedule animation frames, or validate
 MHR-to-rig correspondence. Refit quality can degrade under large or highly
 nonuniform deformation; rebuild policy and production performance benchmarks
 remain future work. Keep this path sandbox-only.
+
+## Relationship to the MHR runtime
+
+The MHR `/api/v1/deform` endpoint already returns a fully deformed vertex
+buffer together with global skeleton transforms. For that native response,
+construct the matching indexed geometry from `/api/v1/topology` and update
+its positions directly; do not run LBS over those already-deformed vertices.
+The generic LBS/clearance pipeline above is for a separately supplied bind
+surface with independently verified weights and bind transforms. It is not
+currently wired as a second deformation stage in the MHR runtime controller.
