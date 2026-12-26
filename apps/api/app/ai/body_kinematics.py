@@ -401,7 +401,7 @@ def register_mhr_body_rig(
 
 def apply_mhr_skeleton_pose(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
-    skeleton: dict, commit: bool = True,
+    skeleton: dict, expected_revision: int | None = None, commit: bool = True,
 ) -> dict:
     """Apply an MHR global skeleton frame to a previously registered sandbox rig.
 
@@ -423,8 +423,29 @@ def apply_mhr_skeleton_pose(
     ))
     if rig is None or rig.rig_format != "mhr_global_converted_v1":
         raise BodyKinematicsError("An MHR-converted body rig is required")
+    if expected_revision is not None:
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 0:
+            raise BodyKinematicsError("expected_revision must be a non-negative integer")
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        if session is None or session.status != "running":
+            raise BodyKinematicsError("A running simulation owned by this life is required")
+        latest_pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.entity_id == entity_id,
+            BodyPoseRecord.simulation_id == simulation_id,
+            BodyPoseRecord.rig_id == rig_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        actual_revision = latest_pose.revision if latest_pose is not None else 0
+        if actual_revision != expected_revision:
+            raise BodyKinematicsError(
+                f"MHR frame revision conflict: expected {expected_revision}, current {actual_revision}"
+            )
     joints = skeleton.get("joints")
-    if not isinstance(joints, list) or skeleton.get("joint_count") != len(joints) or len(joints) != rig.joint_count:
+    if (not isinstance(joints, list) or isinstance(skeleton.get("joint_count"), bool) or
+            not isinstance(skeleton.get("joint_count"), int) or
+            skeleton.get("joint_count") != len(joints) or len(joints) != rig.joint_count):
         raise BodyKinematicsError("MHR frame joint count does not match the registered rig")
 
     by_index = {joint["index"]: joint for joint in rig.hierarchy}
