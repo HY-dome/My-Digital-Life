@@ -173,3 +173,51 @@ def test_authenticated_mhr_frame_api_registers_and_revision_guards_pose():
         frame_url, json={"expected_revision": 0, "skeleton": next_frame},
     )
     assert stale.status_code == 409
+
+
+
+def test_mhr_rig_registration_rejects_boolean_joint_count_and_index():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    entity_id = response.json()["entity_id"]
+    simulation_response = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "mhr-bool-validation", "seed": 81, "world_state": {}},
+    )
+    assert simulation_response.status_code == 200
+    simulation_id = simulation_response.json()["simulation_id"]
+    object_response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "agent", "name": "mhr-bool-validation-body"},
+    )
+    assert object_response.status_code == 200
+    object_id = object_response.json()["object_id"]
+    skeleton = {
+        "space": "global",
+        "coordinate_units": "meters",
+        "quaternion_order": "xyzw",
+        "scale_semantics": "uniform_multiplicative",
+        "joint_count": 1,
+        "joints": [{
+            "index": 0,
+            "name": "root",
+            "parent_index": -1,
+            "global_position_m": [0.0, 0.0, 0.0],
+            "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+            "global_scale": 1.0,
+        }],
+    }
+    url = (
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}"
+        f"/objects/{object_id}/mhr-rig"
+    )
+    bad_count = {**skeleton, "joint_count": True}
+    count_response = client.post(url, json={"skeleton": bad_count})
+    assert count_response.status_code == 422
+
+    bad_index = {
+        **skeleton,
+        "joints": [{**skeleton["joints"][0], "index": False}],
+    }
+    index_response = client.post(url, json={"skeleton": bad_index})
+    assert index_response.status_code == 422
