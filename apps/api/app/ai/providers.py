@@ -1,4 +1,4 @@
-"""Mock and OpenAI-compatible HTTP providers."""
+"""模拟供应商与 OpenAI 兼容 HTTP 供应商适配器。"""
 
 import base64
 import json
@@ -135,7 +135,7 @@ class OpenAICompatibleProvider:
         *,
         model: str,
     ) -> PerceptionResult:
-        """Transcribe validated PCM WAV, then classify the transcript as unverified evidence."""
+        """转写经过校验的 PCM WAV 音频，再将转写文本分类为未验证证据。"""
         try:
             async with httpx.AsyncClient(timeout=self.timeout_seconds, transport=self.transport) as client:
                 transcription = await client.post(
@@ -205,7 +205,7 @@ class OpenAICompatibleProvider:
         *,
         model: str,
     ) -> PerceptionResult:
-        """Analyze transient image or audio using the declared provider modality."""
+        """使用供应商明确声明支持的模态分析临时图像或音频。"""
         if perception_input.modality == "audio":
             if not self.capabilities.supports("audio"):
                 raise ModelProviderError("This provider is not configured for audio perception")
