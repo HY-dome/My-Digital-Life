@@ -273,3 +273,9 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 
 .mhr-skeleton-bounds-audit{position:absolute;left:14px;top:12px;z-index:5;max-width:calc(100% - 210px);padding:7px 10px;border:1px solid rgba(69,135,145,.55);border-radius:4px;background:rgba(5,22,36,.88);color:#9acbc8;font:9px 'IBM Plex Mono',monospace;letter-spacing:.035em;line-height:1.5;overflow-wrap:anywhere;pointer-events:none}
 @media(max-width:560px){.mhr-skeleton-bounds-audit{top:48px;left:10px;max-width:calc(100% - 20px);font-size:8px}.mhr-skeleton-toggle{top:10px;right:10px}}
+
+.mhr-joint-inspector{max-height:42vh;overflow-y:auto;scrollbar-width:thin}
+.mhr-joint-inspector .mhr-motion-keyframe{min-width:0;overflow-wrap:anywhere}
+.mhr-joint-inspector .mhr-motion-keyframe span{color:#b8d9e1;font-size:8px}
+.mhr-joint-inspector .mhr-motion-keyframe button{padding:4px 6px;border:1px solid #326879;border-radius:3px;background:#0c2838;color:#8ce8df;text-align:center}
+.mhr-joint-inspector .mhr-motion-keyframe button:hover:not(:disabled){background:#12394a}
