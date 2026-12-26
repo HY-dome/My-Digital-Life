@@ -279,7 +279,7 @@ def _make_unstable_proposal(db, entity_id, simulation, rig):
         db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
         rig_id=rig["rig_id"],
         segments=[
-            {"joint_name": "pelvis", "mass_kg": 8, "local_com_offset_m": [1, 0, 0]},
+            {"joint_name": "torso", "mass_kg": 8, "local_com_offset_m": [1, 0, 0]},
             {"joint_name": "left_foot", "mass_kg": 1},
             {"joint_name": "right_foot", "mass_kg": 1},
         ],
@@ -292,7 +292,7 @@ def _make_unstable_proposal(db, entity_id, simulation, rig):
     )
     return propose_balance_correction(
         db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-        rig_id=rig["rig_id"], control_joint_name="pelvis",
+        rig_id=rig["rig_id"], control_joint_name="torso",
     )
 
 

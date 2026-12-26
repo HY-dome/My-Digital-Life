@@ -354,8 +354,12 @@ def test_body_control_rolls_back_muscle_frames_when_joint_step_fails(monkeypatch
                 rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
                 delta_seconds=0.05,
             )
-        assert db.query(MuscleActivationFrameRecord).filter_by(\n            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],\n        ).count() == 0
-        assert db.query(JointDynamicsFrameRecord).count() == 0
+        assert db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).count() == 0
+        assert db.query(JointDynamicsFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).count() == 0
 
 
 def test_opposing_muscles_cancel_joint_torque_in_the_sandbox():
