@@ -41,4 +41,12 @@ describe("muscle attachment kinematics",()=>{
     expect(()=>evaluateMuscleKinematics(segments(Math.PI*5),attachments,[],0.01)).toThrow(/角度超出沙盒范围/);
     expect(()=>evaluateMuscleKinematics(segments(0),attachments,[{muscle_id:"removed-muscle",musculotendon_length_m:1}],0.01)).toThrow(/不存在的肌肉/);
   });
+  it("exposes normalized world joint axes and joint origins for external force projection",()=>{
+    const result=evaluateMuscleKinematics(segments(Math.PI/2),attachments,[],0.01);
+    expect(result.joint_frames).toHaveLength(1);
+    expect(result.joint_frames[0].joint_origin_world_m).toEqual({x:0,y:0,z:0});
+    expect(result.joint_frames[0].joint_axis_world.x).toBeCloseTo(0,12);
+    expect(result.joint_frames[0].joint_axis_world.y).toBeCloseTo(0,12);
+    expect(result.joint_frames[0].joint_axis_world.z).toBeCloseTo(1,12);
+  });
 });
