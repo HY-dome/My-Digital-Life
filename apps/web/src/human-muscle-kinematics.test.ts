@@ -37,4 +37,8 @@ describe("muscle attachment kinematics",()=>{
     expect(()=>evaluateMuscleKinematics(segments(0),[attachments[0],attachments[0]],[],0.01)).toThrow(/不能为空或重复/);
     expect(()=>evaluateMuscleKinematics(segments(0),attachments,[],0)).toThrow(/时间步长/);
   });
+  it("rejects out-of-range joint angles and stale muscle history IDs",()=>{
+    expect(()=>evaluateMuscleKinematics(segments(Math.PI*5),attachments,[],0.01)).toThrow(/角度超出沙盒范围/);
+    expect(()=>evaluateMuscleKinematics(segments(0),attachments,[{muscle_id:"removed-muscle",musculotendon_length_m:1}],0.01)).toThrow(/不存在的肌肉/);
+  });
 });
