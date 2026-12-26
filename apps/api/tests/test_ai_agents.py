@@ -175,3 +175,34 @@ def test_perception_agent_instruction_preserves_observation_evidence_boundaries(
     assert "body_perception" in system_prompt
     assert "never zero" in system_prompt
     assert "direct biological measurement" in system_prompt
+
+
+
+def test_safety_agent_cannot_override_deterministic_body_action_gate():
+    from app.ai.contracts import ModelResponse
+
+    class CapturingProvider:
+        name = "capture"
+        def __init__(self):
+            self.request = None
+        async def complete(self, request):
+            self.request = request
+            return ModelResponse(
+                provider=self.name,
+                model=request.model,
+                content=proposal("safety", "The plan requires an independent safety check."),
+            )
+
+    provider = CapturingProvider()
+    router = ModelRouter(providers={"safety": provider}, task_routes={"safety": "safety"})
+    runner = AgentRunner(router, model_by_role={"safety": "safety-test-model"})
+    asyncio.run(runner.run(AgentTask(
+        entity_id="life-safety",
+        role="safety",
+        objective="Review a proposed sandbox body action",
+        context={"body_perception": {"balance_observation": {"status": "available", "stable": True}}},
+    )))
+    prompt = provider.request.messages[0].content
+    assert "stale balance evidence is a blocker" in prompt
+    assert "never claim to authorize execution" in prompt
+    assert "deterministic digital-life.body-action-safety.v1 gate" in prompt
