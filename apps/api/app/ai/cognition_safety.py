@@ -5,11 +5,20 @@ Physical actions remain subject to the separate body-action gate and owner appro
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from typing import Any
 
 
 MOTION_ACTIONS = frozenset({"WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"})
+def cognition_proposal_sha256(proposal: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        proposal, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
 def _finite_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
@@ -31,6 +40,7 @@ def evaluate_cognition_action_safety(
     """Return a fail-closed evidence report for a planner proposal."""
     blockers: list[str] = []
     missing: list[str] = []
+    proposal_sha256 = None
     warnings: list[str] = []
 
     if not isinstance(proposal, dict) or proposal.get("role") != "planner":
@@ -41,6 +51,10 @@ def evaluate_cognition_action_safety(
         blockers.append("human_review_contract_required")
     if proposal.get("side_effects_allowed") is not False:
         blockers.append("proposal_must_not_allow_side_effects")
+    try:
+        proposal_sha256 = cognition_proposal_sha256(proposal)
+    except (TypeError, ValueError):
+        blockers.append("planner_proposal_not_json_serializable")
 
     snapshot = context.get("cognition_snapshot")
     if not isinstance(snapshot, dict):
@@ -127,6 +141,7 @@ def evaluate_cognition_action_safety(
         "schema": "digital-life.cognition-action-safety.v1",
         "reviewer": "deterministic_cognition_evidence_gate",
         "decision": decision,
+        "proposal_sha256": proposal_sha256,
         "actions": actions,
         "motion_actions": motion_actions,
         "blockers": sorted(set(blockers)),
