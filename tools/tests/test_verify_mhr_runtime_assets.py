@@ -27,10 +27,22 @@ class MHRAssetPreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "positive"):
                 MODULE.verify_assets(Path(directory), max_vertex_count=0)
 
-    def test_reports_missing_required_asset_files(self):
+    def test_reports_all_missing_required_asset_files(self):
         with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(FileNotFoundError, "rig.npz"):
+            with self.assertRaises(FileNotFoundError) as raised:
                 MODULE.verify_assets(Path(directory))
+        message = str(raised.exception)
+        self.assertIn("rig.npz", message)
+        self.assertIn("lod1.npz", message)
+        self.assertIn("LICENSE.txt", message)
+
+    def test_rejects_missing_upstream_license_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            (assets / "rig.npz").write_bytes(b"rig fixture")
+            (assets / "lod1.npz").write_bytes(b"lod fixture")
+            with self.assertRaisesRegex(FileNotFoundError, "LICENSE.txt"):
+                MODULE.verify_assets(assets)
 
 
 if __name__ == "__main__":
