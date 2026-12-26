@@ -417,6 +417,7 @@ def test_cognition_proposal_review_is_owner_scoped_and_never_executes():
 
 
 def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
+    from app.ai.cognition_safety import cognition_proposal_sha256
     with SessionLocal() as db:
         owner = UserRecord(
             user_id=str(uuid4()),
@@ -490,6 +491,8 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
     entity_id = life.entity_id
     planner_id = planner.proposal_id
     safety_id = safety.proposal_id
+    cycle_id = cycle.cycle_id
+    proposal_sha256 = cognition_proposal_sha256(planner.proposal)
 
     planner_review = owner_client.post(
         f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/review",
@@ -520,6 +523,7 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
             "deterministic_safety_review": {
                 "schema": "digital-life.cognition-action-safety.v1",
                 "decision": "blocked",
+                "proposal_sha256": proposal_sha256,
                 "plan_creation_authorized": False,
                 "execution_authorized": False,
                 "blockers": ["body_balance_not_stable"],
@@ -539,6 +543,7 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
             "deterministic_safety_review": {
                 "schema": "digital-life.cognition-action-safety.v1",
                 "decision": "cleared_for_owner_review",
+                "proposal_sha256": proposal_sha256,
                 "plan_creation_authorized": True,
                 "execution_authorized": False,
                 "blockers": [],
