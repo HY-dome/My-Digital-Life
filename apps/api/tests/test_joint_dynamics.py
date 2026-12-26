@@ -5,10 +5,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai.body_kinematics import apply_body_pose, register_body_rig
+from app.ai.body_kinematics import BodyKinematicsError, _finite_vector, _normalize_quaternion, _validated_hierarchy, apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
-from app.ai.joint_dynamics import JointDynamicsError, configure_joint_dynamics, step_body_control
-from app.ai.muscle_dynamics import configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_polyline_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
+from app.ai.joint_dynamics import JointDynamicsError, _triple, configure_joint_dynamics, step_body_control
+from app.ai.muscle_dynamics import MuscleDynamicsError, _bounded_number, _vector, configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_polyline_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -711,3 +711,61 @@ def test_body_control_can_join_caller_transaction():
             simulation_id=simulation["simulation_id"],
         ).count() == 0
         assert db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).count() == 1
+
+
+@pytest.mark.parametrize("oversized_integer", [10 ** 1000])
+def test_muscle_numeric_validators_reject_integer_float_conversion_overflow(oversized_integer):
+    with pytest.raises(MuscleDynamicsError, match="finite"):
+        _vector([oversized_integer, 0, 0], "test_vector")
+    with pytest.raises(MuscleDynamicsError, match="finite"):
+        _bounded_number(oversized_integer, "test_number", 0, 1)
+    with pytest.raises(MuscleDynamicsError, match="finite"):
+        _estimate_geometric_moment_arm(
+            origin_m=[oversized_integer, 0, 0],
+            insertion_m=[1, 0, 0],
+            pivot_m=[0, 0, 0],
+            axis_world=[0, 0, 1],
+            origin_moves=False,
+            insertion_moves=True,
+        )
+
+
+@pytest.mark.parametrize("oversized_integer", [10 ** 1000])
+def test_joint_numeric_validator_rejects_integer_float_conversion_overflow(oversized_integer):
+    with pytest.raises(JointDynamicsError, match="finite"):
+        _triple([oversized_integer, 1, 1], "test_triple", 0, 10)
+
+
+@pytest.mark.parametrize("oversized_integer", [10 ** 1000])
+def test_body_kinematics_numeric_validator_rejects_integer_float_conversion_overflow(oversized_integer):
+    with pytest.raises(BodyKinematicsError, match="finite"):
+        _finite_vector([oversized_integer, 0, 0], 3, "test_vector")
+    with pytest.raises(BodyKinematicsError, match="finite"):
+        _validated_hierarchy([
+            {
+                "index": 0,
+                "name": "root",
+                "parent_index": -1,
+                "local_position_m": [0, 0, 0],
+                "local_rotation_xyzw": [0, 0, 0, 1],
+                "local_scale": oversized_integer,
+            }
+        ])
+
+
+def test_body_kinematics_rejects_quaternion_norm_overflow():
+    with pytest.raises(BodyKinematicsError, match="finite, non-zero norm"):
+        _normalize_quaternion([1e308, 0, 0, 0], "test_quaternion")
+
+
+def test_body_control_rejects_oversized_integer_timestep_before_database_access():
+    with SessionLocal() as db:
+        with pytest.raises(JointDynamicsError, match="finite"):
+            step_body_control(
+                db,
+                entity_id="entity",
+                simulation_id="simulation",
+                rig_id="rig",
+                excitations={},
+                delta_seconds=10 ** 1000,
+            )
