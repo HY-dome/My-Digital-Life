@@ -1,7 +1,6 @@
-"""Validated triangle-mesh proximity and segment queries for sandbox geometry.
+"""用于沙盒几何的经过校验三角网格邻近查询与线段查询。
 
-This module is a geometry substrate, not a complete rigid-body collision
-solver. It intentionally has no implicit asset loading or real-device output.
+本模块提供几何基础能力，并非完整刚体碰撞求解器。它不会隐式加载资产，也不会输出现实设备控制指令。
 """
 from __future__ import annotations
 
