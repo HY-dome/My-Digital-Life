@@ -35,7 +35,7 @@ const finiteTuple = (values: number[], length: number): boolean =>
  * immediate parent. This preserves MHR's coordinate basis and hierarchy;
  * it does not retarget to a different GLB rest pose or axis convention.
  */
-export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJoint[] {
+export function validateMhrGlobalSkeleton(skeleton: MhrGlobalSkeleton): void {
   if (!skeleton || skeleton.space !== "global" ||
       skeleton.coordinate_units !== "meters" ||
       skeleton.quaternion_order !== "xyzw" ||
@@ -50,10 +50,6 @@ export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJ
   const joints = skeleton.joints;
   const names = new Set<string>();
   let rootCount = 0;
-  const globalPositions: THREE.Vector3[] = [];
-  const globalRotations: THREE.Quaternion[] = [];
-  const globalScales: number[] = [];
-
   joints.forEach((joint, index) => {
     if (!joint || joint.index !== index || typeof joint.name !== "string" ||
         !joint.name.trim() || names.has(joint.name)) {
@@ -71,20 +67,15 @@ export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJ
         !Number.isFinite(joint.global_scale) || joint.global_scale <= 0) {
       throw new Error(`Invalid transform values for MHR joint ${joint.name}`);
     }
-    const rotationLength = Math.hypot(...joint.global_rotation_xyzw);
-    if (rotationLength < 1e-8) {
+    if (Math.hypot(...joint.global_rotation_xyzw) < 1e-8) {
       throw new Error(`Zero quaternion for MHR joint ${joint.name}`);
     }
-    globalPositions.push(new THREE.Vector3(...joint.global_position_m));
-    globalRotations.push(new THREE.Quaternion(...joint.global_rotation_xyzw).normalize());
-    globalScales.push(joint.global_scale);
   });
 
   if (rootCount !== 1) {
     throw new Error(`MHR skeleton must have exactly one root; received ${rootCount}`);
   }
 
-  // Detect cycles and disconnected parent chains without relying on joint order.
   const visitState = new Array(joints.length).fill(0);
   const visit = (index: number): void => {
     if (visitState[index] === 1) throw new Error("MHR skeleton hierarchy contains a cycle");
@@ -95,6 +86,24 @@ export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJ
     visitState[index] = 2;
   };
   joints.forEach((_, index) => visit(index));
+}
+
+/**
+ * Converts MHR global joint transforms to transforms relative to each
+ * immediate parent. This preserves MHR's coordinate basis and hierarchy;
+ * it does not retarget to a different GLB rest pose or axis convention.
+ */
+export function mhrGlobalSkeletonToLocal(skeleton: MhrGlobalSkeleton): MhrLocalJoint[] {
+  validateMhrGlobalSkeleton(skeleton);
+  const joints = skeleton.joints;
+  const globalPositions: THREE.Vector3[] = [];
+  const globalRotations: THREE.Quaternion[] = [];
+  const globalScales: number[] = [];
+  joints.forEach((joint) => {
+    globalPositions.push(new THREE.Vector3(...joint.global_position_m));
+    globalRotations.push(new THREE.Quaternion(...joint.global_rotation_xyzw).normalize());
+    globalScales.push(joint.global_scale);
+  });
 
   return joints.map((joint, index) => {
     const parentIndex = joint.parent_index;
