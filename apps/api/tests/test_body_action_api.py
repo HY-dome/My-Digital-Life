@@ -1,0 +1,171 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app.ai.body_kinematics import apply_body_pose, register_body_rig
+from app.ai.muscle_dynamics import configure_muscle_profile
+from app.ai.joint_dynamics import configure_joint_dynamics
+from app.ai.simulation_world import add_world_object, create_simulation
+from app.database import SessionLocal
+from app.main import app
+from app.models import BodyActionPlanRecord, BodyPoseRecord
+
+client = TestClient(app)
+BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
+PASSWORD = "long-enough-password-for-body-action-test"
+
+
+def owner_headers(username):
+    registered = client.post("/api/v1/auth/register", json={
+        "bootstrap_token": BOOTSTRAP, "username": username, "password": PASSWORD,
+    })
+    assert registered.status_code == 200
+    logged = client.post("/api/v1/auth/login", json={
+        "username": username, "password": PASSWORD,
+    })
+    assert logged.status_code == 200
+    return {"Authorization": "Bearer " + logged.json()["access_token"]}
+
+
+def setup_body(headers):
+    life = client.post("/api/v1/life", headers=headers)
+    assert life.status_code == 200
+    entity_id = life.json()["entity_id"]
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="body-action-api-test",
+            seed=7, world_state={},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="test-body",
+        )
+        rig = register_body_rig(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            object_id=agent["object_id"], joints=[
+                {"index": 0, "name": "root", "parent_index": -1,
+                 "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 1, "name": "arm", "parent_index": 0,
+                 "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+            ],
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="arm_flexor",
+            origin_joint="root", insertion_joint="arm", target_joint="arm",
+            max_isometric_force_n=100, optimal_fiber_length_m=1,
+            tendon_slack_length_m=0, pennation_angle_rad=0,
+            moment_arm_m=0.05, torque_axis_xyz=[0, 0, 1],
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+    return entity_id, simulation["simulation_id"], rig["rig_id"]
+
+
+def create_plan(headers, entity_id, simulation_id, rig_id, revision=1):
+    return client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans",
+        headers=headers,
+        json={
+            "expected_pose_revision": revision,
+            "excitations": {"arm_flexor": 0.7},
+            "delta_seconds": 0.02,
+            "steps": 3,
+            "source": "owner_directed",
+        },
+    )
+
+
+def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-owner")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    body = created.json()
+    assert body["status"] == "pending"
+    assert body["execution_started"] is False
+
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": body["plan_sha256"], "note": "reviewed sandbox test"},
+    )
+    assert reviewed.status_code == 200
+    assert reviewed.json()["execution_started"] is False
+
+    executed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/execute",
+        headers=headers,
+        json={"approved_plan_sha256": body["plan_sha256"]},
+    )
+    assert executed.status_code == 200
+    result = executed.json()
+    assert result["status"] == "executed"
+    assert result["execution_result"]["steps_completed"] == 3
+    assert result["resulting_pose_revision"] == 4
+    assert result["external_actuators_connected"] is False
+
+    duplicate = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/execute",
+        headers=headers,
+        json={"approved_plan_sha256": body["plan_sha256"]},
+    )
+    assert duplicate.status_code == 409
+    with SessionLocal() as db:
+        stored = db.query(BodyActionPlanRecord).filter_by(plan_id=body["plan_id"]).one()
+        poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).order_by(BodyPoseRecord.revision).all()
+    assert stored.status == "executed"
+    assert [pose.revision for pose in poses] == [1, 2, 3, 4]
+
+
+def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-owner-stale")
+    other_headers = owner_headers("body-action-foreign")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+
+    with SessionLocal() as db:
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, rotations={"arm": [0, 0, 0.01, 0.99995]},
+        )
+    stale_review = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert stale_review.status_code == 409
+
+    foreign_list = client.get(
+        f"/api/v1/life/{entity_id}/body-action-plans",
+        headers=other_headers,
+    )
+    assert foreign_list.status_code == 404
+
+
+def test_body_action_plan_creation_rejects_unknown_muscles(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-owner-unknown")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans",
+        headers=headers,
+        json={
+            "expected_pose_revision": 1,
+            "excitations": {"not-configured": 0.5},
+            "delta_seconds": 0.02,
+            "steps": 1,
+        },
+    )
+    assert response.status_code == 422
