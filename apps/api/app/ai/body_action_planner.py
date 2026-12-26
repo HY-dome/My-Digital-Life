@@ -16,9 +16,15 @@ class BodyActionPlanError(ValueError):
 
 
 def _finite_number(value: Any, label: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise BodyActionPlanError(f"{label} must be a finite number")
-    return float(value)
+    try:
+        normalized = float(value)
+    except (OverflowError, ValueError):
+        raise BodyActionPlanError(f"{label} must be a finite number") from None
+    if not math.isfinite(normalized):
+        raise BodyActionPlanError(f"{label} must be a finite number")
+    return normalized
 
 
 def build_body_action_plan(
