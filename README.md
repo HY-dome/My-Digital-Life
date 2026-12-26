@@ -42,7 +42,7 @@
 
 1. 将仓库根目录的 `.env.example` 复制为 `.env`。
 2. 设置强度足够且唯一的 `POSTGRES_PASSWORD`，并同步修改 `DATABASE_URL` 中的数据库密码。
-3. 生成至少 32 个字符的随机 `API_AUTH_TOKEN`，例如：
+3. 生成至少 32 个字符的随机 `API_AUTH_TOKEN`：
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
@@ -58,7 +58,7 @@ docker compose up --build
 
 默认端口仅绑定本机回环地址。生命数据 API 需要 Bearer Token；账户登录和首次账户注册入口除外，首次注册仍需部署引导密钥。密码以 scrypt 哈希保存；账户令牌有效期为八小时，仅保存在浏览器页面内存中。账户创建的生命实体按所有者隔离。部署引导令牌仍是高权限共享凭据，必须保密。
 
-可选 MHR 推理服务需要另行取得符合许可要求的模型资产。将资产放入 `runtime-assets/mhr/assets/` 后，可按部署文档启用 `mhr` 配置组。请先阅读[容器部署教程](documentation/容器部署教程.md)、[开发指南](documentation/开发指南.md)、[人体模型选择说明](documentation/HUMAN_MODEL_SELECTION.md)及[MHR 运行服务说明](documentation/MHR_RUNTIME_SERVICE.md)。
+可选 MHR 推理服务需要另行取得符合许可要求的模型资产。将资产放入 `runtime-assets/mhr/assets/` 后，可按部署教程启用 `mhr` 配置组。请先阅读[容器部署教程](documentation/容器部署教程.md)、[开发指南](documentation/开发指南.md)、[架构设计](documentation/架构设计.md)、[项目路线图](documentation/项目路线图.md)、[安全边界](documentation/安全边界.md)、[人体模型选择说明](documentation/HUMAN_MODEL_SELECTION.md)及[MHR 运行服务说明](documentation/MHR_RUNTIME_SERVICE.md)。
 
 ## 安全边界
 
@@ -77,7 +77,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 包含 Web、API、容器、人体资产审计和 MHR 契约检查。近期部分工作流在 Runner 分配前失败，作业没有执行步骤，因此不能据此判定源码测试通过或失败。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)和[测试报告](测试报告.md)。
+GitHub Actions 包含 Web、API、容器、人体资产审计和 MHR 契约检查。近期工作流曾在 Runner 分配前失败，作业没有执行步骤，因此不能据此判定源码测试通过或失败。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)和[测试报告](测试报告.md)。
 
 ## MHR 浏览器视口现状
 
@@ -91,6 +91,6 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 
 ## 许可与第三方资产
 
-本仓库的许可状态以根目录 `LICENSE` 文件为准。仓库不对第三方模型、权重、数据集、地图、声音或三维资产授予一揽子许可。每项资产在下载、修改、打包或再分发前，都必须单独核验其来源、版本、版权、许可证及限制。上游许可证原文必须保留，并提供中文解释；不得擅自改写原始许可文本。
+根目录 `LICENSE` 保留项目当前许可状态原文，尚未授予一揽子开源许可。仓库不对第三方模型、权重、数据集、地图、声音或三维资产授予额外许可。每项资产在下载、修改、打包或再分发前，都必须单独核验其来源、版本、版权、许可证及限制。上游许可证原文必须保留，并提供中文解释；不得擅自改写原始许可文本。
 
-相关记录见 `THIRD_PARTY_NOTICES.md`、`ASSET_ATTRIBUTION.md`、`MODEL_LICENSES.md` 和 `ACKNOWLEDGEMENTS.md`。
+相关记录见[第三方声明与许可说明](第三方声明与许可说明.md)、[资产来源与署名登记](资产来源与署名登记.md)、[模型与权重许可登记](模型与权重许可登记.md)和[致谢与鸣谢](致谢与鸣谢.md)。完整文档入口见[文档索引](文档索引.md)。
