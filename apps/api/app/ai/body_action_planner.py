@@ -1,4 +1,4 @@
-"""Deterministic, review-gated action plans for sandbox body control.
+"""用于沙盒身体控制的确定性、审核门禁动作计划。
 
 Plans contain only bounded muscle excitation values. They never execute control,
 write hardware commands, or interpret arbitrary natural-language instructions.
@@ -12,7 +12,7 @@ from typing import Any
 
 
 class BodyActionPlanError(ValueError):
-    """Raised when a sandbox body action proposal is invalid."""
+    """当沙盒身体动作提案无效时抛出。"""
 
 
 def _finite_number(value: Any, label: str) -> float:
@@ -33,7 +33,7 @@ def build_body_action_plan(
     expected_pose_revision: int, delta_seconds: float, steps: int,
     source: str = "owner_or_agent_review",
 ) -> dict:
-    """Build a canonical preview; caller must persist/review before any execution."""
+    """生成规范化预览；调用方必须先持久化并完成审核，之后才能进入执行流程。"""
     if not all(isinstance(value, str) and value.strip() and len(value) <= 128
                for value in (entity_id, simulation_id, rig_id)):
         raise BodyActionPlanError("Entity, simulation and rig identifiers are required")
@@ -89,7 +89,7 @@ def verify_body_action_approval(
     plan: dict, *, approved_plan_sha256: str, current_pose_revision: int,
     simulation_status: str, life_status: str,
 ) -> dict:
-    """Verify an exact plan approval and current sandbox state; does not execute it."""
+    """校验指定计划的审批记录和当前沙盒状态；此函数本身不执行计划。"""
     if not isinstance(plan, dict) or plan.get("schema") != "digital-life.body-action-plan.v1":
         raise BodyActionPlanError("Unsupported body action plan")
     digest = plan.get("plan_sha256")
