@@ -78,7 +78,8 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.recovery_step_trajectory?.status).toBe("trajectory_generated");
     expect(result.recovery_step_trajectory?.points).toHaveLength(9);
     expect(result.recovery_step_trajectory?.points[4].position_world_m.y).toBeCloseTo(0.1,8);
-    expect(result.recovery_step_trajectory?.execution).toBe("not_executed");\n    expect(result.recovery_step_trajectory?.collision_check.status).toBe("sampled_collision");
+    expect(result.recovery_step_trajectory?.execution).toBe("not_executed");
+    expect(result.recovery_step_trajectory?.collision_check.status).toBe("sampled_collision");
   });
 
 });
