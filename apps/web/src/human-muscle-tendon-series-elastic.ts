@@ -30,7 +30,7 @@ function evaluatePoint(input:SeriesElasticMuscleInput,fiberLength:number):Equili
   const normalizedLength=fiberLength/p.optimal_fiber_length_m;
   const normalizedVelocity=(input.previous_fiber_length_m-fiberLength)/input.elapsed_seconds/p.optimal_fiber_length_m;
   const fiber=evaluateHillMuscleForce(p,{activation:input.activation,normalized_fiber_length:normalizedLength,normalized_shortening_velocity:normalizedVelocity});
-  const projectedFiberForce=fiber.fiber_force_newtons*pennation;
+  const projectedFiberForce=fiber.fiber_force_newtons*pennation*p.tendon_force_transmission;
   return {fiberLength,tendonLength,tendonForce,fiberForce:projectedFiberForce,residual:tendonForce-projectedFiberForce,normalizedVelocity,pennation};
 }
 
