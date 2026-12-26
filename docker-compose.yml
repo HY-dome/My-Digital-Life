@@ -4,9 +4,9 @@ services:
       context: ./apps/api
     environment:
       APP_ENV: development
-      API_AUTH_TOKEN: ${API_AUTH_TOKEN:?Set API_AUTH_TOKEN in your .env file (32+ characters)}
+      API_AUTH_TOKEN: ${API_AUTH_TOKEN:?请在 .env 文件中设置 API_AUTH_TOKEN（至少 32 个字符）}
       AUTONOMY_DEFAULT_ENABLED: "false"
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in your .env file}
+      DATABASE_URL: ${DATABASE_URL:?请在 .env 文件中设置 DATABASE_URL}
     depends_on:
       db:
         condition: service_healthy
@@ -66,7 +66,7 @@ services:
     environment:
       POSTGRES_DB: digital_life
       POSTGRES_USER: digital_life
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your .env file}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 文件中设置 POSTGRES_PASSWORD}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
