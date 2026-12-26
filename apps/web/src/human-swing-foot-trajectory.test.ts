@@ -19,7 +19,7 @@ describe("sandbox swing foot trajectory",()=>{
   const r=createHumanSwingFootTrajectory({...base,ground_normal_world:{x:0,y:Math.SQRT1_2,z:Math.SQRT1_2},sample_count:5});
   expect(r.points[2].position_world_m.y).toBeCloseTo(r.points[2].position_world_m.z,10);
  });
- it("rejects invalid timing, lift, samples and zero normal",()=>{
+ it("detects sampled intersections with an obstacle AABB",()=>{\n  const blocked=createHumanSwingFootTrajectory({...base,obstacles:[{obstacle_id:"crate",min_world_m:{x:0.2,y:0.08,z:-0.1},max_world_m:{x:0.3,y:0.16,z:0.1}}]});\n  expect(blocked.collision_check.status).toBe("sampled_collision");\n  expect(blocked.collision_check.collisions.some(item=>item.obstacle_id==="crate")).toBe(true);\n  const clear=createHumanSwingFootTrajectory({...base,obstacles:[{obstacle_id:"far",min_world_m:{x:1,y:1,z:1},max_world_m:{x:2,y:2,z:2}}]});\n  expect(clear.collision_check.status).toBe("clear_at_samples");\n });\n it("rejects malformed obstacle boxes and clearance radius",()=>{\n  expect(()=>createHumanSwingFootTrajectory({...base,obstacles:[{obstacle_id:"bad",min_world_m:{x:1,y:0,z:0},max_world_m:{x:0,y:1,z:1}}]})).toThrow(/包围盒/);\n  expect(()=>createHumanSwingFootTrajectory({...base,foot_clearance_radius_m:0.3})).toThrow(/碰撞检测半径/);\n });\n it("rejects invalid timing, lift, samples and zero normal",()=>{
   expect(()=>createHumanSwingFootTrajectory({...base,duration_seconds:0.1})).toThrow(/持续时间/);
   expect(()=>createHumanSwingFootTrajectory({...base,lift_height_m:0.6})).toThrow(/抬脚高度/);
   expect(()=>createHumanSwingFootTrajectory({...base,sample_count:2})).toThrow(/采样数/);
