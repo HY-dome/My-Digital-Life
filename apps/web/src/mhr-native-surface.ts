@@ -80,6 +80,7 @@ export class MhrNativeSurfaceController {
       if (!topology || topology.encoding !== "base64-uint32-little-endian" ||
           !Number.isSafeInteger(topology.vertexCount) ||
           topology.vertexCount !== response.vertex_count ||
+          typeof topology.triangleCount !== "number" ||
           !Number.isSafeInteger(topology.triangleCount) || !index ||
           index.count !== topology.triangleCount * 3 ||
           !position || position.itemSize !== 3 || position.count !== topology.vertexCount) {
