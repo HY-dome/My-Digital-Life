@@ -47,7 +47,7 @@ _items: dict[str, tuple[TemporaryMedia, float]] = {}
 
 
 class MediaValidationError(ValueError):
-    """Safe media intake validation failure."""
+    """媒体接收安全校验失败。"""
 
 
 def _purge_expired(now: float) -> None:
@@ -57,7 +57,7 @@ def _purge_expired(now: float) -> None:
 
 
 async def read_validated_image(upload: UploadFile) -> tuple[bytes, str]:
-    """Read at most 8 MiB, then decode/verify actual image bytes with Pillow."""
+    """最多读取 8 MiB，然后使用 Pillow 对真实图像字节进行解码和校验。"""
     data = bytearray()
     try:
         while True:
@@ -82,7 +82,7 @@ async def read_validated_image(upload: UploadFile) -> tuple[bytes, str]:
             if width < 1 or height < 1 or width * height > MAX_IMAGE_PIXELS:
                 raise MediaValidationError("Image dimensions exceed the safety limit")
             image.verify()
-        # Verify full decoding, not just the header.
+        # 必须验证完整解码结果，而不能只检查文件头。
         with Image.open(BytesIO(data)) as image:
             image.load()
     except MediaValidationError:
@@ -94,7 +94,7 @@ async def read_validated_image(upload: UploadFile) -> tuple[bytes, str]:
 
 
 async def read_validated_audio(upload: UploadFile) -> tuple[bytes, str]:
-    """Accept only fully decodable mono 16 kHz signed 16-bit PCM WAV up to 10 seconds."""
+    """只接受能够完整解码、单声道、16 kHz、16 位有符号 PCM 编码且时长不超过 10 秒的 WAV 音频。"""
     data = bytearray()
     try:
         while True:
@@ -173,7 +173,7 @@ def store_temporary_media(
 
 
 def consume_temporary_media(*, entity_id: str, media_ref: str) -> TemporaryMedia | None:
-    """One-shot retrieval; wrong-owner requests do not consume another owner's asset."""
+    """一次性读取；所有者不匹配的请求不会消耗其他所有者的媒体资产。"""
     now = monotonic()
     with _lock:
         _purge_expired(now)
@@ -186,7 +186,7 @@ def consume_temporary_media(*, entity_id: str, media_ref: str) -> TemporaryMedia
 
 
 def discard_temporary_media(*, entity_id: str, media_ref: str) -> bool:
-    """Delete one unconsumed temporary asset for its owning life entity."""
+    """删除指定生命实体拥有的一项尚未消费的临时媒体资产。"""
     with _lock:
         entry = _items.get(media_ref)
         if entry is None or entry[0].entity_id != entity_id:
