@@ -28,7 +28,7 @@ python tools/verify_mhr_runtime_assets.py \
   --json-out runtime-assets/mhr-preflight.json
 ```
 
-预检会通过相同运行适配器加载固定版本 MHR 包，执行中性姿态推理，检查 127 个关节输出和顶点数量，并记录 `rig.npz`、`lod1.npz` 与 `LICENSE.txt` 的 SHA-256 哈希。它不会下载文件，也不会将模型资产复制进 Git。必须保留并人工审查 `LICENSE.txt` 原文；预检成功仅表示运行时冒烟测试通过，不代表视觉/解剖质量或法律许可审核通过。
+预检会先检查 `rig.npz`、`lod1.npz` 与 `LICENSE.txt` 均存在且非空，再通过相同运行适配器加载固定版本 MHR 包，执行中性姿态推理，检查 127 个关节输出和顶点数量，并记录三个文件的 SHA-256 哈希。它不会下载文件，也不会将模型资产复制进 Git。必须保留并人工审查 `LICENSE.txt` 原文；预检成功仅表示运行时冒烟测试通过，不代表视觉/解剖质量或法律许可审核通过。
 
 不要提交下载的权重。保留发行清单、上游许可原文和资产哈希。许可核验补充：MHR 维护者在上游 Issue #62（https://github.com/facebookresearch/MHR/issues/62）于 2026-06-10 明确回复，模型资产也按 Apache 2.0 发布，并已将 LICENSE 文件加入 assets.zip。当前固定使用 v1.2.2 下载器和对应发行资产；仍须保存实际下载到的 LICENSE.txt，并在任何再分发时附带 Apache-2.0 许可证、保留适用的版权/归属声明，并标明修改过的文件。此上游说明是资产许可依据，不替代对具体下载包、第三方内容及本项目分发方式的逐项审查。
 
