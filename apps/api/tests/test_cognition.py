@@ -522,6 +522,26 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
         stored_cycle.context_snapshot = {
             "deterministic_safety_review": {
                 "schema": "digital-life.cognition-action-safety.v1",
+                "decision": "cleared_for_owner_review",
+                "proposal_sha256": "0" * 64,
+                "plan_creation_authorized": True,
+                "execution_authorized": False,
+                "blockers": [],
+                "missing_evidence": [],
+            }
+        }
+        db.commit()
+
+    mismatched_digest = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
+    )
+    assert mismatched_digest.status_code == 409
+
+    with SessionLocal() as db:
+        stored_cycle = db.get(AgentCycleRecord, cycle_id)
+        stored_cycle.context_snapshot = {
+            "deterministic_safety_review": {
+                "schema": "digital-life.cognition-action-safety.v1",
                 "decision": "blocked",
                 "proposal_sha256": proposal_sha256,
                 "plan_creation_authorized": False,
