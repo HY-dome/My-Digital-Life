@@ -70,8 +70,14 @@ class MHRInference:
 
     @classmethod
     def from_assets(cls, model_dir: Path, max_vertex_count: int) -> "MHRInference":
-        if not (model_dir / "rig.npz").is_file() or not (model_dir / "lod1.npz").is_file():
-            raise FileNotFoundError(f"Expected rig.npz and lod1.npz in {model_dir}; run mhr-download-assets --lod 1")
+        required_assets = ("rig.npz", "lod1.npz", "LICENSE.txt")
+        missing_assets = [name for name in required_assets if not (model_dir / name).is_file()]
+        if missing_assets:
+            missing = ", ".join(missing_assets)
+            raise FileNotFoundError(
+                f"Missing required MHR runtime assets: {missing} in {model_dir}; "
+                "download the complete MHR v1.2.2 asset bundle and retain its upstream LICENSE.txt"
+            )
         from mhr import MHR
         model = MHR.from_files(folder=model_dir, device="cpu", lod=1, wants_pose_correctives=True)
         model.eval()
