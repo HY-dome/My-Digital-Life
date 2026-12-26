@@ -91,7 +91,7 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
     const label = `人体结构关系第 ${index + 1} 项`;
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.from_node) || !nonEmpty(raw.to_node) ||
         !member(raw.relationship, RELATIONSHIPS)) throw new Error(`${label}字段无效`);
-    const reviewer = validateReview(raw.review_status, raw.reviewer, label);
+    const review = validateReview(raw.review_status, raw.reviewer, label);
     if (relationshipIds.has(raw.id)) throw new Error(`${label}标识重复`);
     if (raw.from_node === raw.to_node) throw new Error(`${label}不能连接自身`);
     const from = byId.get(raw.from_node); const to = byId.get(raw.to_node);
