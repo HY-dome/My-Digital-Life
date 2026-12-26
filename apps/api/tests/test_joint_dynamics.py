@@ -648,3 +648,66 @@ def test_joint_hierarchy_rejects_cycles_and_unknown_endpoints():
         _joint_moves_with_target(hierarchy, "child", "root")
     with pytest.raises(MuscleDynamicsError, match="must exist"):
         _joint_moves_with_target(hierarchy, "missing", "root")
+
+
+
+def test_body_control_rejects_stale_revision_before_writing_frames():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="revision_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        with pytest.raises(JointDynamicsError, match="revision conflict"):
+            step_body_control(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"revision_flexor": 1.0},
+                delta_seconds=0.02, expected_pose_revision=0,
+            )
+        assert db.query(MuscleActivationFrameRecord).count() == 0
+        assert db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).count() == 1
+
+
+def test_body_control_can_join_caller_transaction():
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="transaction_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"transaction_flexor": 0.5},
+            delta_seconds=0.02, expected_pose_revision=1, commit=False,
+        )
+        assert result["joint_state"]["body_pose_revision"] == 2
+        db.rollback()
+    with SessionLocal() as db:
+        assert db.query(MuscleActivationFrameRecord).filter_by(
+            simulation_id=simulation["simulation_id"],
+        ).count() == 0
+        assert db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).count() == 1
