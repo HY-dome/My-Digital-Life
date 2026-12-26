@@ -249,14 +249,14 @@ def build_cognition_context(
                     for item in pose_transforms
                 ],
                 "muscle_observation": {
-                    "status": "available" if muscle_states else "not_configured_or_unobserved",
+                    "status": "available" if observed_muscle_states else ("configured_but_unobserved" if muscle_states else "not_configured"),
                     "observed_muscle_count": len(observed_muscle_states),
                     "configured_muscle_count": len(muscle_states),
                     "mean_activation": mean_activation,
                     "maximum_force_n": max_muscle_force,
                 },
                 "joint_dynamics_observation": {
-                    "status": "available" if any(item["latest_dynamics_revision"] > 0 for item in joint_states) else "not_configured_or_unobserved",
+                    "status": "available" if observed_joint_states else ("configured_but_unobserved" if joint_states else "not_configured"),
                     "observed_joint_count": len(observed_joint_states),
                     "configured_joint_count": len(joint_states),
                     "maximum_angular_speed_rad_s": max_joint_speed,
