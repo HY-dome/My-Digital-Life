@@ -1,4 +1,4 @@
-"""Typed, proposal-only cognitive agents built on the provider-neutral router."""
+"""基于供应商中立路由器构建的类型化、仅生成提案的认知智能体。"""
 
 import json
 import time
@@ -73,7 +73,7 @@ _ROLE_INSTRUCTIONS = {
 
 
 class AgentRunner:
-    """Runs one cognitive role and accepts only a strict, non-executable proposal."""
+    """运行单个认知角色，并且只接受严格校验、不可执行的提案。"""
 
     def __init__(self, router: ModelRouter, *, model_by_role: dict[str, str]) -> None:
         self.router = router
@@ -137,7 +137,7 @@ class AgentRunner:
 
 
 class AgentCoordinator:
-    """Runs a bounded sequence of proposal-only agents; never executes their plans."""
+    """按有界顺序运行仅生成提案的智能体；绝不执行其计划。"""
 
     def __init__(self, runner: AgentRunner) -> None:
         self.runner = runner
