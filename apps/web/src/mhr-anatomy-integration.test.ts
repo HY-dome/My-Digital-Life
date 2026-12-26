@@ -54,7 +54,9 @@ describe("MHR rig and reviewed anatomy integration", () => {
   });
 
   it("rejects mappings that refer to unknown rig joints", () => {
-    expect(() => buildReviewedMhrAnatomyIntegration(rig(), mapping({ rig_joint_name: "missing_joint" }), graph())).toThrow(/未知 MHR 关节/);
+    const invalid = mapping();
+    invalid.mappings[0].rig_joint_name = "missing_joint";
+    expect(() => buildReviewedMhrAnatomyIntegration(rig(), invalid, graph())).toThrow(/未知 MHR 关节/);
   });
 
   it("returns only reviewed neighboring relationships for a reviewed node", () => {
