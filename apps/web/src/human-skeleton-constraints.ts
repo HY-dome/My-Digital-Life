@@ -35,8 +35,9 @@ export function solveSkeletonDistanceConstraints(particles:SkeletonParticle[],co
   }
   const alpha=constraints.map(c=>c.compliance_m_per_newton/(options.elapsed_seconds*options.elapsed_seconds));
   const lambdas=constraints.map(()=>0);
-  let maxError=0;
+  let maxError=0,iterationsUsed=0;
   for(let iteration=0;iteration<options.iterations;iteration++){
+    iterationsUsed=iteration+1;
     maxError=0;
     constraints.forEach((c,index)=>{
       const a=byId.get(c.joint_a_id)!,b=byId.get(c.joint_b_id)!;
@@ -56,7 +57,7 @@ export function solveSkeletonDistanceConstraints(particles:SkeletonParticle[],co
   }
   const output=particles.map(p=>byId.get(p.joint_id)!);
   const residuals=constraints.map(c=>({constraint_id:c.constraint_id,rest_length_error_m:length(subtract(byId.get(c.joint_b_id)!.position_world_m,byId.get(c.joint_a_id)!.position_world_m))-c.rest_length_m}));
-  return {particles:output,iterations_used:Math.min(options.iterations,Math.max(1,options.iterations)),
+  return {particles:output,iterations_used:iterationsUsed,
     max_absolute_error_m:residuals.reduce((m,r)=>Math.max(m,Math.abs(r.rest_length_error_m)),0),residuals,
     model_status:"sandbox_estimate" as const,assumptions:["使用XPBD距离约束投影，只修正关节锚点位置；不会更新刚体姿态或角速度。",
       "逆质量为0的锚点视为固定点；其他锚点按逆质量分配位置修正。",
