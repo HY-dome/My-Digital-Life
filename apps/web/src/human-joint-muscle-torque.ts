@@ -1,6 +1,6 @@
 import type { HillMuscleForceResult } from "./human-muscle-force-model";
 import { buildReviewedHumanMuscleTopology, type HumanMuscleStructuralTopology } from "./human-muscle-topology";
-import type { HumanAnatomyGraph } from "./human-anatomy-graph";
+import { validateHumanAnatomyGraph, type HumanAnatomyGraph } from "./human-anatomy-graph";
 
 export type ReviewedMuscleMomentArm = {
   muscle_id: string;
@@ -55,7 +55,8 @@ export function evaluateReviewedJointMuscleTorque(
   if (topology.length > MAX_MUSCLE_ENTRIES || forces.length > MAX_MUSCLE_ENTRIES || momentArms.length > MAX_MUSCLE_ENTRIES) {
     throw new Error(`单次肌肉力矩计算的拓扑、肌力和力臂记录均不得超过 ${MAX_MUSCLE_ENTRIES} 项`);
   }
-  const graphTopology = new Map(buildReviewedHumanMuscleTopology(anatomyGraph).map((item) => [item.muscle_id, item]));
+  const validatedGraph = validateHumanAnatomyGraph(anatomyGraph);
+  const graphTopology = new Map(buildReviewedHumanMuscleTopology(validatedGraph).map((item) => [item.muscle_id, item]));
   const topologyByMuscle = new Map<string, HumanMuscleStructuralTopology>();
   for (const item of topology) {
     if (!item.muscle_id.trim() || topologyByMuscle.has(item.muscle_id)) {
