@@ -141,3 +141,6 @@ viewport instead creates its geometry directly from the runtime topology
 response and checks that the later deformation vertex count matches that
 loaded geometry. Neither path alone proves that an arbitrary GLB has matching
 coordinate axes, rest pose, or skeleton semantics.
+
+
+Important boundary: exact triangle-index comparison verifies connectivity only. It does not prove that two assets assign the same semantic vertex to each index, nor does it prove matching coordinate axes or rest pose. The topology-check update helper must only be used for an external target after vertex correspondence has been independently established from the licensed asset's documented mapping or a verified neutral/rest-pose comparison. Otherwise, use the native geometry created directly from the MHR topology response; do not apply MHR deformation buffers to an arbitrary GLB.
