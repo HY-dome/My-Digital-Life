@@ -63,3 +63,6 @@ docker compose --profile mhr up --build mhr-runtime
 ## Rig 骨架元数据
 
 模型资产加载成功后，`GET /api/v1/metadata` 除姿态参数影响信息外，还会返回 `rig_skeleton_available`、`rig_joint_count` 和 `rig_joints`。每个关节项包括 `index`、`name`、`parent_index`、`parent_name`、`child_indices` 和 `depth`。这些字段直接源自 MHR 资产 rig 的关节名称和父索引；它们是 rig 层级标识，不是医学解剖诊断或人体结构认证。无资产时清单保持不可用/空值，不会用假数据填充。
+
+
+rig_joints 还包含 child_count（直接子节点数量）、is_leaf（是否末端节点）和 subtree_joint_count（含自身的整棵后代子树节点数）。这些值从资产父索引派生，仅描述 rig 拓扑。
