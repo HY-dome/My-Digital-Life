@@ -105,7 +105,12 @@ def evaluate_cognition_action_safety(
                 continue
             balance = perception.get("balance_observation")
             pose_revision = perception.get("pose_revision")
-            if perception.get("observation_status") != "available" or not isinstance(pose_revision, int):
+            if (
+                perception.get("observation_status") != "available"
+                or isinstance(pose_revision, bool)
+                or not isinstance(pose_revision, int)
+                or pose_revision < 0
+            ):
                 continue
             if not isinstance(balance, dict) or balance.get("status") != "available":
                 continue
