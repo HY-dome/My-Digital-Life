@@ -186,6 +186,73 @@ class MHRInferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "finite coefficients"):
             runtime_metadata(engine)
 
+    def test_deform_rejects_identity_and_expression_coefficients_outside_metadata_ranges(self):
+        invalid_identity = [0.0] * 45
+        invalid_identity[7] = 3.01
+        with self.assertRaisesRegex(ValueError, "identity_coeffs\\[7\\]"):
+            self.engine.deform(self.request.model_copy(update={"identity_coeffs": invalid_identity}))
+
+        invalid_expression = [0.0] * 72
+        invalid_expression[24] = -1.01
+        with self.assertRaisesRegex(ValueError, "face_expr_coeffs\\[24\\]"):
+            self.engine.deform(self.request.model_copy(update={"face_expr_coeffs": invalid_expression}))
+
+        self.assertIsNone(self.engine.model.last_inputs)
+
+    def test_deform_rejects_asset_bounded_pose_values_outside_limits(self):
+        invalid_pose = [0.0] * 204
+        invalid_pose[0] = 2.01
+        with self.assertRaisesRegex(ValueError, "model_parameters\\[0\\].*asset-declared limits"):
+            self.engine.deform(self.request.model_copy(update={"model_parameters": invalid_pose}))
+
+        invalid_pose[0] = 0.0
+        invalid_pose[1] = -0.51
+        with self.assertRaisesRegex(ValueError, "model_parameters\\[1\\].*asset-declared limits"):
+            self.engine.deform(self.request.model_copy(update={"model_parameters": invalid_pose}))
+
+        self.assertIsNone(self.engine.model.last_inputs)
+
+    def test_deform_rejects_pose_values_that_overflow_float32(self):
+        invalid_pose = [0.0] * 204
+        invalid_pose[2] = 1e300
+        with self.assertRaisesRegex(ValueError, "finite float32"):
+            self.engine.deform(self.request.model_copy(update={"model_parameters": invalid_pose}))
+        self.assertIsNone(self.engine.model.last_inputs)
+
+    def test_deform_accepts_documented_identity_expression_and_pose_boundaries(self):
+        identity = [0.0] * 45
+        identity[0] = 3.0
+        expression = [0.0] * 72
+        expression[0] = -1.0
+        pose = [0.0] * 204
+        pose[0] = 2.0
+        pose[1] = -0.5
+        request = DeformRequest(
+            identity_coeffs=identity,
+            model_parameters=pose,
+            face_expr_coeffs=expression,
+        )
+        self.engine.deform(request)
+        self.assertIsNotNone(self.engine.model.last_inputs)
+
+    def test_pose_sensitivity_rejects_invalid_identity_and_expression_baselines(self):
+        from schemas import PoseSensitivityRequest
+        invalid_identity = [0.0] * 45
+        invalid_identity[0] = 3.1
+        baseline = self.request.model_copy(update={"identity_coeffs": invalid_identity})
+        with self.assertRaisesRegex(ValueError, "identity_coeffs"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=baseline, parameter_index=0, delta=0.1
+            ))
+
+        invalid_expression = [0.0] * 72
+        invalid_expression[0] = 1.1
+        baseline = self.request.model_copy(update={"face_expr_coeffs": invalid_expression})
+        with self.assertRaisesRegex(ValueError, "face_expr_coeffs"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=baseline, parameter_index=0, delta=0.1
+            ))
+
     def test_forwards_all_parameter_families_and_enables_pose_correctives(self):
         identity = [0.0] * 45
         pose = [0.0] * 204
