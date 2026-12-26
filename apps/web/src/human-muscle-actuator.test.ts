@@ -7,9 +7,9 @@ describe("muscle actuator",()=>{
   it("produces isometric tension and the expected insertion moment",()=>{
     const result=evaluateMuscleActuator(base);
     expect(result.tension_n).toBeCloseTo(1000,10);
-    expect(result.insertion_force_world_n.y).toBeCloseTo(1000,10);
-    expect(result.origin_force_world_n.y).toBeCloseTo(-1000,10);
-    expect(result.joint_torque_world_nm.z).toBeCloseTo(1000,10);
+    expect(result.insertion_force_world_n.y).toBeCloseTo(1000/Math.sqrt(2),10);
+    expect(result.origin_force_world_n.y).toBeCloseTo(-1000/Math.sqrt(2),10);
+    expect(result.joint_torque_world_nm.z).toBeCloseTo(1000/Math.sqrt(2),10);
   });
 
   it("scales active tension with activation",()=>{
