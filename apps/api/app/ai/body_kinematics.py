@@ -415,11 +415,9 @@ def apply_mhr_skeleton_pose(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     skeleton: dict, expected_revision: int | None = None, commit: bool = True,
 ) -> dict:
-    """Apply an MHR global skeleton frame to a previously registered sandbox rig.
+    """将 MHR 全局骨架帧应用到此前注册的沙盒骨架。
 
-    The adapter accepts rotation/root-translation updates only. It rejects
-    changed joint identity, hierarchy, scale, or parent-relative bone offsets;
-    those require a different rig or an explicit retargeting contract.
+    适配器只接受关节旋转和根节点平移更新。若关节身份、层级、缩放或父子骨骼相对偏移发生变化，则必须更换骨架或提供明确的重定向契约；当前适配器会拒绝此类变化。
     """
     if not isinstance(skeleton, dict) or skeleton.get("space") != "global":
         raise BodyKinematicsError("MHR skeleton must declare global transform space")
