@@ -27,19 +27,32 @@ or validate MHR-to-rig correspondence. Poor weights can produce collapsing
 or self-intersecting surfaces. No MHR assets are bundled or assumed. Keep this
 path sandbox-only; it is not a physical-device controller.
 
-
 ## Skinning-to-BVH integration
 
-`skin_surface_and_refit_bvh(...)` provides a single sandbox operation that
-skins the bind surface and refits a previously built BVH. It requires the BVH
-to contain the exact same bind surface (not merely matching triangle indices),
-then returns the posed surface and its refitted hierarchy together. This
-keeps nearest-point and segment queries synchronized with the current posed
-vertices without rebuilding the hierarchy every frame.
+`skin_surface_and_refit_bvh(...)` skins the bind surface and refits a
+previously built BVH. It requires the BVH to contain the exact same bind
+surface (not merely matching triangle indices), then returns the posed
+surface and its refitted hierarchy together.
 
-This is a correctness-oriented integration point, not a complete animation
-pipeline. It does not schedule frames, interpolate joint motion, detect
-self-collision, apply contact response, or establish that caller-provided
-weights/transforms correspond to a real MHR asset. Refit quality can degrade
-under large or highly nonuniform deformation; rebuild policy and production
-performance benchmarks remain future work.
+## Composed skinning and clearance pipeline
+
+`apps/api/app/ai/surface_pipeline.py` exposes
+`skin_and_constrain_surface(...)`, composing the stages in this order:
+
+1. Deform the bind surface with the supplied LBS weights and current joint
+   transforms.
+2. Query the supplied bone BVH and apply the one-sided clearance correction
+   using one caller-supplied outward direction per posed surface vertex.
+3. Refit the bind surface BVH against the final constrained vertices.
+
+The returned tuple contains the final constrained surface, a BVH whose
+`surface` is exactly that final surface, and the clearance report. The bind
+BVH must reference the exact bind surface. All positions and directions must
+share one meter-space model coordinate frame.
+
+This is a position-correction pipeline, not a physical contact solver. It
+does not infer anatomical directions, distribute strain, preserve volume,
+prevent all self-intersections, schedule animation frames, or validate
+MHR-to-rig correspondence. Refit quality can degrade under large or highly
+nonuniform deformation; rebuild policy and production performance benchmarks
+remain future work. Keep this path sandbox-only.
