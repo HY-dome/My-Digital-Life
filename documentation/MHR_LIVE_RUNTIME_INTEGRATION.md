@@ -157,7 +157,7 @@ A regression test covers a root translation plus child-joint rotation update and
 
 ## Authenticated API bridge for MHR skeleton frames
 
-After a running simulation and active agent object exist, an authenticated caller can register the current MHR global skeleton:
+An authenticated caller can first create a sandbox simulation and an agent object, then register the current MHR global skeleton. The setup routes are `POST /api/v1/life/{entity_id}/simulations` and `POST /api/v1/life/{entity_id}/simulations/{simulation_id}/objects` (send `kind: "agent"` for the body object).
 
 - `POST /api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig`
 - JSON body: `{"skeleton": <MHR global skeleton>, "joint_limits": {}}`
@@ -170,3 +170,6 @@ The returned `rig_id` identifies the registered MHR rig. Later frames are submit
 The caller must send the current persisted pose revision; the first frame uses revision 0 when no pose exists. A successful update returns the new pose revision. A stale revision is rejected with HTTP 409; invalid hierarchy, offset, scale or transform data is rejected with HTTP 422. Request bodies are capped before JSON parsing and the API's bearer-token and life-ownership checks apply.
 
 This bridge persists a validated sandbox pose; it does not itself run MHR inference, stream browser frames, or guarantee that a model asset is installed. The web ingestor-to-API transport and end-to-end browser/runtime test remain outstanding.
+
+
+The API request path is now sufficient to create a simulation, create its agent object, register the MHR rig, and persist a revision-checked skeleton snapshot. The browser viewport still does not automatically perform this setup or post frames. Persisted frame ingestion is intended for explicit snapshots/keyframes, not every render tick; a future streaming transport must be rate-bounded and separate transient animation frames from durable pose history.
