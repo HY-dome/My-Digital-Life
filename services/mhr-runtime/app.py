@@ -33,15 +33,23 @@ def _extract_pose_parameter_bounds(character: object) -> list[tuple[float, float
     if np.any(raw_indices < 0) or np.any(raw_indices >= len(names)):
         raise RuntimeError("MHR parameter limits reference an invalid model parameter")
     indices = raw_indices.astype(np.int64, copy=False)
-    if len(np.unique(indices)) != len(indices):
-        raise RuntimeError("MHR parameter limits contain duplicate parameter indices")
     if not np.isfinite(minimum).all() or not np.isfinite(maximum).all():
         raise RuntimeError("MHR pose parameter limits must be finite")
     if np.any(minimum > maximum):
         raise RuntimeError("MHR pose parameter limits are invalid")
     for index, lower, upper in zip(indices, minimum, maximum):
-        if index < 204:
-            bounds[int(index)] = (float(lower), float(upper))
+        if index >= 204:
+            continue
+        previous = bounds[int(index)]
+        combined = (float(lower), float(upper)) if previous is None else (
+            max(previous[0], float(lower)),
+            min(previous[1], float(upper)),
+        )
+        if combined[0] > combined[1]:
+            raise RuntimeError(
+                f"MHR parameter {int(index)} has conflicting asset-declared limits"
+            )
+        bounds[int(index)] = combined
     return bounds
 
 
@@ -342,22 +350,10 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     if len(pose_names) != 204 or len(set(pose_names)) != 204:
         raise RuntimeError("MHR assets must expose 204 unique pose parameter names")
 
-    limits = character.parameter_limits
     pose_limits = np.full((204, 2), np.nan, dtype=np.float32)
-    if bool(getattr(limits, "has_minmax", False)):
-        limit_indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy(), dtype=np.int64)
-        limit_min = np.asarray(limits.minmax_min.detach().cpu().numpy(), dtype=np.float32)
-        limit_max = np.asarray(limits.minmax_max.detach().cpu().numpy(), dtype=np.float32)
-        if limit_indices.shape != limit_min.shape or limit_indices.shape != limit_max.shape:
-            raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions")
-        if np.any(limit_indices < 0) or np.any(limit_indices >= len(all_names)):
-            raise RuntimeError("MHR parameter limits reference an invalid model parameter")
-        if not np.isfinite(limit_min).all() or not np.isfinite(limit_max).all():
-            raise RuntimeError("MHR pose parameter limits must be finite")
-        pose_limit_mask = limit_indices < 204
-        pose_indices = limit_indices[pose_limit_mask]
-        pose_limits[pose_indices, 0] = limit_min[pose_limit_mask]
-        pose_limits[pose_indices, 1] = limit_max[pose_limit_mask]
+    for index, bounds in enumerate(engine.pose_parameter_bounds):
+        if bounds is not None:
+            pose_limits[index] = bounds
     bounded = np.isfinite(pose_limits).all(axis=1)
     if np.any(pose_limits[bounded, 0] > pose_limits[bounded, 1]):
         raise RuntimeError("MHR pose parameter limits are invalid")
