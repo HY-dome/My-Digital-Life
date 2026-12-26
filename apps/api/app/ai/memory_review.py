@@ -1,4 +1,4 @@
-"""Owner-authorized, provenance-checked memory candidate review."""
+"""由实体所有者授权、并经过来源校验的记忆候选审核。"""
 import hashlib
 import re
 from datetime import datetime, timezone
@@ -11,7 +11,7 @@ from ..models import LifeRecord, MemoryCandidateDecisionRecord, MemoryConsolidat
 
 
 class MemoryReviewError(ValueError):
-    """Raised when a memory candidate cannot be safely reviewed."""
+    """当记忆候选无法通过安全审核流程时抛出。"""
 
 
 def _canonical_content(content: str) -> str:
@@ -30,7 +30,7 @@ def review_memory_candidate(
     decision: str,
     note: str = "",
 ) -> MemoryCandidateDecisionRecord:
-    """Record one immutable owner decision and promote only verified evidence."""
+    """记录一次性的所有者审核决定，并且只晋升经过核验的证据。"""
     if not isinstance(decision, str) or decision not in {"approved", "rejected"}:
         raise MemoryReviewError("Decision must be approved or rejected")
     if not isinstance(reviewer_id, str) or not reviewer_id or len(reviewer_id) > 36:
