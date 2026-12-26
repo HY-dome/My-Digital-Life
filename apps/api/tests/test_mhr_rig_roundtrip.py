@@ -76,7 +76,7 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
         }
         updated_pose = apply_mhr_skeleton_pose(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-            rig_id=rig["rig_id"], skeleton=posed_frame,
+            rig_id=rig["rig_id"], skeleton=posed_frame, expected_revision=1,
         )
         invalid_frame = {
             **posed_frame,
@@ -88,7 +88,12 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
         with pytest.raises(ValueError, match="bone offset"):
             apply_mhr_skeleton_pose(
                 db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-                rig_id=rig["rig_id"], skeleton=invalid_frame,
+                rig_id=rig["rig_id"], skeleton=invalid_frame, expected_revision=2,
+            )
+        with pytest.raises(ValueError, match="revision conflict"):
+            apply_mhr_skeleton_pose(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], skeleton=posed_frame, expected_revision=1,
             )
 
     root, child = pose["global_transforms"]
