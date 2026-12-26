@@ -32,9 +32,18 @@ describe("MhrSkeletonOverlay", () => {
 
   it("updates point and bone positions for each new skeleton frame", () => {
     const overlay = new MhrSkeletonOverlay(skeleton([[0, 0, 0], [0, 1, 0]], [-1, 0]));
-    overlay.update(skeleton([[2, 0, 0], [2, 2, 0]], [-1, 0]));
     const points = overlay.group.getObjectByName("MHR_SKELETON_JOINT_POINTS") as THREE.Points;
+    const originalAttribute = points.geometry.getAttribute("position");
+    overlay.update(skeleton([[2, 0, 0], [2, 2, 0]], [-1, 0]));
+    expect(points.geometry.getAttribute("position")).toBe(originalAttribute);
     expect(Array.from(points.geometry.getAttribute("position").array)).toEqual([2, 0, 0, 2, 2, 0]);
+    overlay.dispose();
+  });
+
+  it("rejects topology changes so fixed GPU buffers cannot be misapplied", () => {
+    const overlay = new MhrSkeletonOverlay(skeleton([[0, 0, 0], [0, 1, 0]], [-1, 0]));
+    expect(() => overlay.update(skeleton([[0, 0, 0], [0, 1, 0]], [1, -1])))
+      .toThrow(/topology changed/);
     overlay.dispose();
   });
 
