@@ -9,7 +9,9 @@ from app.main import app
 from app.models import MemoryConsolidationCandidateRecord, MemoryEmbeddingRecord
 from app.ai.memory_retrieval import memory_content_fingerprint
 
-client = TestClient(app, headers={\n    "Authorization": "Bearer ci-test-token-with-more-than-32-characters",\n})
+client = TestClient(app, headers={
+    "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+})
 
 
 def create_life():
