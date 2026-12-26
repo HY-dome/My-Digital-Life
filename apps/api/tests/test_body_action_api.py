@@ -169,3 +169,31 @@ def test_body_action_plan_creation_rejects_unknown_muscles(monkeypatch):
         },
     )
     assert response.status_code == 422
+
+
+
+def test_paused_life_cannot_execute_approved_body_action(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-owner-paused")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert reviewed.status_code == 200
+    paused = client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        headers=headers,
+        json={"action": "PAUSE"},
+    )
+    assert paused.status_code == 200
+    blocked = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers,
+        json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert blocked.status_code == 409
