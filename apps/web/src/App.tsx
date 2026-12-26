@@ -423,7 +423,7 @@ export default function App() {
           };
           updateActivePlanExecution(next);
           setActionRequest({ requestId: next.executionId + ":" + step.step_id, action: step.action });
-          setMessage("步骤完成，开始下一步：" + step.action);
+          setMessage("步骤完成，开始下一步：" + displayAction(step.action));
         } else if (response.ok) {
           updateActivePlanExecution(null);
           setMessage("计划执行结束：" + displayStatus(result.status) + " · 结果来自 MHR 客户端报告，尚未独立验证");
@@ -437,7 +437,7 @@ export default function App() {
       }).catch(() => setMessage("计划执行结果同步失败：无法连接 API"));
       return;
     }
-    const label = execution.action;
+    const label = displayAction(execution.action);
     if (execution.status === "completed") {
       const evidence = execution.poseEvidence;
       setMessage(evidence
