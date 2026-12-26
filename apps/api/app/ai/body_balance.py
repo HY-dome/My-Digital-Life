@@ -1,4 +1,4 @@
-"""Explicit-mass center-of-mass and support-polygon balance estimation."""
+"""基于显式质量参数的质心与支撑多边形平衡估计。"""
 from __future__ import annotations
 
 import math
@@ -16,7 +16,7 @@ from .body_kinematics import _euler_xyz_to_quaternion, _finite_vector, _normaliz
 
 
 class BodyBalanceError(ValueError):
-    """Raised when balance profiles or evaluations are invalid."""
+    """当平衡配置或评估输入无效时抛出。"""
 
 
 def _convex_hull(points: list[tuple[float, float]]) -> list[list[float]]:
@@ -203,9 +203,9 @@ def evaluate_body_balance(
         transform = transforms.get(segment["joint_name"])
         if transform is None:
             raise BodyBalanceError("A configured mass segment is missing from the latest pose")
-        # Local center-of-mass offsets live in the joint's local coordinate
-        # frame. Apply the accumulated uniform scale before rotating into
-        # world space, matching the attachment transform used by muscle dynamics.
+        # 局部质心偏移位于关节局部坐标系中。
+        # 旋转到世界空间前，先应用累计统一缩放，
+        # 与肌肉动力学使用的附着点变换保持一致。
         global_scale = float(transform.get("global_scale", 1.0))
         scaled_offset = [
             component * global_scale
@@ -272,7 +272,7 @@ def propose_balance_correction(
     control_joint_name: str, gain: float = 0.5,
     max_correction_rad: float = 0.2,
 ) -> dict:
-    """Create a bounded, review-only joint rotation proposal from a fresh balance frame."""
+    """根据最新平衡帧生成有界、仅供审核的关节旋转提案。"""
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
         SimulationSessionRecord.entity_id == entity_id,
@@ -371,7 +371,7 @@ def review_balance_correction(
     db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
     decision: str, reviewer_id: str, note: str | None = None,
 ) -> dict:
-    """Approve or reject one proposal without changing the simulated body."""
+    """批准或拒绝单个提案，但不改变模拟身体状态。"""
     if decision not in {"approved", "rejected"}:
         raise BodyBalanceError("decision must be approved or rejected")
     if not isinstance(reviewer_id, str) or not reviewer_id.strip() or len(reviewer_id) > 128:
@@ -424,7 +424,7 @@ def review_balance_correction(
 def execute_approved_balance_correction(
     db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
 ) -> dict:
-    """Apply one approved correction to the sandbox pose with optimistic revision checks."""
+    """在乐观版本校验保护下，将一项已批准的修正应用到沙盒姿态。"""
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
         SimulationSessionRecord.entity_id == entity_id,
@@ -509,7 +509,7 @@ def execute_approved_balance_correction(
 def evaluate_executed_balance_correction(
     db: Session, *, entity_id: str, simulation_id: str, proposal_id: str,
 ) -> dict:
-    """Measure the new balance after an approved correction was applied in the sandbox."""
+    """在沙盒中应用已批准的修正后，重新测量平衡状态。"""
     proposal = db.scalar(select(BalanceControlProposalRecord).where(
         BalanceControlProposalRecord.proposal_id == proposal_id,
         BalanceControlProposalRecord.entity_id == entity_id,
