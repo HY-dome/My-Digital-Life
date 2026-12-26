@@ -63,8 +63,8 @@ describe("MHR rig and reviewed anatomy integration", () => {
       { id: "bone-a", label: "骨骼 A", structure_type: "bone", ontology: "example", ontology_version: "1", laterality: "left", review_status: "reviewed", reviewer: "r1", source },
       { id: "bone-b", label: "骨骼 B", structure_type: "bone", ontology: "example", ontology_version: "1", laterality: "left", review_status: "reviewed", reviewer: "r1", source }
     ], relationships: [
-      { id: "edge-reviewed", from_node: "bone-a", relationship: "articulates_with", to_node: "joint-a", review_status: "reviewed", reviewer: "r1", source },
-      { id: "edge-candidate", from_node: "joint-a", relationship: "connects_to", to_node: "bone-b", review_status: "candidate", reviewer: null, source }
+      { id: "edge-reviewed", from_node: "joint-a", relationship: "part_of", to_node: "bone-a", review_status: "reviewed", reviewer: "r1", source },
+      { id: "edge-candidate", from_node: "joint-a", relationship: "part_of", to_node: "bone-b", review_status: "candidate", reviewer: null, source }
     ] });
     const neighborhood = getReviewedAnatomyNeighborhood(anatomy, "joint-a");
     expect(neighborhood.node.id).toBe("joint-a");
