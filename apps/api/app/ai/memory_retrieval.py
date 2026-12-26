@@ -1,4 +1,4 @@
-"""Bounded hybrid memory retrieval with lexical-only fallback."""
+"""带有界混合检索能力、并可回退到纯词法检索的记忆检索模块。"""
 
 import hashlib
 import math
@@ -142,7 +142,7 @@ def memory_content_fingerprint(content: str) -> str:
 
 
 async def index_memory_embedding(db: Session, *, memory_id: str, provider) -> MemoryEmbeddingRecord:
-    """Index one eligible memory only when an explicit embedding provider is supplied."""
+    """只有调用方显式提供嵌入供应商时，才为一条符合条件的记忆建立索引。"""
     memory = db.get(MemoryRecord, memory_id)
     if memory is None:
         raise ValueError("Memory not found")
