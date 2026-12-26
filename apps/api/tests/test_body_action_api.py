@@ -149,6 +149,8 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
         poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).order_by(BodyPoseRecord.revision).all()
     assert stored.status == "executed"
     assert [pose.revision for pose in poses] == [1, 2, 3, 4]
+    assert poses[-1].global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
+    assert result["safety_review"]["decision"] == "cleared_for_owner_review"
 
 
 def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):
