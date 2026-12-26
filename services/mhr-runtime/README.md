@@ -16,7 +16,7 @@ python -m pip install "mhr==1.2.2"
 mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 ```
 
-该命令将资产版本固定为 `v1.2.2`，与 `mhr==1.2.2` Python 包及项目记录的上游源代码提交相匹配。下载器将文件解压到 `runtime-assets/mhr/assets/`，运行服务需要其中的 `rig.npz` 和 `lod1.npz`。对于转换后的 LOD 资产，上游下载器会在解压前使用该版本清单中的 SHA-256 值校验下载包。
+该命令将资产版本固定为 `v1.2.2`，与 `mhr==1.2.2` Python 包及上游不可变提交 `137525d1f27011afe65e475b9b3071518d43f954` 相匹配。下载器将文件解压到 `runtime-assets/mhr/assets/`，运行服务需要其中的 `rig.npz` 和 `lod1.npz`，并保留上游资产包附带的 `LICENSE.txt`。对于转换后的 LOD 资产，上游下载器会在解压前使用该版本清单中的 SHA-256 值校验下载包。
 
 不要省略 `--release v1.2.2`：否则下载器默认使用 `latest`，可能导致较新的资产与固定版本运行包不匹配。
 
@@ -28,7 +28,7 @@ python tools/verify_mhr_runtime_assets.py \
   --json-out runtime-assets/mhr-preflight.json
 ```
 
-预检会通过相同运行适配器加载固定版本 MHR 包，执行中性姿态推理，检查 127 个关节输出和顶点数量，并记录两个必需 NPZ 文件的 SHA-256 哈希。它不会下载文件，也不会将模型资产复制进 Git。预检成功仅表示运行时冒烟测试通过，不代表视觉/解剖质量或法律许可审核通过。
+预检会通过相同运行适配器加载固定版本 MHR 包，执行中性姿态推理，检查 127 个关节输出和顶点数量，并记录 `rig.npz`、`lod1.npz` 与 `LICENSE.txt` 的 SHA-256 哈希。它不会下载文件，也不会将模型资产复制进 Git。必须保留并人工审查 `LICENSE.txt` 原文；预检成功仅表示运行时冒烟测试通过，不代表视觉/解剖质量或法律许可审核通过。
 
 不要提交下载的权重。保留发行清单，并在再分发前核验具体模型资产条款。MHR 仓库对其源代码声明 Apache-2.0；本项目不据此推断所有独立分发的资产都自动获得再分发许可。
 
