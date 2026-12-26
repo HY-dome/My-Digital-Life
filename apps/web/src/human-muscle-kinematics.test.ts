@@ -34,6 +34,12 @@ describe("muscle attachment kinematics",()=>{
     expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:"missing",local_m:{x:0,y:0,z:0}}]}],[],0.01)).toThrow(/路径点引用未知骨骼段/);
     expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:"torso",local_m:{x:0,y:0,z:0}},{point_id:"guide",segment_id:"torso",local_m:{x:0,y:1,z:0}}]}],[],0.01)).toThrow(/路径点标识不能为空或重复/);
   });
+  it("bounds path-point count and normalizes IDs when checking duplicates",()=>{
+    const tooMany=Array.from({length:33},(_,index)=>({point_id:`guide-${index}`,segment_id:"torso",local_m:{x:0,y:index/10,z:0}}));
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:tooMany}],[],0.01)).toThrow(/最多 32 个点/);
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:"torso",local_m:{x:0,y:0,z:0}},{point_id:" guide ",segment_id:"torso",local_m:{x:0,y:1,z:0}}]}],[],0.01)).toThrow(/标识不能为空或重复/);
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:" ",local_m:{x:0,y:0,z:0}}]}],[],0.01)).toThrow(/缺少有效骨骼段标识/);
+  });
   it("keeps parent and child joint anchors coincident after rotation",()=>{
     const result=evaluateMuscleKinematics(segments(Math.PI/3),attachments,[],0.01);
     const child=result.segment_frames.find(frame=>frame.segment_id==="forearm")!;

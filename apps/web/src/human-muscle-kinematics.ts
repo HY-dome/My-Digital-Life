@@ -62,9 +62,11 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     const origin=add(originFrame.position,rotate(item.origin_local_m,originFrame.orientation));
     const insertion=add(insertionFrame.position,rotate(item.insertion_local_m,insertionFrame.orientation));
     const pathPoints=item.path_points??[];
-    const pathIds=pathPoints.map(point=>point.point_id);
-    if(pathIds.some(id=>!id.trim())||new Set(pathIds).size!==pathIds.length)throw new Error(`肌肉路径点标识不能为空或重复：${item.muscle_id}`);
-    const pathWorld=pathPoints.map(point=>{const frame=frames.get(point.segment_id);if(!frame)throw new Error(`肌肉路径点引用未知骨骼段：${item.muscle_id}/${point.point_id}`);vector(point.local_m,`肌肉路径点局部坐标：${point.point_id}`);return add(frame.position,rotate(point.local_m,frame.orientation));});
+    if(!Array.isArray(pathPoints)||pathPoints.length>32)throw new Error(`肌肉路径点必须是数组且每条路径最多 32 个点：${item.muscle_id}`);
+    const pathIds=pathPoints.map(point=>point?.point_id);
+    const normalizedPathIds=pathIds.map(id=>typeof id==="string"?id.trim():"");
+    if(normalizedPathIds.some(id=>!id)||new Set(normalizedPathIds).size!==normalizedPathIds.length)throw new Error(`肌肉路径点标识不能为空或重复：${item.muscle_id}`);
+    const pathWorld=pathPoints.map(point=>{if(!point||typeof point.segment_id!=="string"||!point.segment_id.trim())throw new Error(`肌肉路径点缺少有效骨骼段标识：${item.muscle_id}`);const frame=frames.get(point.segment_id);if(!frame)throw new Error(`肌肉路径点引用未知骨骼段：${item.muscle_id}/${point.point_id}`);if(!point.local_m||typeof point.local_m!=="object")throw new Error(`肌肉路径点缺少局部坐标：${item.muscle_id}/${point.point_id}`);vector(point.local_m,`肌肉路径点局部坐标：${point.point_id}`);return add(frame.position,rotate(point.local_m,frame.orientation));});
     const geometryPath=[origin,...pathWorld,insertion];
     let length=0;
     for(let index=1;index<geometryPath.length;index++){const delta=subtract(geometryPath[index],geometryPath[index-1]);length+=Math.hypot(delta.x,delta.y,delta.z);}
