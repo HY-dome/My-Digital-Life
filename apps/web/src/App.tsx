@@ -226,7 +226,7 @@ export default function App() {
         }
         context.revision = frame.revision as number;
         mhrLastPersistedAtRef.current = Date.now();
-        setMessage(`MHR 骨骼已同步 · ${frame.source_skeleton_joint_count} 关节 · REV ${context.revision}`);
+        setMessage(`MHR 骨骼已同步 · ${frame.source_skeleton_joint_count} 关节 · 版本 ${context.revision}`);
       }).catch((error) => {
         setMessage(error instanceof Error ? `MHR 同步暂停：${error.message}` : "MHR 骨骼同步失败");
       });
@@ -592,7 +592,7 @@ export default function App() {
           </ol>
           <div className="plan-console">
             <div className="panel-head"><span>06 / 所有者已审批计划</span><span className="live-tag">{plans.filter(plan => plan.status === "approved").length} 待执行</span></div>
-            {activePlanExecution && <p className="console-message">正在执行：{displayAction(activePlanExecution.action)} · REV {activePlanExecution.revision}</p>}
+            {activePlanExecution && <p className="console-message">正在执行：{displayAction(activePlanExecution.action)} · 版本 {activePlanExecution.revision}</p>}
             {plans.filter(plan => plan.status === "approved").length === 0
               ? <p>暂无已审批计划。认知提案需要先经过主人审核并生成计划。</p>
               : plans.filter(plan => plan.status === "approved").map(plan => (
