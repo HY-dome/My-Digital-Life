@@ -127,7 +127,7 @@ export default function VoiceCommandPanel({ disabled, onCommand }: Props) {
   return (
     <section className="voice-command" aria-label="语音与文字指令">
       <div className="voice-command-head">
-        <span>VOICE / TEXT COMMAND</span>
+        <span>语音 / 文字指令</span>
         <button type="button" className="voice-toggle" onClick={() => setVoiceReply(value => !value)} aria-pressed={voiceReply}>
           {voiceReply ? <Volume2 size={13}/> : <VolumeX size={13}/>}
           {voiceReply ? "语音反馈 ON" : "语音反馈 OFF"}
