@@ -10,20 +10,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.drop_constraint("ck_body_action_plan_status", "body_action_plans", type_="check")
-    op.create_check_constraint(
-        "ck_body_action_plan_status",
-        "body_action_plans",
-        "status IN ('pending', 'approved', 'rejected', 'executed', 'blocked')",
-    )
-    op.add_column("body_action_plans", sa.Column("safety_review", sa.JSON(), nullable=True))
+    with op.batch_alter_table("body_action_plans") as batch_op:
+        batch_op.drop_constraint("ck_body_action_plan_status", type_="check")
+        batch_op.create_check_constraint(
+            "ck_body_action_plan_status",
+            "status IN ('pending', 'approved', 'rejected', 'executed', 'blocked')",
+        )
+        batch_op.add_column(sa.Column("safety_review", sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
-    op.drop_column("body_action_plans", "safety_review")
-    op.drop_constraint("ck_body_action_plan_status", "body_action_plans", type_="check")
-    op.create_check_constraint(
-        "ck_body_action_plan_status",
-        "body_action_plans",
-        "status IN ('pending', 'approved', 'rejected', 'executed')",
-    )
+    with op.batch_alter_table("body_action_plans") as batch_op:
+        batch_op.drop_column("safety_review")
+        batch_op.drop_constraint("ck_body_action_plan_status", type_="check")
+        batch_op.create_check_constraint(
+            "ck_body_action_plan_status",
+            "status IN ('pending', 'approved', 'rejected', 'executed')",
+        )
