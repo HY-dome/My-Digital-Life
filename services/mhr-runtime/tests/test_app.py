@@ -2,6 +2,7 @@
 import base64
 import importlib.util
 import unittest
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -84,6 +85,19 @@ class MHRInferenceTests(unittest.TestCase):
             model_parameters=[0.0] * 204,
             face_expr_coeffs=[0.0] * 72,
         )
+
+    def test_asset_loader_requires_upstream_license_notice(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model_dir = Path(temporary_directory)
+            (model_dir / "rig.npz").touch()
+            (model_dir / "lod1.npz").touch()
+            with self.assertRaisesRegex(FileNotFoundError, "LICENSE.txt"):
+                MHRInference.from_assets(model_dir, max_vertex_count=10)
+
+    def test_asset_loader_reports_all_missing_required_files(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            with self.assertRaisesRegex(FileNotFoundError, "rig.npz, lod1.npz, LICENSE.txt"):
+                MHRInference.from_assets(Path(temporary_directory), max_vertex_count=10)
 
     def test_exposes_official_semantic_face_expression_metadata(self):
         metadata = runtime_metadata()
