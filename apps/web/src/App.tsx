@@ -58,6 +58,7 @@ export default function App() {
     objectId: string;
     rigId: string | null;
     revision: number;
+    enabled: boolean;
   } | null>(null);
   const mhrSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const mhrPendingSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
@@ -167,7 +168,7 @@ export default function App() {
 
   function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
     const context = mhrSyncContextRef.current;
-    if (!context) return;
+    if (!context || !context.enabled) return;
     mhrPendingSkeletonRef.current = skeleton;
     if (mhrSyncTimerRef.current !== null) return;
     const elapsed = Date.now() - mhrLastPersistedAtRef.current;
@@ -176,9 +177,9 @@ export default function App() {
       mhrSyncTimerRef.current = null;
       const latestSkeleton = mhrPendingSkeletonRef.current;
       mhrPendingSkeletonRef.current = null;
-      if (!latestSkeleton || mhrSyncContextRef.current !== context) return;
+      if (!latestSkeleton || mhrSyncContextRef.current !== context || !context.enabled) return;
       mhrSyncQueueRef.current = mhrSyncQueueRef.current.then(async () => {
-        if (mhrSyncContextRef.current !== context) return;
+        if (mhrSyncContextRef.current !== context || !context.enabled) return;
         if (!context.rigId) {
           const registerResponse = await apiFetch(
             `/api/v1/life/${context.entityId}/simulations/${context.simulationId}/objects/${context.objectId}/mhr-rig`,
@@ -237,6 +238,46 @@ export default function App() {
     }
   }
 
+  async function initializeSandboxForLife(entityId: string) {
+    const simulationResponse = await apiFetch(`/api/v1/life/${entityId}/simulations`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        scene_name: "digital-life-primary",
+        seed: Math.trunc(Date.now() % 2147483647),
+        world_state: { schema: "digital-life.sandbox.v1", coordinate_units: "meters" }
+      })
+    });
+    const simulation = await simulationResponse.json();
+    if (!simulationResponse.ok) throw new Error(simulation.detail ?? "仿真环境创建失败");
+    const objectResponse = await apiFetch(
+      `/api/v1/life/${entityId}/simulations/${simulation.simulation_id}/objects`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "agent",
+          name: "primary-digital-human",
+          properties: { source: "mhr-native-runtime", control: "sandbox-only" },
+          position: { x: 0, y: 0, z: 0 }
+        })
+      }
+    );
+    const agent = await objectResponse.json();
+    if (!objectResponse.ok) throw new Error(agent.detail ?? "数字人仿真实体创建失败");
+    mhrSyncContextRef.current = {
+      entityId,
+      simulationId: simulation.simulation_id as string,
+      objectId: agent.object_id as string,
+      rigId: null,
+      revision: 0,
+      enabled: true
+    };
+    mhrLastPersistedAtRef.current = 0;
+    setSkeletonSyncKey(simulation.simulation_id as string);
+    setMessage("仿真环境已就绪；等待 MHR 骨骼注册与姿态同步");
+  }
+
   async function createLife() {
     setBusy(true);
     try {
@@ -246,42 +287,7 @@ export default function App() {
       setLife(state);
       setPlans([]);
       setMessage("数字生命实例已创建；正在初始化独立仿真环境");
-      const simulationResponse = await apiFetch(`/api/v1/life/${state.entity_id}/simulations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scene_name: "digital-life-primary",
-          seed: Math.trunc(Date.now() % 2147483647),
-          world_state: { schema: "digital-life.sandbox.v1", coordinate_units: "meters" }
-        })
-      });
-      const simulation = await simulationResponse.json();
-      if (!simulationResponse.ok) throw new Error(simulation.detail ?? "仿真环境创建失败");
-      const objectResponse = await apiFetch(
-        `/api/v1/life/${state.entity_id}/simulations/${simulation.simulation_id}/objects`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: "agent",
-            name: "primary-digital-human",
-            properties: { source: "mhr-native-runtime", control: "sandbox-only" },
-            position: { x: 0, y: 0, z: 0 }
-          })
-        }
-      );
-      const agent = await objectResponse.json();
-      if (!objectResponse.ok) throw new Error(agent.detail ?? "数字人仿真实体创建失败");
-      mhrSyncContextRef.current = {
-        entityId: state.entity_id,
-        simulationId: simulation.simulation_id as string,
-        objectId: agent.object_id as string,
-        rigId: null,
-        revision: 0
-      };
-      mhrLastPersistedAtRef.current = 0;
-      setSkeletonSyncKey(simulation.simulation_id as string);
-      setMessage("仿真环境已就绪；等待 MHR 骨骼注册与姿态同步");
+      await initializeSandboxForLife(state.entity_id);
       const planResponse = await apiFetch("/api/v1/life/" + state.entity_id + "/plans");
       if (planResponse.ok) setPlans(await planResponse.json() as PlanItem[]);
     } catch (error) {
@@ -299,6 +305,7 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Reset failed");
       setLife(data as LifeState);
+      if (mhrSyncContextRef.current) mhrSyncContextRef.current.enabled = true;
       setActionRequest({ requestId: crypto.randomUUID(), action: "RESET" });
       setMessage("实例已重置；3D 安全门禁已重新开放，自主模式仍然关闭");
     } catch (error) {
@@ -321,6 +328,8 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
+      if (mhrSyncContextRef.current && (action === "STOP" || action === "PAUSE")) mhrSyncContextRef.current.enabled = false;
+      if (mhrSyncContextRef.current && action === "RESUME") mhrSyncContextRef.current.enabled = true;
       if (action === "STOP") updateActivePlanExecution(null);
       const request = { requestId, action };
       setActionRequest(request);
@@ -541,6 +550,7 @@ export default function App() {
         <div className="panel controls">
           <div className="panel-head"><span><Radio size={15}/> 04 / COMMAND CONSOLE</span></div>
           {!life ? <button className="primary wide" disabled={busy} onClick={createLife}><Play size={15}/> {busy ? "INITIALIZING..." : "创建数字生命实例"}</button> : <>
+            {!skeletonSyncKey && <button className="secondary wide" disabled={busy} onClick={() => { setBusy(true); void initializeSandboxForLife(life.entity_id).catch(error => setMessage(error instanceof Error ? error.message : "仿真初始化失败")).finally(() => setBusy(false)); }}>初始化仿真环境并连接人体</button>}
             <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
             <div className="safety-actions">
               {life.status === "PAUSED" && <button onClick={() => command("RESUME")} disabled={busy}><Play size={14}/> RESUME</button>}
