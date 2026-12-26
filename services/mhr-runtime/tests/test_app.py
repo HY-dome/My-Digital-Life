@@ -128,7 +128,10 @@ class MHRInferenceTests(unittest.TestCase):
             "parent_index": -1,
             "parent_name": None,
             "child_indices": list(range(1, 127)),
+            "child_count": 126,
+            "is_leaf": False,
             "depth": 0,
+            "subtree_joint_count": 127,
         })
         child = metadata["rig_joints"][1]
         self.assertEqual(child["index"], 1)
@@ -136,9 +139,29 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(child["parent_index"], 0)
         self.assertEqual(child["parent_name"], "joint_0")
         self.assertEqual(child["child_indices"], [])
+        self.assertEqual(child["child_count"], 0)
+        self.assertTrue(child["is_leaf"])
         self.assertEqual(child["depth"], 1)
+        self.assertEqual(child["subtree_joint_count"], 1)
         self.assertNotIn("anatomical_name", child)
         self.assertNotIn("anatomical_region", child)
+
+    def test_reports_branch_depth_and_subtree_size_from_asset_parent_indices(self):
+        model = FakeMHR()
+        parents = [-1] + [0] * 126
+        parents[2] = 1
+        model.character_torch.skeleton.joint_parents = torch.tensor(parents, dtype=torch.int32)
+        engine = MHRInference(model)
+        joints = runtime_metadata(engine)["rig_joints"]
+        self.assertEqual(joints[0]["subtree_joint_count"], 127)
+        self.assertEqual(joints[0]["child_indices"][:2], [1, 3])
+        self.assertEqual(joints[1]["depth"], 1)
+        self.assertEqual(joints[1]["child_indices"], [2])
+        self.assertEqual(joints[1]["subtree_joint_count"], 2)
+        self.assertFalse(joints[1]["is_leaf"])
+        self.assertEqual(joints[2]["depth"], 2)
+        self.assertTrue(joints[2]["is_leaf"])
+        self.assertEqual(joints[2]["subtree_joint_count"], 1)
 
     def test_exposes_asset_derived_pose_names_limits_and_joint_influences(self):
         metadata = runtime_metadata(self.engine)
