@@ -1,4 +1,4 @@
-"""Persistent sandbox world and provenance-checked event ingestion."""
+"""持久化沙盒世界与经过来源校验的事件接收。"""
 
 import json
 import math
@@ -19,7 +19,7 @@ from .experience_feedback import EVENT_RULES, apply_simulated_experience
 
 
 class SimulationWorldError(ValueError):
-    """Raised when a sandbox world operation violates its state or provenance."""
+    """当沙盒世界操作违反状态约束或来源校验规则时抛出。"""
 
 
 def _json_object(value: dict, *, limit: int, label: str) -> dict:
@@ -138,7 +138,7 @@ def record_simulation_event(
     db: Session, *, entity_id: str, simulation_id: str, external_event_id: str,
     event_type: str, observation_ids: list[str], payload: dict | None = None,
 ) -> dict:
-    """Persist an event, verify its observation provenance, then apply feedback once."""
+    """先持久化事件并核验观测来源，再且仅应用一次反馈。"""
     if not isinstance(external_event_id, str) or not external_event_id.strip() or len(external_event_id) > 128:
         raise SimulationWorldError("external_event_id must contain 1 to 128 characters")
     if event_type not in EVENT_RULES:
@@ -233,7 +233,7 @@ def set_simulation_status(
 def step_simulation(
     db: Session, *, entity_id: str, simulation_id: str, delta_seconds: float,
 ) -> dict:
-    """Advance a sandbox by one bounded deterministic kinematic time step."""
+    """将沙盒世界按一个有界、确定性的运动学时间步长向前推进。"""
     if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)):
         raise SimulationWorldError("delta_seconds must be a number")
     if not math.isfinite(float(delta_seconds)) or not 0 < float(delta_seconds) <= 1:
