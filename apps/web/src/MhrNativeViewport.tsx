@@ -6,6 +6,7 @@ import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
+import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import {
   MhrMotionPlaybackController,
@@ -94,10 +95,21 @@ export default function MhrNativeViewport({
   const skeletonOverlayRef = useRef<MhrSkeletonOverlay | null>(null);
   const showSkeletonOverlayRef = useRef(false);
   const [showSkeletonOverlay, setShowSkeletonOverlay] = useState(false);
+  const [surfaceBoundsAudit, setSurfaceBoundsAudit] = useState<MhrSkeletonSurfaceBoundsAudit | null>(null);
   const skeletonFrameCallbackRef = useRef(onSkeletonFrame);
   skeletonFrameCallbackRef.current = onSkeletonFrame;
   const publishSkeletonFrame = (skeleton: MhrGlobalSkeleton) => {
     latestSkeletonRef.current = skeleton;
+    const meshBounds = surfaceRef.current?.mesh.geometry.boundingBox;
+    if (meshBounds) {
+      try {
+        setSurfaceBoundsAudit(auditMhrSkeletonSurfaceBounds(skeleton, meshBounds));
+      } catch {
+        setSurfaceBoundsAudit(null);
+      }
+    } else {
+      setSurfaceBoundsAudit(null);
+    }
     try {
       skeletonOverlayRef.current?.update(skeleton);
     } catch (cause) {
@@ -216,6 +228,7 @@ export default function MhrNativeViewport({
     const surface = new MhrNativeSurfaceController(scene, topology, deform);
     surfaceRef.current = surface;
     setSurfaceReady(false);
+    setSurfaceBoundsAudit(null);
     setSafetyState("ready");
     setExpressions([]);
     setModelFamily("");
@@ -994,6 +1007,7 @@ export default function MhrNativeViewport({
   return (
     <div className="human-viewport">
       <div className="human-canvas" ref={hostRef} />
+      {surfaceReady && surfaceBoundsAudit && <div className="mhr-skeleton-bounds-audit" role="status" aria-live="polite">骨架/网格边界：{surfaceBoundsAudit.withinExpandedBoundsCount}/{surfaceBoundsAudit.jointCount} · 容差 ±{(surfaceBoundsAudit.toleranceMeters * 1000).toFixed(0)} mm · 最大越界 { (surfaceBoundsAudit.maxOutsideDistanceMeters * 1000).toFixed(0) } mm</div>}
       {surfaceReady && <button className="mhr-skeleton-toggle" aria-pressed={showSkeletonOverlay} onClick={() => setShowSkeletonOverlay((current) => {
         const next = !current;
         showSkeletonOverlayRef.current = next;
