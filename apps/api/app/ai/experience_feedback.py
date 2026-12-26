@@ -1,7 +1,6 @@
-"""Deterministic, provenance-gated feedback from simulated experiences.
+"""来自模拟经历、经过来源校验门禁的确定性反馈。
 
-Only allowlisted simulator events can update drives or goal progress. No model
-output is accepted as an event, and every accepted event is idempotently audited.
+只有列入允许列表的模拟器事件才能更新驱动状态或目标进度。模型输出不能作为事件接收；每个被接受的事件都会以幂等方式记录审计信息。
 """
 
 import json
