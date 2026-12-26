@@ -115,7 +115,12 @@ def evaluate_cognition_action_safety(
             if not isinstance(balance, dict) or balance.get("status") != "available":
                 continue
             balance_revision = balance.get("pose_revision")
-            if balance_revision != pose_revision:
+            if (
+                isinstance(balance_revision, bool)
+                or not isinstance(balance_revision, int)
+                or balance_revision < 0
+                or balance_revision != pose_revision
+            ):
                 continue
             if balance.get("stable") is not True:
                 blockers.append("body_balance_not_stable")
