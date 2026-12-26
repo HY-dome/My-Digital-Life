@@ -105,9 +105,10 @@ describe("validateMhrPoseInfluenceMetadata", () => {
     sparse[0].joint_influences = values;
     expect(() => validateMhrPoseInfluenceMetadata(sparse, rig())).toThrow(/invalid joint influence/);
     const range = poses();
-    range[0].bounded = true;
-    range[0].min = 2;
-    range[0].max = 1;
+    const malformedRange = range[0] as { bounded: boolean; min: number | null; max: number | null };
+    malformedRange.bounded = true;
+    malformedRange.min = 2;
+    malformedRange.max = 1;
     expect(() => validateMhrPoseInfluenceMetadata(range, rig())).toThrow(/invalid pose parameter range/);
   });
 });
