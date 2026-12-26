@@ -58,7 +58,7 @@ docker compose up --build
 
 默认端口仅绑定本机回环地址。生命数据 API 需要 Bearer Token；账户登录和首次账户注册入口除外，首次注册仍需部署引导密钥。密码以 scrypt 哈希保存；账户令牌有效期为八小时，仅保存在浏览器页面内存中。账户创建的生命实体按所有者隔离。部署引导令牌仍是高权限共享凭据，必须保密。
 
-可选 MHR 推理服务需要另行取得符合许可要求的模型资产。将资产放入 `runtime-assets/mhr/assets/` 后，可按部署教程启用 `mhr` 配置组。请先阅读[容器部署教程](documentation/容器部署教程.md)、[开发指南](documentation/开发指南.md)、[架构设计](documentation/架构设计.md)、[项目路线图](documentation/项目路线图.md)、[安全边界](documentation/安全边界.md)、[人体模型选择说明](documentation/HUMAN_MODEL_SELECTION.md)及[MHR 运行服务说明](documentation/MHR_RUNTIME_SERVICE.md)。
+可选 MHR 推理服务需要另行取得符合许可要求的模型资产。将资产放入 `runtime-assets/mhr/assets/` 后，可按部署教程启用 `mhr` 配置组。请先阅读[容器部署教程](documentation/容器部署教程.md)、[开发指南](documentation/开发指南.md)、[架构设计](documentation/架构设计.md)、[项目路线图](documentation/项目路线图.md)、[安全边界](documentation/安全边界.md)、[人体模型选择说明](documentation/人体模型选择与集成决策.md)及[MHR 运行服务说明](documentation/MHR运行服务设计.md)。
 
 ## 安全边界
 
