@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
+from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
@@ -308,6 +309,23 @@ def _validate_mhr_skeleton_payload(value: dict) -> dict:
     if len(encoded.encode("utf-8")) > 256 * 1024:
         raise ValueError("MHR skeleton payload exceeds 256 KiB")
     return value
+
+
+class SimulationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scene_name: str = Field(min_length=1, max_length=120)
+    seed: int = Field(default=0, ge=-(2**31), lt=2**31, strict=True)
+    world_state: dict = Field(default_factory=dict)
+
+
+class WorldObjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["agent", "prop", "hazard", "location", "resource"]
+    name: str = Field(min_length=1, max_length=120)
+    properties: dict = Field(default_factory=dict)
+    position: dict = Field(default_factory=dict)
 
 
 class MhrRigRegisterRequest(BaseModel):
@@ -1105,6 +1123,35 @@ def put_mhr_action_registry(entity_id: str, payload: MhrActionRegistryWrite):
             "document_saved": True,
             "executable_content_stored": False,
         }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations")
+def create_life_simulation(entity_id: str, payload: SimulationCreateRequest):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return create_simulation(
+                db, entity_id=entity_id, scene_name=payload.scene_name,
+                seed=payload.seed, world_state=payload.world_state,
+            )
+        except SimulationWorldError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects")
+def create_life_world_object(
+    entity_id: str, simulation_id: str, payload: WorldObjectCreateRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return add_world_object(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                kind=payload.kind, name=payload.name,
+                properties=payload.properties, position=payload.position,
+            )
+        except SimulationWorldError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig")
