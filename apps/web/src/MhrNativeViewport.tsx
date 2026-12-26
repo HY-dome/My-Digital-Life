@@ -50,6 +50,15 @@ const MHR_EXECUTION_STATUS_LABELS: Record<string, string> = {
   queued: "排队中", running: "执行中", paused: "已暂停",
   completed: "已完成", failed: "失败", cancelled: "已取消",
 };
+const MHR_TRANSFORM_CHANNEL_LABELS: Record<string, string> = {
+  translation_x: "平移 X",
+  translation_y: "平移 Y",
+  translation_z: "平移 Z",
+  rotation_euler_x: "欧拉旋转 X",
+  rotation_euler_y: "欧拉旋转 Y",
+  rotation_euler_z: "欧拉旋转 Z",
+  log2_scale: "log₂ 统一缩放",
+};
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
   identity_coeffs: Array(45).fill(0),
@@ -67,6 +76,10 @@ type MhrPoseParameter = {
   bounded: boolean;
   value: number;
   joints: string[];
+  joint_influences: Array<{
+    joint: string;
+    channels: Array<{ channel: string; coefficient: number }>;
+  }>;
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
@@ -290,7 +303,22 @@ export default function MhrNativeViewport({
                   ? typeof value.min === "number" && typeof value.max === "number" &&
                     Number.isFinite(value.min) && Number.isFinite(value.max) && value.min <= value.max
                   : value.min === null && value.max === null) &&
-                Array.isArray(value.joints) && value.joints.every((joint) => typeof joint === "string");
+                Array.isArray(value.joints) && value.joints.every((joint) => typeof joint === "string") &&
+                Array.isArray(value.joint_influences) &&
+                value.joint_influences.length === value.joints.length &&
+                value.joint_influences.every((influence, influenceIndex) => {
+                  if (!influence || typeof influence !== "object") return false;
+                  const item = influence as Record<string, unknown>;
+                  return item.joint === value.joints[influenceIndex] &&
+                    Array.isArray(item.channels) && item.channels.length > 0 &&
+                    item.channels.every((channel) => {
+                      if (!channel || typeof channel !== "object") return false;
+                      const entry = channel as Record<string, unknown>;
+                      return typeof entry.channel === "string" &&
+                        Object.prototype.hasOwnProperty.call(MHR_TRANSFORM_CHANNEL_LABELS, entry.channel) &&
+                        typeof entry.coefficient === "number" && Number.isFinite(entry.coefficient);
+                    });
+                });
             }))) {
           throw new Error("MHR runtime returned invalid pose parameter metadata");
         }
@@ -1055,7 +1083,12 @@ export default function MhrNativeViewport({
             }} disabled={safetyState !== "ready" || applyingPose || applyingExpression || applyingIdentity}/>
             <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
           </> : <small>MHR 未提供明确最小/最大限制 · 已禁用编辑</small>}
-          <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "未列出直接影响的关节"}</small>
+          <small>直接影响关节：{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "未列出"}</small>
+          <small>参数通道贡献：{selectedPoseParameter.joint_influences.flatMap((influence) =>
+            influence.channels.map((channel) =>
+              `${influence.joint} · ${MHR_TRANSFORM_CHANNEL_LABELS[channel.channel]} ${channel.coefficient >= 0 ? "+" : ""}${channel.coefficient.toFixed(3)}`
+            )
+          ).join("；") || "未检测到直接变换通道影响"}</small>
           <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
         </section>}
 
