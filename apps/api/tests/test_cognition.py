@@ -268,7 +268,11 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
                     "summary": f"{role} checked supplied context.",
                     "findings": [],
                     "relevant_goal_ids": [],
-                    "plan_steps": [],
+                    "plan_steps": (
+                        [{"action": "OBSERVE", "description": "Inspect the simulated scene.", "parameters": {}},
+                         {"action": "WAIT", "description": "Wait for the next observation.", "parameters": {}}]
+                        if role == "planner" else []
+                    ),
                     "confidence": 0.8,
                     "requires_human_review": True,
                     "side_effects_allowed": False,
