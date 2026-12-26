@@ -828,4 +828,5 @@ class BodyActionPlanRecord(Base):
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     resulting_pose_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     execution_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    safety_review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
