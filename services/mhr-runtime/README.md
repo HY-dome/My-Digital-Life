@@ -59,3 +59,7 @@ docker compose --profile mhr up --build mhr-runtime
 - 健康检查就绪只证明模型已加载，不代表视觉或解剖质量验收通过；仍需在浏览器中人工检查。
 
 资产准入逻辑集中在 `asset_validation.py`，不依赖 PyTorch 或 MHR 包本身；因此轻量 MHR 契约 CI 也会实际执行许可文件存在性测试，而不是因为缺少大型运行时依赖而跳过。
+
+## Rig 骨架元数据
+
+模型资产加载成功后，`GET /api/v1/metadata` 除姿态参数影响信息外，还会返回 `rig_skeleton_available`、`rig_joint_count` 和 `rig_joints`。每个关节项包括 `index`、`name`、`parent_index`、`parent_name`、`child_indices` 和 `depth`。这些字段直接源自 MHR 资产 rig 的关节名称和父索引；它们是 rig 层级标识，不是医学解剖诊断或人体结构认证。无资产时清单保持不可用/空值，不会用假数据填充。
