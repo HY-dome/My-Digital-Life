@@ -82,3 +82,6 @@ def test_rejects_stale_pose_and_paused_or_stopped_life(profiles):
     with pytest.raises(BodyActionPlanError, match="active state"):
         verify_body_action_approval(plan, current_pose_revision=4, life_status="PAUSED", **args)
 \ndef test_rejects_plan_mutation_after_hashing(profiles):\n    plan = make_plan(profiles)\n    plan['excitations']['flexor-a'] = 1.0\n    with pytest.raises(BodyActionPlanError, match='intact'):\n        verify_body_action_approval(\n            plan, approved_plan_sha256=plan['plan_sha256'], current_pose_revision=4,\n            simulation_status='running', life_status='IDLE',\n        )\n
+def test_rejects_integer_values_that_overflow_float_conversion(profiles):
+    with pytest.raises(BodyActionPlanError, match="finite number"):
+        make_plan(profiles, excitations={"flexor-a": 10 ** 10000})
