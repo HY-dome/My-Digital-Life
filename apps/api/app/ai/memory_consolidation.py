@@ -29,7 +29,7 @@ def build_memory_consolidation_candidates(
     min_support: int = 2,
     limit: int = 50,
 ) -> list[MemoryConsolidationCandidateRecord]:
-    """Persist pending candidates only when identical eligible episodes repeat."""
+    """只有符合条件的情景记忆完全重复时，才持久化待审核候选。"""
     if min_support < 2 or min_support > 20:
         raise ValueError("min_support must be between 2 and 20")
     if not 1 <= limit <= 100:
