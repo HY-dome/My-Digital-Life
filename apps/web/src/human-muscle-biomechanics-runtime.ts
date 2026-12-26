@@ -7,7 +7,7 @@ import { evaluateHumanPostureStability, type SegmentMassProperty } from "./human
 import { planHumanBalanceRecoveryStep, type RecoveryFootSide } from "./human-balance-recovery-step";
 import { createHumanSwingFootTrajectory, type SwingFootObstacleAabb } from "./human-swing-foot-trajectory";
 
-type BaseMuscleInput=Omit<HumanMuscleSystemStepInput,"series_elastic_geometry">;
+type BaseMuscleInput=Omit<HumanMuscleSystemStepInput,"series_elastic_geometry"|"joint_pose_conditions">;
 type JointRuntime=MuscleDrivenJointRuntimeInput["joint_runtime"];
 export type HumanMuscleBiomechanicsRuntimeInput=BaseMuscleInput & {
   segments:ArticulatedSegmentDefinition[];
@@ -39,6 +39,13 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   for(const binding of input.joint_angle_bindings){const segment=input.segments.find(item=>item.segment_id===binding.segment_id);if(!segment||segment.parent_segment_id===null||!Number.isFinite(segment.joint_angle_radians))throw new Error(`关节角度绑定指向无效子骨骼段：${binding.segment_id}`);}
   const kinematics=evaluateMuscleKinematics(input.segments,input.attachments,input.previous_muscle_kinematics,input.elapsed_seconds);
   const geometryById=new Map(kinematics.muscles.map(item=>[item.muscle_id,item]));
+  const joint_pose_conditions=input.joint_angle_bindings.map(binding=>{
+    const segment=input.segments.find(item=>item.segment_id===binding.segment_id);
+    if(!segment||!Number.isFinite(segment.joint_angle_radians)) throw new Error(`关节姿态缺少有效角度：${binding.joint_id}`);
+    const musculotendon_length_by_muscle_m:Record<string,number>={};
+    for(const muscleId of muscleIds){const geometry=geometryById.get(muscleId);if(!geometry||!Number.isFinite(geometry.musculotendon_length_m)||geometry.musculotendon_length_m<=0)throw new Error(`肌肉姿态缺少有效肌腱长度：${muscleId}`);musculotendon_length_by_muscle_m[muscleId]=geometry.musculotendon_length_m;}
+    return {joint_id:binding.joint_id,pose:{joint_angle_radians:segment.joint_angle_radians!,musculotendon_length_by_muscle_m}};
+  });
   const fiberById=new Map(input.previous_fiber_lengths.map(item=>[item.muscle_id,item.fiber_length_m]));
   const tendonById=new Map(input.tendon_parameters.map(item=>[item.muscle_id,item]));
   const series_elastic_geometry=muscleIds.map(muscle_id=>{const geometry=geometryById.get(muscle_id),fiberLength=fiberById.get(muscle_id),tendon=tendonById.get(muscle_id);if(!geometry||fiberLength===undefined||!tendon)throw new Error(`肌肉串联弹性输入不完整：${muscle_id}`);return {muscle_id,musculotendon_length_m:geometry.musculotendon_length_m,previous_fiber_length_m:fiberLength,tendon_slack_length_m:tendon.tendon_slack_length_m,tendon_strain_at_max_isometric_force:tendon.tendon_strain_at_max_isometric_force,tendon_curve_shape:tendon.tendon_curve_shape};});
@@ -88,7 +95,7 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
       }
     }
   }
-  const runtimeInput:MuscleDrivenJointRuntimeInput={...input,series_elastic_geometry,joint_runtime:input.joint_runtime.map(runtime=>({...runtime,external_torque_newton_meters:(runtime.external_torque_newton_meters??0)+(contactTorqueByJoint.get(runtime.joint_id)??0)}))};
+  const runtimeInput:MuscleDrivenJointRuntimeInput={...input,joint_pose_conditions,series_elastic_geometry,joint_runtime:input.joint_runtime.map(runtime=>({...runtime,external_torque_newton_meters:(runtime.external_torque_newton_meters??0)+(contactTorqueByJoint.get(runtime.joint_id)??0)}))};
   const dynamics=stepMuscleDrivenJointRuntime(runtimeInput);
   const nextAngleByJoint=new Map(dynamics.joint_steps.map(item=>[item.joint_id,item.dynamics.next_state.angle_radians]));
   const next_segments=input.segments.map(segment=>{const binding=input.joint_angle_bindings.find(item=>item.segment_id===segment.segment_id);return binding?{...segment,joint_angle_radians:nextAngleByJoint.get(binding.joint_id)!}:segment;});

@@ -114,7 +114,7 @@ export function evaluateReviewedJointMuscleTorque(
     if (arm.joint_id !== jointId) continue;
     if (arm.review_status !== "reviewed" || !arm.muscle_id.trim() || !arm.reviewer.trim() ||
         !arm.source_url.trim() || !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim() ||
-        !arm.measurement_method.trim() || !arm.population.trim()) {
+        typeof arm.measurement_method !== "string" || !arm.measurement_method.trim() || typeof arm.population !== "string" || !arm.population.trim()) {
       throw new Error(`肌肉力臂缺少已审核状态或来源证据：${arm.muscle_id}`);
     }
     let sourceUrl: URL;
