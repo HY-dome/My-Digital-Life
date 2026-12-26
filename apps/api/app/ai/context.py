@@ -219,7 +219,66 @@ def build_cognition_context(
                     "balance_improved": balance_proposal.balance_improved,
                     "evaluation_note": balance_proposal.evaluation_note,
                 }
+            pose_transforms = latest_pose.global_transforms if latest_pose else []
+            mean_activation = (
+                sum(item["activation"] for item in muscle_states) / len(muscle_states)
+                if muscle_states else None
+            )
+            max_muscle_force = max((item["force_n"] for item in muscle_states), default=None)
+            max_joint_speed = max((
+                sum(component * component for component in item["angular_velocity_xyz_rad_s"]) ** 0.5
+                for item in joint_states
+            ), default=None)
+            body_perception = {
+                "schema": "digital-life.body-perception.v1",
+                "source": "persisted_sandbox_body_state",
+                "observation_status": "available" if latest_pose else "awaiting_pose",
+                "pose_revision": latest_pose.revision if latest_pose else 0,
+                "observed_at": latest_pose.created_at.isoformat() if latest_pose else None,
+                "root_position_m": latest_pose.root_position_m if latest_pose else None,
+                "joint_count": rig.joint_count,
+                "joint_transforms": [
+                    {
+                        "name": item["name"],
+                        "parent_index": item["parent_index"],
+                        "position_m": item["global_position_m"],
+                        "rotation_xyzw": item["global_rotation_xyzw"],
+                    }
+                    for item in pose_transforms
+                ],
+                "muscle_observation": {
+                    "status": "available" if muscle_states else "not_configured_or_unobserved",
+                    "observed_muscle_count": sum(item["latest_activation_revision"] > 0 for item in muscle_states),
+                    "configured_muscle_count": len(muscle_states),
+                    "mean_activation": mean_activation,
+                    "maximum_force_n": max_muscle_force,
+                },
+                "joint_dynamics_observation": {
+                    "status": "available" if any(item["latest_dynamics_revision"] > 0 for item in joint_states) else "not_configured_or_unobserved",
+                    "observed_joint_count": sum(item["latest_dynamics_revision"] > 0 for item in joint_states),
+                    "configured_joint_count": len(joint_states),
+                    "maximum_angular_speed_rad_s": max_joint_speed,
+                },
+                "balance_observation": {
+                    "status": "available" if balance_frame is not None else ("configured_but_unobserved" if balance_profile else "not_configured"),
+                    "stable": balance_frame.stable if balance_frame else None,
+                    "stability_margin_m": balance_frame.stability_margin_m if balance_frame else None,
+                    "center_of_mass_xyz_m": balance_frame.center_of_mass_xyz_m if balance_frame else None,
+                },
+                "rigid_body_observation": {
+                    "status": "available" if rigid_frame is not None else ("configured_but_unobserved" if rigid_profile else "not_configured"),
+                    "position_xyz_m": rigid_frame.position_xyz_m if rigid_frame else None,
+                    "velocity_xyz_m_s": rigid_frame.velocity_xyz_m_s if rigid_frame else None,
+                    "contact_ground": rigid_frame.contact_ground if rigid_frame else None,
+                },
+                "interpretation_limits": [
+                    "Missing muscle or joint frames are not evidence of zero biological activity.",
+                    "Balance is a configured sandbox estimate, not validated human balance.",
+                    "Rigid-body contact is limited to the configured sandbox physics model.",
+                ],
+            }
             body_states.append({
+                "body_perception": body_perception,
                 "rig_id": rig.rig_id, "object_id": rig.object_id,
                 "joint_count": rig.joint_count,
                 "latest_pose_revision": latest_pose.revision if latest_pose else 0,
@@ -337,6 +396,8 @@ def build_cognition_context(
             "simulation_world_event_limit": 12,
             "simulation_world_tick_limit": 5,
             "articulated_body_limit": 5,
+            "body_perception_is_derived_from_persisted_frames": True,
+            "body_perception_never_interprets_missing_frames_as_zero": True,
             "active_simulation_only": True,
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
