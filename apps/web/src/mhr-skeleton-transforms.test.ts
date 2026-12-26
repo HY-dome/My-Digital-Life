@@ -122,5 +122,61 @@ describe("mhrGlobalSkeletonToLocal", () => {
       expect(actual.scale).toBeCloseTo(joint.global_scale, 6);
     });
   });
+  it("preserves a 127-joint hierarchy when parents appear after children", () => {
+    const count = 127;
+    const global: Array<MhrGlobalSkeleton["joints"][number] | undefined> = new Array(count);
+    const expectedLocal: Array<{ position: THREE.Vector3; rotation: THREE.Quaternion; scale: number } | undefined> = new Array(count);
+
+    const rootRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.12, -0.2, 0.08));
+    global[count - 1] = {
+      index: count - 1, name: `joint_${count - 1}`, parent_index: -1,
+      global_position_m: [0.2, 0.9, -0.1],
+      global_rotation_xyzw: rootRotation.toArray() as [number, number, number, number],
+      global_scale: 1.1
+    };
+    expectedLocal[count - 1] = {
+      position: new THREE.Vector3(0.2, 0.9, -0.1),
+      rotation: rootRotation.clone(), scale: 1.1
+    };
+
+    for (let index = count - 2; index >= 0; index -= 1) {
+      const parent = global[index + 1]!;
+      const parentPosition = new THREE.Vector3(...parent.global_position_m);
+      const parentRotation = new THREE.Quaternion(...parent.global_rotation_xyzw);
+      const localPosition = new THREE.Vector3(
+        0.001 * (index + 1), 0.002 * ((index % 7) - 3), -0.0015 * (index % 5)
+      );
+      const localRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        0.001 * (index % 11), -0.0015 * (index % 13), 0.002 * (index % 17)
+      ));
+      const localScale = 0.995 + (index % 5) * 0.002;
+      const globalPosition = localPosition.clone()
+        .multiplyScalar(parent.global_scale)
+        .applyQuaternion(parentRotation)
+        .add(parentPosition);
+      const globalRotation = parentRotation.clone().multiply(localRotation).normalize();
+      global[index] = {
+        index, name: `joint_${index}`, parent_index: index + 1,
+        global_position_m: globalPosition.toArray() as [number, number, number],
+        global_rotation_xyzw: globalRotation.toArray() as [number, number, number, number],
+        global_scale: parent.global_scale * localScale
+      };
+      expectedLocal[index] = { position: localPosition, rotation: localRotation, scale: localScale };
+    }
+
+    const converted = mhrGlobalSkeletonToLocal(skeleton(global as MhrGlobalSkeleton["joints"]));
+    expect(converted).toHaveLength(127);
+    converted.forEach((joint, index) => {
+      const expected = expectedLocal[index]!;
+      expect(joint.parent_index).toBe(index === count - 1 ? -1 : index + 1);
+      joint.local_position_m.forEach((value, axis) =>
+        expect(value).toBeCloseTo(expected.position.toArray()[axis], 6)
+      );
+      const actualRotation = new THREE.Quaternion(...joint.local_rotation_xyzw).normalize();
+      expect(Math.abs(actualRotation.dot(expected.rotation))).toBeCloseTo(1, 6);
+      expect(joint.local_scale).toBeCloseTo(expected.scale, 6);
+    });
+  });
+
 
 });
