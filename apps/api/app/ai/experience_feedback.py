@@ -29,7 +29,7 @@ DRIVE_FIELDS = (
     "competence_drive",
 )
 
-# Deltas are deliberately small, bounded and deterministic.
+# 增量刻意设置得较小、有界且确定。
 EVENT_RULES: dict[str, dict[str, float]] = {
     "rest_completed": {"energy_need": -0.18, "comfort_need": -0.06},
     "social_interaction_positive": {"social_need": -0.15, "comfort_need": -0.03},
@@ -44,7 +44,7 @@ EVENT_RULES: dict[str, dict[str, float]] = {
 
 
 class ExperienceFeedbackError(ValueError):
-    """Raised when simulator feedback is incomplete or not safely applicable."""
+    """当模拟反馈不完整或无法安全应用时抛出。"""
 
 
 def _snapshot(state: DriveStateRecord) -> dict[str, float]:
@@ -61,7 +61,7 @@ def apply_simulated_experience(
     goal_id: str | None = None,
     progress_delta: float | None = None,
 ) -> dict:
-    """Apply one verified simulator event once and persist its complete audit."""
+    """仅应用一次经过验证的模拟事件，并持久化完整审计记录。"""
     if not isinstance(external_event_id, str) or not external_event_id.strip() or len(external_event_id) > 128:
         raise ExperienceFeedbackError("A stable external_event_id of 1 to 128 characters is required")
     if not isinstance(event_type, str) or event_type not in EVENT_RULES:
