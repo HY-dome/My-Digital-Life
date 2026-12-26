@@ -134,7 +134,7 @@ Motion document compatibility also compares all 72 ordered official facial expre
 
 For externally supplied indexed geometry, use
 `verifyMhrGeometryTopology(...)` to compare every triangle index in order
-against the runtime topology. Prefer `updateVerifiedMhrGeometry(...)` when
+against the runtime topology. Prefer `updateMhrGeometryAfterTopologyCheck(...)` when
 applying an MHR deformation payload to such a target: it verifies topology
 first and rejects a mismatch before changing vertex positions. The native
 viewport instead creates its geometry directly from the runtime topology
