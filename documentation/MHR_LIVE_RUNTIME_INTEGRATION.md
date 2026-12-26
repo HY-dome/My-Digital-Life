@@ -131,3 +131,13 @@ For stronger compatibility checks, each clip also carries the active identity ra
 
 
 Motion document compatibility also compares all 72 ordered official facial expression names, alongside the pose parameter mapping and identity range. A matching vector length alone is not sufficient to authorize playback against a different semantic mapping.
+
+For externally supplied indexed geometry, use
+`verifyMhrGeometryTopology(...)` to compare every triangle index in order
+against the runtime topology. Prefer `updateVerifiedMhrGeometry(...)` when
+applying an MHR deformation payload to such a target: it verifies topology
+first and rejects a mismatch before changing vertex positions. The native
+viewport instead creates its geometry directly from the runtime topology
+response and checks that the later deformation vertex count matches that
+loaded geometry. Neither path alone proves that an arbitrary GLB has matching
+coordinate axes, rest pose, or skeleton semantics.
