@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
@@ -287,6 +288,42 @@ class MhrActionRegistryWrite(BaseModel):
 
     document: str = Field(min_length=2, max_length=8 * 1024 * 1024)
     expected_revision: int = Field(ge=0)
+
+
+def _validate_mhr_skeleton_payload(value: dict) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("MHR skeleton must be a JSON object")
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MHR skeleton must contain finite JSON values") from exc
+    if len(encoded.encode("utf-8")) > 256 * 1024:
+        raise ValueError("MHR skeleton payload exceeds 256 KiB")
+    return value
+
+
+class MhrRigRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skeleton: dict
+    joint_limits: dict = Field(default_factory=dict)
+
+    @field_validator("skeleton")
+    @classmethod
+    def validate_skeleton(cls, value: dict) -> dict:
+        return _validate_mhr_skeleton_payload(value)
+
+
+class MhrRigFrameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0, strict=True)
+    skeleton: dict
+
+    @field_validator("skeleton")
+    @classmethod
+    def validate_skeleton(cls, value: dict) -> dict:
+        return _validate_mhr_skeleton_payload(value)
 
 
 class PlanStepResultCreate(BaseModel):
@@ -1060,6 +1097,39 @@ def put_mhr_action_registry(entity_id: str, payload: MhrActionRegistryWrite):
             "document_saved": True,
             "executable_content_stored": False,
         }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig")
+def register_life_mhr_rig(
+    entity_id: str, simulation_id: str, object_id: str, payload: MhrRigRegisterRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return register_mhr_body_rig(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                object_id=object_id, skeleton=payload.skeleton,
+                joint_limits=payload.joint_limits,
+            )
+        except BodyKinematicsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames")
+def ingest_life_mhr_rig_frame(
+    entity_id: str, simulation_id: str, rig_id: str, payload: MhrRigFrameRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return apply_mhr_skeleton_pose(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                rig_id=rig_id, skeleton=payload.skeleton,
+                expected_revision=payload.expected_revision,
+            )
+        except BodyKinematicsError as exc:
+            status_code = 409 if str(exc).startswith("MHR frame revision conflict") else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
