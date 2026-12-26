@@ -22,9 +22,27 @@ def upgrade() -> None:
         "muscle_activation_frames",
         sa.Column("force_velocity_factor", sa.Float(), nullable=False, server_default=sa.text("1.0")),
     )
-    op.alter_column("muscle_activation_frames", "fiber_velocity_m_s", server_default=None)
-    op.alter_column("muscle_activation_frames", "force_length_factor", server_default=None)
-    op.alter_column("muscle_activation_frames", "force_velocity_factor", server_default=None)
+    # SQLite cannot execute ALTER COLUMN directly. Alembic batch mode recreates
+    # the table on SQLite and emits native ALTER COLUMN statements elsewhere.
+    with op.batch_alter_table("muscle_activation_frames") as batch_op:
+        batch_op.alter_column(
+            "fiber_velocity_m_s",
+            existing_type=sa.Float(),
+            existing_nullable=False,
+            server_default=None,
+        )
+        batch_op.alter_column(
+            "force_length_factor",
+            existing_type=sa.Float(),
+            existing_nullable=False,
+            server_default=None,
+        )
+        batch_op.alter_column(
+            "force_velocity_factor",
+            existing_type=sa.Float(),
+            existing_nullable=False,
+            server_default=None,
+        )
 
 
 def downgrade() -> None:
