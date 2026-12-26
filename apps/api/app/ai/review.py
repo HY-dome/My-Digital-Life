@@ -20,7 +20,7 @@ REVIEW_PERMISSION = "agent_proposals:review"
 
 
 class ReviewError(Exception):
-    """Base class for safe review workflow errors."""
+    """安全审核工作流错误的基类。"""
 
 
 class ReviewNotFound(ReviewError):
@@ -37,7 +37,7 @@ class ReviewConflict(ReviewError):
 
 @dataclass(frozen=True)
 class ReviewPrincipal:
-    """Identity and permissions resolved by a trusted authentication layer."""
+    """身份与权限由可信身份认证层解析。"""
 
     subject: str
     permissions: frozenset[str]
@@ -52,7 +52,7 @@ def review_proposal(
     reviewer: ReviewPrincipal,
     note: str = "",
 ) -> AgentProposalReviewRecord:
-    """Record one final human decision; approval never triggers execution."""
+    """记录一次最终人工决定；批准绝不会自动触发执行。"""
     if not reviewer.subject.strip() or len(reviewer.subject) > 128:
         raise ValueError("reviewer subject must contain 1 to 128 characters")
     if REVIEW_PERMISSION not in reviewer.permissions:
