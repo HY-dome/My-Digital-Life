@@ -112,20 +112,15 @@ class MHRInference:
 
     def pose_sensitivity(self, request: PoseSensitivityRequest) -> dict[str, object]:
         """Compare one bounded pose-parameter perturbation against a baseline inference."""
-        metadata = runtime_metadata(self)
-        parameter = metadata["pose_parameters"][request.parameter_index]
-        if not parameter["bounded"]:
+        self._validate_deform_request(request.baseline)
+        parameter_bounds = self.pose_parameter_bounds[request.parameter_index]
+        if parameter_bounds is None:
             raise ValueError("Pose sensitivity experiments require an asset-bounded parameter")
-        # Validate every bounded baseline input, not just the parameter being perturbed.
-        # Otherwise an experiment could compare two already-invalid model states.
-        for index, candidate in enumerate(metadata["pose_parameters"]):
-            if candidate["bounded"]:
-                value = float(request.baseline.model_parameters[index])
-                if value < candidate["min"] or value > candidate["max"]:
-                    raise ValueError(f"Baseline pose parameter {index} is outside the asset-declared limits")
+        parameter = runtime_metadata(self)["pose_parameters"][request.parameter_index]
+        lower, upper = parameter_bounds
         baseline_value = float(request.baseline.model_parameters[request.parameter_index])
         perturbed_value = baseline_value + float(request.delta)
-        if perturbed_value < parameter["min"] or perturbed_value > parameter["max"]:
+        if perturbed_value < lower or perturbed_value > upper:
             raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
         if abs(float(request.delta)) < 1e-8:
             raise ValueError("Pose sensitivity delta must be non-zero and have magnitude at least 1e-8 for numerical stability")
@@ -222,7 +217,31 @@ class MHRInference:
             ],
         }
 
+    def _validate_deform_request(self, request: DeformRequest) -> None:
+        for field_name, values, lower, upper in (
+            ("identity_coeffs", request.identity_coeffs, -3.0, 3.0),
+            ("face_expr_coeffs", request.face_expr_coeffs, -1.0, 1.0),
+        ):
+            for index, value in enumerate(values):
+                if value < lower or value > upper:
+                    raise ValueError(
+                        f"{field_name}[{index}] is outside the supported range [{lower}, {upper}]"
+                    )
+        float32_max = float(np.finfo(np.float32).max)
+        for index, value in enumerate(request.model_parameters):
+            if abs(value) > float32_max:
+                raise ValueError(
+                    f"model_parameters[{index}] cannot be represented as a finite float32 value"
+                )
+            bounds = self.pose_parameter_bounds[index]
+            if bounds is not None and not bounds[0] <= value <= bounds[1]:
+                raise ValueError(
+                    f"model_parameters[{index}] is outside the asset-declared limits "
+                    f"[{bounds[0]}, {bounds[1]}]"
+                )
+
     def deform(self, request: DeformRequest) -> dict[str, object]:
+        self._validate_deform_request(request)
         identity = torch.tensor([request.identity_coeffs], dtype=torch.float32)
         pose = torch.tensor([request.model_parameters], dtype=torch.float32)
         expression = torch.tensor([request.face_expr_coeffs], dtype=torch.float32)
