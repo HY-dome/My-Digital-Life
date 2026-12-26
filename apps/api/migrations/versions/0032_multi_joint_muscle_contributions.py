@@ -3,8 +3,8 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0032_multi_joint_muscle"
-down_revision = "0031_muscle_path_guide_points"
+revision = "0032_multi_joint_muscle_contributions"
+down_revision = "0031_version_table_widen"
 branch_labels = None
 depends_on = None
 
