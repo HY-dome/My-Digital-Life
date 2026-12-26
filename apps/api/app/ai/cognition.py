@@ -1,4 +1,4 @@
-"""Integrated, durable cognition cycle for one digital-life entity."""
+"""面向单个数字生命实体的集成式、持久化认知周期。"""
 
 import json
 from datetime import datetime, timezone
@@ -35,7 +35,7 @@ class CognitionCycle(BaseModel):
 
 
 class CognitionService:
-    """Run proposal-only agents and persist an audit trail after each role."""
+    """运行仅生成提案的智能体，并在每个角色完成后保存审计记录。"""
 
     PIPELINE: tuple[AgentRole, ...] = ("perception", "memory", "planner", "safety")
 
@@ -188,7 +188,7 @@ class CognitionService:
 
 
 def read_cycle_audit(db: Session, *, entity_id: str, cycle_id: str) -> dict[str, Any] | None:
-    """Read one cycle audit, strictly scoped to the owning life entity."""
+    """读取单个认知周期审计记录，严格限定在所属生命实体范围内。"""
     cycle = db.scalar(
         select(AgentCycleRecord)
         .options(selectinload(AgentCycleRecord.proposals))
