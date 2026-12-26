@@ -52,3 +52,52 @@ The internal `apply_simulated_experience` rule engine accepts only allowlisted s
 
 The normal LLM cognition cycle does not call this service and cannot supply arbitrary drive deltas. The simulator/integration layer must call it only after validating a completed sandbox event. Recent feedback evidence and before/after state are included in the next cognition context. No public event-ingestion route or real-world actuator is exposed.
 
+
+
+## Persistent simulation world
+
+The internal `simulation_world` service stores sandbox sessions, typed world objects, bounded observations and allowlisted events. An event is accepted only when every observation ID resolves to a persisted observation in the same simulation and entity. Events are stored before feedback application and exact retries are idempotent. Session transitions are explicit; observations and objects can only be added while the session is running.
+
+The cognition context reads only the latest active simulation for the requested entity, with hard limits on objects, observations and events. This is a persistent world-state/event foundation, not yet a complete 3D environment or physics engine. Public event ingestion and real-world sensor/actuator integration are not exposed.
+
+## Deterministic world stepping
+
+The sandbox supports a deterministic kinematic tick service. Each tick is bounded to at most one second and 100 active objects; objects with an explicit velocity vector are advanced in stable object-ID order. Bounded collision radii are checked pairwise, and overlaps create persisted collision observations plus a tick audit record. This remains a kinematic prototype: it does not provide continuous collision detection or a general multi-body contact solver.
+
+## Articulated body kinematics and MHR frame ingestion
+
+The `body_kinematics` service attaches one validated rig to an active agent object in a running simulation. Rig definitions preserve a single-root acyclic hierarchy, local rest translations, XYZW quaternions and uniform local scale. MHR global skeletons can be converted into local transforms using parent inverse rotation and parent scale. Pose requests are bounded to known joints; requested delta rotations are converted to XYZ Euler angles, clamped against configured per-joint limits, and composed with the rest pose. Forward kinematics persists local and global transform snapshots, propagated uniform scale and limit-hit information.
+
+The `apply_mhr_skeleton_pose` adapter ingests a later global MHR frame for a previously registered MHR rig. It verifies exact joint identity and hierarchy, parent-relative bone offsets and expected global scale; then derives local rotation deltas and root translation before routing the frame through the existing pose validation and persistence path. It is deliberately not a general retargeter: it rejects changed bone offsets and scale rather than guessing how to adapt them. The adapter has regression coverage committed, but the CI runner issue means the test has not yet been executed.
+
+This remains a kinematic foundation. It does not infer semantic joint correspondences across different skeletons, provide inverse kinematics, or connect to physical actuators.
+
+For smooth motion between authored joint keyframes, `interpolate_joint_rotations` performs shortest-arc quaternion SLERP. It requires identical joint-name sets, normalizes inputs, handles antipodal quaternion representations and rejects alpha outside [0, 1]. Interpolated rotations still pass through the same joint-limit and forward-kinematics path before being persisted.
+
+## Muscle activation, multi-joint contributions and joint dynamics
+
+Muscle profiles attach origin and insertion points to named rig joints, define a target joint, torque axis and bounded physical parameters. The sandbox activation step updates activation with a first-order response toward neural excitation, estimates musculotendon path length from persisted global joint transforms and configured via-points, evaluates force-length and bounded force-velocity approximations, applies pennation scaling, and aggregates torque vectors by target joint. Multi-joint contributions are explicit and persisted on each activation frame.
+
+Per-joint dynamics profiles define diagonal rotational inertia, viscous damping, torque saturation and angular-speed limits. The stepper reads the latest revisioned muscle torque proposals, aggregates local-axis contributions, applies torque bounds, integrates angular velocity and angle with a bounded semi-implicit Euler step, and clamps the result to configured joint-angle limits. The resulting state is routed through the same body-pose validation and persistence path. `step_body_control` sequences muscle activation and joint dynamics for one bounded simulation interval using a single transaction boundary.
+
+These are deliberately simplified sandbox approximations. They do not solve full multibody dynamics, tendon compliance, anatomical muscle wrapping/contact, complete muscle coordination, fatigue, reflexes or coupled translational/articulated dynamics. Inertia, damping and muscle parameters must be explicitly configured; no clinical or anatomical defaults are inferred.
+
+## Root translation and ground-contact sensing
+
+Each rig can be assigned an explicit rigid-body mass, collision radius, restitution and friction profile. A bounded sandbox step integrates linear velocity and root position under a configured gravity vector, then resolves contact against a static horizontal ground plane using a sphere proxy, a normal impulse and a bounded tangential friction impulse. Root translation is persisted with the body pose and propagated into joint world transforms. Cognition can receive root position, linear velocity and ground-contact state as proprioceptive context.
+
+This is a single-body translational approximation with a sphere proxy and one static plane. It does not provide body-body collision, angular rigid-body dynamics, articulated contact solving, realistic foot geometry or validated anatomical mass properties. No physical hardware is connected.
+
+## Center of mass and balance perception
+
+A per-rig balance profile explicitly assigns mass and a local center-of-mass offset to selected joints, and names joints that may serve as support points. Evaluation transforms each segment COM through the latest global joint transform, computes the mass-weighted whole-body center of mass, identifies support joints at or below the configured ground-contact tolerance, constructs their convex hull in the horizontal plane, and computes a signed distance margin from the projected COM to the support region. Results record the exact pose revision and are included in cognition context.
+
+This is a static geometric balance estimate. It does not infer body segment masses from anatomy, solve dynamic contact or friction, compute center of pressure, predict falls or guarantee recovery. One or two support points use a configured support radius as a simplified tolerance; three or more points use the convex support polygon.
+
+## Review-gated balance correction and measured feedback
+
+When a balance frame is unstable, the deterministic balance service can project the horizontal center of mass onto the configured support hull and estimate a bounded joint-rotation correction. The proposal records its source pose and balance revisions. A stale balance evaluation is rejected; a stable body produces a no-op result.
+
+An internal reviewer can approve or reject a proposal. A separate explicit execution call accepts only an approved proposal whose source pose and balance revisions still match the latest persisted state. It updates one named rig joint through the joint-limit-aware forward-kinematics path, then immediately persists another static balance evaluation. The before/after stability margins and whether the measured margin improved are recorded.
+
+This is a deterministic heuristic experiment, not a validated whole-body controller. A worse measured result is retained and is not automatically rolled back. The review/apply services remain internal; public reviewer-role administration and a complete authenticated HTTP workflow are not available. No actuator is connected.
