@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
