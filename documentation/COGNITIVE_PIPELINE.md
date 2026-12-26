@@ -122,3 +122,10 @@ This remains a low-level, owner-directed muscle-excitation experiment, not an au
 
 
 The cognition context also exposes the most recent persisted body action decision and outcome as `digital-life.body-action-feedback.v1`. The perception role can distinguish a pending proposal from an approved or executed one and correlate execution only with its recorded resulting pose revision. This is an audit/proprioception aid, not a reward signal or proof that the intended real-world task succeeded. Unobserved muscle activation and force values remain null rather than being represented as zero.
+
+
+## Independent body-action safety gate
+
+Every persisted muscle-excitation plan is checked by `digital-life.body-action-safety.v1`, a deterministic gate separate from the language-model safety role. It requires an active life, autonomy disabled, a running simulation, an exact current pose revision, and a balance frame measured at that same revision. The balance estimate must be stable, have at least a 1 cm margin, and contain support contacts. The gate also caps each excitation at 0.35, aggregate excitation at 1.0, total plan duration at 0.25 seconds, and the configured isometric-force upper bound at 1500 N. A failed plan is persisted as `blocked` with its reasons and cannot be reviewed or executed.
+
+The gate is re-run at owner approval and immediately before execution. After every control step, the balance estimator writes a fresh frame in the same database transaction and the gate checks the new pose. Any unstable or insufficiently supported intermediate pose aborts and rolls back the complete multi-step action batch. The safety-agent LLM remains advisory and cannot clear or override this deterministic gate. These thresholds are conservative engineering guards for the current sandbox approximation, not medically validated human safety limits.
