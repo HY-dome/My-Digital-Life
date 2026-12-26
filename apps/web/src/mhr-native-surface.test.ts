@@ -7,7 +7,7 @@ function makeGeometry() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
   geometry.setIndex([0, 1, 2]);
-  geometry.userData.mhrTopology = { vertexCount: 3, triangleCount: 1 };
+  geometry.userData.mhrTopology = { vertexCount: 3, triangleCount: 1, encoding: "base64-uint32-little-endian" };
   return geometry;
 }
 
@@ -148,6 +148,15 @@ describe("MhrNativeSurfaceController", () => {
     await controller.initialize();
     deform.mockResolvedValueOnce({ ...response(), vertex_count: 4 });
     await expect(controller.deform(request)).rejects.toThrow(/does not match/);
+  });
+
+
+  it("rejects a corrupted native index buffer before applying deformation", async () => {
+    await controller.initialize();
+    controller.mesh.geometry.setIndex([0, 1]);
+    await expect(controller.deform(request)).rejects.toThrow(/does not match the loaded native topology/);
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("prevents concurrent inference requests", async () => {
