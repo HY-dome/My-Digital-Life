@@ -8,6 +8,7 @@
 
 上游参考：
 - MHR 源码与模型介绍：https://github.com/facebookresearch/MHR
+- 固定发行标签 `v1.2.2` 对应不可变提交 `137525d1f27011afe65e475b9b3071518d43f954`。
 - MHR Web Viewer API 与坐标处理：https://github.com/facebookresearch/MHR/blob/main/web-viewer/README.md
 - 固定包版本：https://pypi.org/project/mhr/1.2.2/
 
@@ -40,7 +41,7 @@ python tools/verify_mhr_runtime_assets.py \
   --json-out runtime-assets/mhr-preflight.json
 ```
 
-预检会固定校验 Python 包版本、加载模型并执行中性姿态推理，检查 127 关节和顶点数量，并记录 `rig.npz` 与 `lod1.npz` 的 SHA-256。该报告只证明本机文件身份和推理冒烟测试，不授予模型资产再分发许可，也不替代浏览器视觉与解剖质量验收。
+预检会固定校验 Python 包版本，要求 `rig.npz`、`lod1.npz` 和上游随资产包提供的 `LICENSE.txt` 同时存在；随后加载模型并执行中性姿态推理，检查 127 关节和顶点数量，并记录三个文件的 SHA-256。下载器本身还会按发行清单校验下载资产包的 SHA-256。请保留 `LICENSE.txt` 原文并逐项审查其中的资产条款。预检报告只证明本机文件身份和推理冒烟测试，不授予模型资产再分发许可，也不替代浏览器视觉与解剖质量验收。
 
 ## 构建与启动可选 Worker
 
