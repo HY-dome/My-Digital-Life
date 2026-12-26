@@ -129,3 +129,41 @@ export class MhrTopologyClient {
     });
   }
 }
+
+/**
+ * Verifies an external geometry against the exact MHR vertex and triangle order.
+ * Matching vertex counts alone is not sufficient to establish correspondence.
+ */
+export function verifyMhrGeometryTopology(
+  geometry: THREE.BufferGeometry,
+  response: MhrTopologyResponse
+): { vertexCount: number; triangleCount: number; indexCount: number } {
+  if (!geometry || typeof geometry.getAttribute !== "function" ||
+      typeof geometry.getIndex !== "function") {
+    throw new Error("A Three.js BufferGeometry is required");
+  }
+  const topology = decodeTopology(response, 1_000_000, 2_000_000);
+  const position = geometry.getAttribute("position");
+  const index = geometry.getIndex();
+  if (!position || position.itemSize !== 3 || position.count !== topology.vertexCount) {
+    throw new Error("Candidate geometry vertex count does not match MHR topology");
+  }
+  if (!index || index.count !== topology.indices.length) {
+    throw new Error("Candidate geometry index buffer does not match MHR topology");
+  }
+  for (let offset = 0; offset < topology.indices.length; offset += 1) {
+    if (index.getX(offset) !== topology.indices[offset]) {
+      throw new Error(`Candidate geometry triangle index order differs from MHR at index ${offset}`);
+    }
+  }
+  geometry.userData.mhrTopology = {
+    vertexCount: topology.vertexCount,
+    triangleCount: topology.triangleCount,
+    encoding: response.encoding
+  };
+  return {
+    vertexCount: topology.vertexCount,
+    triangleCount: topology.triangleCount,
+    indexCount: topology.indices.length
+  };
+}
