@@ -27,8 +27,19 @@ export type MhrLocalJoint = {
   local_scale: number;
 };
 
-const finiteTuple = (values: number[], length: number): boolean =>
-  Array.isArray(values) && values.length === length && values.every(Number.isFinite);
+const FLOAT32_MAX = 3.4028234663852886e38;
+
+const finiteTuple = (values: number[], length: number): boolean => {
+  if (!Array.isArray(values) || values.length !== length) return false;
+  // Array#every skips holes; inspect every numeric slot explicitly and ensure
+  // values survive conversion to the Float32 GPU buffers used by the overlay.
+  for (let index = 0; index < length; index += 1) {
+    const value = values[index];
+    if (typeof value !== "number" || !Number.isFinite(value) ||
+        Math.abs(value) > FLOAT32_MAX) return false;
+  }
+  return true;
+};
 
 /**
  * Validates MHR's global skeleton contract without allocating transform objects.
@@ -63,7 +74,8 @@ export function validateMhrGlobalSkeleton(skeleton: MhrGlobalSkeleton): void {
     if (joint.parent_index === -1) rootCount += 1;
     if (!finiteTuple(joint.global_position_m, 3) ||
         !finiteTuple(joint.global_rotation_xyzw, 4) ||
-        !Number.isFinite(joint.global_scale) || joint.global_scale <= 0) {
+        !Number.isFinite(joint.global_scale) || joint.global_scale <= 0 ||
+        joint.global_scale > FLOAT32_MAX) {
       throw new Error(`Invalid transform values for MHR joint ${joint.name}`);
     }
     if (Math.hypot(...joint.global_rotation_xyzw) < 1e-8) {
