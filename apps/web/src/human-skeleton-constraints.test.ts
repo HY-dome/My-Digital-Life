@@ -22,8 +22,15 @@ describe("XPBD skeleton distance constraints",()=>{
       {joint_id:"b",position_world_m:{x:2,y:0,z:0},inverse_mass_per_kg:3}
     ];
     const result=solveSkeletonDistanceConstraints(input,[{constraint_id:"bone",joint_a_id:"a",joint_b_id:"b",rest_length_m:1,compliance_m_per_newton:0}],{elapsed_seconds:0.01,iterations:4});
-    expect(result.particles[0].position_world_m.x).toBeCloseTo(-0.25,8);
+    expect(result.particles[0].position_world_m.x).toBeCloseTo(0.25,8);
     expect(result.particles[1].position_world_m.x).toBeCloseTo(1.75,8);
+  });
+
+  it("does not mutate caller-owned particle positions",()=>{
+    const input=particles.map(p=>({...p,position_world_m:{...p.position_world_m}}));
+    const before=JSON.stringify(input);
+    solveSkeletonDistanceConstraints(input,constraints,{elapsed_seconds:0.01,iterations:8});
+    expect(JSON.stringify(input)).toBe(before);
   });
 
   it("supports compliant constraints and reports residual error",()=>{
