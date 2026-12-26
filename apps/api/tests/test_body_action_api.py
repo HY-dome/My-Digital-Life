@@ -298,11 +298,6 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     def unstable_balance(*args, **kwargs):
         return {"stable": False, "stability_margin_m": -0.01}
     monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
-
-    from app import main as api_main
-    def unstable_balance(*args, **kwargs):
-        return {"stable": False, "stability_margin_m": -0.01}
-    monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
     continued = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
         headers=headers,
