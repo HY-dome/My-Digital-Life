@@ -18,7 +18,7 @@ describe("sandbox ground contact",()=>{
     const above=evaluateHumanGroundContacts(parameters,[{contact_id:"toe",segment_id:"foot",point_world_m:{x:0,y:0.01,z:0}}],0.01);
     expect(above.contacts[0].normal_force_newtons).toBe(0);
     expect(above.contacts[0].force_world_newtons).toEqual({x:0,y:0,z:0});
-    const separating=evaluateHumanGroundContacts(parameters,[{contact_id:"heel",segment_id:"foot",point_world_m:{x:0,y:-0.02,z:0},previous_point_world_m:{x:0,y:-0.01,z:0}}],0.01);
+    const separating=evaluateHumanGroundContacts(parameters,[{contact_id:"heel",segment_id:"foot",point_world_m:{x:0,y:-0.02,z:0},previous_point_world_m:{x:0,y:-0.05,z:0}}],0.01);
     expect(separating.contacts[0].normal_force_newtons).toBe(0);
   });
 
