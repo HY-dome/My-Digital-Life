@@ -103,3 +103,65 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
     assert updated_child["global_position_m"] == pytest.approx([1.5, 4.0, 3.0])
     assert updated_child["global_rotation_xyzw"] == pytest.approx([0.5, 0.5, 0.5, 0.5])
     assert updated_pose["source_skeleton_joint_count"] == 2
+
+
+
+def test_authenticated_mhr_frame_api_registers_and_revision_guards_pose():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    entity_id = response.json()["entity_id"]
+
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="mhr-frame-api",
+            seed=73, world_state={},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="mhr-frame-api-body",
+        )
+
+    skeleton = {
+        "space": "global",
+        "coordinate_units": "meters",
+        "quaternion_order": "xyzw",
+        "scale_semantics": "uniform_multiplicative",
+        "joint_count": 1,
+        "joints": [{
+            "index": 0, "name": "root", "parent_index": -1,
+            "global_position_m": [0.0, 0.0, 0.0],
+            "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+            "global_scale": 1.0,
+        }],
+    }
+    registered = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/objects/{agent['object_id']}/mhr-rig",
+        json={"skeleton": skeleton},
+    )
+    assert registered.status_code == 200
+    rig_id = registered.json()["rig_id"]
+
+    next_frame = {
+        **skeleton,
+        "joints": [{
+            **skeleton["joints"][0],
+            "global_position_m": [0.25, 0.0, 0.0],
+        }],
+    }
+    frame_url = (
+        f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}"
+        f"/mhr-rigs/{rig_id}/frames"
+    )
+    applied = client.post(
+        frame_url, json={"expected_revision": 0, "skeleton": next_frame},
+    )
+    assert applied.status_code == 200
+    assert applied.json()["revision"] == 1
+    assert applied.json()["global_transforms"][0]["global_position_m"] == pytest.approx(
+        [0.25, 0.0, 0.0]
+    )
+
+    stale = client.post(
+        frame_url, json={"expected_revision": 0, "skeleton": next_frame},
+    )
+    assert stale.status_code == 409
