@@ -238,8 +238,9 @@ def build_cognition_context(
                     "executed_at": latest_action_plan.executed_at.isoformat() if latest_action_plan.executed_at else None,
                     "resulting_pose_revision": latest_action_plan.resulting_pose_revision,
                     "execution_result": latest_action_plan.execution_result,
+                    "execution_step": latest_action_plan.execution_step,
                     "safety_review": latest_action_plan.safety_review,
-                    "interpretation_limit": "A completed sandbox control step is not evidence of validated human movement or real-world task success.",
+                    "interpretation_limit": "A completed sandbox control step is not evidence of validated human movement or real-world task success. Running and paused plans are checkpointed partial execution, not completed actions; cancelled and failed plans preserve only their committed steps.",
                 }
             pose_transforms = latest_pose.global_transforms if latest_pose else []
             observed_muscle_states = [item for item in muscle_states if item["latest_activation_revision"] > 0]
