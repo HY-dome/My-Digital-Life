@@ -121,7 +121,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
 
   async function startCamera() {
     if (!navigator.mediaDevices?.getUserMedia) {
-      setStatus("当前环境不支持摄像头采集；请使用 HTTPS 或 localhost。");
+      setStatus("当前环境不支持摄像头采集；请使用 HTTPS 或本机地址。");
       return;
     }
     setBusy(true);
@@ -275,7 +275,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "音频上传失败");
       setUploadedMediaRef(data.media_ref as string);
-      setStatus("音频已通过服务端 WAV 解码校验 · " + data.duration_ms + " ms · 60 秒临时缓冲 · 尚未调用 AI");
+      setStatus("音频已通过服务端 WAV 解码校验 · " + data.duration_ms + " 毫秒 · 60 秒临时缓冲 · 尚未调用 AI");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "音频上传失败");
     } finally {
