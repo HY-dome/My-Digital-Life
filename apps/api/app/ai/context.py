@@ -238,6 +238,7 @@ def build_cognition_context(
                     "executed_at": latest_action_plan.executed_at.isoformat() if latest_action_plan.executed_at else None,
                     "resulting_pose_revision": latest_action_plan.resulting_pose_revision,
                     "execution_result": latest_action_plan.execution_result,
+                    "safety_review": latest_action_plan.safety_review,
                     "interpretation_limit": "A completed sandbox control step is not evidence of validated human movement or real-world task success.",
                 }
             pose_transforms = latest_pose.global_transforms if latest_pose else []
