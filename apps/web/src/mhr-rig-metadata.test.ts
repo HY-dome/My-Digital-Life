@@ -72,6 +72,14 @@ describe("validateMhrRigMetadata", () => {
     expect(() => validateMhrRigMetadata(invalidParent)).toThrow(/invalid rig joint metadata/);
   });
 
+  it("rejects sparse child-index arrays", () => {
+    const value = metadata();
+    const sparse = [] as number[];
+    sparse.length = value.rig_joints[0].child_indices.length;
+    value.rig_joints[0].child_indices = sparse;
+    expect(() => validateMhrRigMetadata(value)).toThrow(/inconsistent rig topology/);
+  });
+
   it("rejects metadata that attempts to omit the asset-derived hierarchy", () => {
     expect(() => validateMhrRigMetadata({
       rig_skeleton_available: false,
