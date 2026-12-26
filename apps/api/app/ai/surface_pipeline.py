@@ -1,4 +1,4 @@
-"""Composed sandbox pipeline for skinning and bone-clearance correction."""
+"""用于蒙皮与骨骼间隙修正的组合式沙盒处理管线。"""
 from __future__ import annotations
 
 from app.ai.surface_bvh import (
@@ -20,7 +20,7 @@ from app.ai.surface_skinning import (
 
 
 class SurfacePipelineError(ValueError):
-    """Raised when the composed surface-deformation pipeline is invalid."""
+    """当组合式表面形变管线输入无效时抛出。"""
 
 
 def skin_and_constrain_surface(
