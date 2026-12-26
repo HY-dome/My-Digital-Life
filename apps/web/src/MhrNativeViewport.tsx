@@ -45,7 +45,7 @@ const MHR_ACTION_LABELS: Record<string, string> = {
   STAND: "站立", WAVE: "挥手", LOOK: "观察",
 };
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
-const NEUTRAL_请求 = {
+const NEUTRAL_REQUEST = {
   identity_coeffs: Array(45).fill(0),
   model_parameters: Array(204).fill(0),
   face_expr_coeffs: Array(72).fill(0)
@@ -310,7 +310,7 @@ export default function MhrNativeViewport({
               const restored = parseMhrActionRegistry(restoredDocument, validationMetadata);
               if (!disposed) {
                 setActionBindings(restored);
-                setRegistryStorageStatus(`${restoredRevision === null ? "LOCAL" : "CLOUD"} REGISTRY RESTORED · ${Object.keys(restored).length} BINDINGS`);
+                setRegistryStorageStatus(`${restoredRevision === null ? "LOCAL" : "CLOUD"} REGISTRY RESTORED · ${Object.keys(restored).length} 个动作绑定`);
               }
               let localRestoreStatus = "LOCAL COPY SAVED";
               try {
@@ -485,7 +485,7 @@ export default function MhrNativeViewport({
     });
     setSelectedMotionKeyframeTime(captureTimeMs);
     setTimelinePositionMs(captureTimeMs);
-    setStatus(`已采集动作关键帧 · ${(captureTimeMs / 1000).toFixed(2)} S`);
+    setStatus(`已采集动作关键帧 · ${(captureTimeMs / 1000).toFixed(2)} 秒`);
   };
 
   const playMotion = () => {
@@ -700,15 +700,15 @@ export default function MhrNativeViewport({
             cloudStatus = "CLOUD SYNC FAILED";
           }
         }
-        setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(bindings).length} BINDINGS`);
+        setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(bindings).length} 个动作绑定`);
       } catch (storageError) {
-        setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
+        setRegistryStorageStatus("本地保存失败 · 请导出 JSON 备份");
         persistenceError = storageError instanceof Error ? storageError.message : "本地动作注册表保存失败";
       }
       setError(persistenceError ?? "");
       setStatus(persistenceError
-        ? `REGISTRY IMPORTED · SAVE FAILED · ${Object.keys(bindings).length} BINDINGS`
-        : `MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
+        ? `注册表已导入 · 保存失败 · ${Object.keys(bindings).length} 个动作绑定`
+        : `已导入 MHR 动作注册表 · ${Object.keys(bindings).length} 个动作绑定`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "动作注册表导入失败");
     } finally {
@@ -751,7 +751,7 @@ export default function MhrNativeViewport({
       setTimelinePositionMs(0);
       setPlaybackState("stopped");
       setError("");
-      setStatus(`已导入 MHR 动作 JSON · ${clip.keyframes.length} 关键帧S`);
+      setStatus(`已导入 MHR 动作 JSON · ${clip.keyframes.length} 个关键帧`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "动作导入失败");
     } finally {
@@ -956,11 +956,11 @@ export default function MhrNativeViewport({
           cloudStatus = "CLOUD SYNC FAILED";
         }
       }
-      setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} BINDINGS`);
+      setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} 个动作绑定`);
       setError("");
       setStatus(`已登记动作片段 · ${bindingAction}`);
     } catch (storageError) {
-      setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
+      setRegistryStorageStatus("本地保存失败 · 请导出 JSON 备份");
       setError(storageError instanceof Error ? storageError.message : "本地动作注册表保存失败");
       setStatus(`动作片段已登记到当前会话 · ${bindingAction}`);
     }
@@ -1026,7 +1026,7 @@ export default function MhrNativeViewport({
             <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>导入注册表</button>
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
-          {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
+          {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
@@ -1053,7 +1053,7 @@ export default function MhrNativeViewport({
               <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}>
                 {(frame.timeMs / 1000).toFixed(2)} S
               </button>
-              <small>{frame.timeMs === 0 ? "起始" : "KEYFRAME"}</small>
+              <small>{frame.timeMs === 0 ? "起始" : "关键帧"}</small>
             </div>)}
           </div>
           <div className="mhr-motion-buttons">
