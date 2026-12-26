@@ -554,7 +554,7 @@ export default function App() {
             <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} />
           </Suspense>
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
-          <div className="viewport-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
+          <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
         </div>
 
         <aside className="side-stack">
