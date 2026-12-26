@@ -54,10 +54,10 @@ function validateSource(value: unknown, label: string): HumanAnatomySource {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`${label}来源地址必须使用 HTTP(S)`);
   return { url: url.toString(), title: value.title, license: value.license, version: value.version, evidence: value.evidence };
 }
-function validateReview(status: unknown, reviewer: unknown, label: string): string | null {
+function validateReview(status: unknown, reviewer: unknown, label: string): { status: HumanAnatomyReviewStatus; reviewer: string | null } {
   if (!member(status, STATUSES) || !(reviewer === null || nonEmpty(reviewer))) throw new Error(`${label}审核状态无效`);
   if (status === "reviewed" && !nonEmpty(reviewer)) throw new Error(`${label}已审核记录必须填写审核人`);
-  return reviewer;
+  return { status, reviewer };
 }
 
 /** Validate a provenance-backed anatomy graph. This checks data integrity, not medical truth. */
@@ -74,12 +74,12 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
         !nonEmpty(raw.ontology) || !nonEmpty(raw.ontology_version) || !member(raw.laterality, LATERALITIES)) {
       throw new Error(`${label}字段无效`);
     }
-    const reviewer = validateReview(raw.review_status, raw.reviewer, label);
+    const review = validateReview(raw.review_status, raw.reviewer, label);
     if (byId.has(raw.id)) throw new Error(`${label}标识重复`);
     const node: HumanAnatomyNode = {
       id: raw.id, label: raw.label, structure_type: raw.structure_type, ontology: raw.ontology,
       ontology_version: raw.ontology_version, laterality: raw.laterality,
-      review_status: raw.review_status, reviewer, source: validateSource(raw.source, label)
+      review_status: review.status, reviewer: review.reviewer, source: validateSource(raw.source, label)
     };
     nodes.push(node); byId.set(node.id, node);
   }
@@ -108,11 +108,13 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
       (raw.relationship === "connects_to" && ["tendon", "ligament", "cartilage"].includes(from.structure_type)) ||
       raw.relationship === "part_of";
     if (!allowed) throw new Error(`${label}的关系类型与结构类别不匹配`);
-    const signature = [raw.from_node, raw.relationship, raw.to_node].join("|");
+    const signature = raw.relationship === "articulates_with"
+      ? [raw.from_node, raw.to_node].sort().concat(raw.relationship).join("|")
+      : [raw.from_node, raw.relationship, raw.to_node].join("|");
     if (signatures.has(signature)) throw new Error(`${label}关系重复`);
     relationshipIds.add(raw.id); signatures.add(signature);
     relationships.push({ id: raw.id, from_node: raw.from_node, relationship: raw.relationship, to_node: raw.to_node,
-      review_status: raw.review_status, reviewer, source: validateSource(raw.source, label) });
+      review_status: review.status, reviewer: review.reviewer, source: validateSource(raw.source, label) });
   }
   return { schema_version: 1, nodes, relationships };
 }
