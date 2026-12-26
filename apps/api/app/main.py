@@ -1295,6 +1295,12 @@ def create_body_action_plan(
             )
         except BodyActionPlanError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        duplicate = db.scalar(select(BodyActionPlanRecord.plan_id).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+            BodyActionPlanRecord.plan_sha256 == plan["plan_sha256"],
+        ))
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="An identical body action plan already exists")
         record = BodyActionPlanRecord(
             plan_id=str(uuid4()), entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, source_pose_revision=pose.revision,
