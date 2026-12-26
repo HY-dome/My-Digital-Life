@@ -112,6 +112,33 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertEqual(metadata["face_expression_names"][24], "jawDrop")
         self.assertEqual(metadata["face_expression_range"], {"min": -1.0, "max": 1.0})
         self.assertFalse(metadata["pose_metadata_available"])
+        self.assertFalse(metadata["rig_skeleton_available"])
+        self.assertEqual(metadata["rig_joint_count"], 0)
+        self.assertEqual(metadata["rig_joints"], [])
+
+    def test_exposes_asset_derived_rig_hierarchy_without_inventing_anatomy(self):
+        metadata = runtime_metadata(self.engine)
+        self.assertTrue(metadata["rig_skeleton_available"])
+        self.assertEqual(metadata["rig_joint_count"], 127)
+        self.assertEqual(len(metadata["rig_joints"]), 127)
+        root = metadata["rig_joints"][0]
+        self.assertEqual(root, {
+            "index": 0,
+            "name": "joint_0",
+            "parent_index": -1,
+            "parent_name": None,
+            "child_indices": list(range(1, 127)),
+            "depth": 0,
+        })
+        child = metadata["rig_joints"][1]
+        self.assertEqual(child["index"], 1)
+        self.assertEqual(child["name"], "joint_1")
+        self.assertEqual(child["parent_index"], 0)
+        self.assertEqual(child["parent_name"], "joint_0")
+        self.assertEqual(child["child_indices"], [])
+        self.assertEqual(child["depth"], 1)
+        self.assertNotIn("anatomical_name", child)
+        self.assertNotIn("anatomical_region", child)
 
     def test_exposes_asset_derived_pose_names_limits_and_joint_influences(self):
         metadata = runtime_metadata(self.engine)
