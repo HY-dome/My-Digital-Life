@@ -13,7 +13,7 @@ const base:HumanMuscleBiomechanicsRuntimeInput={
   segments:[{segment_id:"torso",parent_segment_id:null,root_position_world_m:{x:0,y:0,z:0},root_orientation_world:{x:0,y:0,z:0,w:1}},{segment_id:"forearm",parent_segment_id:"torso",parent_anchor_local_m:{x:0,y:0,z:0},child_anchor_local_m:{x:0,y:0,z:0},rest_orientation_parent:{x:0,y:0,z:0,w:1},joint_axis_parent_local:{x:0,y:0,z:1},joint_angle_radians:0.3}],
   attachments:[{muscle_id:"biceps",origin_segment_id:"torso",origin_local_m:{x:0,y:0.2,z:0},insertion_segment_id:"forearm",insertion_local_m:{x:0.31,y:0,z:0}}],
   previous_muscle_kinematics:[],previous_fiber_lengths:[{muscle_id:"biceps",fiber_length_m:0.1}],
-  tendon_parameters:[{muscle_id:"biceps",tendon_slack_length_m:0.2,tendon_strain_at_max_isometric_force:0.05,tendon_curve_shape:3}],
+  tendon_parameters:[{muscle_id:"biceps",tendon_slack_length_m:0.21,tendon_strain_at_max_isometric_force:0.05,tendon_curve_shape:3}],
   joint_runtime:[{joint_id:"elbow",parameters:{moment_of_inertia_kg_m2:1,rotational_damping_newton_meter_seconds_per_radian:0,minimum_angle_radians:-1,maximum_angle_radians:1},state:{angle_radians:0.3,angular_velocity_radians_per_second:0}}],
   joint_angle_bindings:[{joint_id:"elbow",segment_id:"forearm"}]
 };
