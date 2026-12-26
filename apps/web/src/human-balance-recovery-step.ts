@@ -30,6 +30,7 @@ export function planHumanBalanceRecoveryStep(input:RecoveryStepPlanInput){
   const normalLength=Math.hypot(input.ground_normal_world.x,input.ground_normal_world.y,input.ground_normal_world.z);
   if(normalLength<1e-9)throw new Error("地面法线必须非零");
   const normal=scale(input.ground_normal_world,1/normalLength);
+  if(input.support_side!=="left"&&input.support_side!=="right")throw new Error("支撑侧必须明确为 left 或 right");
   if(!Number.isFinite(input.max_step_distance_m)||input.max_step_distance_m<=0||input.max_step_distance_m>2)throw new Error("最大迈步距离必须大于0且不超过2米");
   const minDistance=input.min_step_distance_m??0.04;
   if(!Number.isFinite(minDistance)||minDistance<0||minDistance>=input.max_step_distance_m)throw new Error("最小迈步距离必须非负且小于最大迈步距离");
