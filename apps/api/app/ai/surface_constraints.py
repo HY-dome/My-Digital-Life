@@ -17,7 +17,7 @@ from app.ai.surface_collision import (
 
 
 class SurfaceConstraintError(ValueError):
-    """Raised when surface-clearance constraint inputs are invalid."""
+    """当表面间隙约束输入无效时抛出。"""
 
 
 def _unit_direction(value, label: str) -> tuple[float, float, float]:
