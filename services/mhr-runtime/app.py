@@ -11,6 +11,38 @@ from fastapi.middleware.cors import CORSMiddleware
 from asset_validation import require_mhr_runtime_assets
 from schemas import DeformRequest, PoseSensitivityRequest
 
+def _extract_pose_parameter_bounds(character: object) -> list[tuple[float, float] | None]:
+    """Read the asset-declared limits for the 204 public pose parameters."""
+    transform = getattr(character, "parameter_transform", None)
+    names = list(getattr(transform, "parameter_names", []))
+    if len(names) < 204 or len(set(names[:204])) != 204:
+        raise RuntimeError("MHR assets must expose 204 unique pose parameter names")
+    limits = getattr(character, "parameter_limits", None)
+    bounds: list[tuple[float, float] | None] = [None] * 204
+    if not bool(getattr(limits, "has_minmax", False)):
+        return bounds
+    try:
+        indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy(), dtype=np.int64)
+        minimum = np.asarray(limits.minmax_min.detach().cpu().numpy(), dtype=np.float64)
+        maximum = np.asarray(limits.minmax_max.detach().cpu().numpy(), dtype=np.float64)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise RuntimeError("MHR parameter limit metadata is incomplete") from exc
+    if indices.ndim != 1 or minimum.shape != indices.shape or maximum.shape != indices.shape:
+        raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions")
+    if np.any(indices < 0) or np.any(indices >= len(names)):
+        raise RuntimeError("MHR parameter limits reference an invalid model parameter")
+    if len(np.unique(indices)) != len(indices):
+        raise RuntimeError("MHR parameter limits contain duplicate parameter indices")
+    if not np.isfinite(minimum).all() or not np.isfinite(maximum).all():
+        raise RuntimeError("MHR pose parameter limits must be finite")
+    if np.any(minimum > maximum):
+        raise RuntimeError("MHR pose parameter limits are invalid")
+    for index, lower, upper in zip(indices, minimum, maximum):
+        if index < 204:
+            bounds[int(index)] = (float(lower), float(upper))
+    return bounds
+
+
 class MHRInference:
     def __init__(self, model: object, max_vertex_count: int = 1_000_000) -> None:
         self.model, self.lock, self.max_vertex_count = model, threading.RLock(), max_vertex_count
@@ -18,6 +50,7 @@ class MHRInference:
         skeleton = getattr(character, "skeleton", None)
         if skeleton is None:
             raise RuntimeError("MHR model does not expose skeleton metadata")
+        self.pose_parameter_bounds = _extract_pose_parameter_bounds(character)
         self.joint_names = [str(name) for name in skeleton.joint_names]
         self.joint_parents = [int(parent) for parent in skeleton.joint_parents]
         if len(self.joint_names) != 127 or len(self.joint_parents) != 127:
