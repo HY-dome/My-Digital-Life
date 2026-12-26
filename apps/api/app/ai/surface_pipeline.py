@@ -34,11 +34,9 @@ def skin_and_constrain_surface(
     *,
     minimum_clearance_m: float = 0.005,
 ) -> tuple[TriangleMeshSurface, TriangleMeshBVH, dict]:
-    """Skin, enforce one-sided bone clearance, then refit the final surface BVH.
+    """先执行蒙皮，再施加单侧骨骼间隙约束，最后重拟合最终表面的 BVH。
 
-    All geometry, transforms, and direction vectors must share one meter-space
-    model coordinate frame. The bind BVH must reference the exact bind surface.
-    The returned BVH always references the final constrained surface.
+    所有几何体、变换和方向向量必须共享同一个米制模型坐标系。绑定 BVH 必须引用精确的绑定表面。返回的 BVH 始终引用最终受约束的表面。
     """
     if not isinstance(bind_surface, TriangleMeshSurface):
         raise SurfacePipelineError("bind_surface must be a validated TriangleMeshSurface")
