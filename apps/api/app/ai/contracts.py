@@ -1,4 +1,4 @@
-"""Stable provider-neutral model and multimodal perception contracts."""
+"""稳定的供应商中立模型接口与多模态感知契约。"""
 
 from datetime import datetime
 from typing import Literal, Protocol
@@ -22,7 +22,7 @@ class ModelRequest(BaseModel):
 
 
 class ModelCapabilities(BaseModel):
-    """Explicit modality support; text-only is the safe default."""
+    """显式声明支持的模态；默认采用更安全的纯文本模式。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -33,7 +33,7 @@ class ModelCapabilities(BaseModel):
 
 
 class PerceptionInput(BaseModel):
-    """Metadata for an explicitly consented media asset stored outside model context.
+    """用于描述已明确获得同意、且存储在模型上下文之外的媒体资产元数据。
 
     media_ref is an opaque server-side asset identifier, never a URL or raw payload.
     Raw media must not be copied into long-term memory by this contract.
@@ -85,7 +85,7 @@ class PerceptionInput(BaseModel):
 
 
 class PerceptionFinding(BaseModel):
-    """A model-produced interpretation that remains explicitly unverified."""
+    """由模型生成、且明确保持为未验证状态的解释结果。"""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -132,7 +132,7 @@ class ModelResponse(BaseModel):
 
 
 class ModelProviderError(RuntimeError):
-    """Safe, provider-neutral error without credential or prompt contents."""
+    """供应商中立的安全错误信息，不包含凭据或提示词内容。"""
 
 
 class ModelProvider(Protocol):
@@ -140,11 +140,11 @@ class ModelProvider(Protocol):
     capabilities: ModelCapabilities
 
     async def complete(self, request: ModelRequest) -> ModelResponse:
-        """Return one completion or raise ModelProviderError."""
+        """返回一次模型补全结果；失败时抛出 ModelProviderError。"""
 
 
 class MultimodalPerceptionProvider(Protocol):
-    """Provider that accepts transient media bytes for a declared modality."""
+    """接受指定模态临时媒体字节的供应商接口。"""
 
     name: str
     capabilities: ModelCapabilities
@@ -156,4 +156,4 @@ class MultimodalPerceptionProvider(Protocol):
         *,
         model: str,
     ) -> PerceptionResult:
-        """Analyze consented media without persisting the raw bytes."""
+        """分析已获得同意的媒体内容，但不持久化原始字节。"""
