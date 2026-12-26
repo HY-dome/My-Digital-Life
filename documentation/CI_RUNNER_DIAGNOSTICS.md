@@ -51,3 +51,12 @@ The application must remain in simulation-only mode with autonomy disabled by de
 - All five jobs (`api`, `web`, `containers`, `mhr-contract`, and `human-asset-audit`) completed as failures before runner allocation.
 - Every job reported `runner_id: 0`, no runner name, and zero execution steps.
 - The new browser bootstrap, MHR skeleton callback, rate-limited persistence queue, and strict skeleton metadata regression tests therefore remain unexecuted by CI. This run is not evidence of a source-code test failure or success.
+
+
+## Follow-up after body-action safety validation hardening
+
+- Follow-up runs for commits `ae249550b174f05aff2f1ced363ce81815f5f40d`, `8d8aec71138163778bf64235e2a1c8ffe81b1775`, `9e1749d6bff7af69fbef51bfad21479823de82b8`, and `f18ed77a5cdcd28efe56522c250e039fd8be6902`.
+- The latest run is `51920810314`, triggered by `f18ed77a5cdcd28efe56522c250e039fd8be6902`.
+- All five jobs again completed as failures before runner allocation. Each job reports `runner_id: 0`, an empty runner name, and zero execution steps.
+- The new body-action revision, numeric-boundary, and overflow regression tests therefore remain unexecuted by GitHub Actions. These results do not establish a source-code test failure or success.
+- The application safety gate was hardened to reject invalid current/expected/balance pose revisions, negative or non-finite muscle excitations, non-positive durations, invalid force limits, and aggregate numeric overflow. The code and tests were committed to `develop` and read back from the branch; runtime test results remain pending runner availability.
