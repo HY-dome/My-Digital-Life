@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /srv/mhr-runtime
 
 # Install CPU-only PyTorch first to avoid CUDA runtime dependencies.
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.10.0
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.13.0
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
