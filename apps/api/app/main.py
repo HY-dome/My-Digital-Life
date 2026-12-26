@@ -1371,7 +1371,7 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
             "plan_sha256": item.plan_sha256, "status": item.status,
             "reviewed_by": item.reviewed_by, "review_note": item.review_note,
             "resulting_pose_revision": item.resulting_pose_revision,
-            "execution_result": item.execution_result, "safety_review": item.safety_review, "created_at": item.created_at,
+            "execution_result": item.execution_result, "execution_step": item.execution_step, "safety_review": item.safety_review, "created_at": item.created_at,
         } for item in records]
 
 
@@ -1606,7 +1606,7 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                 BodyActionPlanRecord.plan_id == plan_id,
                 BodyActionPlanRecord.entity_id == entity_id,
             ).with_for_update())
-            if failed is not None and failed.status == "running":
+            if failed is not None and failed.status in {"approved", "running"}:
                 failed.status = "failed"
                 previous = failed.execution_result or {}
                 previous["failure"] = str(exc)
@@ -1729,6 +1729,14 @@ def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         ).order_by(BodyPoseRecord.revision.desc()).limit(1))
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            verify_body_action_approval(
+                record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                current_pose_revision=record.source_pose_revision,
+                simulation_status=simulation.status, life_status=life.status,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         expected_revision = record.resulting_pose_revision
         if pose.revision != expected_revision:
             record.status = "failed"
