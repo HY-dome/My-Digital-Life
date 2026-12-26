@@ -67,7 +67,7 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     const result=stepHumanMuscleBiomechanics({...base,body_mass_properties:[{segment_id:"torso",mass_kg:60,center_of_mass_local_m:{x:0,y:1,z:0}}],
       body_com_velocity_world_mps:{x:3,y:0,z:0},
       recovery_step_planning:{support_side:"left",left_foot_world_m:{x:-0.2,y:0,z:0},right_foot_world_m:{x:0.2,y:0,z:0},max_step_distance_m:0.5},
-      recovery_step_trajectory:{duration_seconds:0.8,lift_height_m:0.1,sample_count:9},
+      recovery_step_trajectory:{duration_seconds:0.8,lift_height_m:0.1,sample_count:9,obstacles:[{obstacle_id:"crate",min_world_m:{x:0.4,y:0.08,z:-0.1},max_world_m:{x:0.5,y:0.16,z:0.1}}]},
       ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:10000,normal_damping_newton_seconds_per_meter:50,friction_coefficient:0.6,tangential_damping_newton_seconds_per_meter:100},
         points:[{contact_id:"heel-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:-0.2}},{contact_id:"toe-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:0.2}},{contact_id:"toe-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:0.2}},{contact_id:"heel-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:-0.2}}]}});
     expect(result.posture_stability?.dynamic_balance?.stability).toBe("outside_capture_region");
@@ -78,7 +78,7 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.recovery_step_trajectory?.status).toBe("trajectory_generated");
     expect(result.recovery_step_trajectory?.points).toHaveLength(9);
     expect(result.recovery_step_trajectory?.points[4].position_world_m.y).toBeCloseTo(0.1,8);
-    expect(result.recovery_step_trajectory?.execution).toBe("not_executed");
+    expect(result.recovery_step_trajectory?.execution).toBe("not_executed");\n    expect(result.recovery_step_trajectory?.collision_check.status).toBe("sampled_collision");
   });
 
 });
