@@ -38,6 +38,7 @@ describe("integrated sandbox muscle system step",()=>{
     expect(result.series_elastic_solutions).toHaveLength(2);
     expect(result.series_elastic_solutions.every(item=>Math.abs(item.equilibrium_residual_newtons)<0.01)).toBe(true);
     expect(result.muscle_forces[0].force.fiber_force_newtons).toBeGreaterThan(0);
+    expect(result.muscle_forces[0].force.tendon_force_newtons).toBeCloseTo(result.series_elastic_solutions[0].tendon_force_newtons,3);
     expect(result.joint_torques[0].net_torque_newton_meters).toBeCloseTo(result.joint_torques[0].positive_torque_newton_meters+result.joint_torques[0].negative_torque_newton_meters,10);
     expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.04,series_elastic_geometry:geometry.slice(0,1)})).toThrow(/完整几何输入/);
   });
