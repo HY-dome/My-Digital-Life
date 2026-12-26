@@ -113,6 +113,17 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
     assert result["resulting_pose_revision"] == 4
     assert result["external_actuators_connected"] is False
 
+    from app.ai.context import build_cognition_context
+    with SessionLocal() as db:
+        cognition = build_cognition_context(
+            db, entity_id=entity_id, objective="Review the last body action result",
+        )
+    feedback = cognition["simulation_world"]["articulated_bodies"][0]["body_perception"]["recent_action_feedback"]
+    assert feedback["schema"] == "digital-life.body-action-feedback.v1"
+    assert feedback["status"] == "executed"
+    assert feedback["resulting_pose_revision"] == 4
+    assert feedback["execution_result"]["steps_completed"] == 3
+
     duplicate = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/execute",
         headers=headers,
