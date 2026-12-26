@@ -34,6 +34,20 @@ describe("MHR global skeleton validation", () => {
     }));
     expect(() => validateMhrGlobalSkeleton(skeleton(oversized)))
       .toThrow(/inconsistent/);
+    const valid = skeleton([
+      { index: 0, name: "root", parent_index: -1, global_position_m: [0, 0, 0], global_rotation_xyzw: identity, global_scale: 1 }
+    ]);
+    const sparseQuaternion = [0, 0, 0, 1] as [number, number, number, number];
+    delete (sparseQuaternion as unknown as number[])[2];
+    expect(() => validateMhrGlobalSkeleton(skeleton([
+      { ...valid.joints[0], global_rotation_xyzw: sparseQuaternion }
+    ]))).toThrow(/transform values/);
+    expect(() => validateMhrGlobalSkeleton(skeleton([
+      { ...valid.joints[0], global_position_m: [Number.MAX_VALUE, 0, 0] }
+    ]))).toThrow(/transform values/);
+    expect(() => validateMhrGlobalSkeleton(skeleton([
+      { ...valid.joints[0], global_scale: Number.MAX_VALUE }
+    ]))).toThrow(/transform values/);
   });
 });
 
