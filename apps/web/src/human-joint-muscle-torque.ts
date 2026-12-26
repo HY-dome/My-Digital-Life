@@ -1,0 +1,88 @@
+import type { HillMuscleForceResult } from "./human-muscle-force-model";
+import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
+
+export type ReviewedMuscleMomentArm = {
+  muscle_id: string;
+  joint_id: string;
+  signed_moment_arm_m: number;
+  review_status: "reviewed";
+  source_url: string;
+  source_title: string;
+  source_license: string;
+  source_evidence: string;
+  reviewer: string;
+};
+
+export type JointMuscleForceInput = { muscle_id: string; force: HillMuscleForceResult };
+export type JointMuscleTorqueResult = {
+  joint_id: string;
+  net_torque_newton_meters: number;
+  positive_torque_newton_meters: number;
+  negative_torque_newton_meters: number;
+  contributions: Array<{ muscle_id: string; tendon_force_newtons: number; signed_moment_arm_m: number; torque_newton_meters: number }>;
+  model_status: "sandbox_estimate";
+  assumptions: string[];
+};
+
+function requireFiniteRange(value: number, min: number, max: number, label: string): void {
+  if (!Number.isFinite(value) || value < min || value > max) throw new Error(`${label}必须在 ${min} 到 ${max} 之间`);
+}
+
+/**
+ * Sum signed muscle torques using explicitly supplied, reviewed moment arms.
+ * Moment arms are never inferred from muscle names, endpoints, or joint geometry.
+ * This is a quasi-static sandbox calculation, not a complete joint dynamics solver.
+ */
+export function evaluateReviewedJointMuscleTorque(
+  jointId: string,
+  topology: HumanMuscleStructuralTopology[],
+  forces: JointMuscleForceInput[],
+  momentArms: ReviewedMuscleMomentArm[]
+): JointMuscleTorqueResult {
+  if (!jointId.trim()) throw new Error("关节标识不能为空");
+  const topologyByMuscle = new Map(topology.map((item) => [item.muscle_id, item]));
+  const forceByMuscle = new Map<string, HillMuscleForceResult>();
+  for (const item of forces) {
+    if (!item.muscle_id.trim() || forceByMuscle.has(item.muscle_id)) throw new Error(`肌肉力输入标识为空或重复：${item.muscle_id}`);
+    if (item.force.model_status !== "sandbox_estimate") throw new Error(`肌肉力模型状态不受支持：${item.muscle_id}`);
+    requireFiniteRange(item.force.tendon_force_newtons, 0, 200000, "肌腱方向肌力");
+    forceByMuscle.set(item.muscle_id, item.force);
+  }
+  const armByMuscle = new Map<string, ReviewedMuscleMomentArm>();
+  for (const arm of momentArms) {
+    if (arm.joint_id !== jointId) continue;
+    if (arm.review_status !== "reviewed" || !arm.reviewer.trim() || !arm.source_url.trim() ||
+        !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim()) {
+      throw new Error(`肌肉力臂缺少已审核状态或来源证据：${arm.muscle_id}`);
+    }
+    requireFiniteRange(arm.signed_moment_arm_m, -0.5, 0.5, "有符号肌肉力臂");
+    if (armByMuscle.has(arm.muscle_id)) throw new Error(`同一肌肉与关节存在重复力臂记录：${arm.muscle_id}`);
+    armByMuscle.set(arm.muscle_id, arm);
+  }
+
+  const contributions: JointMuscleTorqueResult["contributions"] = [];
+  for (const [muscleId, arm] of armByMuscle) {
+    const muscle = topologyByMuscle.get(muscleId);
+    if (!muscle || muscle.topology_status !== "structurally_connected" || !muscle.spanned_joint_ids.includes(jointId)) {
+      throw new Error(`肌肉结构拓扑未确认跨越目标关节：${muscleId}`);
+    }
+    const force = forceByMuscle.get(muscleId);
+    if (!force) throw new Error(`缺少肌肉力计算结果：${muscleId}`);
+    contributions.push({ muscle_id: muscleId, tendon_force_newtons: force.tendon_force_newtons,
+      signed_moment_arm_m: arm.signed_moment_arm_m,
+      torque_newton_meters: force.tendon_force_newtons * arm.signed_moment_arm_m });
+  }
+  for (const muscleId of forceByMuscle.keys()) {
+    if (!armByMuscle.has(muscleId)) throw new Error(`缺少已审核肌肉力臂：${muscleId}`);
+  }
+  contributions.sort((a, b) => a.muscle_id.localeCompare(b.muscle_id));
+  const net = contributions.reduce((sum, item) => sum + item.torque_newton_meters, 0);
+  const positive = contributions.reduce((sum, item) => sum + Math.max(0, item.torque_newton_meters), 0);
+  const negative = contributions.reduce((sum, item) => sum + Math.min(0, item.torque_newton_meters), 0);
+  return { joint_id: jointId, net_torque_newton_meters: net, positive_torque_newton_meters: positive,
+    negative_torque_newton_meters: negative, contributions, model_status: "sandbox_estimate",
+    assumptions: ["关节力矩按肌腱方向力乘以已审核的有符号力臂计算。",
+      "力臂必须由外部来源提供；本函数不会根据骨骼几何或肌肉名称推断。",
+      "未包含关节被动结构、外载荷、惯性、阻尼、接触、肌腱动态和多体约束。",
+      "结果仅用于沙盒研究，不得直接控制现实身体或医疗设备。"] };
+}
