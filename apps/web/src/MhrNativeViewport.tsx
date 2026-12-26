@@ -530,11 +530,6 @@ export default function MhrNativeViewport({
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
-          if (sample.timeMs >= resolution.binding.clip.durationMs) {
-            finalPoseEvidenceRef.current = createMhrActionPoseEvidence(
-              action, resolution.binding.clipId, sample.model_parameters, result.skeleton, sample.timeMs
-            );
-          }
           setIdentityCoefficients(sample.identity_coeffs);
           setPoseCoefficients(sample.model_parameters);
           setExpressionCoefficients(sample.face_expr_coeffs);
@@ -867,6 +862,11 @@ export default function MhrNativeViewport({
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
+          if (sample.timeMs >= resolution.binding.clip.durationMs) {
+            finalPoseEvidenceRef.current = createMhrActionPoseEvidence(
+              action, resolution.binding.clipId, sample.model_parameters, result.skeleton, sample.timeMs
+            );
+          }
           setIdentityCoefficients(sample.identity_coeffs);
           setPoseCoefficients(sample.model_parameters);
           setExpressionCoefficients(sample.face_expr_coeffs);
