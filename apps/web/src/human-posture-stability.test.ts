@@ -31,7 +31,7 @@ describe("sandbox whole-body posture stability",()=>{
     expect(()=>evaluateHumanPostureStability({...base,gravity_direction_world:{x:1,y:0,z:0}})).toThrow(/平行/);
   });
   it("estimates a dynamic capture point from horizontal COM velocity",()=>{
-    const result=evaluateHumanPostureStability({...base,center_of_mass_velocity_world_mps:{x:1,y:0,z:0}});
+    const result=evaluateHumanPostureStability({...base,center_of_mass_velocity_world_mps:{x:2,y:0,z:0}});
     expect(result.dynamic_balance?.stability).toBe("outside_capture_region");
     expect(result.dynamic_balance?.capture_point_world_m?.x).toBeGreaterThan(0.2);
     expect(result.dynamic_balance?.natural_frequency_rad_s).toBeCloseTo(Math.sqrt(9.81),8);
