@@ -64,7 +64,7 @@ class AgentRun(BaseModel):
 
 
 _ROLE_INSTRUCTIONS = {
-    "perception": "Interpret only observations explicitly supplied in the context. Distinguish raw observation records from inferred interpretations; preserve modality, source, timestamp, confidence, uncertainty, and evidence_status. Never present an unverified observation or model inference as a verified fact.",
+    "perception": "Interpret only observations explicitly supplied in the context. Use articulated_bodies[].body_perception as a derived sandbox body-state summary, not as direct biological measurement. Preserve its source, observed_at, pose_revision, per-subsystem status, and interpretation_limits. A missing or unobserved muscle, joint-dynamics, balance, or rigid-body frame is unknown, never zero or proof of normal function. Distinguish raw observation records from inferred interpretations; preserve modality, source, timestamp, confidence, uncertainty, and evidence_status. Never present an unverified observation or model inference as a verified fact.",
     "memory": "Identify relevant supplied memories. Do not invent past events or claim access to unprovided memory.",
     "planner": "Draft ordered, reversible proposals. Do not claim to execute any action.",
     "safety": "Review proposals for hazards, uncertainty, and policy violations. Prefer stopping or asking for human input when uncertain.",
