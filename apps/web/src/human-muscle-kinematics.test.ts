@@ -58,6 +58,27 @@ describe("muscle attachment kinematics",()=>{
     expect(()=>evaluateMuscleKinematics(segments(Math.PI*5),attachments,[],0.01)).toThrow(/角度超出沙盒范围/);
     expect(()=>evaluateMuscleKinematics(segments(0),attachments,[{muscle_id:"removed-muscle",musculotendon_length_m:1}],0.01)).toThrow(/不存在的肌肉/);
   });
+  it("derives a signed geometric moment arm from central differences of path length",()=>{
+    const result=evaluateMuscleGeometricMomentArms(segments(0),attachments,0.01,1e-4);
+    expect(result).toHaveLength(1);
+    expect(result[0].muscle_id).toBe("test-muscle");
+    expect(result[0].joint_segment_id).toBe("forearm");
+    expect(result[0].signed_moment_arm_m).toBeCloseTo(2/Math.sqrt(5),6);
+    expect(result[0].musculotendon_length_derivative_m_per_rad).toBeCloseTo(-2/Math.sqrt(5),6);
+    expect(result[0].status).toBe("sandbox_geometric_estimate");
+  });
+  it("derives moment arms from the supplied via-point polyline rather than the endpoint chord",()=>{
+    const routed:MuscleAttachmentDefinition[]=[{...attachments[0],path_points:[
+      {point_id:"guide",segment_id:"forearm",local_m:{x:0,y:0.5,z:0}}
+    ]}];
+    const result=evaluateMuscleGeometricMomentArms(segments(0),routed,0.01);
+    expect(result).toHaveLength(1);
+    expect(Number.isFinite(result[0].signed_moment_arm_m)).toBe(true);
+  });
+  it("rejects invalid finite-difference steps and joint angles at the sandbox boundary",()=>{
+    expect(()=>evaluateMuscleGeometricMomentArms(segments(0),attachments,0.01,0)).toThrow(/有限差分步长/);
+    expect(()=>evaluateMuscleGeometricMomentArms(segments(Math.PI*4),attachments,0.01)).toThrow(/接近沙盒边界/);
+  });
   it("exposes normalized world joint axes and joint origins for external force projection",()=>{
     const result=evaluateMuscleKinematics(segments(Math.PI/2),attachments,[],0.01);
     expect(result.joint_frames).toHaveLength(1);

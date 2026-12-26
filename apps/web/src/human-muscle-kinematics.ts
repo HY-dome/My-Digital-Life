@@ -83,3 +83,78 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     assumptions:["仅支持单根、父节点先于子节点的树形骨架，每个子段通过一个理想转动关节连接。","关节使用父段局部坐标中的固定旋转轴；不支持自由度耦合、平移关节或闭环骨架约束。","可选路径点由外部审核几何数据提供并绑定到骨骼段；当前仅按折线段求和，不自动推断绕骨包裹、滑轮接触或软组织滑移。",
       "未包含骨骼形变、软组织滑移、肌肉绕骨滑动的自动求解及肌腱弹性。","几何长度与长度变化率不可直接当作肌纤维长度和缩短速度，需后续串联肌腱模型分解。","参数和附着点必须来自审核解剖数据或明确标记的假设数据，仅用于沙盒研究。"]};
 }
+
+export type MuscleGeometricMomentArmEstimate = {
+  muscle_id: string;
+  joint_segment_id: string;
+  musculotendon_length_derivative_m_per_rad: number;
+  signed_moment_arm_m: number;
+  finite_difference_step_radians: number;
+  status: "sandbox_geometric_estimate";
+};
+
+/**
+ * 通过中心有限差分从肌腱-肌肉单元路径长度推导几何力臂。
+ *
+ * 约定 signed_moment_arm_m = -dL/dq，使正值对应正向关节力矩的虚功符号约定。
+ * 该估计依赖当前提供的折线路径点；不会求解骨表面接触、绕骨切点或肌腱顺应性。
+ */
+export function evaluateMuscleGeometricMomentArms(
+  segments: ArticulatedSegmentDefinition[],
+  attachments: MuscleAttachmentDefinition[],
+  elapsedSeconds: number,
+  finiteDifferenceStepRadians = 1e-4
+): MuscleGeometricMomentArmEstimate[] {
+  if (!Number.isFinite(finiteDifferenceStepRadians) ||
+      finiteDifferenceStepRadians < 1e-6 || finiteDifferenceStepRadians > 0.05) {
+    throw new Error("几何力臂有限差分步长必须在 1e-6 到 0.05 弧度之间");
+  }
+  // 先执行基准姿态计算，复用运动学入口对骨架、附着点和路径数据的完整校验。
+  const baseline = evaluateMuscleKinematics(segments, attachments, [], elapsedSeconds);
+  const baselineIds = baseline.muscles.map((muscle) => muscle.muscle_id);
+  const estimates: MuscleGeometricMomentArmEstimate[] = [];
+  for (const segment of segments) {
+    if (segment.parent_segment_id === null) continue;
+    const angle = segment.joint_angle_radians;
+    if (!Number.isFinite(angle)) {
+      throw new Error(`关节角度无效，无法计算几何力臂：${segment.segment_id}`);
+    }
+    const plusAngle = angle! + finiteDifferenceStepRadians;
+    const minusAngle = angle! - finiteDifferenceStepRadians;
+    if (Math.abs(plusAngle) > Math.PI * 4 || Math.abs(minusAngle) > Math.PI * 4) {
+      throw new Error(`关节角度接近沙盒边界，无法执行中心有限差分：${segment.segment_id}`);
+    }
+    const plusSegments = segments.map((item) => item.segment_id === segment.segment_id
+      ? { ...item, joint_angle_radians: plusAngle } : item);
+    const minusSegments = segments.map((item) => item.segment_id === segment.segment_id
+      ? { ...item, joint_angle_radians: minusAngle } : item);
+    const plus = evaluateMuscleKinematics(plusSegments, attachments, [], elapsedSeconds);
+    const minus = evaluateMuscleKinematics(minusSegments, attachments, [], elapsedSeconds);
+    const plusLengths = new Map(plus.muscles.map((muscle) => [muscle.muscle_id, muscle.musculotendon_length_m]));
+    const minusLengths = new Map(minus.muscles.map((muscle) => [muscle.muscle_id, muscle.musculotendon_length_m]));
+    if (plusLengths.size !== baselineIds.length || minusLengths.size !== baselineIds.length) {
+      throw new Error("有限差分姿态中的肌肉集合与基准姿态不一致");
+    }
+    for (const muscleId of baselineIds) {
+      const plusLength = plusLengths.get(muscleId);
+      const minusLength = minusLengths.get(muscleId);
+      if (plusLength === undefined || minusLength === undefined) {
+        throw new Error(`有限差分姿态缺少肌肉长度：${muscleId}`);
+      }
+      const derivative = (plusLength - minusLength) / (2 * finiteDifferenceStepRadians);
+      const momentArm = -derivative;
+      if (!Number.isFinite(derivative) || !Number.isFinite(momentArm) || Math.abs(momentArm) > 10) {
+        throw new Error(`几何力臂结果超出沙盒数值范围：${muscleId}/${segment.segment_id}`);
+      }
+      estimates.push({
+        muscle_id: muscleId,
+        joint_segment_id: segment.segment_id,
+        musculotendon_length_derivative_m_per_rad: derivative,
+        signed_moment_arm_m: momentArm,
+        finite_difference_step_radians: finiteDifferenceStepRadians,
+        status: "sandbox_geometric_estimate"
+      });
+    }
+  }
+  return estimates;
+}
