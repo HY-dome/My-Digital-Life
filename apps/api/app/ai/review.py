@@ -1,7 +1,6 @@
-"""Internal, permission-gated human review for agent proposals.
+"""面向智能体提案的内部人工审核服务，并受权限门禁保护。
 
-This module is deliberately not exposed as an HTTP route. The caller must supply
-a principal established by a future authentication/authorization boundary.
+本模块有意不暴露为 HTTP 路由。调用方必须提供由未来身份认证/授权边界建立的主体身份。
 """
 
 from dataclasses import dataclass
