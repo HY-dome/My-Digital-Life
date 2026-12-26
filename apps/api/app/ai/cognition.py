@@ -174,7 +174,7 @@ class CognitionService:
             cycle_id=cycle_id,
             entity_id=entity_id,
             objective=objective,
-            context_snapshot=snapshot,
+            context_snapshot=cycle_record.context_snapshot,
             runs=runs,
             status="completed",
             deterministic_safety_review=context.get("deterministic_safety_review", {
