@@ -528,6 +528,10 @@ def apply_mhr_skeleton_pose(
                 expected_global_scales[parent] * float(rest.get("local_scale", 1.0))
             )
 
+        if not all(math.isfinite(value) for value in local_positions[index]):
+            raise BodyKinematicsError("MHR frame produced a non-finite parent-relative joint offset")
+        if not math.isfinite(expected_global_scales[index]) or expected_global_scales[index] > 1000:
+            raise BodyKinematicsError("MHR frame produced an unsupported accumulated joint scale")
         if any(
             abs(local_positions[index][axis] - rest["local_position_m"][axis]) > 1e-4
             for axis in range(3)
@@ -548,7 +552,8 @@ def apply_mhr_skeleton_pose(
             "MHR pose delta rotation",
         )
 
-    if root_translation is None or any(abs(value) > 100000 for value in root_translation):
+    if (root_translation is None or not all(math.isfinite(value) for value in root_translation) or
+            any(abs(value) > 100000 for value in root_translation)):
         raise BodyKinematicsError("MHR root translation is outside supported world bounds")
 
     result = apply_body_pose(
