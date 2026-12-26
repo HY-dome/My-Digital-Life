@@ -16,6 +16,7 @@ from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
+from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
 from .ai.agents import AgentProposal
@@ -23,7 +24,7 @@ from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -1245,6 +1246,34 @@ def ingest_life_mhr_rig_frame(
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
+
+
+def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
+    balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == life.entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation.simulation_id,
+        BodyBalanceFrameRecord.rig_id == rig_id,
+        BodyBalanceFrameRecord.pose_revision == pose.revision,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    profiles = db.scalars(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.entity_id == life.entity_id,
+        MuscleProfileRecord.rig_id == rig_id,
+    ).order_by(MuscleProfileRecord.name).limit(256)).all()
+    report = evaluate_body_action_safety(
+        plan,
+        life_status=life.status,
+        autonomy_enabled=life.autonomy_enabled,
+        simulation_status=simulation.status,
+        current_pose_revision=pose.revision,
+        balance_frame=({
+            "pose_revision": balance.pose_revision,
+            "stable": balance.stable,
+            "stability_margin_m": balance.stability_margin_m,
+            "support_contacts": balance.support_contacts,
+        } if balance is not None else None),
+        muscle_force_limits_n={item.name: item.max_isometric_force_n for item in profiles},
+    )
+    return report
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans")
