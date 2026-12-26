@@ -63,4 +63,17 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.posture_stability?.dynamic_balance?.stability).toBe("inside_capture_region");
   });
 
+  it("creates a bounded recovery step only when the dynamic capture point is outside support",()=>{
+    const result=stepHumanMuscleBiomechanics({...base,body_mass_properties:[{segment_id:"torso",mass_kg:60,center_of_mass_local_m:{x:0,y:1,z:0}}],
+      body_com_velocity_world_mps:{x:3,y:0,z:0},
+      recovery_step_planning:{support_side:"left",left_foot_world_m:{x:-0.2,y:0,z:0},right_foot_world_m:{x:0.2,y:0,z:0},max_step_distance_m:0.5},
+      ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:10000,normal_damping_newton_seconds_per_meter:50,friction_coefficient:0.6,tangential_damping_newton_seconds_per_meter:100},
+        points:[{contact_id:"heel-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:-0.2}},{contact_id:"toe-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:0.2}},{contact_id:"toe-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:0.2}},{contact_id:"heel-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:-0.2}}]}});
+    expect(result.posture_stability?.dynamic_balance?.stability).toBe("outside_capture_region");
+    expect(result.recovery_step_plan?.status).toBe("bounded_step");
+    expect(result.recovery_step_plan?.swing_side).toBe("right");
+    expect(result.recovery_step_plan?.planned_distance_m).toBeCloseTo(0.5,8);
+    expect(result.recovery_step_plan?.execution).toBe("not_executed");
+  });
+
 });
