@@ -27,21 +27,32 @@ class MuscleDynamicsError(ValueError):
     """Raised when muscle profile or activation input is invalid."""
 
 
+def _finite_float(value, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise MuscleDynamicsError(f"{label} must be a finite number")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise MuscleDynamicsError(f"{label} must be a finite number") from None
+    if not math.isfinite(number):
+        raise MuscleDynamicsError(f"{label} must be a finite number")
+    return number
+
+
 def _vector(value, label: str, *, maximum: float = 1.0) -> list[float]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise MuscleDynamicsError(f"{label} must contain exactly three numbers")
     result = []
     for item in value:
-        if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(float(item)) or abs(float(item)) > maximum:
+        number = _finite_float(item, label)
+        if abs(number) > maximum:
             raise MuscleDynamicsError(f"{label} must contain finite bounded numbers")
-        result.append(float(item))
+        result.append(number)
     return result
 
 
 def _bounded_number(value, label: str, low: float, high: float, *, inclusive_low: bool = True) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
-        raise MuscleDynamicsError(f"{label} must be a finite number")
-    number = float(value)
+    number = _finite_float(value, label)
     if (number < low if inclusive_low else number <= low) or number > high:
         raise MuscleDynamicsError(f"{label} must be within the supported range")
     return number
@@ -153,9 +164,7 @@ def _estimate_geometric_moment_arm(
             raise MuscleDynamicsError(f"{label} must contain exactly three numbers")
         row = []
         for component in value:
-            if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(float(component)):
-                raise MuscleDynamicsError(f"{label} must contain finite numbers")
-            row.append(float(component))
+            row.append(_finite_float(component, label))
         normalized.append(row)
     origin, insertion, pivot, axis = normalized
     axis_norm = math.sqrt(sum(component * component for component in axis))
