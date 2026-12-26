@@ -1550,6 +1550,7 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
             "plan_id": record.plan_id, "status": record.status,
             "resulting_pose_revision": record.resulting_pose_revision,
             "execution_result": record.execution_result,
+            "safety_review": record.safety_review,
             "external_actuators_connected": False,
         }
 
