@@ -441,7 +441,7 @@ export default function App() {
     if (execution.status === "completed") {
       const evidence = execution.poseEvidence;
       setMessage(evidence
-        ? `动画播放结束：${label} · 已收到 ${evidence.jointCount} 个骨架关节的最终帧数据 · 姿态是否达到目标尚未验证`
+        ? `动画播放结束：${label} · 已收到 ${evidence.returnedSkeleton.jointCount} 个骨架关节的最终帧数据 · 姿态是否达到目标尚未验证`
         : `动画播放结束：${label} · 未取得最终骨架证据 · 姿态未验证`);
     } else if (execution.status === "failed") {
       setMessage(`3D 动作失败：${label} · ${execution.detail ?? "未知原因"}`);
