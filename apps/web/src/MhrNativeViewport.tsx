@@ -893,7 +893,7 @@ export default function MhrNativeViewport({
           const evidence = finalPoseEvidenceRef.current;
           const detail = evidence
             ? describeMhrActionPoseEvidence(evidence)
-            : "Animation completed, but no final skeleton evidence was captured; pose verification is unverified.";
+            : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。";
           setStatus(`动作 ${MHR_ACTION_LABELS[action] ?? action} 动画已完成 · 姿态尚未验证`);
           publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
         }
