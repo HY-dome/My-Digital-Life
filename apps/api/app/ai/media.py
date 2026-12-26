@@ -1,8 +1,6 @@
-"""Bounded, short-lived media intake for explicit digital-human perception consent.
+"""用于数字人明确感知授权的有界、短时媒体接收模块。
 
-Media bytes stay in process memory only, are never written to database or long-term
-memory, and expire automatically. This store is intentionally process-local; deploy
-with a single API worker until a shared ephemeral store is configured.
+媒体字节仅保存在进程内存中，绝不写入数据库或长期记忆，并会自动过期。该存储有意限定为单进程本地存储；在配置共享临时存储前，只能部署一个 API Worker。
 """
 from __future__ import annotations
 
