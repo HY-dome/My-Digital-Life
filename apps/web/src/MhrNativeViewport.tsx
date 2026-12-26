@@ -1035,7 +1035,7 @@ export default function MhrNativeViewport({
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
             <label>动作时间线</label>
-            <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} S</output>
+            <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} 秒</output>
           </div>
           <input aria-label="MHR 动作片段时长" type="range" min="1000" max="600000" step="250" value={motionDurationMs} onChange={(event) => {
             const duration = Number(event.target.value);
@@ -1049,13 +1049,13 @@ export default function MhrNativeViewport({
             setSelectedMotionKeyframeTime((time) => Math.min(time, duration));
           }} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
-          <label className="mhr-motion-time-label">采集时间 {(captureTimeMs / 1000).toFixed(2)} S</label>
+          <label className="mhr-motion-time-label">采集时间 {(captureTimeMs / 1000).toFixed(2)} 秒</label>
           <input aria-label="MHR 关键帧采集时间" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <small>{motionFrames.length} 个关键帧 · {poseLimits.filter((limit) => limit.bounded).length}/204 项姿态参数范围已校验</small>
-          <div className="mhr-motion-keyframes" aria-label="Captured motion keyframes">
+          <div className="mhr-motion-keyframes" aria-label="动作关键帧列表">
             {motionFrames.map((frame) => <div className={selectedMotionKeyframeTime === frame.timeMs ? "mhr-motion-keyframe selected" : "mhr-motion-keyframe"} key={frame.timeMs}>
               <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}>
-                {(frame.timeMs / 1000).toFixed(2)} S
+                {(frame.timeMs / 1000).toFixed(2)} 秒
               </button>
               <small>{frame.timeMs === 0 ? "起始" : "关键帧"}</small>
             </div>)}
