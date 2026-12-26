@@ -365,7 +365,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
         raise RuntimeError("MHR parameter transform must contain only finite coefficients")
 
     # The upstream rig parameter transform emits seven local channels:
-    # translation XYZ, Euler rotation XYZ, and logarithmic uniform scale.
+    # translation XYZ, Euler rotation XYZ, and base-2 logarithmic uniform scale.
     # The evaluated global skeleton state is a different eight-value layout:
     # translation XYZ, quaternion XYZW, and multiplicative scale.
     # These coefficients are transform-channel influences, not joint angles.
