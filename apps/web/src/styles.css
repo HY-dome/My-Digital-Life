@@ -266,3 +266,5 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .plan-item button{width:100%;margin:4px 0 0;padding:9px 12px;border:1px solid #3d8990;border-radius:5px;background:#123448;color:#8ce8e2;font:10px 'IBM Plex Mono';letter-spacing:.04em}
 .plan-item button:disabled{opacity:.45;cursor:not-allowed}
 .plan-item button:hover:not(:disabled){background:#1b4b5d;border-color:#65ded8}
+
+.skeleton-audit-foot{min-height:34px;padding:8px 16px;border-top:1px solid #20314b;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font:9px 'IBM Plex Mono',monospace;letter-spacing:1px;color:#7185a7;overflow-wrap:anywhere}.skeleton-audit-foot span{min-width:0;overflow-wrap:anywhere}
