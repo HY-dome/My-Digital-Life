@@ -162,7 +162,7 @@ class MHRInferenceTests(unittest.TestCase):
         invalid_pose = [0.0] * 204
         invalid_pose[1] = 0.6  # Fake asset limit for parameter 1 is [-0.5, 0.5].
         invalid_request = self.request.model_copy(update={"model_parameters": invalid_pose})
-        with self.assertRaisesRegex(ValueError, "Baseline pose parameter 1"):
+        with self.assertRaisesRegex(ValueError, "model_parameters\\[1\\].*asset-declared limits"):
             self.engine.pose_sensitivity(PoseSensitivityRequest(
                 baseline=invalid_request, parameter_index=0, delta=0.1
             ))
