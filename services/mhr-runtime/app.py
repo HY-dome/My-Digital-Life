@@ -370,6 +370,14 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     if len(queue) != len(engine.joint_names) or any(depth < 0 for depth in depth_by_index):
         raise RuntimeError("MHR rig hierarchy is not fully connected to its root")
 
+    # Derive subtree sizes in reverse breadth-first order. This describes rig
+    # topology only; it does not infer anatomical regions or bone identities.
+    subtree_joint_count = [1] * len(engine.joint_names)
+    for joint_index in reversed(queue):
+        parent_index = engine.joint_parents[joint_index]
+        if parent_index >= 0:
+            subtree_joint_count[parent_index] += subtree_joint_count[joint_index]
+
     result["rig_skeleton_available"] = True
     result["rig_joint_count"] = len(engine.joint_names)
     result["rig_joints"] = [
@@ -382,7 +390,10 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
                 if engine.joint_parents[index] >= 0 else None
             ),
             "child_indices": child_indices[index],
+            "child_count": len(child_indices[index]),
+            "is_leaf": not child_indices[index],
             "depth": depth_by_index[index],
+            "subtree_joint_count": subtree_joint_count[index],
         }
         for index, name in enumerate(engine.joint_names)
     ]
