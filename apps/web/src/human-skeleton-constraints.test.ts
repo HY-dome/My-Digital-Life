@@ -23,7 +23,9 @@ describe("XPBD skeleton distance constraints",()=>{
     ];
     const result=solveSkeletonDistanceConstraints(input,[{constraint_id:"bone",joint_a_id:"a",joint_b_id:"b",rest_length_m:1,compliance_m_per_newton:0}],{elapsed_seconds:0.01,iterations:4});
     expect(result.particles[0].position_world_m.x).toBeCloseTo(0.25,8);
-    expect(result.particles[1].position_world_m.x).toBeCloseTo(1.75,8);
+    expect(result.particles[1].position_world_m.x).toBeCloseTo(1.25,8);
+    const centerOfMass=(result.particles[0].position_world_m.x+result.particles[1].position_world_m.x/3)/(1+1/3);
+    expect(centerOfMass).toBeCloseTo(0.5,12);
   });
 
   it("does not mutate caller-owned particle positions",()=>{
