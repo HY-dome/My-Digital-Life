@@ -103,8 +103,11 @@ def _validated_hierarchy(joints: list[dict]) -> tuple[list[dict], list[dict], li
     names = set()
     roots = 0
     for index, joint in enumerate(joints):
-        if not isinstance(joint, dict) or joint.get("index") != index:
-            raise BodyKinematicsError("Joint indices must be contiguous and ordered")
+        if not isinstance(joint, dict):
+            raise BodyKinematicsError("Joint entries must be objects")
+        joint_index = joint.get("index")
+        if isinstance(joint_index, bool) or not isinstance(joint_index, int) or joint_index != index:
+            raise BodyKinematicsError("Joint indices must be contiguous and ordered integers")
         name = joint.get("name")
         if not isinstance(name, str) or not name.strip() or len(name) > 120 or name in names:
             raise BodyKinematicsError(f"Joint {index} must have a unique non-empty name")
