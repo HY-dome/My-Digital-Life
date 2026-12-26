@@ -497,7 +497,6 @@ def apply_mhr_skeleton_pose(
     local_positions = [None] * rig.joint_count
     local_rotations = [None] * rig.joint_count
     expected_global_scales = [None] * rig.joint_count
-    root_index = next(index for index, parent in enumerate(parents) if parent == -1)
     root_translation = None
     delta_rotations = {}
     for index in order:
