@@ -1330,10 +1330,15 @@ def create_body_action_plan(
         ))
         if duplicate is not None:
             raise HTTPException(status_code=409, detail="An identical body action plan already exists")
+        safety_report = _body_action_safety_report(
+            db, plan=plan, life=life, simulation=simulation, pose=pose, rig_id=rig_id,
+        )
         record = BodyActionPlanRecord(
             plan_id=str(uuid4()), entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, source_pose_revision=pose.revision,
-            plan_sha256=plan["plan_sha256"], plan=plan, status="pending",
+            plan_sha256=plan["plan_sha256"], plan=plan,
+            status="pending" if safety_report["decision"] == "cleared_for_owner_review" else "blocked",
+            safety_review=safety_report,
             created_by=owner_id, created_at=utc_now(),
         )
         db.add(record)
@@ -1343,7 +1348,7 @@ def create_body_action_plan(
             "simulation_id": simulation_id, "rig_id": rig_id,
             "source_pose_revision": record.source_pose_revision,
             "plan_sha256": record.plan_sha256, "status": record.status,
-            "plan": record.plan, "execution_started": False,
+            "plan": record.plan, "safety_review": record.safety_review, "execution_started": False,
         }
 
 
@@ -1365,7 +1370,7 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
             "plan_sha256": item.plan_sha256, "status": item.status,
             "reviewed_by": item.reviewed_by, "review_note": item.review_note,
             "resulting_pose_revision": item.resulting_pose_revision,
-            "execution_result": item.execution_result, "created_at": item.created_at,
+            "execution_result": item.execution_result, "safety_review": item.safety_review, "created_at": item.created_at,
         } for item in records]
 
 
@@ -1408,6 +1413,21 @@ def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
                 )
             except BodyActionPlanError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
+            safety_report = _body_action_safety_report(
+                db, plan=record.plan, life=life, simulation=simulation,
+                pose=pose, rig_id=record.rig_id,
+            )
+            record.safety_review = safety_report
+            if safety_report["decision"] != "cleared_for_owner_review":
+                record.status = "blocked"
+                record.reviewed_by = owner_id
+                record.review_note = "Blocked by deterministic safety gate: " + ", ".join(safety_report["reasons"])
+                record.reviewed_at = utc_now()
+                db.commit()
+                raise HTTPException(status_code=409, detail={
+                    "message": "Body action blocked by independent safety gate",
+                    "safety_review": safety_report,
+                })
         record.status = payload.decision
         record.reviewed_by = owner_id
         record.review_note = payload.note.strip()
@@ -1416,7 +1436,7 @@ def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         return {
             "plan_id": record.plan_id, "status": record.status,
             "reviewed_by": record.reviewed_by, "reviewed_at": record.reviewed_at,
-            "execution_started": False, "side_effects_performed": False,
+            "safety_review": record.safety_review, "execution_started": False, "side_effects_performed": False,
         }
 
 
@@ -1460,8 +1480,21 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                 current_pose_revision=pose.revision, simulation_status=simulation.status,
                 life_status=life.status,
             )
+            safety_report = _body_action_safety_report(
+                db, plan=record.plan, life=life, simulation=simulation,
+                pose=pose, rig_id=record.rig_id,
+            )
+            record.safety_review = safety_report
+            if safety_report["decision"] != "cleared_for_owner_review":
+                record.status = "blocked"
+                db.commit()
+                raise HTTPException(status_code=409, detail={
+                    "message": "Body action blocked by independent safety gate",
+                    "safety_review": safety_report,
+                })
             expected_revision = pose.revision
             step_results = []
+            from .ai.body_balance import BodyBalanceError, evaluate_body_balance
             for _ in range(record.plan["steps"]):
                 result = step_body_control(
                     db, entity_id=entity_id, simulation_id=record.simulation_id,
@@ -1470,9 +1503,33 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                     expected_pose_revision=expected_revision, commit=False,
                 )
                 expected_revision = result["joint_state"]["body_pose_revision"]
+                balance_result = evaluate_body_balance(
+                    db, entity_id=entity_id, simulation_id=record.simulation_id,
+                    rig_id=record.rig_id, commit=False,
+                )
+                step_pose = db.scalar(select(BodyPoseRecord).where(
+                    BodyPoseRecord.rig_id == record.rig_id,
+                    BodyPoseRecord.simulation_id == record.simulation_id,
+                    BodyPoseRecord.entity_id == entity_id,
+                    BodyPoseRecord.revision == expected_revision,
+                ))
+                step_plan = dict(record.plan)
+                step_plan["expected_pose_revision"] = expected_revision
+                step_report = _body_action_safety_report(
+                    db, plan=step_plan, life=life, simulation=simulation,
+                    pose=step_pose, rig_id=record.rig_id,
+                )
+                if balance_result["stable"] is not True or step_report["decision"] != "cleared_for_owner_review":
+                    raise BodyActionSafetyError(
+                        "Post-step safety check failed: "
+                        + ", ".join(step_report["reasons"] or ["body_balance_not_stable"])
+                    )
+                record.safety_review = step_report
                 step_results.append({
                     "body_pose_revision": expected_revision,
                     "control_status": result["control_status"],
+                    "balance_stable": balance_result["stable"],
+                    "stability_margin_m": balance_result["stability_margin_m"],
                 })
             record.status = "executed"
             record.executed_at = utc_now()
@@ -1486,7 +1543,7 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                 "external_actuators_connected": False,
             }
             db.commit()
-        except (BodyActionPlanError, JointDynamicsError, KeyError) as exc:
+        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, KeyError) as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {
