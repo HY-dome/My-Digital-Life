@@ -5,7 +5,7 @@ import { evaluateHumanGroundContacts, type HumanGroundContactParameters } from "
 import { transformBodyLocalPointToWorld, type Vector3 } from "./human-rigid-body-transform";
 import { evaluateHumanPostureStability, type SegmentMassProperty } from "./human-posture-stability";
 import { planHumanBalanceRecoveryStep, type RecoveryFootSide } from "./human-balance-recovery-step";
-import { createHumanSwingFootTrajectory } from "./human-swing-foot-trajectory";
+import { createHumanSwingFootTrajectory, type SwingFootObstacleAabb } from "./human-swing-foot-trajectory";
 
 type BaseMuscleInput=Omit<HumanMuscleSystemStepInput,"series_elastic_geometry">;
 type JointRuntime=MuscleDrivenJointRuntimeInput["joint_runtime"];
@@ -20,7 +20,7 @@ export type HumanMuscleBiomechanicsRuntimeInput=BaseMuscleInput & {
   body_mass_properties?:SegmentMassProperty[];
   body_com_velocity_world_mps?:Vector3;
   recovery_step_planning?:{support_side:RecoveryFootSide;left_foot_world_m:Vector3;right_foot_world_m:Vector3;max_step_distance_m:number;min_step_distance_m?:number};
-  recovery_step_trajectory?:{duration_seconds:number;lift_height_m:number;sample_count:number};
+  recovery_step_trajectory?:{duration_seconds:number;lift_height_m:number;sample_count:number;obstacles?:SwingFootObstacleAabb[];foot_clearance_radius_m?:number};
   ground_contact?:{parameters:HumanGroundContactParameters;gravity_direction_world?:Vector3;points:Array<{contact_id:string;segment_id:string;local_point_m:Vector3;previous_point_world_m?:Vector3}>};
 };
 
