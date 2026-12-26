@@ -313,7 +313,7 @@ export default function SensorCapturePanel({ entityId, apiFetch }: { entityId: s
 
   return (
     <section className="sensor-capture panel" aria-label="主动传感器采集">
-      <div className="panel-head"><span><Camera size={15}/> 06 / SENSOR INPUT</span><span className="live-tag">USER CONTROLLED</span></div>
+      <div className="panel-head"><span><Camera size={15}/> 06 / 传感器输入</span><span className="live-tag">用户主动控制</span></div>
       <p className="sensor-disclaimer">摄像头和麦克风都必须由你主动开启。图像或音频可分别上传到本服务的 60 秒临时缓冲区；只有再点击分析按钮才会发送给已配置的模型并保存带来源和不确定性的观察记录。音频上传前会转换为单声道 16 kHz、16-bit PCM WAV，服务端重新核验真实编码与时长。</p>
       <div className="sensor-actions">
         <button type="button" disabled={busy || mode !== "idle"} onClick={startCamera}><Camera size={14}/> 开启摄像头</button>
