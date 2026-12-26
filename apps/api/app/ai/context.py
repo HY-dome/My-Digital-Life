@@ -286,6 +286,7 @@ def build_cognition_context(
                 },
                 "balance_observation": {
                     "status": "available" if balance_frame is not None else ("configured_but_unobserved" if balance_profile else "not_configured"),
+                    "pose_revision": balance_frame.pose_revision if balance_frame else None,
                     "stable": balance_frame.stable if balance_frame else None,
                     "stability_margin_m": balance_frame.stability_margin_m if balance_frame else None,
                     "center_of_mass_xyz_m": balance_frame.center_of_mass_xyz_m if balance_frame else None,
