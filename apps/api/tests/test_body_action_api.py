@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.joint_dynamics import configure_joint_dynamics
+from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -66,6 +67,19 @@ def setup_body(headers):
             inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
             max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
         )
+        configure_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+            segments=[
+                {"joint_name": "root", "mass_kg": 8, "local_com_offset_m": [0, 0, 0]},
+                {"joint_name": "arm", "mass_kg": 2, "local_com_offset_m": [0, 0, 0]},
+            ],
+            support_joint_names=["root"], support_radius_m=0.05,
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"],
+        )
     return entity_id, simulation["simulation_id"], rig["rig_id"]
 
 
@@ -75,7 +89,7 @@ def create_plan(headers, entity_id, simulation_id, rig_id, revision=1):
         headers=headers,
         json={
             "expected_pose_revision": revision,
-            "excitations": {"arm_flexor": 0.7},
+            "excitations": {"arm_flexor": 0.2},
             "delta_seconds": 0.02,
             "steps": 3,
             "source": "owner_directed",
