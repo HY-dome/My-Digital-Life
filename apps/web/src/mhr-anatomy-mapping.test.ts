@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
-import { buildCandidateMhrAnatomyIndex, buildReviewedMhrAnatomyIndex, validateMhrAnatomyMappingSet } from "./mhr-anatomy-mapping";
+import { buildCandidateMhrAnatomyIndex, buildReviewedMhrAnatomyIndex, summarizeMhrAnatomyMappingCoverage, validateMhrAnatomyMappingSet } from "./mhr-anatomy-mapping";
 
 function rig() {
   const parents = Array.from({ length: 127 }, (_, index) => index === 0 ? -1 : index - 1);
@@ -69,5 +69,50 @@ describe("MHR anatomy mapping provenance contract", () => {
     expect(() => validateMhrAnatomyMappingSet({
       schema_version: 1, rig_joint_count: 127, mappings: [mapping({ source_license: "" })]
     }, rig())).toThrow(/缺少有效字段/);
+  });
+});
+
+describe("MHR 127-joint anatomy mapping coverage", () => {
+  it("separates reviewed coverage from candidates, rejections and missing joints", () => {
+    const result = validateMhrAnatomyMappingSet({
+      schema_version: 1, rig_joint_count: 127,
+      mappings: [
+        mapping({ rig_joint_name: "joint_12" }),
+        mapping({ rig_joint_name: "joint_13", anatomy_id: "FMA:000001", review_status: "candidate", mapping_method: "algorithmic_candidate", reviewer: null }),
+        mapping({ rig_joint_name: "joint_14", anatomy_id: "FMA:000002", review_status: "rejected" })
+      ]
+    }, rig());
+    const coverage = summarizeMhrAnatomyMappingCoverage(result, rig());
+    expect(coverage.rig_joint_count).toBe(127);
+    expect(coverage.mapped_joint_count).toBe(3);
+    expect(coverage.reviewed_joint_count).toBe(1);
+    expect(coverage.candidate_joint_count).toBe(1);
+    expect(coverage.rejected_joint_count).toBe(1);
+    expect(coverage.reviewed_mapping_count).toBe(1);
+    expect(coverage.reviewed_coverage_ratio).toBe(1 / 127);
+    expect(coverage.unmapped_joint_names).toHaveLength(124);
+    expect(coverage.unresolved_joint_names).toHaveLength(126);
+  });
+
+  it("does not mark a joint unresolved when it has at least one reviewed mapping", () => {
+    const result = validateMhrAnatomyMappingSet({
+      schema_version: 1, rig_joint_count: 127,
+      mappings: [
+        mapping({ rig_joint_name: "joint_12" }),
+        mapping({ rig_joint_name: "joint_12", anatomy_id: "FMA:000001", laterality: "left", review_status: "candidate", mapping_method: "algorithmic_candidate", reviewer: null })
+      ]
+    }, rig());
+    const coverage = summarizeMhrAnatomyMappingCoverage(result, rig());
+    expect(coverage.reviewed_joint_count).toBe(1);
+    expect(coverage.unresolved_joint_names).not.toContain("joint_12");
+  });
+
+  it("reports all joints unresolved when no provenance-backed mapping exists", () => {
+    const result = validateMhrAnatomyMappingSet({ schema_version: 1, rig_joint_count: 127, mappings: [] }, rig());
+    const coverage = summarizeMhrAnatomyMappingCoverage(result, rig());
+    expect(coverage.mapped_joint_count).toBe(0);
+    expect(coverage.reviewed_coverage_ratio).toBe(0);
+    expect(coverage.unmapped_joint_names).toHaveLength(127);
+    expect(coverage.unresolved_joint_names).toHaveLength(127);
   });
 });
