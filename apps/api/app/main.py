@@ -66,6 +66,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 32 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
+    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 16 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Body action plan request size is missing or exceeds the 16 KiB limit"})
     if request.url.path in {"/api/v1/auth/register", "/api/v1/auth/login"}:
         return await call_next(request)
 
