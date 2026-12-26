@@ -328,7 +328,12 @@ export default function App() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail ?? "Command failed");
       setLife(data as LifeState);
-      if (mhrSyncContextRef.current && (action === "STOP" || action === "PAUSE")) mhrSyncContextRef.current.enabled = false;
+      if (mhrSyncContextRef.current && (action === "STOP" || action === "PAUSE")) {
+        mhrSyncContextRef.current.enabled = false;
+        mhrPendingSkeletonRef.current = null;
+        if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
+        mhrSyncTimerRef.current = null;
+      }
       if (mhrSyncContextRef.current && action === "RESUME") mhrSyncContextRef.current.enabled = true;
       if (action === "STOP") updateActivePlanExecution(null);
       const request = { requestId, action };
