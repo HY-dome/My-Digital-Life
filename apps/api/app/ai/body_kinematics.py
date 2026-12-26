@@ -19,22 +19,29 @@ class BodyKinematicsError(ValueError):
     """Raised when an articulated body definition or pose is invalid."""
 
 
+def _finite_float(value, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BodyKinematicsError(f"{label} must contain finite numbers")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise BodyKinematicsError(f"{label} must contain finite numbers") from None
+    if not math.isfinite(number):
+        raise BodyKinematicsError(f"{label} must contain finite numbers")
+    return number
+
+
 def _finite_vector(value, length: int, label: str) -> list[float]:
     if not isinstance(value, (list, tuple)) or len(value) != length:
         raise BodyKinematicsError(f"{label} must contain exactly {length} numbers")
-    result = []
-    for component in value:
-        if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(float(component)):
-            raise BodyKinematicsError(f"{label} must contain finite numbers")
-        result.append(float(component))
-    return result
+    return [_finite_float(component, label) for component in value]
 
 
 def _normalize_quaternion(value, label: str) -> list[float]:
     q = _finite_vector(value, 4, label)
     norm = math.sqrt(sum(v * v for v in q))
-    if norm < 1e-8:
-        raise BodyKinematicsError(f"{label} cannot be a zero quaternion")
+    if not math.isfinite(norm) or norm < 1e-8:
+        raise BodyKinematicsError(f"{label} must have a finite, non-zero norm")
     return [v / norm for v in q]
 
 
@@ -112,10 +119,10 @@ def _validated_hierarchy(joints: list[dict]) -> tuple[list[dict], list[dict], li
             raise BodyKinematicsError(f"Joint {name} rest offset exceeds 100 meters")
         parents.append(parent)
         hierarchy.append({"index": index, "name": name, "parent_index": parent})
-        local_scale = joint.get("local_scale", 1.0)
-        if isinstance(local_scale, bool) or not isinstance(local_scale, (int, float)) or not math.isfinite(float(local_scale)) or not 0.001 <= float(local_scale) <= 1000:
+        local_scale = _finite_float(joint.get("local_scale", 1.0), f"Joint {name} local_scale")
+        if not 0.001 <= local_scale <= 1000:
             raise BodyKinematicsError(f"Joint {name} local_scale must be finite and within bounds")
-        rest_pose.append({"local_position_m": position, "local_rotation_xyzw": rotation, "local_scale": float(local_scale)})
+        rest_pose.append({"local_position_m": position, "local_rotation_xyzw": rotation, "local_scale": local_scale})
     if roots != 1:
         raise BodyKinematicsError("A body rig must have exactly one root")
     state = [0] * len(joints)
