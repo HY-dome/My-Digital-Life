@@ -25,7 +25,7 @@ WebSocket event streaming and a complete continuously running life scheduler rem
 
 The MHR runtime returns parameter metadata, native topology, deformed vertices and global skeleton transforms. The browser's native MHR surface path uses the runtime topology to create and guard its geometry; it must not apply a second skinning pass to vertices that MHR has already deformed.
 
-The API's body-kinematics service can register an MHR global skeleton as a local rig. A validated frame-ingestion adapter can then convert later MHR global frames into local pose deltas and persist them as sandbox body poses. This adapter rejects mismatched joint identity/hierarchy, unsupported scale changes and changed parent-relative bone offsets. It is a constrained integration path, not a general-purpose retargeter.
+The API exposes authenticated sandbox simulation and agent-object creation, MHR rig registration, and revision-guarded frame-ingestion routes. The body-kinematics adapter converts later MHR global frames into local pose deltas and persists them as sandbox body poses. It rejects mismatched joint identity/hierarchy, unsupported scale changes and changed parent-relative bone offsets. It is a constrained integration path, not a general-purpose retargeter. The browser viewport is not yet wired to automatically create this session or persist frames.
 
 The generic LBS/BVH pipeline is separate: it requires explicit bind/current transforms and per-vertex influences. It must not be layered over already-deformed MHR output.
 
