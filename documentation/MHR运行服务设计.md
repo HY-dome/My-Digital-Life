@@ -152,3 +152,8 @@ MHR 骨架线框每帧只消费全局关节坐标和父子索引，不需要把 
 ### GPU 缓冲区数值可表示性
 
 MHR 全局骨架校验不仅要求坐标、四元数和缩放为有限数值，还要求每个向量分量以及统一缩放可由 IEEE-754 Float32 表示。Three.js 诊断线框使用 `Float32Array` 作为顶点缓冲；仅检查 `Number.isFinite` 不能阻止一个极大的有限 JavaScript Number 在写入 Float32 时溢出为 Infinity。元组校验逐个检查固定长度的每个索引，避免 JavaScript 稀疏数组被 `Array.prototype.every` 跳过。该边界是图形缓冲数值安全要求，不是人体坐标的生理范围。
+
+
+### 资产派生的完整 rig 层级元数据
+
+当 MHR 模型资产成功加载后，`/api/v1/metadata` 现在同时导出 rig 骨架清单：关节原始名称、稳定索引、父索引/父名称、直接子关节索引和从唯一根节点计算的层级深度。层级关系直接来自上游 MHR `character_torch.skeleton.joint_names` 与 `joint_parents`，不通过姿态参数名称猜测，也不重排原始索引。服务端用迭代队列计算深度，并确认全部 127 个关节均连接到根节点。未加载资产时，`rig_skeleton_available` 为 false，关节清单为空。该清单描述的是模型 rig 拓扑，不等同于经过医学验证的人体解剖名称、骨骼组织或关节活动度；后续解剖映射必须以实际资产标签、上游文档和专业资料交叉核验。
