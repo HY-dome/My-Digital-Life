@@ -54,10 +54,12 @@
 - [ ] Bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angles/velocities and pose updates (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
 - [ ] Balance, contact, and manipulation experiments
+- [ ] MHR global-frame ingestion into a registered sandbox rig with joint/hierarchy/offset/scale validation (implementation committed; CI verification pending)
+- [ ] Verify real MHR asset inference and browser deformation using license-approved assets (assets not bundled; runtime verification pending)
 
 ## v0.6.0 — Perception and speech
-- Voice input/output and perception interfaces
-- User-visible permission and recording controls
+- [ ] Voice input/output and perception interfaces (basic browser voice command adapter implemented; broader speech/perception verification pending)
+- [ ] User-visible permission and recording controls (partial controls exist; end-to-end privacy/permission review pending)
 
 ## v0.7.0 — Learning
 - Skill library, episodic recall, evaluation and rollback
