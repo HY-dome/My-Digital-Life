@@ -54,7 +54,7 @@
 - [ ] Bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angles/velocities and pose updates (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
 - [ ] Balance, contact, and manipulation experiments
-- [ ] Authenticated sandbox setup, MHR rig registration and revision-guarded global-frame ingestion (simulation/object/MHR APIs committed; CI verification pending; browser transport pending)
+- [ ] Authenticated sandbox bootstrap and revision-guarded MHR skeleton snapshot synchronization from the browser (implementation committed; CI/build/end-to-end verification pending)
 - [ ] Verify real MHR asset inference and browser deformation using license-approved assets (assets not bundled; runtime verification pending)
 
 ## v0.6.0 — Perception and speech
