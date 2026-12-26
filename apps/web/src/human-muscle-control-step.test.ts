@@ -29,4 +29,14 @@ describe("coordinated muscle activation simulation step", () => {
       { muscle_id: "extensor", activation: 0, parameters: { activation_time_constant_seconds: 0.04, deactivation_time_constant_seconds: 0.06 } }
     ], 0.01)).toThrow(/数量不一致/);
   });
+  it("rejects duplicate muscle targets and non-finite or out-of-range excitation", () => {
+    expect(() => advanceCoordinatedMuscleActivations({ ...coordination, excitation_targets: [coordination.excitation_targets[0], coordination.excitation_targets[0]] }, [
+      { muscle_id: "flexor", activation: 0, parameters: { activation_time_constant_seconds: 0.04, deactivation_time_constant_seconds: 0.06 } },
+      { muscle_id: "extensor", activation: 0, parameters: { activation_time_constant_seconds: 0.04, deactivation_time_constant_seconds: 0.06 } }
+    ], 0.01)).toThrow(/不能为空或重复/);
+    expect(() => advanceCoordinatedMuscleActivations({ ...coordination, excitation_targets: [{ ...coordination.excitation_targets[0], excitation: 1.2 }] }, [
+      { muscle_id: "flexor", activation: 0, parameters: { activation_time_constant_seconds: 0.04, deactivation_time_constant_seconds: 0.06 } },
+      { muscle_id: "extensor", activation: 0, parameters: { activation_time_constant_seconds: 0.04, deactivation_time_constant_seconds: 0.06 } }
+    ], 0.01)).toThrow(/兴奋目标/);
+  });
 });
