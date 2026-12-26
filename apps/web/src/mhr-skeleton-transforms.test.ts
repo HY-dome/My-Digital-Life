@@ -24,6 +24,16 @@ describe("MHR global skeleton validation", () => {
     expect(validateMhrGlobalSkeleton(value)).toBeUndefined();
     expect(() => validateMhrGlobalSkeleton({ ...value, joint_count: 3 }))
       .toThrow(/inconsistent/);
+    const oversized = Array.from({ length: 513 }, (_, index) => ({
+      index,
+      name: `joint_${index}`,
+      parent_index: index === 0 ? -1 : index - 1,
+      global_position_m: [0, 0, 0] as [number, number, number],
+      global_rotation_xyzw: identity,
+      global_scale: 1
+    }));
+    expect(() => validateMhrGlobalSkeleton(skeleton(oversized)))
+      .toThrow(/inconsistent/);
   });
 });
 
