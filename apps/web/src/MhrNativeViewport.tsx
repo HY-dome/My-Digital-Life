@@ -1007,7 +1007,7 @@ export default function MhrNativeViewport({
   return (
     <div className="human-viewport">
       <div className="human-canvas" ref={hostRef} />
-      {surfaceReady && surfaceBoundsAudit && <div className="mhr-skeleton-bounds-audit" role="status" aria-live="polite">骨架/网格边界：{surfaceBoundsAudit.withinExpandedBoundsCount}/{surfaceBoundsAudit.jointCount} · 容差 ±{(surfaceBoundsAudit.toleranceMeters * 1000).toFixed(0)} mm · 最大越界 { (surfaceBoundsAudit.maxOutsideDistanceMeters * 1000).toFixed(0) } mm</div>}
+      {surfaceReady && surfaceBoundsAudit && <div className="mhr-skeleton-bounds-audit" role="status" aria-live="polite">空间范围粗检（非贴合评分）：{surfaceBoundsAudit.withinExpandedBoundsCount}/{surfaceBoundsAudit.jointCount} · { (surfaceBoundsAudit.coverageRatio * 100).toFixed(1) }% · 容差 ±{(surfaceBoundsAudit.toleranceMeters * 1000).toFixed(0)} mm · 超容差最大距离 { (surfaceBoundsAudit.maxOutsideDistanceMeters * 1000).toFixed(0) } mm</div>}
       {surfaceReady && <button className="mhr-skeleton-toggle" aria-pressed={showSkeletonOverlay} onClick={() => setShowSkeletonOverlay((current) => {
         const next = !current;
         showSkeletonOverlayRef.current = next;
