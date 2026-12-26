@@ -108,6 +108,14 @@ The read-only cognition context now adds a bounded `digital-life.body-perception
 
 ## Bounded body action planning (preview only)
 
-`build_body_action_plan` accepts a structured map of configured muscle IDs to normalized excitation values, a bounded step count and timestep, and the expected persisted pose revision. It rejects unknown muscles, non-finite values, out-of-range excitation, excessive duration, and malformed identity/revision inputs. The canonical plan is hashed so a later review can be bound to the exact proposal rather than to mutable free text.
+`build_body_action_plan` accepts a structured map of configured muscle names to normalized excitation values, a bounded step count and timestep, and the expected persisted pose revision. It rejects unknown muscles, non-finite values, out-of-range excitation, excessive duration, and malformed identity/revision inputs. The canonical plan is hashed so a later review can be bound to the exact proposal rather than to mutable free text.
 
 `verify_body_action_approval` checks the exact plan hash, current pose revision, and active life/simulation state. It deliberately returns `execution_authorized: false`: this stage creates and validates proposals only. It does not call `step_body_control`, mutate body state, or connect to hardware. A subsequent execution layer must persist an owner/reviewer decision, revalidate ownership and pause/stop state under transaction lock, recheck the source revision, and only then call the sandbox controller. LLM text is not accepted as an actuator command.
+
+## Persisted body action review and sandbox execution
+
+The authenticated body-action API now persists each exact plan and its SHA-256 digest against one life, simulation, rig, and source pose revision. Only the owning account can create, review, inspect, or execute its plans. Review is one-time and records the owner identity, decision, note, and timestamp. Approval does not start execution.
+
+A separate execute request must repeat the approved plan digest. The API locks the life, plan, and simulation rows, rejects PAUSED/STOPPED life state, requires autonomy to remain disabled, revalidates the digest and current pose revision, and then advances the sandbox muscle/joint controller for the bounded number of fixed steps. The body-control service supports a caller-owned transaction so all steps and the final plan status commit together; a failure rolls the batch back. A plan can execute only once. The response records each resulting pose revision and explicitly states that no external actuator is connected.
+
+This remains a low-level, owner-directed muscle-excitation experiment, not an autonomous gait planner or validated human motor controller. The configured muscle and joint profiles must exist, and the physical approximations documented above still apply. No automatic cognition proposal is granted execution authority.
