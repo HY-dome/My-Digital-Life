@@ -414,3 +414,37 @@ def test_resume_rejects_pose_changed_while_paused(monkeypatch):
         stored = db.query(BodyActionPlanRecord).filter_by(plan_id=plan["plan_id"]).one()
     assert stored.status == "failed"
     assert stored.execution_result["interruption"] == "stale_checkpoint"
+
+
+
+def test_life_pause_interlock_blocks_checkpoint_continuation(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-life-pause-checkpoint")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    plan = created.json()
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert reviewed.status_code == 200
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert started.status_code == 200
+    paused_life = client.post(
+        f"/api/v1/life/{entity_id}/commands",
+        headers=headers, json={"action": "PAUSE"},
+    )
+    assert paused_life.status_code == 200
+    blocked = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
+        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert blocked.status_code == 409
+    with SessionLocal() as db:
+        stored = db.query(BodyActionPlanRecord).filter_by(plan_id=plan["plan_id"]).one()
+    assert stored.status == "running"
+    assert stored.execution_step == 1
