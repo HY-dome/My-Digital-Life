@@ -44,7 +44,7 @@ export function validateMhrRigMetadata(value: unknown): MhrRigMetadata {
   for (let index = 0; index < 127; index += 1) {
     const raw = value.rig_joints[index];
     if (!record(raw) || raw.index !== index || typeof raw.name !== "string" ||
-        raw.name.length === 0 || names.has(raw.name) ||
+        raw.name.trim().length === 0 || names.has(raw.name) ||
         !Number.isInteger(raw.parent_index) ||
         (raw.parent_index as number) < -1 || (raw.parent_index as number) >= 127 ||
         raw.parent_index === index || !Array.isArray(raw.child_indices) ||
