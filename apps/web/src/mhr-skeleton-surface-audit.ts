@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { validateMhrGlobalSkeleton, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 export type MhrSkeletonSurfaceBoundsAudit = {
   jointCount: number;
@@ -21,7 +21,7 @@ export function auditMhrSkeletonSurfaceBounds(
   relativeTolerance = 0.02,
   minimumToleranceMeters = 0.005
 ): MhrSkeletonSurfaceBoundsAudit {
-  mhrGlobalSkeletonToLocal(skeleton);
+  validateMhrGlobalSkeleton(skeleton);
   if (!(meshBounds instanceof THREE.Box3) || meshBounds.isEmpty()) {
     throw new Error("MHR surface bounds must be a non-empty Box3");
   }
