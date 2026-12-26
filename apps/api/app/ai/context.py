@@ -1,4 +1,4 @@
-"""Deterministic, provenance-aware context assembly for cognitive agents."""
+"""为认知智能体组装确定性、可追溯来源的上下文。"""
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,7 +8,7 @@ from .memory_retrieval import retrieve_hybrid_memories
 
 
 class CognitionContextError(ValueError):
-    """Raised when context cannot be safely assembled for a life entity."""
+    """当无法为某个生命实体安全组装上下文时抛出。"""
 
 
 def build_cognition_context(
@@ -22,7 +22,7 @@ def build_cognition_context(
     embedding_provider: str | None = None,
     embedding_model: str | None = None,
 ) -> dict:
-    """Build a read-only context snapshot scoped to exactly one life entity."""
+    """构建严格限定于单个生命实体的只读上下文快照。"""
     if not objective.strip() or len(objective) > 2000:
         raise CognitionContextError("Objective must contain 1 to 2000 characters")
     if not 1 <= memory_limit <= 12 or not 1 <= goal_limit <= 12:
