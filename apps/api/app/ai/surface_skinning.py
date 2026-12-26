@@ -1,7 +1,6 @@
-"""Explicit linear-blend skinning for sandbox triangle surfaces.
+"""用于沙盒三角表面的显式线性混合蒙皮。
 
-Inputs must share one meter-space model coordinate frame. This module does
-not infer weights, bind poses, joint correspondence, or anatomical validity.
+所有输入必须共享同一个米制模型坐标系。本模块不会推断权重、绑定姿态、关节对应关系或解剖学有效性。
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from app.ai.surface_collision import (
 
 
 class SurfaceSkinningError(ValueError):
-    """Raised when skinning inputs or transforms are inconsistent."""
+    """当蒙皮输入或变换之间不一致时抛出。"""
 
 
 def _quaternion(value, label: str) -> tuple[float, float, float, float]:
@@ -85,12 +84,9 @@ def skin_surface_linear_blend(
     bind_global_transforms: list[dict],
     current_global_transforms: list[dict],
 ) -> TriangleMeshSurface:
-    """Deform a bind-pose surface using explicit per-vertex joint weights.
+    """使用显式逐顶点关节权重对绑定姿态表面进行形变。
 
-    Each influence is {"joint": name, "weight": nonnegative_number}. Bind and
-    current transform records use global_position_m, global_rotation_xyzw and
-    global_scale. Influence weights must sum to one per vertex. The operation
-    uses conventional linear-blend skinning in a shared model coordinate frame.
+    每项影响记录的结构为 {"joint": name, "weight": nonnegative_number}。绑定和当前变换记录使用 global_position_m、global_rotation_xyzw 和 global_scale。每个顶点的影响权重之和必须为 1。此操作在共享模型坐标系中使用常规线性混合蒙皮。
     """
     if not isinstance(bind_surface, TriangleMeshSurface):
         raise SurfaceSkinningError("bind_surface must be a validated TriangleMeshSurface")
@@ -147,11 +143,9 @@ def skin_surface_and_refit_bvh(
     current_global_transforms: list[dict],
     bind_bvh,
 ):
-    """Skin a surface and refit its matching BVH as one validated operation.
+    """将表面蒙皮与匹配的 BVH 重拟合组合为一次经过校验的操作。
 
-    The supplied BVH must have been built from this exact bind surface. This
-    prevents accidentally applying a hierarchy from another mesh that merely
-    happens to share the same triangle indices.
+    提供的 BVH 必须由这个完全相同的绑定表面构建。这样可以避免误用另一个网格的层级结构；即使两个网格恰好拥有相同的三角形索引，也不能据此认为它们相同。
     """
     from app.ai.surface_bvh import (
         TriangleMeshBVH,
