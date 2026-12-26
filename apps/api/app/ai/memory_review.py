@@ -84,8 +84,14 @@ def review_memory_candidate(
     for source in sources:
         if source.memory_type != "episodic" or source.is_archived:
             raise MemoryReviewError("Source evidence is no longer eligible")
-        if source.expires_at is not None and source.expires_at <= now:
-            raise MemoryReviewError("Source evidence has expired")
+        if source.expires_at is not None:
+            # SQLite may return timezone-aware columns as naive datetimes.
+            # Treat persisted naive values as UTC before comparing with now.
+            expires_at = source.expires_at
+            if expires_at.tzinfo is None or expires_at.utcoffset() is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
+            if expires_at <= now:
+                raise MemoryReviewError("Source evidence has expired")
         if _fingerprint(source.content) != candidate.fingerprint:
             raise MemoryReviewError("Source evidence no longer matches the candidate")
     if _fingerprint(candidate.content) != candidate.fingerprint:

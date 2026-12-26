@@ -220,7 +220,7 @@ def test_mhr_registry_rejects_malformed_or_oversized_motion_documents(monkeypatc
     assert rejected.status_code == 422
 
     oversized_number = json.loads(_mhr_registry_document())
-    oversized_number["bindings"]["WAVE"]["clip"]["keyframes"][0]["timeMs"] = 10 ** 10000
+    oversized_number["bindings"]["WAVE"]["clip"]["keyframes"][0]["timeMs"] = 10 ** 400
     huge = client.put(
         f"/api/v1/life/{entity_id}/action-registries",
         headers=headers,

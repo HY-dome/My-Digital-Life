@@ -108,8 +108,10 @@ def record_observation(
         SimulationSessionRecord.simulation_id == simulation_id,
         SimulationSessionRecord.entity_id == entity_id,
     ))
-    if session is None or session.status != "running":
+    if session is None:
         raise SimulationWorldError("A running simulation owned by this life is required")
+    if session.status != "running":
+        raise SimulationWorldError(f"Invalid simulation transition: {session.status} -> observation")
     if subject_object_id is not None:
         obj = db.scalar(select(WorldObjectRecord).where(
             WorldObjectRecord.object_id == subject_object_id,
