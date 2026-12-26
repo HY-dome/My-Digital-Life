@@ -46,7 +46,8 @@ def verify_assets(assets_dir: Path, max_vertex_count: int = 1_000_000) -> dict[s
     assets_dir = assets_dir.resolve()
     if max_vertex_count < 1:
         raise ValueError("max_vertex_count must be positive")
-    required = (assets_dir / "rig.npz", assets_dir / "lod1.npz")
+    # The pinned upstream downloader places this license notice beside the converted NPZ files.
+    required = (assets_dir / "rig.npz", assets_dir / "lod1.npz", assets_dir / "LICENSE.txt")
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise FileNotFoundError("Missing MHR LOD 1 asset files: " + ", ".join(missing))
@@ -80,6 +81,11 @@ def verify_assets(assets_dir: Path, max_vertex_count: int = 1_000_000) -> dict[s
         "upstream_commit": UPSTREAM_COMMIT,
         "asset_lod": 1,
         "asset_directory": str(assets_dir),
+        "asset_license_notice": {
+            "file": "LICENSE.txt",
+            "sha256": sha256_file(assets_dir / "LICENSE.txt"),
+            "note": "Retain and review this upstream notice; its presence and hash do not independently establish redistribution rights.",
+        },
         "assets": {
             path.name: {
                 "size_bytes": path.stat().st_size,
@@ -99,6 +105,7 @@ def verify_assets(assets_dir: Path, max_vertex_count: int = 1_000_000) -> dict[s
         "limitations": [
             "A successful neutral-pose inference does not establish visual or anatomical quality.",
             "Asset hashes establish local file identity, not legal redistribution permission.",
+            "The upstream LICENSE.txt notice is recorded for review; this preflight does not interpret or approve its terms.",
             "No model weights or generated assets are copied into the repository by this tool.",
         ],
     }
