@@ -55,7 +55,7 @@
 - [ ] Bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angles/velocities and pose updates (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
 - [ ] Bounded muscle-excitation action previews with exact-plan hash and revision-gated approval checks (implementation and tests committed; CI/runtime verification pending)
-- [ ] Owner-scoped persistent body action plans, one-time review, revision-guarded sandbox execution, and atomic multi-step body control (implementation committed; CI/runtime verification pending)
+- [ ] Owner-scoped persistent body action plans, one-time review, revision-guarded sandbox execution, atomic multi-step body control, and provenance-aware cognition feedback (implementation committed; CI/runtime verification pending)
 - [ ] Balance, contact, and manipulation experiments
 - [ ] Authenticated sandbox bootstrap and revision-guarded MHR skeleton snapshot synchronization from the browser (implementation committed; CI/build/end-to-end verification pending)
 - [ ] Verify real MHR asset inference and browser deformation using license-approved assets (assets not bundled; runtime verification pending)
