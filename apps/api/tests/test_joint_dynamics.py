@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import BodyKinematicsError, _finite_vector, _normalize_quaternion, _validated_hierarchy, apply_body_pose, register_body_rig
 from app.ai import joint_dynamics
-from app.ai.joint_dynamics import JointDynamicsError, _triple, configure_joint_dynamics, step_body_control
+from app.ai.joint_dynamics import JointDynamicsError, _triple, configure_joint_dynamics, step_body_control, step_joint_dynamics
 from app.ai.muscle_dynamics import MuscleDynamicsError, _bounded_number, _vector, configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_polyline_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
@@ -767,5 +767,13 @@ def test_body_control_rejects_oversized_integer_timestep_before_database_access(
                 simulation_id="simulation",
                 rig_id="rig",
                 excitations={},
+                delta_seconds=10 ** 1000,
+            )
+        with pytest.raises(JointDynamicsError, match="finite"):
+            step_joint_dynamics(
+                db,
+                entity_id="entity",
+                simulation_id="simulation",
+                rig_id="rig",
                 delta_seconds=10 ** 1000,
             )
