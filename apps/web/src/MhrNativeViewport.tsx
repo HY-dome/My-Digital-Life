@@ -10,6 +10,7 @@ import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } fro
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
+import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -133,6 +134,8 @@ export default function MhrNativeViewport({
   const [expressions, setExpressions] = useState<string[]>([]);
   const [modelFamily, setModelFamily] = useState("");
   const [rigJointCount, setRigJointCount] = useState(0);
+  const [jointInspection, setJointInspection] = useState<MhrJointInspection[]>([]);
+  const [selectedJointIndex, setSelectedJointIndex] = useState(0);
   const [selectedExpression, setSelectedExpression] = useState("");
   const [identityCoefficients, setIdentityCoefficients] = useState<number[]>(Array(45).fill(0));
   const [selectedIdentityIndex, setSelectedIdentityIndex] = useState(0);
@@ -145,6 +148,7 @@ export default function MhrNativeViewport({
   const [selectedPoseIndex, setSelectedPoseIndex] = useState(0);
   const [poseValue, setPoseValue] = useState(0);
   const [poseCoefficients, setPoseCoefficients] = useState<number[]>(Array(204).fill(0));
+  const selectedJointInspection = jointInspection[selectedJointIndex] ?? null;
   const [surfaceReady, setSurfaceReady] = useState(false);
   const [safetyState, setSafetyState] = useState<"ready" | "paused" | "stopped">("ready");
   const [applyingExpression, setApplyingExpression] = useState(false);
@@ -239,6 +243,8 @@ export default function MhrNativeViewport({
     setExpressions([]);
     setModelFamily("");
     setRigJointCount(0);
+    setJointInspection([]);
+    setSelectedJointIndex(0);
     setPoseParameters([]);
     setPoseLimits([]);
     setPoseCoefficients(Array(204).fill(0));
@@ -294,6 +300,8 @@ export default function MhrNativeViewport({
         }
         setModelFamily(metadata.model_family);
         setRigJointCount(rigMetadata.rig_joint_count);
+        setJointInspection(buildMhrJointInspection(rigMetadata, poses));
+        setSelectedJointIndex(0);
         setExpressions(metadata.face_expression_names as string[]);
         setSelectedExpression((metadata.face_expression_names as string[])[0]);
         setIdentityRange(identityRange as { min: number; max: number });
@@ -1057,6 +1065,32 @@ export default function MhrNativeViewport({
             )
           ).join("；") || "未检测到直接变换通道影响"}</small>
           <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
+        </section>}
+
+        {jointInspection.length === 127 && <section className="mhr-motion-control mhr-joint-inspector">
+          <label htmlFor="mhr-joint-inspector">骨架关节检查器</label>
+          <small>按 MHR 原始 rig 索引检查父子层级和模型参数影响。关节名称沿用上游标识，不自动赋予医学解剖含义。</small>
+          <select id="mhr-joint-inspector" value={selectedJointIndex} onChange={(event) => setSelectedJointIndex(Number(event.target.value))}>
+            {jointInspection.map((joint) => <option key={joint.index} value={joint.index}>
+              {String(joint.index).padStart(3, "0")} · {joint.name} · 深度 {joint.depth}
+            </option>)}
+          </select>
+          {selectedJointInspection && <>
+            <small>父关节：{selectedJointInspection.parent ?? "根节点"}</small>
+            <small>直接子节点：{selectedJointInspection.children.join("、") || "无"}</small>
+            <small>祖先路径：{selectedJointInspection.ancestors.join(" → ") || "根节点"}</small>
+            <small>后代数量：{selectedJointInspection.descendants.length} · 子树节点：{selectedJointInspection.subtree_joint_count}</small>
+            <small>直接受影响的姿态参数：{selectedJointInspection.pose_parameter_influences.length}</small>
+            {selectedJointInspection.pose_parameter_influences.slice(0, 12).map((influence) => <div className="mhr-motion-keyframe" key={influence.parameter_index}>
+              <span>{String(influence.parameter_index + 1).padStart(3, "0")} · {influence.parameter_name}</span>
+              <small>{influence.channels.map((channel) => `${MHR_TRANSFORM_CHANNEL_LABELS[channel.channel]} ${channel.coefficient >= 0 ? "+" : ""}${channel.coefficient.toFixed(3)}`).join(" · ")}</small>
+              <button type="button" onClick={() => {
+                setSelectedPoseIndex(influence.parameter_index);
+                setPoseValue(poseCoefficients[influence.parameter_index] ?? 0);
+              }} disabled={poseParameters.length !== 204 || safetyState !== "ready" || applyingPose || applyingExpression || applyingIdentity}>查看参数</button>
+            </div>)}
+            {selectedJointInspection.pose_parameter_influences.length > 12 && <small>仅显示前 12 项；共 {selectedJointInspection.pose_parameter_influences.length} 项。</small>}
+          </>}
         </section>}
 
         {poseParameters.length === 204 && <section className="mhr-motion-control">
