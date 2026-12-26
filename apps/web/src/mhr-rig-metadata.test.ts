@@ -63,7 +63,7 @@ describe("validateMhrRigMetadata", () => {
     expect(() => validateMhrRigMetadata(value)).toThrow(/inconsistent rig topology/);
   });
 
-  it("rejects duplicate names and invalid parent indices", () => {
+  it("rejects whitespace-only joint names", () => {\n    const value = metadata();\n    value.rig_joints[7].name = "   ";\n    expect(() => validateMhrRigMetadata(value)).toThrow(/invalid rig joint metadata/);\n  });\n\n  it("rejects duplicate names and invalid parent indices", () => {
     const duplicate = metadata();
     duplicate.rig_joints[1].name = duplicate.rig_joints[0].name;
     expect(() => validateMhrRigMetadata(duplicate)).toThrow(/invalid rig joint metadata/);
