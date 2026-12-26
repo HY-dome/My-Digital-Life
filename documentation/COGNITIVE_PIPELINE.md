@@ -155,7 +155,7 @@ The persisted status set is `pending`, `approved`, `running`, `paused`, `execute
 
 ## Deterministic cognition proposal safety review
 
-After the planner agent returns its typed proposal, CognitionService runs digital-life.cognition-action-safety.v1 before invoking the safety agent. The report is persisted into the cognition cycle context snapshot and passed directly to the safety agent, which must explain its evidence and cannot override the deterministic decision.
+After the planner agent returns its typed proposal, CognitionService runs digital-life.cognition-action-safety.v1 before invoking the safety agent. The report is persisted into the cognition cycle context snapshot, cryptographically bound to the canonical planner-proposal JSON digest, and passed directly to the safety agent, which must explain its evidence and cannot override the deterministic decision. Draft-plan conversion recomputes and verifies that digest so a report cannot be reused for a substituted proposal.
 
 The gate blocks unsupported actions, invalid proposal contracts, inactive life states, and enabled autonomy. Body-motion proposals additionally require an active simulation, an articulated body observation, and a balance observation whose pose revision exactly matches the observed body pose. The balance estimate must be stable and have at least a 1 cm margin. Missing or stale evidence yields needs_more_observation; an observed instability or invalid action yields blocked.
 
