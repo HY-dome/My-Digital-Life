@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { validateMhrGlobalSkeleton, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 export class MhrSkeletonOverlay {
   readonly group = new THREE.Group();
@@ -14,7 +14,7 @@ export class MhrSkeletonOverlay {
   private disposed = false;
 
   constructor(skeleton: MhrGlobalSkeleton) {
-    mhrGlobalSkeletonToLocal(skeleton);
+    validateMhrGlobalSkeleton(skeleton);
     this.jointNames = skeleton.joints.map((joint) => joint.name);
     this.parentIndices = skeleton.joints.map((joint) => joint.parent_index);
     this.pointPositions = new Float32Array(skeleton.joints.length * 3);
