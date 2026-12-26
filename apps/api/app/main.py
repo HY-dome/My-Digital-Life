@@ -25,7 +25,7 @@ from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -2569,6 +2569,24 @@ def create_plan_from_cognition_proposal(entity_id: str, proposal_id: str):
             raise HTTPException(status_code=409, detail="Planner proposal is not complete")
         if planner.review_status != "approved":
             raise HTTPException(status_code=409, detail="Planner proposal requires owner approval")
+
+        cycle = db.get(AgentCycleRecord, planner.cycle_id)
+        deterministic_review = (
+            cycle.context_snapshot.get("deterministic_safety_review")
+            if cycle is not None and isinstance(cycle.context_snapshot, dict)
+            else None
+        )
+        if (
+            not isinstance(deterministic_review, dict)
+            or deterministic_review.get("schema") != "digital-life.cognition-action-safety.v1"
+            or deterministic_review.get("decision") != "cleared_for_owner_review"
+            or deterministic_review.get("plan_creation_authorized") is not True
+            or deterministic_review.get("execution_authorized") is not False
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="A passing deterministic cognition safety review is required before draft-plan creation",
+            )
 
         safety = db.scalar(
             select(AgentProposalRecord)
