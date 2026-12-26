@@ -37,6 +37,9 @@ jobs:
           node-version: "20"
       - run: npm install
         working-directory: apps/web
+      - name: Audit web dependency vulnerabilities
+        run: npm audit --audit-level=moderate
+        working-directory: apps/web
       - run: npm run test
         working-directory: apps/web
       - run: npm run build
