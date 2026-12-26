@@ -3,6 +3,7 @@ import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, Rotat
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
 
@@ -42,6 +43,7 @@ export default function App() {
   const [bootstrapToken, setBootstrapToken] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [life, setLife] = useState<LifeState | null>(null);
+  const [skeletonSyncKey, setSkeletonSyncKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
   const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
@@ -50,6 +52,17 @@ export default function App() {
   const activePlanExecutionRef = useRef<ActivePlanExecution | null>(null);
   const executionSyncRef = useRef<Promise<void>>(Promise.resolve());
   const registryRevisionRef = useRef<Record<string, number>>({});
+  const mhrSyncContextRef = useRef<{
+    entityId: string;
+    simulationId: string;
+    objectId: string;
+    rigId: string | null;
+    revision: number;
+  } | null>(null);
+  const mhrSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mhrPendingSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
+  const mhrSyncTimerRef = useRef<number | null>(null);
+  const mhrLastPersistedAtRef = useRef(0);
 
   function updateActivePlanExecution(value: ActivePlanExecution | null) {
     activePlanExecutionRef.current = value;
@@ -154,6 +167,11 @@ export default function App() {
     } finally {
       setApiToken("");
       setLife(null);
+      setSkeletonSyncKey(null);
+      mhrSyncContextRef.current = null;
+      mhrPendingSkeletonRef.current = null;
+      if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
+      mhrSyncTimerRef.current = null;
       setActionRequest(null);
       setPlans([]);
       updateActivePlanExecution(null);
@@ -169,7 +187,43 @@ export default function App() {
       const state = await response.json() as LifeState;
       setLife(state);
       setPlans([]);
-      setMessage("数字生命实例已创建；自主模式保持关闭");
+      setMessage("数字生命实例已创建；正在初始化独立仿真环境");
+      const simulationResponse = await apiFetch(`/api/v1/life/${state.entity_id}/simulations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scene_name: "digital-life-primary",
+          seed: Math.trunc(Date.now() % 2147483647),
+          world_state: { schema: "digital-life.sandbox.v1", coordinate_units: "meters" }
+        })
+      });
+      const simulation = await simulationResponse.json();
+      if (!simulationResponse.ok) throw new Error(simulation.detail ?? "仿真环境创建失败");
+      const objectResponse = await apiFetch(
+        `/api/v1/life/${state.entity_id}/simulations/${simulation.simulation_id}/objects`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: "agent",
+            name: "primary-digital-human",
+            properties: { source: "mhr-native-runtime", control: "sandbox-only" },
+            position: { x: 0, y: 0, z: 0 }
+          })
+        }
+      );
+      const agent = await objectResponse.json();
+      if (!objectResponse.ok) throw new Error(agent.detail ?? "数字人仿真实体创建失败");
+      mhrSyncContextRef.current = {
+        entityId: state.entity_id,
+        simulationId: simulation.simulation_id as string,
+        objectId: agent.object_id as string,
+        rigId: null,
+        revision: 0
+      };
+      mhrLastPersistedAtRef.current = 0;
+      setSkeletonSyncKey(simulation.simulation_id as string);
+      setMessage("仿真环境已就绪；等待 MHR 骨骼注册与姿态同步");
       const planResponse = await apiFetch("/api/v1/life/" + state.entity_id + "/plans");
       if (planResponse.ok) setPlans(await planResponse.json() as PlanItem[]);
     } catch {
@@ -400,7 +454,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} />
           </Suspense>
           <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
         </div>
