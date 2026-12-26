@@ -1,4 +1,4 @@
-"""Deterministic review of high-level cognition proposals.
+"""对高层认知提案进行确定性审查。
 
 This is an evidence gate for draft-plan creation, not an execution authority.
 Physical actions remain subject to the separate body-action gate and owner approval.
@@ -55,7 +55,7 @@ def evaluate_cognition_action_safety(
     proposal: dict[str, Any], *, context: dict[str, Any],
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Return a fail-closed evidence report for a planner proposal."""
+    """为规划提案生成失败关闭的证据审查报告。"""
     now = now or datetime.now(timezone.utc)
     blockers: list[str] = []
     missing: list[str] = []
