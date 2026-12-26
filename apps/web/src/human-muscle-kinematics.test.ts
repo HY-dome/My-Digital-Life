@@ -1,0 +1,40 @@
+import { describe, expect, it } from "vitest";
+import { evaluateMuscleKinematics, type ArticulatedSegmentDefinition, type MuscleAttachmentDefinition } from "./human-muscle-kinematics";
+
+const segments=(angle:number):ArticulatedSegmentDefinition[]=>[
+  {segment_id:"torso",parent_segment_id:null,root_position_world_m:{x:0,y:0,z:0},root_orientation_world:{x:0,y:0,z:0,w:1}},
+  {segment_id:"forearm",parent_segment_id:"torso",parent_anchor_local_m:{x:0,y:0,z:0},child_anchor_local_m:{x:0,y:0,z:0},rest_orientation_parent:{x:0,y:0,z:0,w:1},joint_axis_parent_local:{x:0,y:0,z:1},joint_angle_radians:angle}
+];
+const attachments:MuscleAttachmentDefinition[]=[{muscle_id:"test-muscle",origin_segment_id:"torso",origin_local_m:{x:0,y:1,z:0},insertion_segment_id:"forearm",insertion_local_m:{x:1,y:0,z:0}}];
+
+describe("muscle attachment kinematics",()=>{
+  it("computes world attachment points and musculotendon length from joint pose",()=>{
+    const result=evaluateMuscleKinematics(segments(0),attachments,[],0.01);
+    expect(result.muscles[0].origin_world_m).toEqual({x:0,y:1,z:0});
+    expect(result.muscles[0].insertion_world_m).toEqual({x:1,y:0,z:0});
+    expect(result.muscles[0].musculotendon_length_m).toBeCloseTo(Math.sqrt(2),12);
+    expect(result.muscles[0].musculotendon_length_rate_m_s).toBeNull();
+  });
+
+  it("updates muscle length and estimates lengthening/shortening rate across frames",()=>{
+    const previousLength=Math.sqrt(2);
+    const result=evaluateMuscleKinematics(segments(Math.PI/2),attachments,[{muscle_id:"test-muscle",musculotendon_length_m:previousLength}],0.01);
+    expect(result.muscles[0].musculotendon_length_m).toBeCloseTo(1,12);
+    expect(result.muscles[0].musculotendon_length_rate_m_s).toBeCloseTo((1-previousLength)/0.01,10);
+  });
+
+  it("keeps parent and child joint anchors coincident after rotation",()=>{
+    const result=evaluateMuscleKinematics(segments(Math.PI/3),attachments,[],0.01);
+    const child=result.segment_frames.find(frame=>frame.segment_id==="forearm")!;
+    expect(child.position.x).toBeCloseTo(0,12);
+    expect(child.position.y).toBeCloseTo(0,12);
+    expect(child.position.z).toBeCloseTo(0,12);
+  });
+
+  it("rejects invalid hierarchy, missing attachments, duplicate IDs and invalid time steps",()=>{
+    expect(()=>evaluateMuscleKinematics([...segments(0)].reverse(),attachments,[],0.01)).toThrow(/父骨骼段/);
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],insertion_segment_id:"missing"}],[],0.01)).toThrow(/未知骨骼段/);
+    expect(()=>evaluateMuscleKinematics(segments(0),[attachments[0],attachments[0]],[],0.01)).toThrow(/不能为空或重复/);
+    expect(()=>evaluateMuscleKinematics(segments(0),attachments,[],0)).toThrow(/时间步长/);
+  });
+});
