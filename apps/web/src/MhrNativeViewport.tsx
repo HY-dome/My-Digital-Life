@@ -294,31 +294,39 @@ export default function MhrNativeViewport({
         }
         const poses = metadata.pose_parameters;
         if (metadata.pose_metadata_available === true &&
-            (!Array.isArray(poses) || poses.length !== 204 || !poses.every((item) => {
-              if (!item || typeof item !== "object") return false;
-              const value = item as Record<string, unknown>;
-              return Number.isInteger(value.index) && typeof value.name === "string" &&
-                typeof value.category === "string" && typeof value.bounded === "boolean" &&
-                (value.bounded
-                  ? typeof value.min === "number" && typeof value.max === "number" &&
-                    Number.isFinite(value.min) && Number.isFinite(value.max) && value.min <= value.max
-                  : value.min === null && value.max === null) &&
-                Array.isArray(value.joints) && value.joints.every((joint) => typeof joint === "string") &&
-                Array.isArray(value.joint_influences) &&
-                value.joint_influences.length === value.joints.length &&
-                value.joint_influences.every((influence, influenceIndex) => {
-                  if (!influence || typeof influence !== "object") return false;
-                  const item = influence as Record<string, unknown>;
-                  return item.joint === value.joints[influenceIndex] &&
-                    Array.isArray(item.channels) && item.channels.length > 0 &&
-                    item.channels.every((channel) => {
-                      if (!channel || typeof channel !== "object") return false;
-                      const entry = channel as Record<string, unknown>;
-                      return typeof entry.channel === "string" &&
-                        Object.prototype.hasOwnProperty.call(MHR_TRANSFORM_CHANNEL_LABELS, entry.channel) &&
-                        typeof entry.coefficient === "number" && Number.isFinite(entry.coefficient);
-                    });
+            (!Array.isArray(poses) || poses.length !== 204 || !poses.every((rawPose) => {
+              if (!rawPose || typeof rawPose !== "object") return false;
+              const value = rawPose as Record<string, unknown>;
+              const joints = value.joints;
+              const jointInfluences = value.joint_influences;
+              if (!Number.isInteger(value.index) || typeof value.name !== "string" ||
+                  typeof value.category !== "string" || typeof value.bounded !== "boolean") {
+                return false;
+              }
+              const validRange = value.bounded
+                ? typeof value.min === "number" && typeof value.max === "number" &&
+                  Number.isFinite(value.min) && Number.isFinite(value.max) && value.min <= value.max
+                : value.min === null && value.max === null;
+              if (!validRange || !Array.isArray(joints) ||
+                  !joints.every((joint) => typeof joint === "string") ||
+                  !Array.isArray(jointInfluences) || jointInfluences.length !== joints.length) {
+                return false;
+              }
+              return jointInfluences.every((rawInfluence, influenceIndex) => {
+                if (!rawInfluence || typeof rawInfluence !== "object") return false;
+                const influence = rawInfluence as Record<string, unknown>;
+                if (influence.joint !== joints[influenceIndex] ||
+                    !Array.isArray(influence.channels) || influence.channels.length === 0) {
+                  return false;
+                }
+                return influence.channels.every((rawChannel) => {
+                  if (!rawChannel || typeof rawChannel !== "object") return false;
+                  const channel = rawChannel as Record<string, unknown>;
+                  return typeof channel.channel === "string" &&
+                    Object.prototype.hasOwnProperty.call(MHR_TRANSFORM_CHANNEL_LABELS, channel.channel) &&
+                    typeof channel.coefficient === "number" && Number.isFinite(channel.coefficient);
                 });
+              });
             }))) {
           throw new Error("MHR runtime returned invalid pose parameter metadata");
         }
