@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { mhrGlobalSkeletonToLocal, validateMhrGlobalSkeleton, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 const identity: [number, number, number, number] = [0, 0, 0, 1];
 
@@ -14,6 +14,18 @@ function skeleton(joints: MhrGlobalSkeleton["joints"]): MhrGlobalSkeleton {
     joints
   };
 }
+
+describe("MHR global skeleton validation", () => {
+  it("validates a global hierarchy without deriving local transforms", () => {
+    const value = skeleton([
+      { index: 0, name: "root", parent_index: -1, global_position_m: [0, 0, 0], global_rotation_xyzw: identity, global_scale: 1 },
+      { index: 1, name: "child", parent_index: 0, global_position_m: [0, 1, 0], global_rotation_xyzw: identity, global_scale: 1 }
+    ]);
+    expect(validateMhrGlobalSkeleton(value)).toBeUndefined();
+    expect(() => validateMhrGlobalSkeleton({ ...value, joint_count: 3 }))
+      .toThrow(/inconsistent/);
+  });
+});
 
 describe("mhrGlobalSkeletonToLocal", () => {
   it("preserves root global transform and derives child local translation", () => {
