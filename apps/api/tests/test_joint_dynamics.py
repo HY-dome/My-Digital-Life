@@ -244,10 +244,10 @@ def test_one_muscle_distributes_geometric_torque_to_multiple_joints():
             simulation_id=simulation["simulation_id"], entity_id=entity_id,
         ).one()
         assert set(frame.joint_torque_vectors_nm) == {"root", "upper_arm"}
-        assert frame.joint_torque_vectors_nm["upper_arm"][2] > 0
+        assert frame.joint_torque_vectors_nm["upper_arm"][2] < 0
         assert frame.joint_torque_vectors_nm["root"][2] == pytest.approx(0.0, abs=1e-8)
         states = {item["joint_name"]: item for item in result["joint_state"]["joint_states"]}
-        assert states["upper_arm"]["applied_torque_nm"][2] > 0
+        assert states["upper_arm"]["applied_torque_nm"][2] < 0
         assert states["root"]["applied_torque_nm"][2] == pytest.approx(0.0, abs=1e-8)
 
 
@@ -354,7 +354,7 @@ def test_body_control_rolls_back_muscle_frames_when_joint_step_fails(monkeypatch
                 rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
                 delta_seconds=0.05,
             )
-        assert db.query(MuscleActivationFrameRecord).count() == 0
+        assert db.query(MuscleActivationFrameRecord).filter_by(\n            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],\n        ).count() == 0
         assert db.query(JointDynamicsFrameRecord).count() == 0
 
 

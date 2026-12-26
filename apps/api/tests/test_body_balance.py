@@ -39,9 +39,11 @@ def make_balance_rig(entity_id, pelvis_scale=1.0):
                 {"index": 0, "name": "pelvis", "parent_index": -1,
                  "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1],
                  "local_scale": pelvis_scale},
-                {"index": 1, "name": "left_foot", "parent_index": 0,
+                {"index": 1, "name": "torso", "parent_index": 0,
+                 "local_position_m": [0, 0.5, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 2, "name": "left_foot", "parent_index": 0,
                  "local_position_m": [-0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
-                {"index": 2, "name": "right_foot", "parent_index": 0,
+                {"index": 3, "name": "right_foot", "parent_index": 0,
                  "local_position_m": [0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
             ],
         )
@@ -188,7 +190,7 @@ def test_unstable_pose_generates_bounded_review_only_correction():
         before = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
         proposal = propose_balance_correction(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-            rig_id=rig["rig_id"], control_joint_name="pelvis",
+            rig_id=rig["rig_id"], control_joint_name="torso",
             gain=0.5, max_correction_rad=0.2,
         )
         after = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()

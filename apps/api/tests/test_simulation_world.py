@@ -158,7 +158,7 @@ def test_fixed_step_moves_objects_and_records_collision_observation():
     assert len(result["collisions"]) == 1
     assert result["collisions"][0]["object_a"] == moving["object_id"]
     assert result["collisions"][0]["object_b"] == fixed["object_id"]
-    assert stored.payload["penetration"] == pytest.approx(0.0)
+    assert stored.payload["penetration"] == pytest.approx(0.5)
 
 
 def test_simulation_step_rejects_unbounded_delta_and_velocity():

@@ -372,7 +372,7 @@ def configure_muscle_profile(
     if normalized_contributions and moment_arm_mode != "geometric":
         raise MuscleDynamicsError("Multi-joint contributions require geometric moment-arm mode")
     if normalized_contributions and target_joint in seen_targets:
-        raise MuscleDynamicsError("Duplicate target joints: legacy target_joint must not duplicate a multi-joint target")
+        raise MuscleDynamicsError("duplicate target joints: legacy target_joint must not duplicate a multi-joint target")
     existing = db.scalar(select(MuscleProfileRecord).where(
         MuscleProfileRecord.rig_id == rig_id, MuscleProfileRecord.name == name.strip(),
     ))

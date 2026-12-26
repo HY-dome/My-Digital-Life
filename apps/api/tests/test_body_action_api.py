@@ -47,6 +47,10 @@ def setup_body(headers):
                  "local_position_m": [0, 0, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
                 {"index": 1, "name": "arm", "parent_index": 0,
                  "local_position_m": [0, 1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 2, "name": "left_foot", "parent_index": 0,
+                 "local_position_m": [-0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
+                {"index": 3, "name": "right_foot", "parent_index": 0,
+                 "local_position_m": [0.5, -1, 0], "local_rotation_xyzw": [0, 0, 0, 1]},
             ],
         )
         apply_body_pose(
@@ -74,7 +78,7 @@ def setup_body(headers):
                 {"joint_name": "root", "mass_kg": 8, "local_com_offset_m": [0, 0, 0]},
                 {"joint_name": "arm", "mass_kg": 2, "local_com_offset_m": [0, 0, 0]},
             ],
-            support_joint_names=["root"], support_radius_m=0.05,
+            support_joint_names=["left_foot", "right_foot"], support_radius_m=0.05,
         )
         evaluate_body_balance(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
