@@ -56,7 +56,7 @@ describe("MHR anatomy mapping provenance contract", () => {
     expect(() => validateMhrAnatomyMappingSet({
       schema_version: 1, rig_joint_count: 127,
       mappings: [mapping({ mapping_method: "algorithmic_candidate" })]
-    }, rig())).toThrow(/不能标记为已审核/);
+    }, rig())).toThrow(/算法候选标记为已审核/);
   });
 
   it("rejects duplicate concepts, invalid confidence, and missing license provenance", () => {
