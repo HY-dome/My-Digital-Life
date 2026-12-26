@@ -71,7 +71,9 @@ async def require_api_bearer_token(request: Request, call_next):
     if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path:
         raw_length = request.headers.get("content-length")
         try:
-            request_length = int(raw_length) if raw_length is not None else -1
+            request_length = int(raw_length) if raw_length is not None else (
+                0 if request.url.path.endswith(("/pause", "/cancel")) else -1
+            )
         except ValueError:
             request_length = -1
         if request_length < 0 or request_length > 16 * 1024:
