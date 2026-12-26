@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { updateMhrVertexPositions, updateMhrVertexPositionsFromResponse, type MhrVertexPayload } from "./mhr-vertex-buffer";
-import { createMhrBufferGeometry, type MhrTopologyResponse } from "./mhr-topology";
+import { createMhrBufferGeometry, verifyMhrGeometryTopology, type MhrTopologyResponse } from "./mhr-topology";
 
 function payload(values: number[]): MhrVertexPayload {
   const bytes = new ArrayBuffer(values.length * 4);
@@ -115,6 +115,9 @@ describe("MHR topology and deformation integration", () => {
       encoding: "base64-uint32-little-endian", indices: btoa(indexBinary)
     };
     const geometry = createMhrBufferGeometry(topology);
+    expect(verifyMhrGeometryTopology(geometry, topology)).toEqual({
+      vertexCount: 3, triangleCount: 1, indexCount: 3
+    });
     const result = updateMhrVertexPositions(
       geometry,
       payload([0, 0, 0, 1, 0, 0, 0, 1, 0])
