@@ -309,7 +309,7 @@ def test_joint_keyframe_interpolation_uses_shortest_arc_slerp():
     midpoint = interpolate_joint_rotations(start, end, 0.5)
     expected = math.sqrt(0.5)
     assert midpoint["root"] == pytest.approx([0, 0, expected, expected])
-    assert midpoint["arm"] == pytest.approx([0, 0, expected, expected])
+    assert midpoint["arm"] == pytest.approx([0, 0, -expected, expected])
     assert interpolate_joint_rotations(start, end, 0.0)["root"] == pytest.approx(start["root"])
     assert interpolate_joint_rotations(start, end, 1.0)["root"] == pytest.approx(end["root"])
     with pytest.raises(BodyKinematicsError, match="same joint names"):

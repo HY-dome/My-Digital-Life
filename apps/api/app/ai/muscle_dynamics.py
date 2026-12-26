@@ -149,10 +149,10 @@ def _estimate_geometric_moment_arm(
     origin = _vector(origin_m, "origin_m", maximum=100000.0)
     insertion = _vector(insertion_m, "insertion_m", maximum=100000.0)
     pivot = _vector(pivot_m, "pivot_m", maximum=100000.0)
-    axis = _vector(axis_world, "axis_world")
+    axis = _vector(axis_world, "axis_world", maximum=1_000_000.0)
     axis_norm = math.sqrt(sum(component * component for component in axis))
     if not math.isfinite(axis_norm) or axis_norm < 1e-8:
-        raise MuscleDynamicsError("axis_world must have a finite, non-zero norm")
+        raise MuscleDynamicsError("axis_world cannot be a zero vector or have a non-finite norm")
     axis = [component / axis_norm for component in axis]
     if not isinstance(origin_moves, bool) or not isinstance(insertion_moves, bool):
         raise MuscleDynamicsError("Endpoint movement flags must be booleans")
@@ -181,7 +181,7 @@ def _estimate_polyline_geometric_moment_arm(
         raise MuscleDynamicsError("Muscle path movement flags must be booleans")
     points = [_vector(point, "muscle path point", maximum=100000.0) for point in points_m]
     pivot = _vector(pivot_m, "target pivot", maximum=100000.0)
-    axis = _vector(axis_world, "world rotation axis")
+    axis = _vector(axis_world, "world rotation axis", maximum=1_000_000.0)
     norm = math.sqrt(sum(value * value for value in axis))
     if norm < 1e-8:
         raise MuscleDynamicsError("axis_world cannot be a zero vector")
@@ -372,7 +372,7 @@ def configure_muscle_profile(
     if normalized_contributions and moment_arm_mode != "geometric":
         raise MuscleDynamicsError("Multi-joint contributions require geometric moment-arm mode")
     if normalized_contributions and target_joint in seen_targets:
-        raise MuscleDynamicsError("Legacy target_joint must not duplicate a multi-joint target")
+        raise MuscleDynamicsError("Duplicate target joints: legacy target_joint must not duplicate a multi-joint target")
     existing = db.scalar(select(MuscleProfileRecord).where(
         MuscleProfileRecord.rig_id == rig_id, MuscleProfileRecord.name == name.strip(),
     ))
