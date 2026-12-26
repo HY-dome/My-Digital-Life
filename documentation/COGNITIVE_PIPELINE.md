@@ -141,3 +141,13 @@ A reviewed body action no longer runs all requested substeps in one HTTP transac
 An owner can pause a running action between checkpoints, then resume it only after the original plan digest, latest pose revision, running simulation, active life state, autonomy-disabled interlock, and fresh deterministic safety review all pass again. An owner can cancel a running or paused action; cancellation prevents further steps but does not rewind already committed sandbox motion. A pose change while paused invalidates the checkpoint and marks the action failed. A safety or dynamics failure rolls back the current step and records a failed terminal state while preserving earlier committed checkpoints.
 
 The life-level PAUSE/STOP interlock remains independent: while the life is paused or stopped, no further body action step or resume is accepted. These controls are request-driven checkpoints, not a background real-time scheduler; each request advances at most one simulation step. No hardware actuator is connected.
+
+
+The checkpoint API surface is:
+- `POST /api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute`: starts an approved plan and commits at most one step.
+- `POST /api/v1/life/{entity_id}/body-action-plans/{plan_id}/continue`: commits at most one additional step.
+- `POST /api/v1/life/{entity_id}/body-action-plans/{plan_id}/pause`: pauses between committed steps.
+- `POST /api/v1/life/{entity_id}/body-action-plans/{plan_id}/resume`: revalidates the original approval digest and current checkpoint before returning to running.
+- `POST /api/v1/life/{entity_id}/body-action-plans/{plan_id}/cancel`: terminally cancels a running or paused plan without rewinding committed simulation history.
+
+The persisted status set is `pending`, `approved`, `running`, `paused`, `executed`, `rejected`, `blocked`, `cancelled`, and `failed`. The checkpoint ordinal is constrained to the plan's maximum of 20 steps.
