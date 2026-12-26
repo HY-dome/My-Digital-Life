@@ -4,7 +4,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0033_body_action_plans"
-down_revision = "0032_multi_joint_muscle_contributions"
+down_revision = "0032_multi_joint_muscle"
 branch_labels = None
 depends_on = None
 
