@@ -77,3 +77,16 @@
 ## AI 核心注释中文化后的 CI 检查（2026-12-26）
 
 工作流运行编号：`51925115224`。五个作业均失败，但所有作业的 `runner_id=0`、Runner 名称为空、`steps=0`。此次运行没有执行 API 测试、Web 构建、容器构建、人体资产审计或 MHR 契约检查。源码注释变更及前述身体控制链代码仍没有实际 CI 验证结果。
+
+
+## 2026-12-26 Runner 恢复后的完整验证记录
+
+此前记录的 Runner 分配前失败属于历史事件。后续完整工作流运行 `51931276443`（Run #1661）已实际分配 Runner 并完成全部六个作业，结论为 `completed / success`：`api`、`web`、`mhr-contract`、`human-asset-audit`、`python-dependency-audit` 和 `containers`。
+
+- 对应提交：`37428cfebc956dc460192d382def939993b95ecf`
+- API：340 项测试通过。
+- Web：依赖审计、测试及生产构建通过。
+- 容器：MHR 独立镜像构建、Compose 配置校验、服务构建启动和 Web/API HTTP smoke test 通过。
+- 人体资产审计、MHR 契约和 Python 依赖审计通过；API Pillow 的单条 `CVE-2026-137940` 精确豁免仍需持续跟踪。
+
+后续文档修订提交 `eccb891337d27ebe5a95f36dc1a09111612a515b` 对应运行 `51933195601`（Run #1663），检查时仍在执行中，最终结论待 GitHub Actions 完成后补录。历史失败记录保留用于故障追踪，但不得再将其描述为当前最新验证结果。
