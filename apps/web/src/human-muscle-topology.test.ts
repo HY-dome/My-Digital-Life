@@ -15,6 +15,28 @@ function graph(nodes: unknown[], relationships: unknown[]) {
 }
 
 describe("reviewed human muscle structural topology", () => {
+  it("revalidates runtime graph inputs instead of trusting TypeScript types", () => {
+    const invalid = {
+      schema_version: 1,
+      nodes: [node("muscle-a", "muscle"), node("joint-a", "joint")],
+      relationships: [edge("bad-direction", "joint-a", "spans", "muscle-a")]
+    };
+    expect(() => buildReviewedHumanMuscleTopology(invalid as unknown as ReturnType<typeof graph>))
+      .toThrow(/关系类型与结构类别不匹配/);
+  });
+
+  it("rejects reviewed topology evidence with missing provenance at its public boundary", () => {
+    const invalid = {
+      schema_version: 1,
+      nodes: [node("muscle-a", "muscle"), node("bone-a", "bone")],
+      relationships: [edge("origin-a", "muscle-a", "originates_at", "bone-a", {
+        source: { ...source, evidence: "" }
+      })]
+    };
+    expect(() => buildReviewedHumanMuscleTopology(invalid as unknown as ReturnType<typeof graph>))
+      .toThrow(/来源、许可证/);
+  });
+
   it("derives origin, insertion and spanned joints from reviewed relationships", () => {
     const result = buildReviewedHumanMuscleTopology(graph([
       node("muscle-a", "muscle"), node("bone-origin", "bone"), node("bone-insertion", "bone"), node("joint-a", "joint")

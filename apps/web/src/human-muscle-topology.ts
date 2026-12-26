@@ -1,4 +1,4 @@
-import type { HumanAnatomyGraph } from "./human-anatomy-graph";
+import { validateHumanAnatomyGraph, type HumanAnatomyGraph } from "./human-anatomy-graph";
 
 export type HumanMuscleStructuralTopology = {
   muscle_id: string;
@@ -15,8 +15,10 @@ export type HumanMuscleStructuralTopology = {
  * This is an anatomy graph query, not a muscle-force or activation model.
  */
 export function buildReviewedHumanMuscleTopology(graph: HumanAnatomyGraph): HumanMuscleStructuralTopology[] {
-  const reviewedNodes = new Map(graph.nodes.filter((node) => node.review_status === "reviewed").map((node) => [node.id, node]));
-  const reviewedEdges = graph.relationships.filter((edge) => edge.review_status === "reviewed" &&
+  // Validate again at this public boundary: TypeScript types do not protect runtime JSON or cast inputs.
+  const validatedGraph = validateHumanAnatomyGraph(graph);
+  const reviewedNodes = new Map(validatedGraph.nodes.filter((node) => node.review_status === "reviewed").map((node) => [node.id, node]));
+  const reviewedEdges = validatedGraph.relationships.filter((edge) => edge.review_status === "reviewed" &&
     reviewedNodes.has(edge.from_node) && reviewedNodes.has(edge.to_node));
 
   return [...reviewedNodes.values()]
