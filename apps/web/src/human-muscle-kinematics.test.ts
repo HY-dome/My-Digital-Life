@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateMuscleKinematics, type ArticulatedSegmentDefinition, type MuscleAttachmentDefinition } from "./human-muscle-kinematics";
+import { evaluateMuscleGeometricMomentArms, evaluateMuscleKinematics, type ArticulatedSegmentDefinition, type MuscleAttachmentDefinition } from "./human-muscle-kinematics";
 
 const segments=(angle:number):ArticulatedSegmentDefinition[]=>[
   {segment_id:"torso",parent_segment_id:null,root_position_world_m:{x:0,y:0,z:0},root_orientation_world:{x:0,y:0,z:0,w:1}},
