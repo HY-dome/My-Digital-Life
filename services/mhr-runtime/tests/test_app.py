@@ -55,6 +55,7 @@ class FakeMHR:
         self.character_torch.parameter_transform.parameter_transform[0, 0] = 1.5
         self.character_torch.parameter_transform.parameter_transform[1, 0] = -0.25
         self.character_torch.parameter_transform.parameter_transform[3, 0] = 0.5
+        self.character_torch.parameter_transform.parameter_transform[6, 0] = 0.75
         self.character_torch.parameter_transform.parameter_transform[7, 1] = -2.0
 
     def eval(self):
@@ -126,7 +127,8 @@ class MHRInferenceTests(unittest.TestCase):
             "channels": [
                 {"channel": "translation_x", "coefficient": 1.5},
                 {"channel": "translation_y", "coefficient": -0.25},
-                {"channel": "rotation_x", "coefficient": 0.5},
+                {"channel": "rotation_euler_x", "coefficient": 0.5},
+                {"channel": "log_scale", "coefficient": 0.75},
             ],
         }])
         self.assertEqual(metadata["pose_parameters"][1]["joints"], ["joint_1"])
