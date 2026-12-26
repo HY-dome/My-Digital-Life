@@ -5,6 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -67,15 +68,31 @@ export type MhrNativeViewportProps = {
     load: (modelFamily: string) => Promise<{ document: string; revision: number } | null>;
     save: (modelFamily: string, document: string) => Promise<number>;
   };
+  skeletonSyncKey?: string | null;
+  onSkeletonFrame?: (skeleton: MhrGlobalSkeleton) => void;
 };
 
 export default function MhrNativeViewport({
   actionRequest = null,
   onActionExecution,
   storageNamespace = "local",
-  registrySync
+  registrySync,
+  skeletonSyncKey = null,
+  onSkeletonFrame
 }: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const latestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
+  const skeletonFrameCallbackRef = useRef(onSkeletonFrame);
+  skeletonFrameCallbackRef.current = onSkeletonFrame;
+  const publishSkeletonFrame = (skeleton: MhrGlobalSkeleton) => {
+    latestSkeletonRef.current = skeleton;
+    skeletonFrameCallbackRef.current?.(skeleton);
+  };
+  useEffect(() => {
+    if (skeletonSyncKey && latestSkeletonRef.current) {
+      skeletonFrameCallbackRef.current?.(latestSkeletonRef.current);
+    }
+  }, [skeletonSyncKey]);
   const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
   const [error, setError] = useState("");
   const [vertexCount, setVertexCount] = useState(0);
@@ -332,6 +349,7 @@ export default function MhrNativeViewport({
         surface.mesh.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
         controls.target.set(0, 0.9, 0);
         controls.update();
+        publishSkeletonFrame(response.skeleton);
         setVertexCount(response.vertex_count);
         setSurfaceReady(true);
         setSafetyState("ready");
@@ -375,6 +393,7 @@ export default function MhrNativeViewport({
         face_expr_coeffs: coefficients
       });
       if (result) {
+        publishSkeletonFrame(result.skeleton);
         setExpressionCoefficients(coefficients);
         setStatus(`FACIAL EXPRESSION · ${selectedExpression} · ${expressionValue.toFixed(2)}`);
       }
@@ -402,6 +421,7 @@ export default function MhrNativeViewport({
         face_expr_coeffs: expressionCoefficients
       });
       if (result) {
+        publishSkeletonFrame(result.skeleton);
         setPoseCoefficients(coefficients);
         setStatus(`POSE PARAMETER · ${parameter.name} · ${poseValue.toFixed(2)}`);
       }
@@ -428,6 +448,7 @@ export default function MhrNativeViewport({
         face_expr_coeffs: expressionCoefficients
       });
       if (result) {
+        publishSkeletonFrame(result.skeleton);
         setIdentityCoefficients(coefficients);
         setStatus(`IDENTITY COEFFICIENT · ${selectedIdentityIndex + 1} · ${identityValue.toFixed(2)}`);
       }
@@ -500,6 +521,7 @@ export default function MhrNativeViewport({
           }, { signal });
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
           if (signal.aborted || !result) return;
+          publishSkeletonFrame(result.skeleton);
           if (sample.timeMs >= resolution.binding.clip.durationMs) {
             finalPoseEvidenceRef.current = createMhrActionPoseEvidence(
               action, resolution.binding.clipId, sample.model_parameters, result.skeleton, sample.timeMs
