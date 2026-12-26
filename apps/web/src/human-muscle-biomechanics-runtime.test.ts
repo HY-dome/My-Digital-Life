@@ -1,0 +1,43 @@
+import { describe,expect,it } from "vitest";
+import { stepHumanMuscleBiomechanics } from "./human-muscle-biomechanics-runtime";
+import type { HumanMuscleBiomechanicsRuntimeInput } from "./human-muscle-biomechanics-runtime";
+
+const parameters={maximum_isometric_force_newtons:1000,optimal_fiber_length_m:0.1,active_length_width:0.5,passive_slack_length_ratio:1.05,passive_stiffness:3,maximum_eccentric_force_ratio:1.4,eccentric_saturation_velocity_ratio:1,concentric_hill_shape:0.25,pennation_angle_radians:0.1,tendon_force_transmission:1};
+const base:HumanMuscleBiomechanicsRuntimeInput={
+  coordination:{excitation_targets:[{muscle_id:"biceps",excitation:1,estimated_torque_by_joint:[{joint_id:"elbow",torque_newton_meters:10}]}],joint_residuals:[],objective_value:0,iterations:1,model_status:"sandbox_estimate",assumptions:["fixture"]},
+  activation_states:[{muscle_id:"biceps",activation:0,parameters:{activation_time_constant_seconds:0.04,deactivation_time_constant_seconds:0.06}}],
+  muscle_models:[{muscle_id:"biceps",parameters,state:{normalized_fiber_length:1,normalized_shortening_velocity:0}}],
+  topology:[{muscle_id:"biceps",muscle_label:"测试肌肉",origin_bone_ids:["torso"],insertion_bone_ids:["forearm"],spanned_joint_ids:["elbow"],topology_status:"structurally_connected",evidence_relationship_ids:["test-edge"]}],
+  reviewed_moment_arms:[{muscle_id:"biceps",joint_id:"elbow",signed_moment_arm_m:0.04,review_status:"reviewed",source_url:"https://example.org/test",source_title:"测试占位",source_license:"虚构测试许可",source_evidence:"仅测试数据，不代表人体测量",reviewer:"test"}],
+  joint_ids:["elbow"],elapsed_seconds:0.01,
+  segments:[{segment_id:"torso",parent_segment_id:null,root_position_world_m:{x:0,y:0,z:0},root_orientation_world:{x:0,y:0,z:0,w:1}},{segment_id:"forearm",parent_segment_id:"torso",parent_anchor_local_m:{x:0,y:0,z:0},child_anchor_local_m:{x:0,y:0,z:0},rest_orientation_parent:{x:0,y:0,z:0,w:1},joint_axis_parent_local:{x:0,y:0,z:1},joint_angle_radians:0.3}],
+  attachments:[{muscle_id:"biceps",origin_segment_id:"torso",origin_local_m:{x:0,y:0.2,z:0},insertion_segment_id:"forearm",insertion_local_m:{x:0.31,y:0,z:0}}],
+  previous_muscle_kinematics:[],previous_fiber_lengths:[{muscle_id:"biceps",fiber_length_m:0.1}],
+  tendon_parameters:[{muscle_id:"biceps",tendon_slack_length_m:0.2,tendon_strain_at_max_isometric_force:0.05,tendon_curve_shape:3}],
+  joint_runtime:[{joint_id:"elbow",parameters:{moment_of_inertia_kg_m2:1,rotational_damping_newton_meter_seconds_per_radian:0,minimum_angle_radians:-1,maximum_angle_radians:1},state:{angle_radians:0.3,angular_velocity_radians_per_second:0}}],
+  joint_angle_bindings:[{joint_id:"elbow",segment_id:"forearm"}]
+};
+
+describe("unified sandbox muscle biomechanics runtime",()=>{
+  it("advances geometry, tendon-fiber equilibrium, muscle torque, and joint angle in one step",()=>{
+    const result=stepHumanMuscleBiomechanics(base);
+    expect(result.kinematics.muscles[0].musculotendon_length_m).toBeGreaterThan(0.2);
+    expect(result.muscle_system.series_elastic_solutions).toHaveLength(1);
+    expect(result.joint_steps[0].muscle_torque_newton_meters).toBeGreaterThan(0);
+    expect(result.next_segments.find(item=>item.segment_id==="forearm")!.joint_angle_radians).toBeGreaterThan(0.3);
+    expect(result.next_fiber_lengths[0].fiber_length_m).toBeGreaterThan(0);
+    expect(result.next_activation_states[0].activation).toBeGreaterThan(0);
+  });
+
+  it("carries all next-step states forward and updates muscle geometry",()=>{
+    const first=stepHumanMuscleBiomechanics(base);
+    const second=stepHumanMuscleBiomechanics({...base,segments:first.next_segments,previous_muscle_kinematics:first.next_muscle_kinematics,previous_fiber_lengths:first.next_fiber_lengths,activation_states:first.next_activation_states,joint_runtime:[{...base.joint_runtime[0],state:first.joint_steps[0].dynamics.next_state}]});
+    expect(second.kinematics.muscles[0].musculotendon_length_rate_m_s).not.toBeNull();
+    expect(second.next_segments.find(item=>item.segment_id==="forearm")!.joint_angle_radians).toBeGreaterThan(first.next_segments.find(item=>item.segment_id==="forearm")!.joint_angle_radians!);
+  });
+
+  it("rejects incomplete state sets and ambiguous joint-angle bindings",()=>{
+    expect(()=>stepHumanMuscleBiomechanics({...base,previous_fiber_lengths:[]})).toThrow(/完全一致/);
+    expect(()=>stepHumanMuscleBiomechanics({...base,joint_angle_bindings:[{joint_id:"elbow",segment_id:"forearm"},{joint_id:"elbow",segment_id:"forearm"}]})).toThrow(/完全一致且唯一/);
+  });
+});
