@@ -28,6 +28,16 @@ function requireFiniteRange(value: number, min: number, max: number, label: stri
   if (!Number.isFinite(value) || value < min || value > max) throw new Error(`${label}必须在 ${min} 到 ${max} 之间`);
 }
 
+const MAX_MUSCLE_ENTRIES = 512;
+
+function validateUniqueIdentifiers(values: unknown, label: string): values is string[] {
+  if (!Array.isArray(values) || values.some((value) => typeof value !== "string" || !value.trim()) ||
+      new Set(values).size !== values.length) {
+    throw new Error(`${label}不能为空或重复`);
+  }
+  return true;
+}
+
 /**
  * Sum signed muscle torques using explicitly supplied, reviewed moment arms.
  * Moment arms are never inferred from muscle names, endpoints, or joint geometry.
@@ -40,6 +50,9 @@ export function evaluateReviewedJointMuscleTorque(
   momentArms: ReviewedMuscleMomentArm[]
 ): JointMuscleTorqueResult {
   if (!jointId.trim()) throw new Error("关节标识不能为空");
+  if (topology.length > MAX_MUSCLE_ENTRIES || forces.length > MAX_MUSCLE_ENTRIES || momentArms.length > MAX_MUSCLE_ENTRIES) {
+    throw new Error(`单次肌肉力矩计算的拓扑、肌力和力臂记录均不得超过 ${MAX_MUSCLE_ENTRIES} 项`);
+  }
   const topologyByMuscle = new Map<string, HumanMuscleStructuralTopology>();
   for (const item of topology) {
     if (!item.muscle_id.trim() || topologyByMuscle.has(item.muscle_id)) {
@@ -48,9 +61,14 @@ export function evaluateReviewedJointMuscleTorque(
     if (item.topology_status !== "structurally_connected" && item.topology_status !== "incomplete") {
       throw new Error(`肌肉结构拓扑状态无效：${item.muscle_id}`);
     }
-    if (!Array.isArray(item.spanned_joint_ids) || item.spanned_joint_ids.some((id) => !id.trim()) ||
-        new Set(item.spanned_joint_ids).size !== item.spanned_joint_ids.length) {
-      throw new Error(`肌肉跨越关节列表无效或重复：${item.muscle_id}`);
+    validateUniqueIdentifiers(item.origin_bone_ids, `肌肉起点骨骼列表（${item.muscle_id}）`);
+    validateUniqueIdentifiers(item.insertion_bone_ids, `肌肉止点骨骼列表（${item.muscle_id}）`);
+    validateUniqueIdentifiers(item.spanned_joint_ids, `肌肉跨越关节列表（${item.muscle_id}）`);
+    validateUniqueIdentifiers(item.evidence_relationship_ids, `肌肉解剖证据关系列表（${item.muscle_id}）`);
+    if (item.topology_status === "structurally_connected" &&
+        (item.origin_bone_ids.length === 0 || item.insertion_bone_ids.length === 0 ||
+         item.spanned_joint_ids.length === 0 || item.evidence_relationship_ids.length === 0)) {
+      throw new Error(`结构连通肌肉缺少起点、止点、跨关节或解剖证据：${item.muscle_id}`);
     }
     topologyByMuscle.set(item.muscle_id, item);
   }
@@ -90,9 +108,10 @@ export function evaluateReviewedJointMuscleTorque(
     }
     const force = forceByMuscle.get(muscleId);
     if (!force) throw new Error(`缺少肌肉力计算结果：${muscleId}`);
+    const torque = force.tendon_force_newtons * arm.signed_moment_arm_m;
+    if (!Number.isFinite(torque)) throw new Error(`肌肉力矩计算溢出：${muscleId}`);
     contributions.push({ muscle_id: muscleId, tendon_force_newtons: force.tendon_force_newtons,
-      signed_moment_arm_m: arm.signed_moment_arm_m,
-      torque_newton_meters: force.tendon_force_newtons * arm.signed_moment_arm_m });
+      signed_moment_arm_m: arm.signed_moment_arm_m, torque_newton_meters: torque });
   }
   for (const muscleId of forceByMuscle.keys()) {
     if (!armByMuscle.has(muscleId)) throw new Error(`缺少已审核肌肉力臂：${muscleId}`);
@@ -101,6 +120,7 @@ export function evaluateReviewedJointMuscleTorque(
   const net = contributions.reduce((sum, item) => sum + item.torque_newton_meters, 0);
   const positive = contributions.reduce((sum, item) => sum + Math.max(0, item.torque_newton_meters), 0);
   const negative = contributions.reduce((sum, item) => sum + Math.min(0, item.torque_newton_meters), 0);
+  if (![net, positive, negative].every(Number.isFinite)) throw new Error("关节肌肉力矩汇总发生数值溢出");
   return { joint_id: jointId, net_torque_newton_meters: net, positive_torque_newton_meters: positive,
     negative_torque_newton_meters: negative, contributions, model_status: "sandbox_estimate",
     assumptions: ["关节力矩按肌腱方向力乘以已审核的有符号力臂计算。",

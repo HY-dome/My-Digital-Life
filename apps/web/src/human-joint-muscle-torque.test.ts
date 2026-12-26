@@ -44,6 +44,20 @@ describe("reviewed joint muscle torque sandbox model", () => {
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { joint_id: "joint-b" })])).toThrow(/拓扑未确认/);
   });
 
+  it("requires complete, unique anatomy evidence on structurally connected topology", () => {
+    const missingEvidence = { ...topology("muscle-a"), evidence_relationship_ids: [] };
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [missingEvidence],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/缺少起点、止点、跨关节或解剖证据/);
+    const duplicateOrigins = { ...topology("muscle-a"), origin_bone_ids: ["bone-a", "bone-a"] };
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [duplicateOrigins],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/起点骨骼列表/);
+  });
+
+  it("bounds batch sizes before processing muscle topology and force inputs", () => {
+    const oversized = Array.from({ length: 513 }, (_, index) => topology(`muscle-${index}`));
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", oversized, [], [])).toThrow(/不得超过 512 项/);
+  });
+
   it("rejects duplicate topology entries instead of silently overwriting them", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a"), topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/拓扑标识为空或重复/);
