@@ -211,10 +211,31 @@ def step_joint_dynamics(
 def step_body_control(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     excitations: dict[str, float], delta_seconds: float,
+    expected_pose_revision: int | None = None, commit: bool = True,
 ) -> dict:
-    """Advance muscle activation and rotational joints as one sandbox control step."""
+    """Advance one bounded sandbox step, optionally inside a caller-owned transaction."""
     if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise JointDynamicsError("A running simulation owned by this life is required")
+    latest_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.entity_id == entity_id,
+        BodyPoseRecord.simulation_id == simulation_id,
+        BodyPoseRecord.rig_id == rig_id,
+    ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+    if latest_pose is None:
+        raise JointDynamicsError("A persisted body pose is required before body control")
+    if expected_pose_revision is not None:
+        if isinstance(expected_pose_revision, bool) or not isinstance(expected_pose_revision, int) or expected_pose_revision < 0:
+            raise JointDynamicsError("expected_pose_revision must be a non-negative integer")
+        if latest_pose.revision != expected_pose_revision:
+            raise JointDynamicsError(
+                f"Body control revision conflict: expected {expected_pose_revision}, current {latest_pose.revision}"
+            )
     # Validate the downstream joint step before the muscle step commits its
     # activation frames. Without this preflight, a missing pose/profile could
     # leave muscle state advanced while the corresponding joint step failed.
@@ -242,14 +263,6 @@ def step_body_control(
                 "Joint dynamics profiles are missing for muscle targets: "
                 + ", ".join(sorted(missing_targets))
             )
-    has_pose = db.scalar(select(BodyPoseRecord.pose_id).where(
-        BodyPoseRecord.entity_id == entity_id,
-        BodyPoseRecord.simulation_id == simulation_id,
-        BodyPoseRecord.rig_id == rig_id,
-    ).limit(1))
-    if has_pose is None:
-        raise JointDynamicsError("A persisted body pose is required before body control")
-
     try:
         muscle_state = step_muscle_activation(
             db, entity_id=entity_id, simulation_id=simulation_id,
@@ -260,7 +273,8 @@ def step_body_control(
             db, entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, delta_seconds=float(delta_seconds), commit=False,
         )
-        db.commit()
+        if commit:
+            db.commit()
     except Exception:
         db.rollback()
         raise
