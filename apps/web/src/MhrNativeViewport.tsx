@@ -5,6 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
+import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import {
   MhrMotionPlaybackController,
@@ -90,10 +91,18 @@ export default function MhrNativeViewport({
 }: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const latestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
+  const skeletonOverlayRef = useRef<MhrSkeletonOverlay | null>(null);
+  const showSkeletonOverlayRef = useRef(false);
+  const [showSkeletonOverlay, setShowSkeletonOverlay] = useState(false);
   const skeletonFrameCallbackRef = useRef(onSkeletonFrame);
   skeletonFrameCallbackRef.current = onSkeletonFrame;
   const publishSkeletonFrame = (skeleton: MhrGlobalSkeleton) => {
     latestSkeletonRef.current = skeleton;
+    try {
+      skeletonOverlayRef.current?.update(skeleton);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "MHR 骨架叠加层更新失败");
+    }
     skeletonFrameCallbackRef.current?.(skeleton);
   };
   useEffect(() => {
@@ -357,6 +366,11 @@ export default function MhrNativeViewport({
         surface.mesh.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
         controls.target.set(0, 0.9, 0);
         controls.update();
+        skeletonOverlayRef.current?.dispose();
+        const skeletonOverlay = new MhrSkeletonOverlay(response.skeleton);
+        skeletonOverlay.group.visible = showSkeletonOverlayRef.current;
+        surface.mesh.add(skeletonOverlay.group);
+        skeletonOverlayRef.current = skeletonOverlay;
         publishSkeletonFrame(response.skeleton);
         setVertexCount(response.vertex_count);
         setSurfaceReady(true);
@@ -378,6 +392,11 @@ export default function MhrNativeViewport({
       window.cancelAnimationFrame(animationFrame);
       observer.disconnect();
       controls.dispose();
+      if (skeletonOverlayRef.current) {
+        surface.mesh.remove(skeletonOverlayRef.current.group);
+        skeletonOverlayRef.current.dispose();
+        skeletonOverlayRef.current = null;
+      }
       if (surfaceRef.current === surface) surfaceRef.current = null;
       surface.dispose();
       renderer.dispose();
@@ -975,6 +994,12 @@ export default function MhrNativeViewport({
   return (
     <div className="human-viewport">
       <div className="human-canvas" ref={hostRef} />
+      {surfaceReady && <button className="mhr-skeleton-toggle" aria-pressed={showSkeletonOverlay} onClick={() => setShowSkeletonOverlay((current) => {
+        const next = !current;
+        showSkeletonOverlayRef.current = next;
+        if (skeletonOverlayRef.current) skeletonOverlayRef.current.group.visible = next;
+        return next;
+      })}>{showSkeletonOverlay ? "隐藏骨架线框" : "显示骨架线框"}</button>}
       <div className="model-overlay">
         <span className={status.includes("已就绪") ? "model-indicator ready" : "model-indicator"} />
         {status}
