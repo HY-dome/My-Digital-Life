@@ -3,7 +3,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0036_agent_proposal_execution_outcomes"
+revision = "0036_agent_prop_outcomes"
 down_revision = "0035_body_action_resume"
 branch_labels = None
 depends_on = None
