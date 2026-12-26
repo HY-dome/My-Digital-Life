@@ -8,6 +8,7 @@ import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -146,6 +147,7 @@ export default function MhrNativeViewport({
   const [retryRevision, setRetryRevision] = useState(0);
   const [expressions, setExpressions] = useState<string[]>([]);
   const [modelFamily, setModelFamily] = useState("");
+  const [rigJointCount, setRigJointCount] = useState(0);
   const [selectedExpression, setSelectedExpression] = useState("");
   const [identityCoefficients, setIdentityCoefficients] = useState<number[]>(Array(45).fill(0));
   const [selectedIdentityIndex, setSelectedIdentityIndex] = useState(0);
@@ -251,6 +253,7 @@ export default function MhrNativeViewport({
     setSafetyState("ready");
     setExpressions([]);
     setModelFamily("");
+    setRigJointCount(0);
     setPoseParameters([]);
     setPoseLimits([]);
     setPoseCoefficients(Array(204).fill(0));
@@ -275,12 +278,16 @@ export default function MhrNativeViewport({
         if (!metadataResponse.ok) throw new Error(`MHR metadata request failed with HTTP ${metadataResponse.status}`);
         const metadata = await metadataResponse.json() as {
           model_family?: unknown;
+          rig_skeleton_available?: unknown;
+          rig_joint_count?: unknown;
+          rig_joints?: unknown;
           face_expression_names?: unknown;
           identity_coefficient_count?: unknown;
           identity_coefficient_range?: unknown;
           pose_metadata_available?: unknown;
           pose_parameters?: unknown;
         };
+        const rigMetadata = validateMhrRigMetadata(metadata);
         if (!Array.isArray(metadata.face_expression_names) || metadata.face_expression_names.length !== 72 ||
             !metadata.face_expression_names.every((name) => typeof name === "string")) {
           throw new Error("MHR runtime returned invalid facial expression metadata");
@@ -335,6 +342,7 @@ export default function MhrNativeViewport({
           throw new Error("MHR runtime returned invalid model family metadata");
         }
         setModelFamily(metadata.model_family);
+        setRigJointCount(rigMetadata.rig_joint_count);
         setExpressions(metadata.face_expression_names as string[]);
         setSelectedExpression((metadata.face_expression_names as string[])[0]);
         setIdentityRange(identityRange as { min: number; max: number });
@@ -1172,7 +1180,7 @@ export default function MhrNativeViewport({
           <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "正在计算..." : "应用表情"}</button>
         </section>
       </div>}
-      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} 个顶点 · MHR 原生拓扑 · 单次参数推理` : "等待 MHR 原生网格"}</div>
+      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} 个顶点 · ${rigJointCount} 个已校验 rig 关节 · MHR 原生拓扑` : "等待 MHR 原生网格"}</div>
       <div className="viewport-help">拖动旋转视角 · 滚动缩放</div>
     </div>
   );
