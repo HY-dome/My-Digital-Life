@@ -1,0 +1,83 @@
+# MHR 运行服务设计
+
+**状态：** 已实现隔离服务和接口适配。真实许可模型资产尚未安装，因此真实 MHR 推理和视觉保真度仍未验证。
+
+## 隔离原因
+
+主 API 保持 Python 3.11。MHR Worker 使用 Python 3.12 和固定版本 `mhr==1.2.2`，采用 CPU-only PyTorch。它是可选 Compose 配置组，不改变主 API 依赖或生命控制策略。
+
+上游参考：
+- MHR 源码与模型介绍：https://github.com/facebookresearch/MHR
+- MHR Web Viewer API 与坐标处理：https://github.com/facebookresearch/MHR/blob/main/web-viewer/README.md
+- 固定包版本：https://pypi.org/project/mhr/1.2.2/
+
+MHR 仓库对代码声明 Apache-2.0，但这不自动授予模型资产再分发权。下载或分享前必须检查具体资产条款。
+
+## 准备模型资产
+
+主机需使用 Python 3.12 或更新版本：
+
+```bash
+python -m pip install mhr==1.2.2
+MHR_ASSETS_DEST=./runtime-assets/mhr mhr-download-assets --lod 1
+```
+
+PowerShell：
+
+```powershell
+$env:MHR_ASSETS_DEST = ".\runtime-assets\mhr"
+mhr-download-assets --lod 1
+Remove-Item Env:MHR_ASSETS_DEST
+```
+
+预期挂载目录为 `runtime-assets/mhr/assets`。该目录已被 Git 忽略，并以只读方式挂载进容器。不要提交模型权重或下载资产。
+
+## 构建与启动可选 Worker
+
+```bash
+docker compose --profile mhr build mhr-runtime
+docker compose --profile mhr up -d mhr-runtime
+```
+
+服务只发布到主机回环地址：
+- 健康检查：`http://127.0.0.1:8892/health`
+- 元数据：`http://127.0.0.1:8892/api/v1/metadata`
+
+只有模型加载成功时健康状态才报告 ready。没有资产时，进程可能启动，但健康检查保持 unhealthy，推理返回 HTTP 503。这是有意设计，防止空服务看起来已经可用。
+
+## 形变请求
+
+`POST /api/v1/deform` 接收三个有限数组：
+
+- `identity_coeffs`：精确 45 个值。
+- `model_parameters`：精确 204 个值。
+- `face_expr_coeffs`：精确 72 个值。
+
+Worker 在进程内推理锁下每次评估一个角色。顶点缓冲区以 Base64 编码的小端 float32 XYZ 米制数据返回。接口拒绝维度错误和非有限输出。响应还包含 MHR 全局骨架状态：关节名、父索引、米制全局位置、归一化 XYZW 四元数和统一缩放。这是全局骨架状态，不是局部 glTF 骨骼变换；重定向到无关 GLB 骨架仍需要显式静止姿态和坐标系映射。接口不会生成动画片段、流式推送更新、选择 GPU 或调度多个角色。
+
+## 网络与安全边界
+
+- Worker 是可选 Compose 配置组。
+- 主机端口绑定到 `127.0.0.1:8892`，不监听所有网卡。
+- 模型文件以只读方式挂载。
+- 此服务不实现自主动作或现实世界设备控制。
+- Worker 只负责几何推理；主模拟 API 仍是生命周期和 PAUSE/STOP 策略的权威。
+- 不得公开该端点。远程部署前必须实现认证、API 代理集成、请求限流和浏览器流式通信。
+
+## 仍需验证
+
+1. 在目标机器构建镜像并下载经过审核的资产。
+2. 确认 `/health` 返回 ready。
+3. 将中性姿态推理与官方 MHR Viewer 比较。
+4. 检查顶点数量、有限值、坐标尺度和方向。
+5. 改变参数并比较表情/姿态形变。
+6. 在用数据驱动浏览器骨架前，核对关节数量、父子层级、四元数方向和缩放。
+7. 使用真实资产进行浏览器显示比较，并检查坐标方向和面部/姿态形变。
+
+## 浏览器顶点缓冲区集成
+
+Web 客户端的 `apps/web/src/mhr-vertex-buffer.ts` 可校验并解码运行时的小端 float32 XYZ 载荷，原位更新现有 Three.js 位置属性，并刷新几何边界。辅助函数要求已有位置属性且顶点数精确一致；这只是保护措施，不证明两个网格拓扑或顶点顺序相同。不得仅凭顶点数将 MHR 顶点应用到任意 GLB 网格。必须具备匹配的 MHR 拓扑/索引缓冲区，或经过验证的顶点对应关系。
+
+## 全局到局部骨架变换
+
+Web 客户端还包含 `apps/web/src/mhr-skeleton-transforms.ts`，用于校验 MHR 全局骨架元数据、唯一关节身份、父索引、单根层级、循环、有限位置和四元数。它是经过测试的变换工具，不代表真实资产映射已经完成。
