@@ -686,7 +686,9 @@ def test_body_control_rejects_stale_revision_before_writing_frames():
                 rig_id=rig["rig_id"], excitations={"revision_flexor": 1.0},
                 delta_seconds=0.02, expected_pose_revision=0,
             )
-        assert db.query(MuscleActivationFrameRecord).count() == 0
+        assert db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).count() == 0
         assert db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).count() == 1
 
 
