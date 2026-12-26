@@ -1543,7 +1543,7 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                 "external_actuators_connected": False,
             }
             db.commit()
-        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, KeyError) as exc:
+        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, BodyBalanceError, KeyError) as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return {
