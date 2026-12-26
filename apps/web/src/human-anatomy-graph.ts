@@ -54,9 +54,10 @@ function validateSource(value: unknown, label: string): HumanAnatomySource {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error(`${label}来源地址必须使用 HTTP(S)`);
   return { url: url.toString(), title: value.title, license: value.license, version: value.version, evidence: value.evidence };
 }
-function validateReview(status: unknown, reviewer: unknown, label: string): asserts status is HumanAnatomyReviewStatus {
+function validateReview(status: unknown, reviewer: unknown, label: string): string | null {
   if (!member(status, STATUSES) || !(reviewer === null || nonEmpty(reviewer))) throw new Error(`${label}审核状态无效`);
   if (status === "reviewed" && !nonEmpty(reviewer)) throw new Error(`${label}已审核记录必须填写审核人`);
+  return reviewer;
 }
 
 /** Validate a provenance-backed anatomy graph. This checks data integrity, not medical truth. */
@@ -73,12 +74,12 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
         !nonEmpty(raw.ontology) || !nonEmpty(raw.ontology_version) || !member(raw.laterality, LATERALITIES)) {
       throw new Error(`${label}字段无效`);
     }
-    validateReview(raw.review_status, raw.reviewer, label);
+    const reviewer = validateReview(raw.review_status, raw.reviewer, label);
     if (byId.has(raw.id)) throw new Error(`${label}标识重复`);
     const node: HumanAnatomyNode = {
       id: raw.id, label: raw.label, structure_type: raw.structure_type, ontology: raw.ontology,
       ontology_version: raw.ontology_version, laterality: raw.laterality,
-      review_status: raw.review_status, reviewer: raw.reviewer, source: validateSource(raw.source, label)
+      review_status: raw.review_status, reviewer, source: validateSource(raw.source, label)
     };
     nodes.push(node); byId.set(node.id, node);
   }
@@ -90,7 +91,7 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
     const label = `人体结构关系第 ${index + 1} 项`;
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.from_node) || !nonEmpty(raw.to_node) ||
         !member(raw.relationship, RELATIONSHIPS)) throw new Error(`${label}字段无效`);
-    validateReview(raw.review_status, raw.reviewer, label);
+    const reviewer = validateReview(raw.review_status, raw.reviewer, label);
     if (relationshipIds.has(raw.id)) throw new Error(`${label}标识重复`);
     if (raw.from_node === raw.to_node) throw new Error(`${label}不能连接自身`);
     const from = byId.get(raw.from_node); const to = byId.get(raw.to_node);
@@ -111,7 +112,7 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
     if (signatures.has(signature)) throw new Error(`${label}关系重复`);
     relationshipIds.add(raw.id); signatures.add(signature);
     relationships.push({ id: raw.id, from_node: raw.from_node, relationship: raw.relationship, to_node: raw.to_node,
-      review_status: raw.review_status, reviewer: raw.reviewer, source: validateSource(raw.source, label) });
+      review_status: raw.review_status, reviewer, source: validateSource(raw.source, label) });
   }
   return { schema_version: 1, nodes, relationships };
 }
