@@ -116,15 +116,18 @@ def test_authenticated_mhr_frame_api_registers_and_revision_guards_pose():
     assert response.status_code == 200
     entity_id = response.json()["entity_id"]
 
-    with SessionLocal() as db:
-        simulation = create_simulation(
-            db, entity_id=entity_id, scene_name="mhr-frame-api",
-            seed=73, world_state={},
-        )
-        agent = add_world_object(
-            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-            kind="agent", name="mhr-frame-api-body",
-        )
+    simulation_response = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "mhr-frame-api", "seed": 73, "world_state": {}},
+    )
+    assert simulation_response.status_code == 200
+    simulation = simulation_response.json()
+    agent_response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/objects",
+        json={"kind": "agent", "name": "mhr-frame-api-body"},
+    )
+    assert agent_response.status_code == 200
+    agent = agent_response.json()
 
     skeleton = {
         "space": "global",
