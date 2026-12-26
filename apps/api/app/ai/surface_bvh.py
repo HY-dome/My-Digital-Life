@@ -192,11 +192,9 @@ def refit_triangle_mesh_bvh(bvh: TriangleMeshBVH, updated_surface: TriangleMeshS
 
 
 def measure_bvh_quality(bvh: TriangleMeshBVH) -> dict:
-    """Return an SAH-like quality estimate relative to the original build.
+    """返回相对于初始构建结果的类 SAH 质量估计。
 
-    A ratio near 1 means the refitted hierarchy has similar normalized bounds
-    cost to its build-time baseline. This is a rebuild heuristic, not a runtime
-    performance measurement.
+    比值接近 1 表示重拟合后的层级结构，其归一化边界成本与构建时基线相近。这只是建议是否重建的启发式指标，不是运行时性能测量。
     """
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
