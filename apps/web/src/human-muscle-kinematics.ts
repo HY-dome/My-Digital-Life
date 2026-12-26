@@ -49,7 +49,8 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
   }
   const previousById=new Map(previous.map(item=>[item.muscle_id,item.musculotendon_length_m]));
   if(previousById.size!==previous.length||previous.some(item=>!item.muscle_id.trim()||!Number.isFinite(item.musculotendon_length_m)||item.musculotendon_length_m<=0))throw new Error("上一帧肌肉长度状态无效或标识重复");
-  const ids=attachments.map(item=>item.muscle_id);if(ids.some(id=>!id.trim())||new Set(ids).size!==ids.length)throw new Error("肌肉附着标识不能为空或重复");\n  if(previous.some(item=>!ids.includes(item.muscle_id)))throw new Error("上一帧长度状态包含当前不存在的肌肉");
+  const ids=attachments.map(item=>item.muscle_id);if(ids.some(id=>!id.trim())||new Set(ids).size!==ids.length)throw new Error("肌肉附着标识不能为空或重复");
+  if(previous.some(item=>!ids.includes(item.muscle_id)))throw new Error("上一帧长度状态包含当前不存在的肌肉");
   const muscles=attachments.map(item=>{
     const originFrame=frames.get(item.origin_segment_id),insertionFrame=frames.get(item.insertion_segment_id);
     if(!originFrame||!insertionFrame)throw new Error(`肌肉附着引用了未知骨骼段：${item.muscle_id}`);
