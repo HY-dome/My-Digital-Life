@@ -12,7 +12,7 @@ describe("angular joint constraint projection",()=>{
     expect(result.angle_after_rad).toBeCloseTo(Math.PI/4,10);
     expect(result.angular_violation_rad).toBeGreaterThan(0);
     expect(Math.abs(result.child_orientation_world.x)).toBeCloseTo(0,10);
-    expect(Math.abs(result.child_orientation_world.z)).toBeCloseTo(Math.SQRT1_2/2,10);
+    expect(Math.abs(result.child_orientation_world.z)).toBeCloseTo(Math.sin(Math.PI/8),10);
   });
 
   it("keeps a hinge pose inside its limits",()=>{
