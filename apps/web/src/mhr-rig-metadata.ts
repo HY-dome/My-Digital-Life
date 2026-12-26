@@ -20,6 +20,14 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function sameIndices(actual: unknown[], expected: number[]): boolean {
+  if (actual.length !== expected.length) return false;
+  for (let index = 0; index < expected.length; index += 1) {
+    if (!Number.isInteger(actual[index]) || actual[index] !== expected[index]) return false;
+  }
+  return true;
+}
+
 /** Validate the exact MHR rig tree without assigning anatomical meanings. */
 export function validateMhrRigMetadata(value: unknown): MhrRigMetadata {
   if (!record(value) || value.rig_skeleton_available !== true ||
@@ -76,9 +84,7 @@ export function validateMhrRigMetadata(value: unknown): MhrRigMetadata {
     const joint = joints[index];
     const expectedChildren = children[index];
     if (joint.parent_name !== (joint.parent_index >= 0 ? joints[joint.parent_index].name : null) ||
-        !joint.child_indices.every((child, childIndex) =>
-          Number.isInteger(child) && child === expectedChildren[childIndex]
-        ) || joint.child_indices.length !== expectedChildren.length ||
+        !sameIndices(joint.child_indices, expectedChildren) ||
         joint.child_count !== expectedChildren.length ||
         joint.is_leaf !== (expectedChildren.length === 0) ||
         joint.depth !== depth[index] || joint.subtree_joint_count !== subtree[index]) {
