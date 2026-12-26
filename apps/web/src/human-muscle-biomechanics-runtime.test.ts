@@ -54,12 +54,13 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(()=>stepHumanMuscleBiomechanics({...base,ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:1000,normal_damping_newton_seconds_per_meter:10,friction_coefficient:0.5,tangential_damping_newton_seconds_per_meter:10},points:[{contact_id:"bad",segment_id:"missing-foot",local_point_m:{x:0,y:0,z:0}}]}})).toThrow(/未知骨骼段/);
   });
   it("computes whole-body COM support margin from active foot contacts",()=>{
-    const result=stepHumanMuscleBiomechanics({...base,body_mass_properties:[{segment_id:"torso",mass_kg:60,center_of_mass_local_m:{x:0,y:1,z:0}}],
+    const result=stepHumanMuscleBiomechanics({...base,body_mass_properties:[{segment_id:"torso",mass_kg:60,center_of_mass_local_m:{x:0,y:1,z:0}}],body_com_velocity_world_mps:{x:0,y:0,z:0},
       ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:10000,normal_damping_newton_seconds_per_meter:50,friction_coefficient:0.6,tangential_damping_newton_seconds_per_meter:100},
         points:[{contact_id:"heel-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:-0.2}},{contact_id:"toe-left",segment_id:"forearm",local_point_m:{x:-0.081855,y:-0.2,z:0.2}},{contact_id:"toe-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:0.2}},{contact_id:"heel-right",segment_id:"forearm",local_point_m:{x:-0.041855,y:-0.2,z:-0.2}}]}});
     expect(result.posture_stability?.total_mass_kg).toBe(60);
     expect(result.posture_stability?.stability).toBe("inside_support_polygon");
     expect(result.posture_stability?.stability_margin_m).toBeGreaterThan(0);
+    expect(result.posture_stability?.dynamic_balance?.stability).toBe("inside_capture_region");
   });
 
 });
