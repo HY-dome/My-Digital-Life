@@ -24,14 +24,24 @@ class JointDynamicsError(ValueError):
     """Raised when joint dynamics configuration or stepping is invalid."""
 
 
+def _finite_float(value, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise JointDynamicsError(f"{label} must contain finite numbers")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise JointDynamicsError(f"{label} must contain finite numbers") from None
+    if not math.isfinite(number):
+        raise JointDynamicsError(f"{label} must contain finite numbers")
+    return number
+
+
 def _triple(value, label: str, low: float, high: float, *, strict_low: bool = False) -> list[float]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise JointDynamicsError(f"{label} must contain exactly three numbers")
     result = []
     for component in value:
-        if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(float(component)):
-            raise JointDynamicsError(f"{label} must contain finite numbers")
-        number = float(component)
+        number = _finite_float(component, label)
         if (number <= low if strict_low else number < low) or number > high:
             raise JointDynamicsError(f"{label} values are outside supported bounds")
         result.append(number)
@@ -84,9 +94,9 @@ def step_joint_dynamics(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     delta_seconds: float, commit: bool = True,
 ) -> dict:
-    if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
+    dt = _finite_float(delta_seconds, "delta_seconds")
+    if not 0.001 <= dt <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
-    dt = float(delta_seconds)
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
         SimulationSessionRecord.entity_id == entity_id,
@@ -214,7 +224,8 @@ def step_body_control(
     expected_pose_revision: int | None = None, commit: bool = True,
 ) -> dict:
     """Advance one bounded sandbox step, optionally inside a caller-owned transaction."""
-    if isinstance(delta_seconds, bool) or not isinstance(delta_seconds, (int, float)) or not math.isfinite(float(delta_seconds)) or not 0.001 <= float(delta_seconds) <= 0.05:
+    dt = _finite_float(delta_seconds, "delta_seconds")
+    if not 0.001 <= dt <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -267,7 +278,7 @@ def step_body_control(
         muscle_state = step_muscle_activation(
             db, entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, excitations=excitations,
-            delta_seconds=float(delta_seconds), commit=False,
+            delta_seconds=dt, commit=False,
         )
         # SessionLocal disables autoflush. Publish the current muscle frame
         # inside this transaction before joint dynamics reads its torque map.
