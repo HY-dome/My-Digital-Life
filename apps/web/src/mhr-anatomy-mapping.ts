@@ -136,8 +136,8 @@ export type MhrAnatomyMappingCoverage = {
 };
 
 /**
- * Summarize mapping coverage against the actual validated rig joint list.
- * Candidate and rejected entries never count as reviewed coverage.
+ * 根据经过校验的真实骨架关节清单汇总解剖映射覆盖情况。
+ * 候选和已拒绝记录均不得计入已审核覆盖率。
  */
 export function summarizeMhrAnatomyMappingCoverage(
   set: MhrAnatomyMappingSet,
