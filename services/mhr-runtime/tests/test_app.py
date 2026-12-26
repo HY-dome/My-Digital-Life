@@ -128,7 +128,7 @@ class MHRInferenceTests(unittest.TestCase):
                 {"channel": "translation_x", "coefficient": 1.5},
                 {"channel": "translation_y", "coefficient": -0.25},
                 {"channel": "rotation_euler_x", "coefficient": 0.5},
-                {"channel": "log_scale", "coefficient": 0.75},
+                {"channel": "log2_scale", "coefficient": 0.75},
             ],
         }])
         self.assertEqual(metadata["pose_parameters"][1]["joints"], ["joint_1"])
