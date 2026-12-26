@@ -76,8 +76,12 @@ def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
             rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
             delta_seconds=0.05,
         )
-        muscle_frame = db.query(MuscleActivationFrameRecord).filter_by(\n            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],\n        ).one()
-        joint_frame = db.query(JointDynamicsFrameRecord).filter_by(\n            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],\n        ).one()
+        muscle_frame = db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).one()
+        joint_frame = db.query(JointDynamicsFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).one()
         latest_pose = db.query(BodyPoseRecord).filter_by(
             rig_id=rig["rig_id"],
         ).order_by(BodyPoseRecord.revision.desc()).first()
@@ -315,7 +319,9 @@ def test_body_control_does_not_commit_muscle_activation_without_joint_profile():
                 rig_id=rig["rig_id"], excitations={"elbow_flexor": 1.0},
                 delta_seconds=0.05,
             )
-        assert db.query(MuscleActivationFrameRecord).filter_by(\n            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],\n        ).count() == 0
+        assert db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
+        ).count() == 0
 
 
 def test_body_control_rolls_back_muscle_frames_when_joint_step_fails(monkeypatch):
