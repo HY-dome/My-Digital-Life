@@ -285,7 +285,7 @@ def step_body_control(
         db.flush()
         joint_state = step_joint_dynamics(
             db, entity_id=entity_id, simulation_id=simulation_id,
-            rig_id=rig_id, delta_seconds=float(delta_seconds), commit=False,
+            rig_id=rig_id, delta_seconds=dt, commit=False,
         )
         # Make the new pose and joint frame visible to the next substep.
         db.flush()
