@@ -55,3 +55,6 @@ payload. A geometry with a matching vertex count but a different index order
 is rejected without changing its positions. This still does not prove
 coordinate-axis, rest-pose, or skeleton-semantic compatibility for an
 arbitrary GLB; those require separate asset-specific validation.
+
+
+Important boundary: exact triangle-index comparison verifies connectivity only. It does not prove that two assets assign the same semantic vertex to each index, nor does it prove matching coordinate axes or rest pose. The topology-check update helper must only be used for an external target after vertex correspondence has been independently established from the licensed asset's documented mapping or a verified neutral/rest-pose comparison. Otherwise, use the native geometry created directly from the MHR topology response; do not apply MHR deformation buffers to an arbitrary GLB.
