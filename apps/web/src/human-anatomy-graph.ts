@@ -121,7 +121,9 @@ export function validateHumanAnatomyGraph(value: unknown): HumanAnatomyGraph {
 
 /** Return only reviewed relationships whose two endpoint nodes are also reviewed. */
 export function buildReviewedHumanAnatomyGraph(graph: HumanAnatomyGraph): HumanAnatomyGraph {
-  const nodes = graph.nodes.filter((node) => node.review_status === "reviewed");
+  // 在公开投影边界重新验证运行时输入，避免 JSON 或类型强制转换绕过图谱完整性检查。
+  const validatedGraph = validateHumanAnatomyGraph(graph);
+  const nodes = validatedGraph.nodes.filter((node) => node.review_status === "reviewed");
   const nodeIds = new Set(nodes.map((node) => node.id));
   const relationships = graph.relationships.filter((edge) => edge.review_status === "reviewed" &&
     nodeIds.has(edge.from_node) && nodeIds.has(edge.to_node));
@@ -130,10 +132,12 @@ export function buildReviewedHumanAnatomyGraph(graph: HumanAnatomyGraph): HumanA
 
 /** Candidate data is inspectable but is never merged into the reviewed graph. */
 export function buildCandidateHumanAnatomyGraph(graph: HumanAnatomyGraph): HumanAnatomyGraph {
-  const relationships = graph.relationships.filter((edge) => edge.review_status === "candidate");
+  // 候选视图同样是公开数据入口，必须先验证结构、来源和关系端点。
+  const validatedGraph = validateHumanAnatomyGraph(graph);
+  const relationships = validatedGraph.relationships.filter((edge) => edge.review_status === "candidate");
   const referencedNodeIds = new Set(relationships.flatMap((edge) => [edge.from_node, edge.to_node]));
   // Keep reviewed endpoints as context: a candidate relationship may connect
   // two already-reviewed structures and must remain inspectable, never promoted.
-  const nodes = graph.nodes.filter((node) => node.review_status === "candidate" || referencedNodeIds.has(node.id));
+  const nodes = validatedGraph.nodes.filter((node) => node.review_status === "candidate" || referencedNodeIds.has(node.id));
   return { schema_version: 1, nodes, relationships };
 }

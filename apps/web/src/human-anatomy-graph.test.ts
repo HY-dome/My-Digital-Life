@@ -70,6 +70,16 @@ describe("provenance-backed human anatomy graph", () => {
     expect(() => graph([node("bone-a", "bone", { source: { ...source, url: "javascript:alert(1)" } })])).toThrow(/HTTP/);
   });
 
+  it("revalidates runtime input at both public graph projection boundaries", () => {
+    const malformed = {
+      schema_version: 1,
+      nodes: [node("bone-a", "bone", { source: null })],
+      relationships: []
+    } as never;
+    expect(() => buildReviewedHumanAnatomyGraph(malformed)).toThrow(/来源、许可证/);
+    expect(() => buildCandidateHumanAnatomyGraph(malformed)).toThrow(/来源、许可证/);
+  });
+
   it("does not allow a reviewed edge to promote candidate endpoints", () => {
     expect(() => graph([
       node("muscle-a", "muscle", { review_status: "candidate", reviewer: null }), node("bone-a", "bone")
