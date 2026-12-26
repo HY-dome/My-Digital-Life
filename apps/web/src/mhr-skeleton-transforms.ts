@@ -31,9 +31,8 @@ const finiteTuple = (values: number[], length: number): boolean =>
   Array.isArray(values) && values.length === length && values.every(Number.isFinite);
 
 /**
- * Converts MHR global joint transforms to transforms relative to each
- * immediate parent. This preserves MHR's coordinate basis and hierarchy;
- * it does not retarget to a different GLB rest pose or axis convention.
+ * Validates MHR's global skeleton contract without allocating transform objects.
+ * This is suitable for per-frame diagnostics that only consume global positions.
  */
 export function validateMhrGlobalSkeleton(skeleton: MhrGlobalSkeleton): void {
   if (!skeleton || skeleton.space !== "global" ||
