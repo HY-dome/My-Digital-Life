@@ -10,8 +10,9 @@ function force(tendon_force_newtons: number): HillMuscleForceResult {
     model_status: "sandbox_estimate", assumptions: ["test fixture"] };
 }
 function topology(muscle_id: string, joint = "joint-a", status: "structurally_connected" | "incomplete" = "structurally_connected"): HumanMuscleStructuralTopology {
-  return { muscle_id, muscle_label: muscle_id, origin_bone_ids: ["bone-a"], insertion_bone_ids: ["bone-b"],
-    spanned_joint_ids: [joint], topology_status: status, evidence_relationship_ids: [muscle_id + "-origin", muscle_id + "-insert", muscle_id + "-span"] };
+  return { muscle_id, muscle_label: muscle_id, origin_bone_ids: ["bone-a"], insertion_bone_ids: status === "incomplete" ? [] : ["bone-b"],
+    spanned_joint_ids: status === "incomplete" ? [] : [joint], topology_status: status,
+    evidence_relationship_ids: status === "incomplete" ? [muscle_id + "-origin"] : [muscle_id + "-origin", muscle_id + "-insert", muscle_id + "-span"] };
 }
 function arm(muscle_id: string, signed_moment_arm_m: number, overrides: Partial<ReviewedMuscleMomentArm> = {}): ReviewedMuscleMomentArm {
   return { muscle_id, joint_id: "joint-a", signed_moment_arm_m, review_status: "reviewed",
@@ -49,7 +50,7 @@ describe("reviewed joint muscle torque sandbox model", () => {
 
   it("requires a reviewed moment arm and provenance for every force input", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
-      [{ muscle_id: "muscle-a", force: force(100) }], [])).toThrow(/缺少已审核肌肉力臂/);
+      [{ muscle_id: "muscle-a", force: force(100) }], [], anatomyGraph([topology("muscle-a")]))).toThrow(/缺少已审核肌肉力臂/);
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { reviewer: "" })], anatomyGraph([topology("muscle-a")]))).toThrow(/来源证据/);
   });
@@ -67,17 +68,24 @@ describe("reviewed joint muscle torque sandbox model", () => {
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/缺少起点、止点、跨关节或解剖证据/);
     const duplicateOrigins = { ...topology("muscle-a"), origin_bone_ids: ["bone-a", "bone-a"] };
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [duplicateOrigins],
-      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/起点骨骼列表/);
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/起点骨骼列表/);
+  });
+
+
+  it("rejects a topology that invents or misattributes graph relationship evidence", () => {
+    const forged = { ...topology("muscle-a"), evidence_relationship_ids: ["invented-origin", "muscle-a-insert", "muscle-a-span"] };
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [forged],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/与已审核解剖关系图不一致/);
   });
 
   it("bounds batch sizes before processing muscle topology and force inputs", () => {
     const oversized = Array.from({ length: 513 }, (_, index) => topology(`muscle-${index}`));
-    expect(() => evaluateReviewedJointMuscleTorque("joint-a", oversized, [], [])).toThrow(/不得超过 512 项/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", oversized, [], [], anatomyGraph(oversized))).toThrow(/不得超过 512 项/);
   });
 
   it("rejects duplicate topology entries instead of silently overwriting them", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a"), topology("muscle-a")],
-      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/拓扑标识为空或重复/);
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/拓扑标识为空或重复/);
   });
 
   it("requires an HTTP(S) provenance URL for reviewed moment arms", () => {
@@ -92,9 +100,9 @@ describe("reviewed joint muscle torque sandbox model", () => {
   it("rejects duplicate inputs, missing forces, and implausible moment arm values", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }, { muscle_id: "muscle-a", force: force(100) }],
-      [arm("muscle-a", 0.03)])).toThrow(/重复/);
+      [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/重复/);
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")], [],
-      [arm("muscle-a", 0.03)])).toThrow(/缺少肌肉力计算结果/);
+      [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/缺少肌肉力计算结果/);
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.8)], anatomyGraph([topology("muscle-a")]))).toThrow(/有符号肌肉力臂/);
   });
