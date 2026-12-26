@@ -108,7 +108,9 @@ def evaluate_body_action_safety(
         reasons.append("action_duration_exceeds_safety_window")
     if peak_excitation > 0.35:
         reasons.append("peak_excitation_exceeds_safety_limit")
-    if total_excitation > 1.0:
+    if not math.isfinite(total_excitation):
+        reasons.append("invalid_aggregate_excitation")
+    elif total_excitation > 1.0:
         reasons.append("aggregate_excitation_exceeds_safety_limit")
     if not math.isfinite(estimated_force_bound_n):
         reasons.append("invalid_estimated_force_bound")
@@ -125,7 +127,7 @@ def evaluate_body_action_safety(
             "pose_revision": current_pose_revision,
             "balance_margin_m": balance_frame.get("stability_margin_m") if isinstance(balance_frame, dict) else None,
             "peak_excitation": round(peak_excitation, 8),
-            "aggregate_excitation": round(total_excitation, 8),
+            "aggregate_excitation": round(total_excitation, 8) if math.isfinite(total_excitation) else None,
             "estimated_isometric_force_bound_n": round(estimated_force_bound_n, 6) if math.isfinite(estimated_force_bound_n) else None,
             "duration_seconds": duration,
         },
