@@ -1,0 +1,132 @@
+"""Deterministic review of high-level cognition proposals.
+
+This is an evidence gate for draft-plan creation, not an execution authority.
+Physical actions remain subject to the separate body-action gate and owner approval.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+
+MOTION_ACTIONS = frozenset({"WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"})
+SUPPORTED_ACTIONS = frozenset({
+    "IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK",
+    "THINK", "RECALL_MEMORY", "OBSERVE", "ASK_USER", "WAIT", "SPEAK",
+})
+
+
+def evaluate_cognition_action_safety(
+    proposal: dict[str, Any], *, context: dict[str, Any],
+) -> dict[str, Any]:
+    """Return a fail-closed evidence report for a planner proposal."""
+    blockers: list[str] = []
+    missing: list[str] = []
+    warnings: list[str] = []
+
+    if not isinstance(proposal, dict) or proposal.get("role") != "planner":
+        blockers.append("planner_proposal_required")
+        proposal = {}
+
+    if proposal.get("requires_human_review") is not True:
+        blockers.append("human_review_contract_required")
+    if proposal.get("side_effects_allowed") is not False:
+        blockers.append("proposal_must_not_allow_side_effects")
+
+    snapshot = context.get("cognition_snapshot")
+    if not isinstance(snapshot, dict):
+        missing.append("cognition_snapshot_unavailable")
+        snapshot = {}
+    life = snapshot.get("life")
+    if not isinstance(life, dict):
+        missing.append("life_state_unavailable")
+        life = {}
+    else:
+        if life.get("status") not in {"IDLE", "ACTING"}:
+            blockers.append("life_not_in_active_state")
+        if life.get("autonomy_enabled") is not False:
+            blockers.append("autonomy_must_remain_disabled")
+
+    steps = proposal.get("plan_steps")
+    if not isinstance(steps, list):
+        blockers.append("invalid_plan_steps")
+        steps = []
+    actions: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict) or not isinstance(step.get("action"), str):
+            blockers.append("invalid_plan_step")
+            continue
+        action = step["action"].upper()
+        actions.append(action)
+        if action not in SUPPORTED_ACTIONS:
+            blockers.append("unsupported_action:" + action)
+
+    motion_actions = sorted(set(actions).intersection(MOTION_ACTIONS))
+    body_evidence: list[dict[str, Any]] = []
+    if motion_actions:
+        world = snapshot.get("simulation_world")
+        if not isinstance(world, dict) or not world.get("simulation_id"):
+            missing.append("active_simulation_required_for_motion")
+        bodies = snapshot.get("articulated_bodies")
+        if not isinstance(bodies, list) or not bodies:
+            missing.append("articulated_body_required_for_motion")
+            bodies = []
+        suitable_body = False
+        for body in bodies:
+            if not isinstance(body, dict):
+                continue
+            perception = body.get("body_perception")
+            if not isinstance(perception, dict):
+                continue
+            balance = perception.get("balance_observation")
+            pose_revision = perception.get("pose_revision")
+            if perception.get("observation_status") != "available" or not isinstance(pose_revision, int):
+                continue
+            if not isinstance(balance, dict) or balance.get("status") != "available":
+                continue
+            balance_revision = balance.get("pose_revision")
+            if balance_revision != pose_revision:
+                continue
+            if balance.get("stable") is not True:
+                blockers.append("body_balance_not_stable")
+                continue
+            margin = balance.get("stability_margin_m")
+            if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not math.isfinite(float(margin)):
+                missing.append("valid_balance_margin_required")
+                continue
+            if margin < 0.01:
+                blockers.append("insufficient_balance_margin")
+                continue
+            suitable_body = True
+            body_evidence.append({
+                "rig_id": body.get("rig_id"),
+                "pose_revision": pose_revision,
+                "balance_margin_m": float(margin),
+                "balance_stable": True,
+            })
+        if not suitable_body and not blockers:
+            missing.append("current_stable_body_observation_required")
+
+    decision = (
+        "blocked" if blockers
+        else "needs_more_observation" if missing
+        else "cleared_for_owner_review"
+    )
+    return {
+        "schema": "digital-life.cognition-action-safety.v1",
+        "reviewer": "deterministic_cognition_evidence_gate",
+        "decision": decision,
+        "actions": actions,
+        "motion_actions": motion_actions,
+        "blockers": sorted(set(blockers)),
+        "missing_evidence": sorted(set(missing)),
+        "warnings": warnings,
+        "body_evidence": body_evidence,
+        "execution_authorized": False,
+        "plan_creation_authorized": decision == "cleared_for_owner_review",
+        "interpretation_limits": [
+            "This report only gates creation of an owner-reviewed draft plan.",
+            "It does not authorize execution or replace the body-action safety gate.",
+            "A stable sandbox balance estimate is not validated human safety evidence.",
+        ],
+    }
