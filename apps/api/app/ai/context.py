@@ -220,14 +220,16 @@ def build_cognition_context(
                     "evaluation_note": balance_proposal.evaluation_note,
                 }
             pose_transforms = latest_pose.global_transforms if latest_pose else []
+            observed_muscle_states = [item for item in muscle_states if item["latest_activation_revision"] > 0]
+            observed_joint_states = [item for item in joint_states if item["latest_dynamics_revision"] > 0]
             mean_activation = (
-                sum(item["activation"] for item in muscle_states) / len(muscle_states)
-                if muscle_states else None
+                sum(item["activation"] for item in observed_muscle_states) / len(observed_muscle_states)
+                if observed_muscle_states else None
             )
-            max_muscle_force = max((item["force_n"] for item in muscle_states), default=None)
+            max_muscle_force = max((item["force_n"] for item in observed_muscle_states), default=None)
             max_joint_speed = max((
                 sum(component * component for component in item["angular_velocity_xyz_rad_s"]) ** 0.5
-                for item in joint_states
+                for item in observed_joint_states
             ), default=None)
             body_perception = {
                 "schema": "digital-life.body-perception.v1",
@@ -248,14 +250,14 @@ def build_cognition_context(
                 ],
                 "muscle_observation": {
                     "status": "available" if muscle_states else "not_configured_or_unobserved",
-                    "observed_muscle_count": sum(item["latest_activation_revision"] > 0 for item in muscle_states),
+                    "observed_muscle_count": len(observed_muscle_states),
                     "configured_muscle_count": len(muscle_states),
                     "mean_activation": mean_activation,
                     "maximum_force_n": max_muscle_force,
                 },
                 "joint_dynamics_observation": {
                     "status": "available" if any(item["latest_dynamics_revision"] > 0 for item in joint_states) else "not_configured_or_unobserved",
-                    "observed_joint_count": sum(item["latest_dynamics_revision"] > 0 for item in joint_states),
+                    "observed_joint_count": len(observed_joint_states),
                     "configured_joint_count": len(joint_states),
                     "maximum_angular_speed_rad_s": max_joint_speed,
                 },
