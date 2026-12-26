@@ -40,8 +40,12 @@ import {
   saveMhrActionRegistryLocally
 } from "./mhr-action-registry-storage";
 
+const MHR_ACTION_LABELS: Record<string, string> = {
+  IDLE: "待机", WALK: "行走", TURN: "转身", SIT: "坐下",
+  STAND: "站立", WAVE: "挥手", LOOK: "观察",
+};
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
-const NEUTRAL_REQUEST = {
+const NEUTRAL_请求 = {
   identity_coeffs: Array(45).fill(0),
   model_parameters: Array(204).fill(0),
   face_expr_coeffs: Array(72).fill(0)
@@ -93,7 +97,7 @@ export default function MhrNativeViewport({
       skeletonFrameCallbackRef.current?.(latestSkeletonRef.current);
     }
   }, [skeletonSyncKey]);
-  const [status, setStatus] = useState("CONNECTING TO MHR RUNTIME");
+  const [status, setStatus] = useState("正在连接 MHR 运行服务");
   const [error, setError] = useState("");
   const [vertexCount, setVertexCount] = useState(0);
   const [retryRevision, setRetryRevision] = useState(0);
@@ -353,12 +357,12 @@ export default function MhrNativeViewport({
         setVertexCount(response.vertex_count);
         setSurfaceReady(true);
         setSafetyState("ready");
-        setStatus("NATIVE MHR SURFACE READY · NEUTRAL POSE");
+        setStatus("MHR 原生表面已就绪 · 中性姿态");
       } catch (cause) {
         if (disposed || abort.signal.aborted) return;
         const detail = cause instanceof Error ? cause.message : "Unknown runtime error";
         setError(detail);
-        setStatus("MHR RUNTIME OR MODEL ASSETS UNAVAILABLE");
+        setStatus("MHR 运行服务或模型资产不可用");
       }
     })();
 
@@ -395,12 +399,12 @@ export default function MhrNativeViewport({
       if (result) {
         publishSkeletonFrame(result.skeleton);
         setExpressionCoefficients(coefficients);
-        setStatus(`FACIAL EXPRESSION · ${selectedExpression} · ${expressionValue.toFixed(2)}`);
+        setStatus(`面部表情 · ${selectedExpression} · ${expressionValue.toFixed(2)}`);
       }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "Expression inference failed";
       setError(detail);
-      setStatus("FACIAL EXPRESSION UPDATE FAILED");
+      setStatus("面部表情更新失败");
     } finally {
       setApplyingExpression(false);
     }
@@ -423,12 +427,12 @@ export default function MhrNativeViewport({
       if (result) {
         publishSkeletonFrame(result.skeleton);
         setPoseCoefficients(coefficients);
-        setStatus(`POSE PARAMETER · ${parameter.name} · ${poseValue.toFixed(2)}`);
+        setStatus(`姿态参数 · ${parameter.name} · ${poseValue.toFixed(2)}`);
       }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "Pose inference failed";
       setError(detail);
-      setStatus("POSE PARAMETER UPDATE FAILED");
+      setStatus("姿态参数更新失败");
     } finally {
       setApplyingPose(false);
     }
@@ -450,12 +454,12 @@ export default function MhrNativeViewport({
       if (result) {
         publishSkeletonFrame(result.skeleton);
         setIdentityCoefficients(coefficients);
-        setStatus(`IDENTITY COEFFICIENT · ${selectedIdentityIndex + 1} · ${identityValue.toFixed(2)}`);
+        setStatus(`身份/体型系数 · ${selectedIdentityIndex + 1} · ${identityValue.toFixed(2)}`);
       }
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "Identity inference failed";
       setError(detail);
-      setStatus("IDENTITY UPDATE FAILED");
+      setStatus("身份/体型更新失败");
     } finally {
       setApplyingIdentity(false);
     }
@@ -481,7 +485,7 @@ export default function MhrNativeViewport({
     });
     setSelectedMotionKeyframeTime(captureTimeMs);
     setTimelinePositionMs(captureTimeMs);
-    setStatus(`MOTION KEYFRAME CAPTURED · ${(captureTimeMs / 1000).toFixed(2)} S`);
+    setStatus(`已采集动作关键帧 · ${(captureTimeMs / 1000).toFixed(2)} S`);
   };
 
   const playMotion = () => {
@@ -494,7 +498,7 @@ export default function MhrNativeViewport({
       return;
     }
     if (!surface || !surfaceReady || poseLimits.length !== 204 || motionFrames.length < 2) {
-      setError("Capture at least two keyframes and load complete MHR pose metadata before playback");
+      setError("播放前至少采集两个关键帧，并加载完整的 MHR 姿态元数据");
       return;
     }
     const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
@@ -505,7 +509,7 @@ export default function MhrNativeViewport({
         poseLimits
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Motion clip validation failed");
+      setError(cause instanceof Error ? cause.message : "动作片段校验失败");
       return;
     }
     playbackControllerRef.current?.dispose();
@@ -547,13 +551,13 @@ export default function MhrNativeViewport({
       {
         minDispatchIntervalMs: 80,
         onError: (cause) => {
-          setError(cause instanceof Error ? cause.message : "MHR motion playback failed");
+          setError(cause instanceof Error ? cause.message : "MHR 动作播放失败");
           playbackControllerRef.current?.stop();
           setPlaybackState("stopped");
         },
         onComplete: () => {
           setPlaybackState("stopped");
-          setStatus("MHR MOTION PLAYBACK COMPLETED · FINAL FRAME APPLIED");
+          setStatus("MHR 动作播放完成 · 已应用末帧");
         }
       }
     );
@@ -594,7 +598,7 @@ export default function MhrNativeViewport({
     setMotionFrames((frames) => frames.filter((frame) => frame.timeMs !== selectedMotionKeyframeTime));
     setSelectedMotionKeyframeTime(0);
     setCaptureTimeMs(0);
-    setStatus("MOTION KEYFRAME DELETED");
+    setStatus("已删除动作关键帧");
   };
 
   const exportMotionClip = () => {
@@ -620,9 +624,9 @@ export default function MhrNativeViewport({
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setError("");
-      setStatus("MHR MOTION JSON EXPORTED");
+      setStatus("已导出 MHR 动作 JSON");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Motion export failed");
+      setError(cause instanceof Error ? cause.message : "动作导出失败");
     }
   };
 
@@ -645,9 +649,9 @@ export default function MhrNativeViewport({
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setError("");
-      setStatus("MHR ACTION REGISTRY EXPORTED");
+      setStatus("已导出 MHR 动作注册表");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Action registry export failed");
+      setError(cause instanceof Error ? cause.message : "动作注册表导出失败");
     }
   };
 
@@ -656,7 +660,7 @@ export default function MhrNativeViewport({
     event.target.value = "";
     if (!file || importingMotionClip) return;
     if (file.size > MHR_ACTION_REGISTRY_MAX_BYTES) {
-      setError("MHR action registry exceeds the 8 MiB import limit");
+      setError("MHR 动作注册表超过 8 MiB 导入限制");
       return;
     }
     setImportingMotionClip(true);
@@ -699,14 +703,14 @@ export default function MhrNativeViewport({
         setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(bindings).length} BINDINGS`);
       } catch (storageError) {
         setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
-        persistenceError = storageError instanceof Error ? storageError.message : "Local action registry save failed";
+        persistenceError = storageError instanceof Error ? storageError.message : "本地动作注册表保存失败";
       }
       setError(persistenceError ?? "");
       setStatus(persistenceError
         ? `REGISTRY IMPORTED · SAVE FAILED · ${Object.keys(bindings).length} BINDINGS`
         : `MHR ACTION REGISTRY IMPORTED · ${Object.keys(bindings).length} BINDINGS`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Action registry import failed");
+      setError(cause instanceof Error ? cause.message : "动作注册表导入失败");
     } finally {
       setImportingMotionClip(false);
     }
@@ -717,7 +721,7 @@ export default function MhrNativeViewport({
     event.target.value = "";
     if (!file || importingMotionClip) return;
     if (file.size > MHR_MOTION_DOCUMENT_MAX_BYTES) {
-      setError("MHR motion JSON exceeds the 8 MiB import limit");
+      setError("MHR 动作 JSON 超过 8 MiB 导入限制");
       return;
     }
     setImportingMotionClip(true);
@@ -747,9 +751,9 @@ export default function MhrNativeViewport({
       setTimelinePositionMs(0);
       setPlaybackState("stopped");
       setError("");
-      setStatus(`MHR MOTION JSON IMPORTED · ${clip.keyframes.length} KEYFRAMES`);
+      setStatus(`已导入 MHR 动作 JSON · ${clip.keyframes.length} 关键帧S`);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Motion import failed");
+      setError(cause instanceof Error ? cause.message : "动作导入失败");
     } finally {
       setImportingMotionClip(false);
     }
@@ -774,7 +778,7 @@ export default function MhrNativeViewport({
       if (activeExecution?.status === "running") {
         publish(transitionMhrActionExecution(activeExecution, "paused", "Paused by user safety command."));
       }
-      setStatus("MHR SURFACE PAUSED · ALL DEFORMATION INPUTS BLOCKED");
+      setStatus("MHR 表面已暂停 · 已阻止所有形变输入");
       return;
     }
     if (actionRequest.action === "RESUME") {
@@ -790,7 +794,7 @@ export default function MhrNativeViewport({
       } else {
         setPlaybackState("stopped");
       }
-      setStatus("MHR SURFACE RESUMED · DEFORMATION INPUTS ENABLED");
+      setStatus("MHR 表面已恢复 · 已允许形变输入");
       return;
     }
     if (actionRequest.action === "STOP") {
@@ -804,7 +808,7 @@ export default function MhrNativeViewport({
           publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
         } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
       }
-      setStatus("EMERGENCY STOP · MHR DEFORMATION LOCKED");
+      setStatus("紧急停止 · MHR 形变已锁定");
       return;
     }
     if (actionRequest.action === "RESET") {
@@ -813,7 +817,7 @@ export default function MhrNativeViewport({
       setSafetyState("ready");
       setTimelinePositionMs(0);
       setPlaybackState("stopped");
-      setStatus("MHR SURFACE RESET · MANUAL CONTROL RESTORED");
+      setStatus("MHR 表面已重置 · 已恢复手动控制");
       return;
     }
     if (!MHR_CLIP_ACTIONS.includes(actionRequest.action as MhrClipAction)) return;
@@ -876,7 +880,7 @@ export default function MhrNativeViewport({
         minDispatchIntervalMs: 80,
         onError: (cause) => {
           setPlaybackState("stopped");
-          const detail = cause instanceof Error ? cause.message : "MHR action playback failed";
+          const detail = cause instanceof Error ? cause.message : "MHR 动作播放失败";
           setError(detail);
           publish(transitionMhrActionExecution(running, "failed", detail));
         },
@@ -886,7 +890,7 @@ export default function MhrNativeViewport({
           const detail = evidence
             ? describeMhrActionPoseEvidence(evidence)
             : "Animation completed, but no final skeleton evidence was captured; pose verification is unverified.";
-          setStatus(`ACTION ${action} ANIMATION COMPLETED · POSE UNVERIFIED`);
+          setStatus(`动作 ${action} 动画已完成 · 姿态尚未验证`);
           publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
         }
       }
@@ -898,7 +902,7 @@ export default function MhrNativeViewport({
   const registerCurrentClip = async () => {
     if (safetyState !== "ready" || surfaceRef.current?.state !== "ready" || !modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
         !bindingReviewer.trim() || !bindingNotes.trim() || playbackState === "playing") {
-      setError("A valid clip, complete MHR metadata, reviewer and semantic review notes are required.");
+      setError("需要有效动作片段、完整 MHR 元数据、审核者及语义审核说明。");
       return;
     }
     const clip = { version: 1 as const, durationMs: motionDurationMs, keyframes: motionFrames };
@@ -954,11 +958,11 @@ export default function MhrNativeViewport({
       }
       setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} BINDINGS`);
       setError("");
-      setStatus(`ACTION CLIP REGISTERED · ${bindingAction}`);
+      setStatus(`已登记动作片段 · ${bindingAction}`);
     } catch (storageError) {
       setRegistryStorageStatus("LOCAL SAVE FAILED · EXPORT BACKUP JSON");
-      setError(storageError instanceof Error ? storageError.message : "Local action registry save failed");
-      setStatus(`ACTION CLIP REGISTERED IN SESSION · ${bindingAction}`);
+      setError(storageError instanceof Error ? storageError.message : "本地动作注册表保存失败");
+      setStatus(`动作片段已登记到当前会话 · ${bindingAction}`);
     }
   };
 
@@ -968,27 +972,27 @@ export default function MhrNativeViewport({
     <div className="human-viewport">
       <div className="human-canvas" ref={hostRef} />
       <div className="model-overlay">
-        <span className={status.includes("READY") ? "model-indicator ready" : "model-indicator"} />
+        <span className={status.includes("已就绪") ? "model-indicator ready" : "model-indicator"} />
         {status}
       </div>
-      {error && <div className="model-hint">MHR: {error}. Check the MHR service health endpoint and install the licensed LOD 1 runtime assets.<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("RECONNECTING TO MHR RUNTIME"); setRetryRevision((value) => value + 1); }}>RETRY CONNECTION</button></div>}
+      {error && <div className="model-hint">MHR: {error}. 请检查 MHR 服务健康状态，并安装已获许可的 LOD 1 运行资产。<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("正在重新连接 MHR 运行服务"); setRetryRevision((value) => value + 1); }}>重试连接</button></div>}
       {surfaceReady && expressions.length === 72 && <div className="mhr-controls">
         <section className="mhr-pose-control mhr-identity-control">
-          <label htmlFor="mhr-identity">IDENTITY / BODY SHAPE COEFFICIENT</label>
+          <label htmlFor="mhr-identity">身份 / 体型系数</label>
           <select id="mhr-identity" value={selectedIdentityIndex} onChange={(event) => {
             const index = Number(event.target.value);
             setSelectedIdentityIndex(index);
             setIdentityValue(identityCoefficients[index] ?? 0);
           }} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}>
-            {Array.from({ length: 45 }, (_, index) => <option key={index} value={index}>IDENTITY {String(index + 1).padStart(2, "0")}</option>)}
+            {Array.from({ length: 45 }, (_, index) => <option key={index} value={index}>身份系数 {String(index + 1).padStart(2, "0")}</option>)}
           </select>
-          <input aria-label="MHR identity coefficient value" type="range" min={identityRange.min} max={identityRange.max} step="0.01" value={identityValue} onChange={(event) => setIdentityValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}/>
+          <input aria-label="MHR 身份/体型系数数值" type="range" min={identityRange.min} max={identityRange.max} step="0.01" value={identityValue} onChange={(event) => setIdentityValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}/>
           <output>{identityValue.toFixed(2)} · [{identityRange.min.toFixed(1)}, {identityRange.max.toFixed(1)}]</output>
-          <small>Latent body-shape coefficient; not a named anatomical measurement.</small>
-          <button className="mhr-retry" onClick={() => void applyIdentity()} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}>{applyingIdentity ? "EVALUATING..." : "APPLY IDENTITY"}</button>
+          <small>潜在体型系数；不是具体的解剖测量值。</small>
+          <button className="mhr-retry" onClick={() => void applyIdentity()} disabled={safetyState !== "ready" || applyingIdentity || applyingExpression || applyingPose}>{applyingIdentity ? "正在计算..." : "应用身份/体型参数"}</button>
         </section>
         {poseParameters.length === 204 && selectedPoseParameter && <section className="mhr-pose-control">
-          <label htmlFor="mhr-pose">BODY / RIG PARAMETER</label>
+          <label htmlFor="mhr-pose">身体 / 骨架参数</label>
           <select id="mhr-pose" value={selectedPoseIndex} onChange={(event) => {
             const index = Number(event.target.value);
             setSelectedPoseIndex(index);
@@ -997,36 +1001,36 @@ export default function MhrNativeViewport({
             {poseParameters.map((parameter) => <option key={parameter.index} value={parameter.index}>{String(parameter.index + 1).padStart(3, "0")} · {parameter.name} · {parameter.category}</option>)}
           </select>
           {selectedPoseParameter.bounded && selectedPoseParameter.min !== null && selectedPoseParameter.max !== null ? <>
-            <input aria-label="MHR pose parameter value" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
+            <input aria-label="MHR 姿态参数数值" type="range" min={selectedPoseParameter.min} max={selectedPoseParameter.max} step="0.01" value={poseValue} onChange={(event) => {
               setPoseValue(Number(event.target.value));
             }} disabled={safetyState !== "ready" || applyingPose || applyingExpression || applyingIdentity}/>
             <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
-          </> : <small>NO EXPLICIT MHR MIN/MAX LIMIT · EDITING DISABLED</small>}
-          <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "No direct joint influence listed"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "APPLY POSE PARAMETER"}</button>
+          </> : <small>MHR 未提供明确最小/最大限制 · 已禁用编辑</small>}
+          <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "未列出直接影响的关节"}</small>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "应用姿态参数"}</button>
         </section>}
 
         {poseParameters.length === 204 && <section className="mhr-motion-control">
-          <label>ACTION BINDING REGISTRY</label>
-          <small>Register captured clips or import a versioned registry. A human semantic review is required; this record is a curator attestation, not automated proof of action meaning.</small>
-          <select aria-label="Action label" value={bindingAction} onChange={(event) => setBindingAction(event.target.value as MhrClipAction)}>
-            {MHR_CLIP_ACTIONS.map((action) => <option key={action} value={action}>{action}</option>)}
+          <label>动作绑定注册表</label>
+          <small>可登记采集的动作片段或导入版本化注册表。必须经过人工语义审核；此记录是整理者的声明，并非动作含义的自动验证。</small>
+          <select aria-label="动作名称" value={bindingAction} onChange={(event) => setBindingAction(event.target.value as MhrClipAction)}>
+            {MHR_CLIP_ACTIONS.map((action) => <option key={action} value={action}>{MHR_ACTION_LABELS[action] ?? action}</option>)}
           </select>
-          <input aria-label="Semantic reviewer" placeholder="Reviewer identifier" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
-          <input aria-label="Semantic review notes" placeholder="Describe why this clip matches the action label" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
-          <small>Playback mode: one-shot. Looping is not enabled until repeat scheduling is implemented.</small>
-          <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>REGISTER REVIEWED ACTION CLIP</button>
-          <small>{Object.keys(actionBindings).length} ACTION BINDINGS · {registryStorageStatus} · BROWSER-LOCAL, ACCOUNT-NAMESPACED</small>
+          <input aria-label="语义审核者" placeholder="审核者标识" value={bindingReviewer} onChange={(event) => setBindingReviewer(event.target.value)} />
+          <input aria-label="语义审核说明" placeholder="说明该片段为何符合所选动作名称" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
+          <small>播放模式：单次播放。重复调度功能完成前不启用循环。</small>
+          <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>登记已审核动作片段</button>
+          <small>{Object.keys(actionBindings).length} 个动作绑定 · {registryStorageStatus} · 浏览器本地存储，按账户隔离</small>
           <div className="mhr-motion-buttons">
-            <button type="button" onClick={exportActionRegistry} disabled={safetyState !== "ready" || !modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>EXPORT REGISTRY</button>
-            <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT REGISTRY</button>
+            <button type="button" onClick={exportActionRegistry} disabled={safetyState !== "ready" || !modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>导出注册表</button>
+            <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>导入注册表</button>
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>REQUEST {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
-            <label>MOTION TIMELINE</label>
+            <label>动作时间线</label>
             <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} S</output>
           </div>
           <input aria-label="MHR motion clip duration" type="range" min="1000" max="600000" step="250" value={motionDurationMs} onChange={(event) => {
@@ -1041,41 +1045,41 @@ export default function MhrNativeViewport({
             setSelectedMotionKeyframeTime((time) => Math.min(time, duration));
           }} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
-          <label className="mhr-motion-time-label">CAPTURE AT {(captureTimeMs / 1000).toFixed(2)} S</label>
+          <label className="mhr-motion-time-label">采集时间 {(captureTimeMs / 1000).toFixed(2)} S</label>
           <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
-          <small>{motionFrames.length} KEYFRAMES · {poseLimits.filter((limit) => limit.bounded).length}/204 POSE RANGES VERIFIED</small>
+          <small>{motionFrames.length} 个关键帧 · {poseLimits.filter((limit) => limit.bounded).length}/204 项姿态参数范围已校验</small>
           <div className="mhr-motion-keyframes" aria-label="Captured motion keyframes">
             {motionFrames.map((frame) => <div className={selectedMotionKeyframeTime === frame.timeMs ? "mhr-motion-keyframe selected" : "mhr-motion-keyframe"} key={frame.timeMs}>
               <button type="button" onClick={() => selectMotionKeyframe(frame)} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}>
                 {(frame.timeMs / 1000).toFixed(2)} S
               </button>
-              <small>{frame.timeMs === 0 ? "START" : "KEYFRAME"}</small>
+              <small>{frame.timeMs === 0 ? "起始" : "KEYFRAME"}</small>
             </div>)}
           </div>
           <div className="mhr-motion-buttons">
-            <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>DELETE SELECTED</button>
-            <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>EXPORT JSON</button>
-            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>IMPORT JSON</button>
+            <button type="button" onClick={deleteSelectedMotionKeyframe} disabled={selectedMotionKeyframeTime === 0 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>删除选中帧</button>
+            <button type="button" onClick={exportMotionClip} disabled={motionFrames.length < 2 || !modelFamily || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>导出 JSON</button>
+            <button type="button" onClick={() => motionImportInputRef.current?.click()} disabled={!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>导入 JSON</button>
             <input ref={motionImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importMotionClip(event)} hidden />
           </div>
-          <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || applyingIdentity || applyingPose || applyingExpression}>CAPTURE KEYFRAME</button>
+          <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || applyingIdentity || applyingPose || applyingExpression}>采集关键帧</button>
           <div className="mhr-motion-buttons">
             <button onClick={playMotion} disabled={safetyState !== "ready" || playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>PLAY</button>
             <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
           </div>
-          <small>Only captured, metadata-validated keyframes are played. Unbounded pose parameters remain zero.</small>
+          <small>仅播放已采集且通过元数据校验的关键帧。未定义范围的姿态参数保持为零。</small>
         </section>}
         <section className="mhr-expression-control">
-          <label htmlFor="mhr-expression">FACIAL EXPRESSION</label>
+          <label htmlFor="mhr-expression">面部表情</label>
           <select id="mhr-expression" value={selectedExpression} onChange={(event) => {
             const index = expressions.indexOf(event.target.value);
             setSelectedExpression(event.target.value);
             setExpressionValue(expressionCoefficients[index] ?? 0);
           }} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
-          <input aria-label="MHR facial expression coefficient" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}/>
+          <input aria-label="MHR 面部表情系数" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}/>
           <output>{expressionValue.toFixed(2)}</output>
-          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "APPLY EXPRESSION"}</button>
+          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "应用表情"}</button>
         </section>
       </div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT PARAMETRIC INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
