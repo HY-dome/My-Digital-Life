@@ -4,7 +4,7 @@ import pytest
 
 from fastapi.testclient import TestClient
 
-from app.ai.body_kinematics import apply_body_pose, register_mhr_body_rig
+from app.ai.body_kinematics import apply_body_pose, apply_mhr_skeleton_pose, register_mhr_body_rig
 from app.database import SessionLocal
 from app.main import app
 from app.ai.simulation_world import add_world_object, create_simulation
@@ -60,6 +60,36 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
             rig_id=rig["rig_id"], rotations={},
         )
+        posed_frame = {
+            **skeleton,
+            "joints": [
+                {
+                    **skeleton["joints"][0],
+                    "global_position_m": [1.5, 2.0, 3.0],
+                },
+                {
+                    **skeleton["joints"][1],
+                    "global_position_m": [1.5, 4.0, 3.0],
+                    "global_rotation_xyzw": [0.5, 0.5, 0.5, 0.5],
+                },
+            ],
+        }
+        updated_pose = apply_mhr_skeleton_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], skeleton=posed_frame,
+        )
+        invalid_frame = {
+            **posed_frame,
+            "joints": [
+                posed_frame["joints"][0],
+                {**posed_frame["joints"][1], "global_position_m": [1.5, 4.1, 3.0]},
+            ],
+        }
+        with pytest.raises(ValueError, match="bone offset"):
+            apply_mhr_skeleton_pose(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], skeleton=invalid_frame,
+            )
 
     root, child = pose["global_transforms"]
     assert root["global_position_m"] == [1.0, 2.0, 3.0]
@@ -68,3 +98,8 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
     assert child["global_rotation_xyzw"] == pytest.approx(
         [0.0, 0.0, half_turn, half_turn]
     )
+    updated_root, updated_child = updated_pose["global_transforms"]
+    assert updated_root["global_position_m"] == pytest.approx([1.5, 2.0, 3.0])
+    assert updated_child["global_position_m"] == pytest.approx([1.5, 4.0, 3.0])
+    assert updated_child["global_rotation_xyzw"] == pytest.approx([0.5, 0.5, 0.5, 0.5])
+    assert updated_pose["source_skeleton_joint_count"] == 2
