@@ -1,0 +1,56 @@
+import { describe, expect, it } from "vitest";
+import { evaluateReviewedJointMuscleTorque, type ReviewedMuscleMomentArm } from "./human-joint-muscle-torque";
+import type { HillMuscleForceResult } from "./human-muscle-force-model";
+import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
+
+function force(tendon_force_newtons: number): HillMuscleForceResult {
+  return { active_force_newtons: tendon_force_newtons, passive_force_newtons: 0, fiber_force_newtons: tendon_force_newtons,
+    tendon_force_newtons, active_length_factor: 1, force_velocity_factor: 1, pennation_projection: 1,
+    model_status: "sandbox_estimate", assumptions: ["test fixture"] };
+}
+function topology(muscle_id: string, joint = "joint-a", status: "structurally_connected" | "incomplete" = "structurally_connected"): HumanMuscleStructuralTopology {
+  return { muscle_id, muscle_label: muscle_id, origin_bone_ids: ["bone-a"], insertion_bone_ids: ["bone-b"],
+    spanned_joint_ids: [joint], topology_status: status, evidence_relationship_ids: ["edge-a"] };
+}
+function arm(muscle_id: string, signed_moment_arm_m: number, overrides: Partial<ReviewedMuscleMomentArm> = {}): ReviewedMuscleMomentArm {
+  return { muscle_id, joint_id: "joint-a", signed_moment_arm_m, review_status: "reviewed",
+    source_url: "https://example.org/moment-arm", source_title: "示例力臂来源", source_license: "示例许可待核验",
+    source_evidence: "测试占位，不代表真实人体测量", reviewer: "reviewer-1", ...overrides };
+}
+
+describe("reviewed joint muscle torque sandbox model", () => {
+  it("sums signed muscle torques and separates positive and negative contributions", () => {
+    const result = evaluateReviewedJointMuscleTorque("joint-a", [topology("agonist"), topology("antagonist")],
+      [{ muscle_id: "agonist", force: force(100) }, { muscle_id: "antagonist", force: force(60) }],
+      [arm("agonist", 0.04), arm("antagonist", -0.03)]);
+    expect(result.net_torque_newton_meters).toBeCloseTo(2.2, 10);
+    expect(result.positive_torque_newton_meters).toBeCloseTo(4, 10);
+    expect(result.negative_torque_newton_meters).toBeCloseTo(-1.8, 10);
+    expect(result.contributions.map((item) => item.muscle_id)).toEqual(["agonist", "antagonist"]);
+    expect(result.model_status).toBe("sandbox_estimate");
+  });
+
+  it("requires a reviewed moment arm and provenance for every force input", () => {
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [])).toThrow(/缺少已审核肌肉力臂/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { reviewer: "" })])).toThrow(/来源证据/);
+  });
+
+  it("rejects muscles without reviewed complete topology across the target joint", () => {
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a", "joint-a", "incomplete")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/拓扑未确认/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-b", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { joint_id: "joint-b" })])).toThrow(/拓扑未确认/);
+  });
+
+  it("rejects duplicate inputs, missing forces, and implausible moment arm values", () => {
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }, { muscle_id: "muscle-a", force: force(100) }],
+      [arm("muscle-a", 0.03)])).toThrow(/重复/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")], [],
+      [arm("muscle-a", 0.03)])).toThrow(/缺少肌肉力计算结果/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.8)])).toThrow(/有符号肌肉力臂/);
+  });
+});
