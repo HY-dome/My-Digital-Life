@@ -858,6 +858,7 @@ export default function MhrNativeViewport({
           }, { signal });
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
           if (signal.aborted || !result) return;
+          publishSkeletonFrame(result.skeleton);
           setIdentityCoefficients(sample.identity_coeffs);
           setPoseCoefficients(sample.model_parameters);
           setExpressionCoefficients(sample.face_expr_coeffs);
