@@ -44,6 +44,15 @@ class MHRAssetPreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "LICENSE.txt"):
                 MODULE.verify_assets(assets)
 
+    def test_rejects_each_empty_required_asset_before_loading_mhr(self):
+        for empty_name in ("rig.npz", "lod1.npz", "LICENSE.txt"):
+            with self.subTest(empty_name=empty_name), tempfile.TemporaryDirectory() as directory:
+                assets = Path(directory)
+                for name in ("rig.npz", "lod1.npz", "LICENSE.txt"):
+                    (assets / name).write_bytes(b"" if name == empty_name else b"non-empty fixture")
+                with self.assertRaisesRegex(FileNotFoundError, empty_name):
+                    MODULE.verify_assets(assets)
+
 
 if __name__ == "__main__":
     unittest.main()
