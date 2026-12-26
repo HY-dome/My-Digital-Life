@@ -1,7 +1,6 @@
-"""Conservative, deterministic memory consolidation with explicit evidence links.
+"""采用保守、确定性的记忆整合方式，并显式保留证据来源关联。
 
-This stage only proposes repeated, identical episodic observations. It never
-promotes a candidate into durable memory or treats model-generated text as fact.
+此阶段只针对重复且完全相同的情景观测生成候选。它不会将候选晋升为持久记忆，也不会把模型生成的文本视为事实。
 """
 import hashlib
 import re
