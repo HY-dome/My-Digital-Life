@@ -66,3 +66,5 @@ docker compose --profile mhr up --build mhr-runtime
 
 
 rig_joints 还包含 child_count（直接子节点数量）、is_leaf（是否末端节点）和 subtree_joint_count（含自身的整棵后代子树节点数）。这些值从资产父索引派生，仅描述 rig 拓扑。
+
+Web 客户端在视口就绪前会独立校验完整 127 关节层级：唯一根、无循环、全节点可达、父子清单一致、深度与子树数量正确。任何字段不一致都会阻止视口就绪；状态叠层显示已校验关节数量。此功能校验模型 rig 数据完整性，不代表医学解剖验证。
