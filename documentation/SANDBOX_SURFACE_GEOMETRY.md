@@ -30,7 +30,7 @@ rig or rigid-body integration.
   response, frictional contact, or deformable-body contact.
 - Triangle winding determines the returned normal; the module does not
   repair inconsistent winding or establish anatomical orientation.
-- Basic explicit linear-blend surface skinning is available separately in
+- Basic explicit linear-blend surface skinning is available in
   `surface_skinning.py`; it requires caller-supplied bind/current joint
   transforms and per-vertex weights. It is not an anatomical skin model.
 - A one-sided bone-surface clearance primitive is available in
@@ -40,6 +40,9 @@ rig or rigid-body integration.
   distribute strain, preserve volume, solve contact forces, or prevent all
   self-intersections. Direction fields must be validated against the chosen
   anatomical asset before use.
+- `surface_pipeline.py` composes LBS skinning, one-sided bone clearance, and
+  a final BVH refit. Its returned hierarchy is synchronized to the corrected
+  surface, but this does not make the operation a contact solver.
 - No tendon wrapping, sliding, friction, or full deformable contact solver is
   implemented.
 - Geometry must be supplied from an explicitly verified asset/topology path.
