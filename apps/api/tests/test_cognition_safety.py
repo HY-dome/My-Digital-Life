@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from app.ai.cognition_safety import evaluate_cognition_action_safety
@@ -12,6 +14,7 @@ def base_context():
                 "rig_id": "rig-1",
                 "body_perception": {
                     "observation_status": "available",
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
                     "pose_revision": 12,
                     "balance_observation": {
                         "status": "available",
@@ -136,3 +139,43 @@ def test_motion_gate_rejects_invalid_balance_revision(revision):
     assert report["decision"] == "needs_more_observation"
     assert "current_stable_body_observation_required" in report["missing_evidence"]
     assert report["body_evidence"] == []
+
+@pytest.mark.parametrize(
+    "observed_at",
+    [
+        None,
+        "not-a-timestamp",
+        "2020-01-01T00:00:00",
+        "2099-01-01T00:00:00+00:00",
+    ],
+)
+def test_motion_gate_requires_valid_timezone_aware_non_future_observation(observed_at):
+    context = base_context()
+    context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]["observed_at"] = observed_at
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context)
+    assert report["decision"] == "needs_more_observation"
+    assert "fresh_body_observation_required" in report["missing_evidence"]
+    assert report["body_evidence"] == []
+
+
+def test_motion_gate_rejects_body_observation_older_than_sixty_seconds():
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    context = base_context()
+    context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]["observed_at"] = (
+        now - timedelta(seconds=61)
+    ).isoformat()
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context, now=now)
+    assert report["decision"] == "needs_more_observation"
+    assert "fresh_body_observation_required" in report["missing_evidence"]
+    assert report["body_evidence"] == []
+
+
+def test_motion_gate_accepts_observation_at_sixty_second_boundary():
+    now = datetime(2026, 12, 26, 12, 0, tzinfo=timezone.utc)
+    context = base_context()
+    context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]["observed_at"] = (
+        now - timedelta(seconds=60)
+    ).isoformat()
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context, now=now)
+    assert report["decision"] == "cleared_for_owner_review"
+    assert report["body_evidence"][0]["pose_revision"] == 12
