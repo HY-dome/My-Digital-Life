@@ -22,11 +22,12 @@ describe("sandbox balance recovery foot placement",()=>{
  });
  it("projects the target onto an inclined ground plane",()=>{
   const result=planHumanBalanceRecoveryStep({...base,capture_point_world_m:{x:0.8,y:0.8,z:0},ground_normal_world:{x:0, y:Math.SQRT1_2,z:Math.SQRT1_2}});
-  expect(result.target_foot_world_m?.y).toBeCloseTo(result.target_foot_world_m?.z??0,8);
+  expect(result.target_foot_world_m?.y).toBeCloseTo(-(result.target_foot_world_m?.z??0),8);
  });
  it("rejects invalid geometry and unsafe step bounds",()=>{
   expect(()=>planHumanBalanceRecoveryStep({...base,ground_normal_world:{x:0,y:0,z:0}})).toThrow(/地面法线/);
   expect(()=>planHumanBalanceRecoveryStep({...base,max_step_distance_m:3})).toThrow(/最大迈步距离/);
   expect(()=>planHumanBalanceRecoveryStep({...base,min_step_distance_m:0.5})).toThrow(/最小迈步距离/);
+  expect(()=>planHumanBalanceRecoveryStep({...base,support_side:"unknown" as "left"})).toThrow(/支撑侧/);
  });
 });
