@@ -8,10 +8,27 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 
 MOTION_ACTIONS = frozenset({"WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"})
+MAX_BODY_OBSERVATION_AGE = timedelta(seconds=60)
+
+
+def _fresh_timezone_aware_timestamp(value: Any, *, now: datetime) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        observed_at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
+        return False
+    age = now - observed_at.astimezone(timezone.utc)
+    return timedelta(0) <= age <= MAX_BODY_OBSERVATION_AGE
+
+
 def cognition_proposal_sha256(proposal: dict[str, Any]) -> str:
     canonical = json.dumps(
         proposal, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
@@ -36,8 +53,10 @@ SUPPORTED_ACTIONS = frozenset({
 
 def evaluate_cognition_action_safety(
     proposal: dict[str, Any], *, context: dict[str, Any],
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Return a fail-closed evidence report for a planner proposal."""
+    now = now or datetime.now(timezone.utc)
     blockers: list[str] = []
     missing: list[str] = []
     proposal_sha256 = None
@@ -111,6 +130,9 @@ def evaluate_cognition_action_safety(
                 or not isinstance(pose_revision, int)
                 or pose_revision < 0
             ):
+                continue
+            if not _fresh_timezone_aware_timestamp(perception.get("observed_at"), now=now):
+                missing.append("fresh_body_observation_required")
                 continue
             if not isinstance(balance, dict) or balance.get("status") != "available":
                 continue
