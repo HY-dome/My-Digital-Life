@@ -27,7 +27,7 @@ describe("integrated sandbox muscle system step",()=>{
   });
 
   it("rejects mismatched muscle models and missing reviewed moment-arm evidence",()=>{
-    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels.slice(0,1),topology,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/完全一致/);
+    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels.slice(0,1),topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/完全一致/);
     expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/缺少已审核肌肉力臂/);
   });
 
