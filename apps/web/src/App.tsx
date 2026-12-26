@@ -95,6 +95,7 @@ export default function App() {
       setPassword("");
       setLife(null);
       setSkeletonSyncKey(null);
+      setSkeletonAudit(null);
       mhrSyncContextRef.current = null;
       mhrPendingSkeletonRef.current = null;
       if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
@@ -252,6 +253,7 @@ export default function App() {
       setApiToken("");
       setLife(null);
       setSkeletonSyncKey(null);
+      setSkeletonAudit(null);
       mhrSyncContextRef.current = null;
       mhrPendingSkeletonRef.current = null;
       if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
@@ -264,6 +266,7 @@ export default function App() {
   }
 
   async function initializeSandboxForLife(entityId: string) {
+    setSkeletonAudit(null);
     const simulationResponse = await apiFetch(`/api/v1/life/${entityId}/simulations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
