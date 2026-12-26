@@ -255,8 +255,10 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
 
     class Provider:
         name = "api-cognition-test"
+        requests = []
 
         async def complete(self, request):
+            self.requests.append(request)
             role = request.model.removesuffix("-test")
             return ModelResponse(
                 provider=self.name,
@@ -305,6 +307,10 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
     assert cycle["deterministic_safety_review"]["schema"] == "digital-life.cognition-action-safety.v1"
     assert cycle["deterministic_safety_review"]["decision"] == "cleared_for_owner_review"
     assert cycle["deterministic_safety_review"]["execution_authorized"] is False
+    assert cycle["context_snapshot"]["deterministic_safety_review"]["decision"] == "cleared_for_owner_review"
+    safety_request = next(item for item in router.providers["test"].requests if item.model == "safety-test")
+    assert "deterministic_safety_review" in safety_request.messages[1].content
+    assert "cleared_for_owner_review" in safety_request.messages[1].content
 
     audit = client.get(
         f"/api/v1/life/{entity_id}/cognition/cycles/{cycle['cycle_id']}"
@@ -312,6 +318,7 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
     assert audit.status_code == 200
     assert len(audit.json()["proposals"]) == 5
     assert all(item["review_status"] == "pending" for item in audit.json()["proposals"])
+    assert audit.json()["deterministic_safety_review"]["decision"] == "cleared_for_owner_review"
 
 
 
