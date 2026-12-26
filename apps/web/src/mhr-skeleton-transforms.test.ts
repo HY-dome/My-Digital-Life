@@ -79,4 +79,47 @@ describe("mhrGlobalSkeletonToLocal", () => {
       { ...valid.joints[0], global_rotation_xyzw: [0, 0, 0, 0] }
     ]))).toThrow(/Zero quaternion/);
   });
+  it("round-trips nested global transforms through local parent space", () => {
+    const rootRotation = new (await import("three")).Quaternion().setFromEuler(
+      new (await import("three")).Euler(0.2, -0.35, 0.1)
+    );
+    const childRotation = new (await import("three")).Quaternion().setFromEuler(
+      new (await import("three")).Euler(-0.1, 0.25, 0.4)
+    );
+    const leafRotation = new (await import("three")).Quaternion().setFromEuler(
+      new (await import("three")).Euler(0.3, 0.05, -0.2)
+    );
+    const source = skeleton([
+      { index: 0, name: "root", parent_index: -1, global_position_m: [0.4, 1.1, -0.2], global_rotation_xyzw: rootRotation.toArray() as [number, number, number, number], global_scale: 1.7 },
+      { index: 1, name: "child", parent_index: 0, global_position_m: [0.8, 1.6, 0.3], global_rotation_xyzw: childRotation.toArray() as [number, number, number, number], global_scale: 0.85 },
+      { index: 2, name: "leaf", parent_index: 1, global_position_m: [1.0, 1.9, 0.9], global_rotation_xyzw: leafRotation.toArray() as [number, number, number, number], global_scale: 1.2 }
+    ]);
+    const local = mhrGlobalSkeletonToLocal(source);
+    const reconstructed = new Map<number, { position: import("three").Vector3; rotation: import("three").Quaternion; scale: number }>();
+    for (const joint of local) {
+      if (joint.parent_index === -1) {
+        reconstructed.set(joint.index, {
+          position: new (await import("three")).Vector3(...joint.local_position_m),
+          rotation: new (await import("three")).Quaternion(...joint.local_rotation_xyzw),
+          scale: joint.local_scale
+        });
+        continue;
+      }
+      const parent = reconstructed.get(joint.parent_index)!;
+      const localPosition = new (await import("three")).Vector3(...joint.local_position_m);
+      const position = localPosition.multiplyScalar(parent.scale).applyQuaternion(parent.rotation).add(parent.position);
+      const rotation = parent.rotation.clone().multiply(new (await import("three")).Quaternion(...joint.local_rotation_xyzw)).normalize();
+      reconstructed.set(joint.index, { position, rotation, scale: parent.scale * joint.local_scale });
+    }
+    source.joints.forEach((joint) => {
+      const actual = reconstructed.get(joint.index)!;
+      expect(actual.position.toArray()[0]).toBeCloseTo(joint.global_position_m[0], 6);
+      expect(actual.position.toArray()[1]).toBeCloseTo(joint.global_position_m[1], 6);
+      expect(actual.position.toArray()[2]).toBeCloseTo(joint.global_position_m[2], 6);
+      const expected = new (await import("three")).Quaternion(...joint.global_rotation_xyzw).normalize();
+      expect(Math.abs(actual.rotation.dot(expected))).toBeCloseTo(1, 6);
+      expect(actual.scale).toBeCloseTo(joint.global_scale, 6);
+    });
+  });
+
 });
