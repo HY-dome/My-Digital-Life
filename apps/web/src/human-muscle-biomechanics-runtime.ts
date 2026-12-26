@@ -3,6 +3,7 @@ import { stepMuscleDrivenJointRuntime, type MuscleDrivenJointRuntimeInput } from
 import type { HumanMuscleSystemStepInput } from "./human-muscle-system-step";
 import { evaluateHumanGroundContacts, type HumanGroundContactParameters } from "./human-ground-contact";
 import { transformBodyLocalPointToWorld, type Vector3 } from "./human-rigid-body-transform";
+import { evaluateHumanPostureStability, type SegmentMassProperty } from "./human-posture-stability";
 
 type BaseMuscleInput=Omit<HumanMuscleSystemStepInput,"series_elastic_geometry">;
 type JointRuntime=MuscleDrivenJointRuntimeInput["joint_runtime"];
@@ -14,7 +15,8 @@ export type HumanMuscleBiomechanicsRuntimeInput=BaseMuscleInput & {
   tendon_parameters:Array<{muscle_id:string;tendon_slack_length_m:number;tendon_strain_at_max_isometric_force:number;tendon_curve_shape:number}>;
   joint_runtime:JointRuntime;
   joint_angle_bindings:Array<{joint_id:string;segment_id:string}>;
-  ground_contact?:{parameters:HumanGroundContactParameters;points:Array<{contact_id:string;segment_id:string;local_point_m:Vector3;previous_point_world_m?:Vector3}>};
+  body_mass_properties?:SegmentMassProperty[];
+  ground_contact?:{parameters:HumanGroundContactParameters;gravity_direction_world?:Vector3;points:Array<{contact_id:string;segment_id:string;local_point_m:Vector3;previous_point_world_m?:Vector3}>};
 };
 
 /** One sandbox step from articulated pose -> muscle geometry -> series elasticity -> muscle torque -> joint integration. */
@@ -38,12 +40,19 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   let ground_contact:ReturnType<typeof evaluateHumanGroundContacts>|undefined;
   let next_ground_contact_points:Array<{contact_id:string;segment_id:string;point_world_m:Vector3}>|undefined;
   const contactTorqueByJoint=new Map<string,number>();
+  let posture_stability:ReturnType<typeof evaluateHumanPostureStability>|undefined;
   if(input.ground_contact){
     const frameById=new Map(kinematics.segment_frames.map(frame=>[frame.segment_id,frame]));
     const segmentById=new Map(input.segments.map(segment=>[segment.segment_id,segment]));
     const contactPoints=input.ground_contact.points.map(point=>{const frame=frameById.get(point.segment_id);if(!frame)throw new Error(`地面接触点引用未知骨骼段：${point.segment_id}`);return {contact_id:point.contact_id,segment_id:point.segment_id,point_world_m:transformBodyLocalPointToWorld(point.local_point_m,frame.position,frame.orientation),previous_point_world_m:point.previous_point_world_m};});
     ground_contact=evaluateHumanGroundContacts(input.ground_contact.parameters,contactPoints,input.elapsed_seconds);
     next_ground_contact_points=contactPoints.map(point=>({contact_id:point.contact_id,segment_id:point.segment_id,point_world_m:point.point_world_m}));
+    if(input.body_mass_properties){
+      posture_stability=evaluateHumanPostureStability({segment_frames:kinematics.segment_frames,mass_properties:input.body_mass_properties,
+        support_points:ground_contact.contacts.filter(contact=>contact.contact_active).map(contact=>({contact_id:contact.contact_id,point_world_m:contact.point_world_m})),
+        ground_point_world_m:input.ground_contact.parameters.ground_point_world_m,ground_normal_world:input.ground_contact.parameters.ground_normal_world,
+        gravity_direction_world:input.ground_contact.gravity_direction_world??{x:0,y:-1,z:0}});
+    }
     const jointFrameBySegment=new Map(kinematics.joint_frames.map(frame=>[frame.segment_id,frame]));
     const jointBySegment=new Map(input.joint_angle_bindings.map(binding=>[binding.segment_id,binding.joint_id]));
     for(const contact of ground_contact.contacts){
@@ -69,13 +78,13 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   const next_muscle_kinematics=kinematics.muscles.map(item=>({muscle_id:item.muscle_id,musculotendon_length_m:item.musculotendon_length_m}));
   const activationById=new Map(dynamics.muscle_system.activation_steps.map(item=>[item.muscle_id,item.next_activation]));
   const next_activation_states=input.activation_states.map(state=>({...state,activation:activationById.get(state.muscle_id)!}));
-  return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,
+  return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,posture_stability,
     contact_torques_by_joint:[...contactTorqueByJoint.entries()].map(([joint_id,torque_newton_meters])=>({joint_id,torque_newton_meters})),
     next_segments,next_fiber_lengths,next_muscle_kinematics,next_activation_states,next_ground_contact_points,
     model_status:"sandbox_estimate" as const,
     assumptions:["单步顺序为当前骨骼姿态运动学、肌腱-肌纤维串联弹性求解、Hill肌力、审核力臂净力矩和单自由度关节积分。",
       "输出的next_segments、next_fiber_lengths、next_muscle_kinematics和next_activation_states必须作为下一步状态输入，形成显式离散闭环。",
       "关节积分发生在当前姿态几何求解之后，因此新关节角度在下一模拟步进入肌肉长度计算；这是显式时间步而非隐式耦合求解。",
-      "可选地面接触使用平面罚函数模型，并将接触力通过关节轴与关节中心的力矩投影加入对应关节外力矩；尚无全身多体惯性耦合、骨段平移自由度、足底压力分布、肌肉绕骨包裹、腱膜粘弹性、感觉神经反馈或人体个体校准。",
+      "可选地面接触使用平面罚函数模型，并将接触力通过关节轴与关节中心的力矩投影加入对应关节外力矩；可选质量属性计算全身质心与支撑多边形静态稳定裕度。尚无全身多体惯性耦合、骨段平移自由度、足底压力分布、肌肉绕骨包裹、腱膜粘弹性、感觉神经反馈或人体个体校准。",
       "仅限数值沙盒研究，禁止直接控制现实人体、外骨骼或医疗设备。"]};
 }
