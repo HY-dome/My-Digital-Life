@@ -36,6 +36,18 @@ describe("provenance-backed human anatomy graph", () => {
     expect(buildCandidateHumanAnatomyGraph(result).relationships).toHaveLength(1);
   });
 
+  it("keeps candidate relationships between reviewed endpoints inspectable but out of the reviewed graph", () => {
+    const result = graph([
+      node("muscle-a", "muscle"), node("bone-a", "bone")
+    ], [edge("candidate-origin", "muscle-a", "originates_at", "bone-a", {
+      review_status: "candidate", reviewer: null
+    })]);
+    const candidates = buildCandidateHumanAnatomyGraph(result);
+    expect(candidates.nodes.map((item) => item.id).sort()).toEqual(["bone-a", "muscle-a"]);
+    expect(candidates.relationships.map((item) => item.id)).toEqual(["candidate-origin"]);
+    expect(buildReviewedHumanAnatomyGraph(result).relationships).toHaveLength(0);
+  });
+
   it("rejects missing endpoints, self-links and duplicate relationships", () => {
     expect(() => graph([node("muscle-a", "muscle")], [edge("e1", "muscle-a", "originates_at", "missing")])).toThrow(/不存在/);
     expect(() => graph([node("bone-a", "bone")], [edge("e1", "bone-a", "articulates_with", "bone-a")])).toThrow(/自身/);

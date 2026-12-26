@@ -130,9 +130,10 @@ export function buildReviewedHumanAnatomyGraph(graph: HumanAnatomyGraph): HumanA
 
 /** Candidate data is inspectable but is never merged into the reviewed graph. */
 export function buildCandidateHumanAnatomyGraph(graph: HumanAnatomyGraph): HumanAnatomyGraph {
-  const nodes = graph.nodes.filter((node) => node.review_status === "candidate");
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  const relationships = graph.relationships.filter((edge) => edge.review_status === "candidate" &&
-    nodeIds.has(edge.from_node) && nodeIds.has(edge.to_node));
+  const relationships = graph.relationships.filter((edge) => edge.review_status === "candidate");
+  const referencedNodeIds = new Set(relationships.flatMap((edge) => [edge.from_node, edge.to_node]));
+  // Keep reviewed endpoints as context: a candidate relationship may connect
+  // two already-reviewed structures and must remain inspectable, never promoted.
+  const nodes = graph.nodes.filter((node) => node.review_status === "candidate" || referencedNodeIds.has(node.id));
   return { schema_version: 1, nodes, relationships };
 }

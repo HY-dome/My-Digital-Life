@@ -35,6 +35,20 @@ describe("reviewed human muscle structural topology", () => {
     expect(result[0]).toMatchObject({ origin_bone_ids: ["bone-origin"], insertion_bone_ids: [], spanned_joint_ids: [], topology_status: "incomplete" });
   });
 
+  it("does not derive topology from rejected relationships", () => {
+    const result = buildReviewedHumanMuscleTopology(graph([
+      node("muscle-a", "muscle"), node("bone-origin", "bone"), node("bone-insertion", "bone"), node("joint-a", "joint")
+    ], [
+      edge("origin-a", "muscle-a", "originates_at", "bone-origin"),
+      edge("insert-a", "muscle-a", "inserts_at", "bone-insertion", "rejected"),
+      edge("span-a", "muscle-a", "spans", "joint-a")
+    ]));
+    expect(result[0]).toMatchObject({
+      origin_bone_ids: ["bone-origin"], insertion_bone_ids: [], spanned_joint_ids: ["joint-a"],
+      topology_status: "incomplete", evidence_relationship_ids: ["origin-a", "span-a"]
+    });
+  });
+
   it("excludes candidate muscles, endpoints and relationships", () => {
     const result = buildReviewedHumanMuscleTopology(graph([
       node("muscle-reviewed", "muscle"), node("muscle-candidate", "muscle", "candidate"),
