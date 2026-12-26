@@ -110,3 +110,33 @@ export function validateMhrPoseInfluenceMetadata(
   }
   return result;
 }
+
+export type MhrJointPoseInfluence = {
+  parameter_index: number;
+  parameter_name: string;
+  category: string;
+  channels: Array<{ channel: string; coefficient: number }>;
+};
+
+/** Build a reverse lookup from each rig joint to the model parameters that affect it. */
+export function buildMhrJointPoseInfluenceIndex(
+  parameters: MhrPoseParameter[]
+): Map<string, MhrJointPoseInfluence[]> {
+  const index = new Map<string, MhrJointPoseInfluence[]>();
+  for (const parameter of parameters) {
+    for (const influence of parameter.joint_influences) {
+      const entries = index.get(influence.joint) ?? [];
+      entries.push({
+        parameter_index: parameter.index,
+        parameter_name: parameter.name,
+        category: parameter.category,
+        channels: influence.channels.map((channel) => ({
+          channel: channel.channel,
+          coefficient: channel.coefficient
+        }))
+      });
+      index.set(influence.joint, entries);
+    }
+  }
+  return index;
+}
