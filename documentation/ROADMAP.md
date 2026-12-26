@@ -54,6 +54,7 @@
 - [ ] Bounded muscle actuator approximation, activation dynamics, force-length response and auditable joint torque proposals (implemented; CI verification pending)
 - [ ] Bounded per-joint rotational dynamics driven by muscle torque proposals, with persisted angles/velocities and pose updates (implemented; CI verification pending)
 - [ ] Physics adapter and validated joint/action mapping
+- [ ] Bounded muscle-excitation action previews with exact-plan hash and revision-gated approval checks (implementation committed; tests/CI verification pending; execution endpoint not yet implemented)
 - [ ] Balance, contact, and manipulation experiments
 - [ ] Authenticated sandbox bootstrap and revision-guarded MHR skeleton snapshot synchronization from the browser (implementation committed; CI/build/end-to-end verification pending)
 - [ ] Verify real MHR asset inference and browser deformation using license-approved assets (assets not bundled; runtime verification pending)
