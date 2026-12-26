@@ -40,11 +40,11 @@ export function planHumanBalanceRecoveryStep(input:RecoveryStepPlanInput){
   const start=projectToGround(swingFoot,input.ground_point_world_m,normal);
   const delta=subtract(capture,start);
   const distance=Math.hypot(delta.x,delta.y,delta.z);
-  if(distance<minDistance)return {status:"no_step_needed" as const,swing_side:swingSide,target_foot_world_m:null,requested_distance_m:distance,planned_distance_m:0,unreached_distance_m:distance,execution:"not_executed" as const};
+  if(distance<minDistance)return {status:"no_step_needed" as const,swing_side:swingSide,start_foot_world_m:start,target_foot_world_m:null,requested_distance_m:distance,planned_distance_m:0,unreached_distance_m:distance,execution:"not_executed" as const};
   const plannedDistance=Math.min(distance,input.max_step_distance_m);
   const target=add(start,scale(delta,plannedDistance/distance));
   return {status:distance>input.max_step_distance_m?"bounded_step" as const:"step_targeted" as const,
-    swing_side:swingSide,target_foot_world_m:target,requested_distance_m:distance,planned_distance_m:plannedDistance,
+    swing_side:swingSide,start_foot_world_m:start,target_foot_world_m:target,requested_distance_m:distance,planned_distance_m:plannedDistance,
     unreached_distance_m:Math.max(0,distance-plannedDistance),execution:"not_executed" as const,
     assumptions:["仅按已提供的支撑侧选择另一只脚作为摆动脚，不自动推断支撑侧。","目标是将摆动脚投向地面上的动态捕获点，并按最大迈步距离限幅。","未验证关节活动范围、足部碰撞、障碍物、摩擦锥、肌肉能力或落脚后的新支撑多边形。","该结果是沙盒规划建议，不是动作执行命令；必须由后续轨迹规划、碰撞检查和反馈控制验证。"]};
 }
