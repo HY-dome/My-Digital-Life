@@ -28,3 +28,20 @@ The committed manifest is a template, not a claim that a particular human asset 
 5. Test each mapped action in the target browser, including pause, stop, interruption and return-to-idle.
 
 No GLB is included by this manifest.
+
+## MHR native mesh topology
+
+The MHR runtime exposes `GET /api/v1/topology` with the native LOD's vertex
+count, triangle count, index count, and exact uint32 little-endian triangle
+index buffer. The browser's `MhrTopologyClient` and
+`createMhrBufferGeometry(...)` validate and decode this response into an
+indexed Three.js geometry. The geometry can then receive the matching
+`/api/v1/deform` vertex payload through
+`updateMhrVertexPositionsFromResponse(...)`.
+
+This is the safe native-MHR path: topology is obtained from the same loaded
+runtime model rather than inferred from vertex-count equality or guessed GLB
+mappings. A separately supplied GLB is still not proven compatible merely
+because its vertex count matches. It must have exact vertex ordering and
+triangle index correspondence, as well as compatible coordinate basis,
+rest pose and rig semantics, before direct MHR data can be applied to it.
