@@ -7,7 +7,7 @@ from app.ai.body_action_planner import (
 
 @pytest.fixture
 def profiles():
-    return [{"muscle_id": "flexor-a"}, {"muscle_id": "extensor-b"}]
+    return [{"name": "flexor-a"}, {"name": "extensor-b"}]
 
 
 def make_plan(profiles, **overrides):
