@@ -167,3 +167,18 @@ export function verifyMhrGeometryTopology(
     indexCount: topology.indices.length
   };
 }
+
+import { updateMhrVertexPositionsFromResponse, type MhrDeformVertexResponse, type MhrVertexUpdate } from "./mhr-vertex-buffer";
+
+/** Verifies exact topology and only then applies a matching MHR deformation payload. */
+export function updateVerifiedMhrGeometry(
+  geometry: THREE.BufferGeometry,
+  topologyResponse: MhrTopologyResponse,
+  deformResponse: MhrDeformVertexResponse
+): MhrVertexUpdate {
+  verifyMhrGeometryTopology(geometry, topologyResponse);
+  if (deformResponse.vertex_count !== topologyResponse.vertex_count) {
+    throw new Error("MHR deformation vertex count does not match verified topology");
+  }
+  return updateMhrVertexPositionsFromResponse(geometry, deformResponse);
+}
