@@ -1,4 +1,4 @@
-"""Bounding-volume hierarchy acceleration for validated triangle surfaces."""
+"""用于经过校验的三角表面的包围体层次结构（BVH）加速。"""
 from __future__ import annotations
 
 import math
@@ -50,9 +50,9 @@ def _point_aabb_distance_squared(point, minimum, maximum):
 
 def _segment_aabb_entry(start, end, minimum, maximum):
     direction = tuple(end[axis] - start[axis] for axis in range(3))
-    # The triangle test deliberately accepts tiny barycentric/fraction
-    # tolerances. Expand node bounds by the corresponding scale so the BVH
-    # broad phase cannot reject a hit that the narrow phase would accept.
+    # 三角形精确测试有意接受极小的重心坐标/线段比例容差。
+    # 因此需要按对应尺度扩展节点边界，避免 BVH 宽相位
+    # 错误排除本应由窄相位接受的命中。
     scale = max(
         math.sqrt(sum(component * component for component in direction)),
         *(maximum[axis] - minimum[axis] for axis in range(3)),
@@ -94,7 +94,7 @@ def _aabb_surface_area(minimum, maximum) -> float:
 
 
 def _hierarchy_cost(node: _BVHNode) -> float:
-    """SAH-like traversal cost: internal-node area plus leaf area per face."""
+    """类似 SAH 的遍历成本：内部节点表面积，加上按面数加权的叶节点表面积。"""
     area = _aabb_surface_area(node.minimum, node.maximum)
     if node.face_indices:
         return area * len(node.face_indices)
@@ -121,7 +121,7 @@ def _make_bvh(
     *,
     baseline_quality: float | None = None,
 ) -> TriangleMeshBVH:
-    """Create a BVH only from validated builder/refit paths."""
+    """BVH 只能通过经过校验的构建或重拟合流程创建。"""
     bvh = object.__new__(TriangleMeshBVH)
     object.__setattr__(bvh, "surface", surface)
     object.__setattr__(bvh, "root", root)
@@ -136,7 +136,7 @@ def _make_bvh(
 
 
 def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8) -> TriangleMeshBVH:
-    """Build a deterministic median-split BVH over a validated triangle mesh."""
+    """为经过校验的三角网格构建确定性的中位数分割 BVH。"""
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
     if isinstance(leaf_size, bool) or not isinstance(leaf_size, int) or not 1 <= leaf_size <= 128:
@@ -162,7 +162,7 @@ def build_triangle_mesh_bvh(surface: TriangleMeshSurface, *, leaf_size: int = 8)
 
 
 def refit_triangle_mesh_bvh(bvh: TriangleMeshBVH, updated_surface: TriangleMeshSurface) -> TriangleMeshBVH:
-    """Refit node bounds after vertex deformation with unchanged face topology."""
+    """在面拓扑不变的前提下，顶点形变后重新拟合节点边界。"""
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
     if not isinstance(updated_surface, TriangleMeshSurface):
@@ -217,7 +217,7 @@ def should_rebuild_bvh(
     *,
     max_quality_ratio: float = 2.0,
 ) -> bool:
-    """Recommend rebuilding after refit when normalized hierarchy cost degrades."""
+    """当重拟合后的归一化层级成本明显恶化时，建议完整重建 BVH。"""
     if isinstance(max_quality_ratio, bool) or not isinstance(max_quality_ratio, (int, float)):
         raise SurfaceGeometryError("max_quality_ratio must be a finite number greater than 1")
     try:
@@ -232,7 +232,7 @@ def should_rebuild_bvh(
 
 
 def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
-    """Nearest point query with branch-and-bound AABB pruning."""
+    """使用分支定界和 AABB 剪枝执行最近点查询。"""
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
     point = _vec3(point_m, "point_m")
@@ -280,7 +280,7 @@ def closest_point_on_bvh(bvh: TriangleMeshBVH, point_m) -> dict:
 
 
 def segment_bvh_intersection(bvh: TriangleMeshBVH, start_m, end_m) -> dict | None:
-    """Return the first segment hit using segment/AABB traversal."""
+    """通过线段/AABB 遍历返回最先命中的交点。"""
     if not isinstance(bvh, TriangleMeshBVH):
         raise SurfaceGeometryError("bvh must be a TriangleMeshBVH")
     start = _vec3(start_m, "start_m")
