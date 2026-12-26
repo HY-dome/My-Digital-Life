@@ -1,5 +1,6 @@
+import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { createMhrBufferGeometry, MhrTopologyClient, type MhrTopologyResponse } from "./mhr-topology";
+import { createMhrBufferGeometry, MhrTopologyClient, verifyMhrGeometryTopology, type MhrTopologyResponse } from "./mhr-topology";
 
 function topology(indices: number[] = [0, 1, 2]): MhrTopologyResponse {
   const bytes = new ArrayBuffer(indices.length * 4);
@@ -61,5 +62,29 @@ describe("MhrTopologyClient", () => {
     const fetchImpl = async () => new Response("not ready", { status: 503 });
     const client = new MhrTopologyClient({ fetchImpl });
     await expect(client.load()).rejects.toThrow(/HTTP 503/);
+  });
+});
+
+describe("verifyMhrGeometryTopology", () => {
+  it("accepts an external indexed geometry with exact MHR topology", () => {
+    const candidate = createMhrBufferGeometry(topology([0, 1, 2]));
+    const result = verifyMhrGeometryTopology(candidate, topology([0, 1, 2]));
+    expect(result).toEqual({ vertexCount: 3, triangleCount: 1, indexCount: 3 });
+    expect(candidate.userData.mhrTopology.vertexCount).toBe(3);
+    candidate.dispose();
+  });
+
+  it("rejects same-size geometry with a different triangle index order", () => {
+    const candidate = createMhrBufferGeometry(topology([0, 2, 1]));
+    expect(() => verifyMhrGeometryTopology(candidate, topology([0, 1, 2])))
+      .toThrow(/triangle index order differs/);
+    candidate.dispose();
+  });
+
+  it("rejects non-indexed geometry and vertex-count mismatches", () => {
+    const nonIndexed = new THREE.BufferGeometry();
+    nonIndexed.setAttribute("position", new THREE.BufferAttribute(new Float32Array(9), 3));
+    expect(() => verifyMhrGeometryTopology(nonIndexed, topology())).toThrow(/index buffer/);
+    nonIndexed.dispose();
   });
 });
