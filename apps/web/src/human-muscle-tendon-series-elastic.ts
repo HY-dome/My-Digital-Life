@@ -45,7 +45,10 @@ export function solveSeriesElasticMuscle(input:SeriesElasticMuscleInput){
   finiteRange(p.tendon_strain_at_max_isometric_force,0.005,0.2,"最大等长肌力对应肌腱应变");
   finiteRange(p.tendon_curve_shape,0.1,10,"肌腱曲线形状");
   const samples:EquilibriumPoint[]=[];
-  const lower=p.optimal_fiber_length_m*0.3,upper=p.optimal_fiber_length_m*2.5;
+  const velocityBound=5*input.elapsed_seconds*p.optimal_fiber_length_m;
+  const lower=Math.max(p.optimal_fiber_length_m*0.3,input.previous_fiber_length_m-velocityBound);
+  const upper=Math.min(p.optimal_fiber_length_m*2.5,input.previous_fiber_length_m+velocityBound);
+  if(lower>upper)throw new Error("当前时间步与Hill速度范围内不存在可搜索的肌纤维长度区间");
   for(let i=0;i<=240;i++){const point=evaluatePoint(input,lower+(upper-lower)*i/240);if(point)samples.push(point);}
   const brackets:Array<[EquilibriumPoint,EquilibriumPoint]>=[];
   for(let i=1;i<samples.length;i++){const a=samples[i-1],b=samples[i];if(a.residual===0||b.residual===0||Math.sign(a.residual)!==Math.sign(b.residual))brackets.push([a,b]);}
