@@ -94,3 +94,63 @@ def test_safety_gate_rejects_missing_force_profile():
     plan, balance = safe_inputs()
     report = review(plan, balance, muscle_force_limits_n={"left_flexor": 100.0})
     assert "muscle_profile_missing" in report["reasons"]
+
+
+@pytest.mark.parametrize("revision", [True, False, -1, 1.5, "8", None])
+def test_safety_gate_rejects_invalid_current_pose_revision(revision):
+    plan, balance = safe_inputs()
+    report = review(plan, balance, current_pose_revision=revision)
+    assert report["decision"] == "rejected"
+    assert "invalid_pose_revision" in report["reasons"]
+
+
+@pytest.mark.parametrize("revision", [True, False, -1, 8.0, "8", None])
+def test_safety_gate_rejects_invalid_expected_pose_revision(revision):
+    plan, balance = safe_inputs()
+    plan["expected_pose_revision"] = revision
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_expected_pose_revision" in report["reasons"]
+
+
+@pytest.mark.parametrize("revision", [True, False, -1, 8.0, "8", None])
+def test_safety_gate_rejects_invalid_balance_pose_revision(revision):
+    plan, balance = safe_inputs()
+    balance["pose_revision"] = revision
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_balance_pose_revision" in report["reasons"]
+
+
+@pytest.mark.parametrize("excitation", [-0.01, True, float("nan"), float("inf"), 10 ** 10000])
+def test_safety_gate_rejects_negative_or_non_finite_excitation(excitation):
+    plan, balance = safe_inputs()
+    plan["excitations"] = {"left_flexor": excitation}
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_excitation_value" in report["reasons"]
+
+
+@pytest.mark.parametrize("duration", [0, -0.1, True, float("nan"), float("inf"), 10 ** 10000])
+def test_safety_gate_rejects_non_positive_or_non_finite_duration(duration):
+    plan, balance = safe_inputs()
+    plan["duration_seconds"] = duration
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_action_duration" in report["reasons"]
+
+
+@pytest.mark.parametrize("force_limit", [0, -1, True, float("nan"), float("inf"), 10 ** 10000])
+def test_safety_gate_rejects_invalid_force_limits_without_raising(force_limit):
+    plan, balance = safe_inputs()
+    report = review(plan, balance, muscle_force_limits_n={"left_flexor": force_limit, "right_flexor": 120.0})
+    assert report["decision"] == "rejected"
+    assert "invalid_muscle_force_limit" in report["reasons"]
+
+
+def test_safety_gate_rejects_overflowing_balance_margin_without_raising():
+    plan, balance = safe_inputs()
+    balance["stability_margin_m"] = 10 ** 10000
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_balance_margin" in report["reasons"]
