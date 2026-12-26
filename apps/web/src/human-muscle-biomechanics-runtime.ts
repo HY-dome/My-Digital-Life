@@ -5,6 +5,7 @@ import { evaluateHumanGroundContacts, type HumanGroundContactParameters } from "
 import { transformBodyLocalPointToWorld, type Vector3 } from "./human-rigid-body-transform";
 import { evaluateHumanPostureStability, type SegmentMassProperty } from "./human-posture-stability";
 import { planHumanBalanceRecoveryStep, type RecoveryFootSide } from "./human-balance-recovery-step";
+import { createHumanSwingFootTrajectory } from "./human-swing-foot-trajectory";
 
 type BaseMuscleInput=Omit<HumanMuscleSystemStepInput,"series_elastic_geometry">;
 type JointRuntime=MuscleDrivenJointRuntimeInput["joint_runtime"];
@@ -19,6 +20,7 @@ export type HumanMuscleBiomechanicsRuntimeInput=BaseMuscleInput & {
   body_mass_properties?:SegmentMassProperty[];
   body_com_velocity_world_mps?:Vector3;
   recovery_step_planning?:{support_side:RecoveryFootSide;left_foot_world_m:Vector3;right_foot_world_m:Vector3;max_step_distance_m:number;min_step_distance_m?:number};
+  recovery_step_trajectory?:{duration_seconds:number;lift_height_m:number;sample_count:number};
   ground_contact?:{parameters:HumanGroundContactParameters;gravity_direction_world?:Vector3;points:Array<{contact_id:string;segment_id:string;local_point_m:Vector3;previous_point_world_m?:Vector3}>};
 };
 
@@ -45,6 +47,7 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   const contactTorqueByJoint=new Map<string,number>();
   let posture_stability:ReturnType<typeof evaluateHumanPostureStability>|undefined;
   let recovery_step_plan:ReturnType<typeof planHumanBalanceRecoveryStep>|null=null;
+  let recovery_step_trajectory:ReturnType<typeof createHumanSwingFootTrajectory>|null=null;
   if(input.ground_contact){
     const frameById=new Map(kinematics.segment_frames.map(frame=>[frame.segment_id,frame]));
     const segmentById=new Map(input.segments.map(segment=>[segment.segment_id,segment]));
@@ -87,13 +90,13 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   const next_muscle_kinematics=kinematics.muscles.map(item=>({muscle_id:item.muscle_id,musculotendon_length_m:item.musculotendon_length_m}));
   const activationById=new Map(dynamics.muscle_system.activation_steps.map(item=>[item.muscle_id,item.next_activation]));
   const next_activation_states=input.activation_states.map(state=>({...state,activation:activationById.get(state.muscle_id)!}));
-  return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,posture_stability,recovery_step_plan,
+  return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,posture_stability,recovery_step_plan,recovery_step_trajectory,
     contact_torques_by_joint:[...contactTorqueByJoint.entries()].map(([joint_id,torque_newton_meters])=>({joint_id,torque_newton_meters})),
     next_segments,next_fiber_lengths,next_muscle_kinematics,next_activation_states,next_ground_contact_points,
     model_status:"sandbox_estimate" as const,
     assumptions:["单步顺序为当前骨骼姿态运动学、肌腱-肌纤维串联弹性求解、Hill肌力、审核力臂净力矩和单自由度关节积分。",
       "输出的next_segments、next_fiber_lengths、next_muscle_kinematics和next_activation_states必须作为下一步状态输入，形成显式离散闭环。",
       "关节积分发生在当前姿态几何求解之后，因此新关节角度在下一模拟步进入肌肉长度计算；这是显式时间步而非隐式耦合求解。",
-      "可选地面接触使用平面罚函数模型，并将接触力通过关节轴与关节中心的力矩投影加入对应关节外力矩；可选质量属性计算全身质心与支撑多边形静态稳定裕度；显式提供质心速度时可计算线性倒立摆捕获点估计；仅在捕获点越界且调用方提供明确支撑侧与双脚位置时生成限幅恢复迈步计划。该计划不执行。尚无全身多体惯性耦合、骨段平移自由度、足底压力分布、肌肉绕骨包裹、腱膜粘弹性、感觉神经反馈或人体个体校准。",
+      "可选地面接触使用平面罚函数模型，并将接触力通过关节轴与关节中心的力矩投影加入对应关节外力矩；可选质量属性计算全身质心与支撑多边形静态稳定裕度；显式提供质心速度时可计算线性倒立摆捕获点估计；仅在捕获点越界且调用方提供明确支撑侧与双脚位置时生成限幅恢复迈步计划；若同时提供轨迹参数，则生成带位置和速度采样的摆脚轨迹。计划与轨迹均不执行。尚无全身多体惯性耦合、骨段平移自由度、足底压力分布、肌肉绕骨包裹、腱膜粘弹性、感觉神经反馈或人体个体校准。",
       "仅限数值沙盒研究，禁止直接控制现实人体、外骨骼或医疗设备。"]};
 }
