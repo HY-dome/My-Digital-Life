@@ -74,8 +74,11 @@ export function validateMhrAnatomyMappingSet(value: unknown, rig: MhrRigMetadata
     if (source.protocol !== "https:" && source.protocol !== "http:") {
       throw new Error(`人体解剖映射第 ${index + 1} 项来源必须使用 HTTP(S)`);
     }
-    if (raw.review_status === "reviewed" && (!nonEmpty(raw.reviewer) || raw.mapping_method === "algorithmic_candidate")) {
-      throw new Error(`人体解剖映射第 ${index + 1} 项未经合格审核，不能标记为已审核`);
+    if (raw.review_status === "reviewed" && !nonEmpty(raw.reviewer)) {
+      throw new Error(`人体解剖映射第 ${index + 1} 项缺少审核责任人`);
+    }
+    if (raw.review_status === "reviewed" && raw.mapping_method === "algorithmic_candidate") {
+      throw new Error(`人体解剖映射第 ${index + 1} 项不能仅凭算法候选标记为已审核`);
     }
     if (raw.review_status === "candidate" && raw.mapping_method === "manual_expert" && raw.reviewer === null) {
       throw new Error(`人体解剖映射第 ${index + 1} 项的人工候选必须记录审核责任人`);
