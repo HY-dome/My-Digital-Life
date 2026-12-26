@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { createMhrBufferGeometry, MhrTopologyClient, updateVerifiedMhrGeometry, verifyMhrGeometryTopology, type MhrTopologyResponse } from "./mhr-topology";
+import { createMhrBufferGeometry, MhrTopologyClient, updateMhrGeometryAfterTopologyCheck, verifyMhrGeometryTopology, type MhrTopologyResponse } from "./mhr-topology";
 
 function topology(indices: number[] = [0, 1, 2]): MhrTopologyResponse {
   const bytes = new ArrayBuffer(indices.length * 4);
@@ -89,14 +89,14 @@ describe("verifyMhrGeometryTopology", () => {
   });
 });
 
-describe("updateVerifiedMhrGeometry", () => {
+describe("updateMhrGeometryAfterTopologyCheck", () => {
   it("verifies exact topology before applying the deformation payload", () => {
     const geometry = createMhrBufferGeometry(topology([0, 1, 2]));
     const bytes = new ArrayBuffer(36);
     const view = new DataView(bytes);
     [0, 0, 0, 1, 0, 0, 0, 1, 0].forEach((value, index) => view.setFloat32(index * 4, value, true));
     const binary = Array.from(new Uint8Array(bytes), (value) => String.fromCharCode(value)).join("");
-    const result = updateVerifiedMhrGeometry(geometry, topology([0, 1, 2]), {
+    const result = updateMhrGeometryAfterTopologyCheck(geometry, topology([0, 1, 2]), {
       vertex_count: 3, vertices: btoa(binary), coordinate_units: "meters", components_per_vertex: 3
     });
     expect(result).toEqual({ vertexCount: 3, updatedExistingAttribute: true });
@@ -107,7 +107,7 @@ describe("updateVerifiedMhrGeometry", () => {
   it("rejects topology mismatch before modifying vertex positions", () => {
     const geometry = createMhrBufferGeometry(topology([0, 2, 1]));
     const before = Array.from(geometry.getAttribute("position").array);
-    expect(() => updateVerifiedMhrGeometry(geometry, topology([0, 1, 2]), {
+    expect(() => updateMhrGeometryAfterTopologyCheck(geometry, topology([0, 1, 2]), {
       vertex_count: 3, vertices: "", coordinate_units: "meters", components_per_vertex: 3
     })).toThrow(/triangle index order differs/);
     expect(Array.from(geometry.getAttribute("position").array)).toEqual(before);
