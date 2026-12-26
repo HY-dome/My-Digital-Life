@@ -323,7 +323,9 @@ def register_mhr_body_rig(
     if skeleton.get("scale_semantics") != "uniform_multiplicative":
         raise BodyKinematicsError("Unsupported MHR scale semantics")
     joints = skeleton.get("joints")
-    if not isinstance(joints, list) or skeleton.get("joint_count") != len(joints):
+    joint_count = skeleton.get("joint_count")
+    if (not isinstance(joints, list) or isinstance(joint_count, bool) or
+            not isinstance(joint_count, int) or joint_count != len(joints)):
         raise BodyKinematicsError("MHR joint count does not match its joint list")
     count = len(joints)
     if not 1 <= count <= 512:
@@ -334,7 +336,8 @@ def register_mhr_body_rig(
     rotations = []
     scales = []
     for index, joint in enumerate(joints):
-        if not isinstance(joint, dict) or joint.get("index") != index:
+        if (not isinstance(joint, dict) or isinstance(joint.get("index"), bool) or
+                not isinstance(joint.get("index"), int) or joint.get("index") != index):
             raise BodyKinematicsError("MHR joint indices must be contiguous and ordered")
         name = joint.get("name")
         if not isinstance(name, str) or not name.strip() or name in names:
@@ -456,7 +459,8 @@ def apply_mhr_skeleton_pose(
     rotations = []
     scales = []
     for index, joint in enumerate(joints):
-        if not isinstance(joint, dict) or joint.get("index") != index:
+        if (not isinstance(joint, dict) or isinstance(joint.get("index"), bool) or
+                not isinstance(joint.get("index"), int) or joint.get("index") != index):
             raise BodyKinematicsError("MHR frame joint indices must be contiguous and ordered")
         name = joint.get("name")
         parent = joint.get("parent_index")
