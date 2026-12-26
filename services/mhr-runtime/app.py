@@ -339,9 +339,53 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
         "face_expression_range": {"min": -1.0, "max": 1.0},
         "pose_metadata_available": False,
         "pose_parameters": [],
+        "rig_skeleton_available": False,
+        "rig_joint_count": 0,
+        "rig_joints": [],
     }
     if engine is None:
         return result
+
+    # Publish the exact asset-derived rig hierarchy. Joint names are upstream
+    # rig identifiers; this metadata deliberately does not label them as
+    # medically validated anatomical structures.
+    child_indices: list[list[int]] = [[] for _ in engine.joint_names]
+    root_index = -1
+    for joint_index, parent_index in enumerate(engine.joint_parents):
+        if parent_index == -1:
+            root_index = joint_index
+        else:
+            child_indices[parent_index].append(joint_index)
+
+    depth_by_index = [-1] * len(engine.joint_names)
+    depth_by_index[root_index] = 0
+    queue = [root_index]
+    cursor = 0
+    while cursor < len(queue):
+        parent_index = queue[cursor]
+        cursor += 1
+        for child_index in child_indices[parent_index]:
+            depth_by_index[child_index] = depth_by_index[parent_index] + 1
+            queue.append(child_index)
+    if len(queue) != len(engine.joint_names) or any(depth < 0 for depth in depth_by_index):
+        raise RuntimeError("MHR rig hierarchy is not fully connected to its root")
+
+    result["rig_skeleton_available"] = True
+    result["rig_joint_count"] = len(engine.joint_names)
+    result["rig_joints"] = [
+        {
+            "index": index,
+            "name": name,
+            "parent_index": engine.joint_parents[index],
+            "parent_name": (
+                engine.joint_names[engine.joint_parents[index]]
+                if engine.joint_parents[index] >= 0 else None
+            ),
+            "child_indices": child_indices[index],
+            "depth": depth_by_index[index],
+        }
+        for index, name in enumerate(engine.joint_names)
+    ]
 
     character = engine.model.character_torch
     parameter_transform = character.parameter_transform
