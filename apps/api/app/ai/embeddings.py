@@ -1,4 +1,4 @@
-"""Provider-neutral embedding contract and explicit OpenAI-compatible adapter."""
+"""供应商中立的嵌入向量契约及显式启用的 OpenAI 兼容适配器。"""
 
 import math
 from typing import Protocol
@@ -8,7 +8,7 @@ import httpx
 
 
 class EmbeddingProviderError(RuntimeError):
-    """Safe embedding error without prompt or credential details."""
+    """不包含提示词或凭据细节的安全嵌入错误信息。"""
 
 
 class EmbeddingProvider(Protocol):
@@ -16,7 +16,7 @@ class EmbeddingProvider(Protocol):
     model: str
 
     async def embed(self, text: str) -> list[float]:
-        """Return one finite, non-empty embedding vector."""
+        """返回一个非空且所有数值均有限的嵌入向量。"""
 
 
 class MockEmbeddingProvider:
@@ -32,7 +32,7 @@ class MockEmbeddingProvider:
 
 
 class OpenAICompatibleEmbeddingProvider:
-    """Explicitly configured /embeddings adapter; never enabled by default."""
+    """必须显式配置的 /embeddings 适配器；默认绝不启用。"""
 
     def __init__(
         self,
