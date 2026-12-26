@@ -39,7 +39,7 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     }
     const parent=frames.get(segment.parent_segment_id);if(!parent)throw new Error(`父骨骼段必须先定义且存在：${segment.parent_segment_id}`);
     const parentAnchor=segment.parent_anchor_local_m,childAnchor=segment.child_anchor_local_m,axis=segment.joint_axis_parent_local,rest=segment.rest_orientation_parent;
-    if(!parentAnchor||!childAnchor||!axis||!rest||!Number.isFinite(segment.joint_angle_radians))throw new Error(`子骨骼段缺少完整关节锚点、轴、静息姿态或角度：${segment.segment_id}`);
+    if(!parentAnchor||!childAnchor||!axis||!rest||!Number.isFinite(segment.joint_angle_radians)||Math.abs(segment.joint_angle_radians)>Math.PI*4)throw new Error(`子骨骼段缺少完整关节锚点、轴、静息姿态或角度，或角度超出沙盒范围：${segment.segment_id}`);
     vector(parentAnchor,"父骨骼关节锚点");vector(childAnchor,"子骨骼关节锚点");
     const delta=axisAngle(axis,segment.joint_angle_radians!);
     const orientation=multiplyQ(multiplyQ(parent.orientation,delta),quaternion(rest,"关节静息姿态"));
@@ -49,7 +49,7 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
   }
   const previousById=new Map(previous.map(item=>[item.muscle_id,item.musculotendon_length_m]));
   if(previousById.size!==previous.length||previous.some(item=>!item.muscle_id.trim()||!Number.isFinite(item.musculotendon_length_m)||item.musculotendon_length_m<=0))throw new Error("上一帧肌肉长度状态无效或标识重复");
-  const ids=attachments.map(item=>item.muscle_id);if(ids.some(id=>!id.trim())||new Set(ids).size!==ids.length)throw new Error("肌肉附着标识不能为空或重复");
+  const ids=attachments.map(item=>item.muscle_id);if(ids.some(id=>!id.trim())||new Set(ids).size!==ids.length)throw new Error("肌肉附着标识不能为空或重复");\n  if(previous.some(item=>!ids.includes(item.muscle_id)))throw new Error("上一帧长度状态包含当前不存在的肌肉");
   const muscles=attachments.map(item=>{
     const originFrame=frames.get(item.origin_segment_id),insertionFrame=frames.get(item.insertion_segment_id);
     if(!originFrame||!insertionFrame)throw new Error(`肌肉附着引用了未知骨骼段：${item.muscle_id}`);
