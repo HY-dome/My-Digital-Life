@@ -39,7 +39,7 @@ export class MhrSkeletonOverlay {
 
   update(skeleton: MhrGlobalSkeleton): void {
     if (this.disposed) throw new Error("MHR skeleton overlay is disposed");
-    mhrGlobalSkeletonToLocal(skeleton);
+    validateMhrGlobalSkeleton(skeleton);
     if (skeleton.joints.length !== this.jointNames.length ||
         skeleton.joints.some((joint, index) =>
           joint.name !== this.jointNames[index] || joint.parent_index !== this.parentIndices[index]
