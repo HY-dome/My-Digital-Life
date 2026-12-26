@@ -807,7 +807,7 @@ class BalanceControlProposalRecord(Base):
 class BodyActionPlanRecord(Base):
     __tablename__ = "body_action_plans"
     __table_args__ = (
-        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'executed', 'blocked')", name="ck_body_action_plan_status"),
+        CheckConstraint("status IN ('pending', 'approved', 'rejected', 'executed', 'blocked', 'running', 'paused', 'cancelled', 'failed')", name="ck_body_action_plan_status"),
         CheckConstraint("source_pose_revision >= 0", name="ck_body_action_plan_pose_revision"),
         UniqueConstraint("entity_id", "plan_sha256", name="uq_body_action_plan_hash"),
         Index("ix_body_action_plans_entity_status", "entity_id", "status"),
@@ -829,4 +829,5 @@ class BodyActionPlanRecord(Base):
     resulting_pose_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     execution_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     safety_review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    execution_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
