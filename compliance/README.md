@@ -1,3 +1,7 @@
-# Compliance tracking
+# 合规跟踪说明
 
-Keep a separate record for source code, model weights, datasets, maps, textures, animations, sounds, and generated assets. Verify the exact artifact and version, not only the hosting repository's top-level license. Record redistribution, modification, attribution, commercial-use, and notice obligations before integration.
+请分别记录源代码、模型权重、数据集、地图、纹理、动画、声音和生成资产的来源与许可。
+
+核验对象必须是实际使用的具体制品和版本，而不能只查看托管仓库的顶层许可证。接入前记录再分发、修改、署名、商业用途和版权声明义务。
+
+上游许可证和版权声明应保留原文，并在项目文档中附上中文解释。不得把代码许可证自动套用到模型权重、数据集或独立发布的资产。
