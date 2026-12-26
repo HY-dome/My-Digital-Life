@@ -190,7 +190,7 @@ def test_unstable_pose_generates_bounded_review_only_correction():
         before = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()
         proposal = propose_balance_correction(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
-            rig_id=rig["rig_id"], control_joint_name="torso",
+            rig_id=rig["rig_id"], control_joint_name="pelvis",
             gain=0.5, max_correction_rad=0.2,
         )
         after = db.query(BodyPoseRecord).filter_by(rig_id=rig["rig_id"]).one()

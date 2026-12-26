@@ -296,7 +296,7 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
         headers=headers,
         json={"approved_plan_sha256": plan["plan_sha256"]},
     )
-    assert started.status_code == 200
+    assert started.status_code == 200, started.text
     assert started.json()["execution_step"] == 1
 
     from app import main as api_main
