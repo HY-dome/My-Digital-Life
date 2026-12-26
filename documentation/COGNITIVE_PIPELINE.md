@@ -132,3 +132,12 @@ The gate is re-run at owner approval and immediately before execution. After eve
 
 
 The body-control transaction explicitly flushes each new muscle activation frame before joint dynamics reads its torque contribution, then flushes the resulting joint frame and pose before the next substep. This is required because the API session factory disables SQLAlchemy autoflush. Each post-step balance frame is also flushed inside the same transaction so the safety gate can bind its result to the exact new pose revision. The batch still commits only once after every substep passes; any failed check rolls the complete batch back.
+
+
+## Checkpointed body action lifecycle
+
+A reviewed body action no longer runs all requested substeps in one HTTP transaction. The `execute` endpoint starts the task and advances exactly one bounded simulation step. Each successful step atomically persists its muscle/joint frames, new body pose, fresh balance observation, deterministic safety report, completed-step ordinal, and resulting pose revision. The caller advances subsequent steps through `continue`.
+
+An owner can pause a running action between checkpoints, then resume it only after the original plan digest, latest pose revision, running simulation, active life state, autonomy-disabled interlock, and fresh deterministic safety review all pass again. An owner can cancel a running or paused action; cancellation prevents further steps but does not rewind already committed sandbox motion. A pose change while paused invalidates the checkpoint and marks the action failed. A safety or dynamics failure rolls back the current step and records a failed terminal state while preserving earlier committed checkpoints.
+
+The life-level PAUSE/STOP interlock remains independent: while the life is paused or stopped, no further body action step or resume is accepted. These controls are request-driven checkpoints, not a background real-time scheduler; each request advances at most one simulation step. No hardware actuator is connected.
