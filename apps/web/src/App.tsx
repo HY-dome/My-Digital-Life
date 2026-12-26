@@ -585,10 +585,10 @@ export default function App() {
           <div className="panel-head"><span><RotateCcw size={15}/> 05 / 开发进度</span></div>
           <ol>
             <li className="done"><b>01</b><span>仓库与系统基础</span><small>进行中</small></li>
-            <li><b>02</b><span>真实 3D 人体与动作</span><small>IN PROGRESS</small></li>
+            <li><b>02</b><span>真实 3D 人体与动作</span><small>进行中</small></li>
             <li><b>03</b><span>AI 大脑与长期记忆</span><small>计划中</small></li>
-            <li><b>04</b><span>地球环境与物理交互</span><small>PLANNED</small></li>
-            <li><b>05</b><span>感知、学习与自主生活</span><small>PLANNED</small></li>
+            <li><b>04</b><span>地球环境与物理交互</span><small>计划中</small></li>
+            <li><b>05</b><span>感知、学习与自主生活</span><small>计划中</small></li>
           </ol>
           <div className="plan-console">
             <div className="panel-head"><span>06 / 所有者已审批计划</span><span className="live-tag">{plans.filter(plan => plan.status === "approved").length} 待执行</span></div>
