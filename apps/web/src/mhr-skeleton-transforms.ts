@@ -42,7 +42,7 @@ export function validateMhrGlobalSkeleton(skeleton: MhrGlobalSkeleton): void {
       !Array.isArray(skeleton.joints) ||
       !Number.isInteger(skeleton.joint_count) ||
       skeleton.joint_count !== skeleton.joints.length ||
-      skeleton.joint_count < 1) {
+      skeleton.joint_count < 1 || skeleton.joint_count > 512) {
     throw new Error("Unsupported or inconsistent MHR global skeleton metadata");
   }
 
@@ -75,16 +75,23 @@ export function validateMhrGlobalSkeleton(skeleton: MhrGlobalSkeleton): void {
     throw new Error(`MHR skeleton must have exactly one root; received ${rootCount}`);
   }
 
-  const visitState = new Array(joints.length).fill(0);
-  const visit = (index: number): void => {
-    if (visitState[index] === 1) throw new Error("MHR skeleton hierarchy contains a cycle");
-    if (visitState[index] === 2) return;
-    visitState[index] = 1;
-    const parent = joints[index].parent_index;
-    if (parent !== -1) visit(parent);
-    visitState[index] = 2;
-  };
-  joints.forEach((_, index) => visit(index));
+  // Walk parent chains iteratively: malformed deep hierarchies must not
+  // exhaust the JavaScript call stack during frame validation.
+  const visitState = new Uint8Array(joints.length);
+  for (let start = 0; start < joints.length; start += 1) {
+    if (visitState[start] === 2) continue;
+    const path: number[] = [];
+    let current = start;
+    while (current !== -1 && visitState[current] !== 2) {
+      if (visitState[current] === 1) {
+        throw new Error("MHR skeleton hierarchy contains a cycle");
+      }
+      visitState[current] = 1;
+      path.push(current);
+      current = joints[current].parent_index;
+    }
+    path.forEach((index) => { visitState[index] = 2; });
+  }
 }
 
 /**
