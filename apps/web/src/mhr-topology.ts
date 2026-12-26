@@ -132,8 +132,8 @@ export class MhrTopologyClient {
 }
 
 /**
- * Verifies an external geometry against the exact MHR vertex and triangle order.
- * Matching vertex counts alone is not sufficient to establish correspondence.
+ * Verifies mesh connectivity against MHR. This does not prove semantic vertex
+ * ordering or coordinate/rest-pose compatibility; those need separate evidence.
  */
 export function verifyMhrGeometryTopology(
   geometry: THREE.BufferGeometry,
@@ -170,8 +170,8 @@ export function verifyMhrGeometryTopology(
 }
 
 
-/** Verifies exact topology and only then applies a matching MHR deformation payload. */
-export function updateVerifiedMhrGeometry(
+/** Checks exact mesh connectivity, then applies data only when vertex correspondence is independently established. */
+export function updateMhrGeometryAfterTopologyCheck(
   geometry: THREE.BufferGeometry,
   topologyResponse: MhrTopologyResponse,
   deformResponse: MhrDeformVertexResponse
