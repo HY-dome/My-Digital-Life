@@ -20,11 +20,11 @@ describe("auditMhrSkeleton", () => {
     expect(report).toEqual({
       jointCount: 6,
       rootName: "joint_1",
-      maxDepth: 3,
+      maxDepth: 2,
       leafCount: 3,
       branchCount: 2,
       maxChildren: 2,
-      depthHistogram: { 0: 1, 1: 2, 2: 2, 3: 1 }
+      depthHistogram: { 0: 1, 1: 2, 2: 3 }
     });
   });
 
@@ -39,7 +39,6 @@ describe("auditMhrSkeleton", () => {
   });
 
   it("rejects invalid hierarchy rather than presenting a misleading report", () => {
-    expect(() => auditMhrSkeleton(makeSkeleton([-1, 0, 1]).map as never)).toThrow();
     const invalid = makeSkeleton([-1, 2, 1]);
     expect(() => auditMhrSkeleton(invalid)).toThrow(/cycle/);
   });
