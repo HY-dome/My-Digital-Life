@@ -1,5 +1,6 @@
 import type { HillMuscleForceResult } from "./human-muscle-force-model";
-import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
+import { buildReviewedHumanMuscleTopology, type HumanMuscleStructuralTopology } from "./human-muscle-topology";
+import type { HumanAnatomyGraph } from "./human-anatomy-graph";
 
 export type ReviewedMuscleMomentArm = {
   muscle_id: string;
@@ -47,12 +48,14 @@ export function evaluateReviewedJointMuscleTorque(
   jointId: string,
   topology: HumanMuscleStructuralTopology[],
   forces: JointMuscleForceInput[],
-  momentArms: ReviewedMuscleMomentArm[]
+  momentArms: ReviewedMuscleMomentArm[],
+  anatomyGraph: HumanAnatomyGraph
 ): JointMuscleTorqueResult {
   if (!jointId.trim()) throw new Error("关节标识不能为空");
   if (topology.length > MAX_MUSCLE_ENTRIES || forces.length > MAX_MUSCLE_ENTRIES || momentArms.length > MAX_MUSCLE_ENTRIES) {
     throw new Error(`单次肌肉力矩计算的拓扑、肌力和力臂记录均不得超过 ${MAX_MUSCLE_ENTRIES} 项`);
   }
+  const graphTopology = new Map(buildReviewedHumanMuscleTopology(anatomyGraph).map((item) => [item.muscle_id, item]));
   const topologyByMuscle = new Map<string, HumanMuscleStructuralTopology>();
   for (const item of topology) {
     if (!item.muscle_id.trim() || topologyByMuscle.has(item.muscle_id)) {
@@ -69,6 +72,14 @@ export function evaluateReviewedJointMuscleTorque(
         (item.origin_bone_ids.length === 0 || item.insertion_bone_ids.length === 0 ||
          item.spanned_joint_ids.length === 0 || item.evidence_relationship_ids.length === 0)) {
       throw new Error(`结构连通肌肉缺少起点、止点、跨关节或解剖证据：${item.muscle_id}`);
+    }
+    const graphItem = graphTopology.get(item.muscle_id);
+    if (!graphItem || graphItem.topology_status !== item.topology_status ||
+        JSON.stringify([...graphItem.origin_bone_ids].sort()) !== JSON.stringify([...item.origin_bone_ids].sort()) ||
+        JSON.stringify([...graphItem.insertion_bone_ids].sort()) !== JSON.stringify([...item.insertion_bone_ids].sort()) ||
+        JSON.stringify([...graphItem.spanned_joint_ids].sort()) !== JSON.stringify([...item.spanned_joint_ids].sort()) ||
+        JSON.stringify([...graphItem.evidence_relationship_ids].sort()) !== JSON.stringify([...item.evidence_relationship_ids].sort())) {
+      throw new Error(`肌肉拓扑与已审核解剖关系图不一致或证据无效：${item.muscle_id}`);
     }
     topologyByMuscle.set(item.muscle_id, item);
   }

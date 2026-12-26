@@ -3,6 +3,7 @@ import { advanceCoordinatedMuscleActivations, type MuscleActivationRuntimeState 
 import { evaluateHillMuscleForce, type HillMuscleForceResult, type HillMuscleParameters, type HillMuscleState } from "./human-muscle-force-model";
 import { evaluateReviewedJointMuscleTorque, type ReviewedMuscleMomentArm, type JointMuscleTorqueResult, type JointMuscleForceInput } from "./human-joint-muscle-torque";
 import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
+import type { HumanAnatomyGraph } from "./human-anatomy-graph";
 import { solveSeriesElasticMuscle, type SeriesElasticMuscleParameters } from "./human-muscle-tendon-series-elastic";
 
 export type MuscleSystemModel = {
@@ -16,6 +17,7 @@ export type HumanMuscleSystemStepInput = {
   activation_states:MuscleActivationRuntimeState[];
   muscle_models:MuscleSystemModel[];
   topology:HumanMuscleStructuralTopology[];
+  anatomy_graph:HumanAnatomyGraph;
   reviewed_moment_arms:ReviewedMuscleMomentArm[];
   joint_ids:string[];
   elapsed_seconds:number;
@@ -58,7 +60,7 @@ export function stepHumanMuscleSystem(input:HumanMuscleSystemStepInput) {
     const participatingForces=muscleForces.filter(item=>participatingIds.has(item.muscle_id));
     const participatingArms=input.reviewed_moment_arms.filter(arm=>arm.joint_id===jointId&&participatingIds.has(arm.muscle_id));
     if(participatingIds.size===0) throw new Error(`目标关节没有已审核且结构连通的肌肉：${jointId}`);
-    return evaluateReviewedJointMuscleTorque(jointId,participatingTopology,participatingForces,participatingArms);
+    return evaluateReviewedJointMuscleTorque(jointId,participatingTopology,participatingForces,participatingArms,input.anatomy_graph);
   });
   return {activation_steps:activationSteps,muscle_forces:muscleForces,series_elastic_solutions:[...seriesElasticSolutions.entries()].map(([muscle_id,solution])=>({muscle_id,...solution})),joint_torques:jointTorques,
     model_status:"sandbox_estimate" as const,
