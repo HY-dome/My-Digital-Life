@@ -174,6 +174,7 @@ def configure_body_balance(
 
 def evaluate_body_balance(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    commit: bool = True,
 ) -> dict:
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
@@ -252,7 +253,8 @@ def evaluate_body_balance(
         stable=stable, created_at=datetime.now(timezone.utc),
     )
     db.add(frame)
-    db.commit()
+    if commit:
+        db.commit()
     return {
         "rig_id": rig_id, "revision": revision,
         "pose_revision": pose.revision, "total_mass_kg": total_mass,
