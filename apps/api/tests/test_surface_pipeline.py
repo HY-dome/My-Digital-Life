@@ -40,9 +40,9 @@ def test_pipeline_skins_constrains_and_refits_final_surface_bvh():
         minimum_clearance_m=0.01,
     )
 
-    assert final_surface.vertices_m == pytest.approx(
-        [(0.1, 0.1, 0.01), (0.8, 0.1, 0.01), (0.1, 0.8, 0.01)]
-    )
+    expected_vertices = [(0.1, 0.1, 0.01), (0.8, 0.1, 0.01), (0.1, 0.8, 0.01)]
+    for actual, expected in zip(final_surface.vertices_m, expected_vertices):
+        assert actual == pytest.approx(expected)
     assert final_bvh.surface == final_surface
     assert report["corrected_vertex_count"] == 3
     nearest = closest_point_on_bvh(final_bvh, [0.2, 0.2, 0.02])
