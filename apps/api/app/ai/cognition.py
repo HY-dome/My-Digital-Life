@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from .agents import AgentRole, AgentRun, AgentRunner, AgentTask
 from .context import build_cognition_context
+from .cognition_safety import evaluate_cognition_action_safety
 from .router import ModelRouter
 from ..models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord
 
@@ -30,6 +31,7 @@ class CognitionCycle(BaseModel):
     status: str = "completed"
     requires_human_review: bool = True
     side_effects_performed: bool = False
+    deterministic_safety_review: dict[str, Any]
 
 
 class CognitionService:
@@ -109,6 +111,19 @@ class CognitionService:
                     },
                 )
                 run = await self.runner.run(task)
+                runs.append(run)
+                if role == "planner":
+                    safety_review = evaluate_cognition_action_safety(
+                        run.proposal.model_dump(mode="json"),
+                        context=context,
+                    )
+                    context["deterministic_safety_review"] = safety_review
+                    cycle_record.context_snapshot = {
+                        **snapshot,
+                        "deterministic_safety_review": safety_review,
+                    }
+                    db.add(cycle_record)
+                    db.commit()
                 db.add(AgentProposalRecord(
                     proposal_id=str(uuid4()),
                     cycle_id=cycle_id,
@@ -126,7 +141,6 @@ class CognitionService:
                     created_at=_utc_now(),
                 ))
                 db.commit()
-                runs.append(run)
         except Exception as exc:
             db.rollback()
             cycle_record = db.get(AgentCycleRecord, cycle_id)
@@ -163,6 +177,13 @@ class CognitionService:
             context_snapshot=snapshot,
             runs=runs,
             status="completed",
+            deterministic_safety_review=context.get("deterministic_safety_review", {
+                "schema": "digital-life.cognition-action-safety.v1",
+                "decision": "needs_more_observation",
+                "missing_evidence": ["planner_review_not_completed"],
+                "execution_authorized": False,
+                "plan_creation_authorized": False,
+            }),
         )
 
 
@@ -184,6 +205,7 @@ def read_cycle_audit(db: Session, *, entity_id: str, cycle_id: str) -> dict[str,
         "objective": cycle.objective,
         "status": cycle.status,
         "context_snapshot": cycle.context_snapshot,
+        "deterministic_safety_review": cycle.context_snapshot.get("deterministic_safety_review"),
         "observations": cycle.observations,
         "outcome": cycle.outcome,
         "error": cycle.error,
