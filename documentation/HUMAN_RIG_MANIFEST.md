@@ -58,3 +58,5 @@ arbitrary GLB; those require separate asset-specific validation.
 
 
 Important boundary: exact triangle-index comparison verifies connectivity only. It does not prove that two assets assign the same semantic vertex to each index, nor does it prove matching coordinate axes or rest pose. The topology-check update helper must only be used for an external target after vertex correspondence has been independently established from the licensed asset's documented mapping or a verified neutral/rest-pose comparison. Otherwise, use the native geometry created directly from the MHR topology response; do not apply MHR deformation buffers to an arbitrary GLB.
+
+The external-target update helper additionally requires the explicit caller assertion `vertexCorrespondence: "independently-verified"`. This is an acknowledgement gate, not an automated proof; the application must retain the evidence supporting that assertion. Do not set it merely because vertex counts or triangle indices match.
