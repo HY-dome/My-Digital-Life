@@ -19,18 +19,28 @@ MHR 仓库对代码声明 Apache-2.0，但这不自动授予模型资产再分�
 
 ```bash
 python -m pip install mhr==1.2.2
-MHR_ASSETS_DEST=./runtime-assets/mhr mhr-download-assets --lod 1
+mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 ```
 
 PowerShell：
 
 ```powershell
 $env:MHR_ASSETS_DEST = ".\runtime-assets\mhr"
-mhr-download-assets --lod 1
+mhr-download-assets --lod 1 --release v1.2.2 --dest .\runtime-assets\mhr
 Remove-Item Env:MHR_ASSETS_DEST
 ```
 
-预期挂载目录为 `runtime-assets/mhr/assets`。该目录已被 Git 忽略，并以只读方式挂载进容器。不要提交模型权重或下载资产。
+预期挂载目录为 `runtime-assets/mhr/assets`。必须显式固定 `--release v1.2.2`，避免下载器默认选择 `latest`，导致资产与 `mhr==1.2.2` 运行包不匹配。该目录已被 Git 忽略，并以只读方式挂载进容器。不要提交模型权重或下载资产。
+
+下载完成后，在仓库根目录执行真实资产预检：
+
+```bash
+python tools/verify_mhr_runtime_assets.py \
+  --assets runtime-assets/mhr/assets \
+  --json-out runtime-assets/mhr-preflight.json
+```
+
+预检会固定校验 Python 包版本、加载模型并执行中性姿态推理，检查 127 关节和顶点数量，并记录 `rig.npz` 与 `lod1.npz` 的 SHA-256。该报告只证明本机文件身份和推理冒烟测试，不授予模型资产再分发许可，也不替代浏览器视觉与解剖质量验收。
 
 ## 构建与启动可选 Worker
 
