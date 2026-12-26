@@ -3,7 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord, BalanceControlProposalRecord)
+from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord, BalanceControlProposalRecord, BodyActionPlanRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 
 
@@ -129,9 +129,9 @@ def build_cognition_context(
                     "muscle_id": profile.muscle_id, "name": profile.name,
                     "target_joint": profile.target_joint,
                     "latest_activation_revision": latest_frame.revision if latest_frame else 0,
-                    "activation": latest_frame.activation if latest_frame else 0.0,
-                    "force_n": latest_frame.force_n if latest_frame else 0.0,
-                    "torque_nm": latest_frame.torque_nm if latest_frame else 0.0,
+                    "activation": latest_frame.activation if latest_frame else None,
+                    "force_n": latest_frame.force_n if latest_frame else None,
+                    "torque_nm": latest_frame.torque_nm if latest_frame else None,
                 })
             joint_states = []
             joint_profiles = db.scalars(
@@ -219,6 +219,27 @@ def build_cognition_context(
                     "balance_improved": balance_proposal.balance_improved,
                     "evaluation_note": balance_proposal.evaluation_note,
                 }
+            latest_action_plan = db.scalar(select(BodyActionPlanRecord).where(
+                BodyActionPlanRecord.entity_id == entity_id,
+                BodyActionPlanRecord.simulation_id == active_simulation.simulation_id,
+                BodyActionPlanRecord.rig_id == rig.rig_id,
+            ).order_by(BodyActionPlanRecord.created_at.desc()).limit(1))
+            action_feedback = None
+            if latest_action_plan is not None:
+                action_feedback = {
+                    "schema": "digital-life.body-action-feedback.v1",
+                    "source": "persisted_owner_reviewed_sandbox_action",
+                    "plan_id": latest_action_plan.plan_id,
+                    "plan_sha256": latest_action_plan.plan_sha256,
+                    "status": latest_action_plan.status,
+                    "source_pose_revision": latest_action_plan.source_pose_revision,
+                    "reviewed_by": latest_action_plan.reviewed_by,
+                    "reviewed_at": latest_action_plan.reviewed_at.isoformat() if latest_action_plan.reviewed_at else None,
+                    "executed_at": latest_action_plan.executed_at.isoformat() if latest_action_plan.executed_at else None,
+                    "resulting_pose_revision": latest_action_plan.resulting_pose_revision,
+                    "execution_result": latest_action_plan.execution_result,
+                    "interpretation_limit": "A completed sandbox control step is not evidence of validated human movement or real-world task success.",
+                }
             pose_transforms = latest_pose.global_transforms if latest_pose else []
             observed_muscle_states = [item for item in muscle_states if item["latest_activation_revision"] > 0]
             observed_joint_states = [item for item in joint_states if item["latest_dynamics_revision"] > 0]
@@ -273,6 +294,7 @@ def build_cognition_context(
                     "velocity_xyz_m_s": rigid_frame.velocity_xyz_m_s if rigid_frame else None,
                     "contact_ground": rigid_frame.contact_ground if rigid_frame else None,
                 },
+                "recent_action_feedback": action_feedback,
                 "interpretation_limits": [
                     "Missing muscle or joint frames are not evidence of zero biological activity.",
                     "Balance is a configured sandbox estimate, not validated human balance.",
@@ -292,6 +314,7 @@ def build_cognition_context(
                 "rigid_body": rigid_body_state,
                 "balance": balance_state,
                 "balance_control_proposal": balance_proposal_state,
+                "recent_action_feedback": action_feedback,
             })
         world_events = db.scalars(
             select(SimulationEventRecord).where(
