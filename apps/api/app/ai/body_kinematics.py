@@ -1,7 +1,6 @@
-"""Deterministic articulated-body rig validation, joint limits and forward kinematics.
+"""确定性的多关节人体骨架校验、关节限位与正向运动学。
 
-This is a sandbox kinematic layer. It does not claim muscle dynamics, inverse
-kinematics, contact solving, or biomechanical accuracy.
+这是一个沙盒运动学层，不代表已经实现肌肉动力学、逆运动学、接触求解或经过验证的生物力学精度。
 """
 from __future__ import annotations
 
@@ -16,7 +15,7 @@ from ..models import BodyPoseRecord, BodyRigRecord, SimulationSessionRecord, Wor
 
 
 class BodyKinematicsError(ValueError):
-    """Raised when an articulated body definition or pose is invalid."""
+    """当多关节人体定义或姿态无效时抛出。"""
 
 
 def _finite_float(value, label: str) -> float:
@@ -57,7 +56,7 @@ def _qmul(a: list[float], b: list[float]) -> list[float]:
 
 
 def _qrotate(q: list[float], v: list[float]) -> list[float]:
-    # Unit-quaternion vector rotation without allocating intermediate objects.
+    # 使用单位四元数旋转向量，避免分配中间对象。
     u = q[:3]
     uv = [
         u[1] * v[2] - u[2] * v[1],
@@ -325,7 +324,7 @@ def register_mhr_body_rig(
     db: Session, *, entity_id: str, simulation_id: str, object_id: str,
     skeleton: dict, joint_limits: dict | None = None,
 ) -> dict:
-    """Convert an MHR global XYZW skeleton into validated local rest transforms."""
+    """将 MHR 全局 XYZW 骨架转换为经过校验的局部静止变换。"""
     if not isinstance(skeleton, dict) or skeleton.get("space") != "global":
         raise BodyKinematicsError("MHR skeleton must declare global transform space")
     if skeleton.get("coordinate_units") != "meters" or skeleton.get("quaternion_order") != "xyzw":
@@ -581,7 +580,7 @@ def apply_mhr_skeleton_pose(
 def interpolate_joint_rotations(
     start: dict[str, list[float]], end: dict[str, list[float]], alpha: float,
 ) -> dict[str, list[float]]:
-    """Shortest-arc quaternion SLERP for a complete pair of joint keyframes."""
+    """对一对完整关节关键帧执行最短弧四元数球面线性插值（SLERP）。"""
     if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not math.isfinite(float(alpha)) or not 0.0 <= float(alpha) <= 1.0:
         raise BodyKinematicsError("Interpolation alpha must be finite and between 0 and 1")
     if not isinstance(start, dict) or not isinstance(end, dict) or set(start) != set(end):
