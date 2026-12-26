@@ -35,6 +35,20 @@ type ActivePlanExecution = {
 };
 
 const actions = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"];
+const actionLabels: Record<string, string> = {
+  IDLE: "待机", WALK: "行走", TURN: "转身", SIT: "坐下",
+  STAND: "站立", WAVE: "挥手", LOOK: "观察",
+  PAUSE: "暂停", RESUME: "恢复运行", STOP: "停止", RESET: "重置",
+};
+const statusLabels: Record<string, string> = {
+  IDLE: "待机", ACTIVE: "运行中", RUNNING: "运行中",
+  PAUSED: "已暂停", STOPPED: "已停止", NOT_INITIALIZED: "尚未初始化",
+  queued: "排队中", running: "执行中", paused: "已暂停",
+  completed: "已完成", failed: "失败", cancelled: "已取消",
+  approved: "已审批", proposed: "待审核",
+};
+const displayAction = (value?: string | null) => value ? actionLabels[value] ?? value : "—";
+const displayStatus = (value?: string | null) => value ? statusLabels[value] ?? value : "—";
 
 export default function App() {
   const [apiToken, setApiToken] = useState("");
@@ -412,7 +426,7 @@ export default function App() {
           setMessage("步骤完成，开始下一步：" + step.action);
         } else if (response.ok) {
           updateActivePlanExecution(null);
-          setMessage("计划执行结束：" + result.status + " · 结果来自 MHR 客户端报告，尚未独立验证");
+          setMessage("计划执行结束：" + displayStatus(result.status) + " · 结果来自 MHR 客户端报告，尚未独立验证");
           const list = await apiFetch("/api/v1/life/" + entityId + "/plans");
           if (list.ok) setPlans(await list.json() as PlanItem[]);
           const state = await apiFetch("/api/v1/life/" + entityId);
@@ -436,7 +450,7 @@ export default function App() {
     } else if (execution.status === "paused") {
       setMessage(`3D 动作已暂停：${label} · ${execution.detail ?? "用户暂停"}`);
     } else {
-      setMessage(`3D 动作执行中：${label} · ${execution.status}`);
+      setMessage(`3D 动作执行中：${label} · ${displayStatus(execution.status)}`);
     }
 
     const entityId = life?.entity_id;
@@ -478,22 +492,22 @@ export default function App() {
     return (
       <main className="shell">
         <header className="topbar">
-          <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>SECURE ACCOUNT ACCESS</small></div></div>
-          <div className="connection"><span className="pulse" /> ACCOUNT GATE <b>LOCKED</b></div>
+          <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>安全账户访问</small></div></div>
+          <div className="connection"><span className="pulse" /> 账户入口 <b>已锁定</b></div>
         </header>
         <section className="hero">
-          <div className="eyebrow"><span /> PERSONAL DIGITAL LIFE ACCOUNT</div>
+          <div className="eyebrow"><span /> 个人数字生命账户</div>
           <h1>登录 <em>数字生命</em></h1>
           <p>使用独立账户访问你的数字生命实例。账户令牌只保存在当前页面内存中，刷新后需要重新登录。</p>
         </section>
         <section className="panel auth-panel">
-          <div className="panel-head"><span><Radio size={15}/> ACCOUNT LOGIN</span><span className="live-tag">8 HOUR SESSION</span></div>
+          <div className="panel-head"><span><Radio size={15}/> 账户登录</span><span className="live-tag">8 小时会话</span></div>
           <form className="auth-form" onSubmit={loginAccount}>
             <label htmlFor="account-username">账户名称</label>
             <input id="account-username" autoComplete="username" value={username} onChange={event => setUsername(event.target.value)} placeholder="输入账户名称" />
             <label htmlFor="account-password">账户密码</label>
             <input id="account-password" type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} placeholder="至少 12 个字符" />
-            <button className="primary wide" type="submit" disabled={authBusy || username.trim().length < 3 || password.length < 12}>{authBusy ? "AUTHENTICATING..." : "登录控制中心"}</button>
+            <button className="primary wide" type="submit" disabled={authBusy || username.trim().length < 3 || password.length < 12}>{authBusy ? "正在验证..." : "登录控制中心"}</button>
           </form>
           <div className="auth-divider">首次使用 · 创建账户</div>
           <form className="auth-form" onSubmit={registerAccount}>
@@ -504,7 +518,7 @@ export default function App() {
           <p className="auth-note">账户创建需要部署者提供的初始化密钥。密码使用 scrypt 哈希保存；登录令牌有效期为 8 小时，不会写入浏览器持久化存储。请勿通过不可信网络传输初始化密钥或密码。</p>
           <p className="console-message">{message}</p>
         </section>
-        <footer><span>MY DIGITAL LIFE © 2026</span><span>USER-BOUND ENTITIES · MEMORY-ONLY SESSION</span></footer>
+        <footer><span>MY DIGITAL LIFE © 2026</span><span>生命实例按账户隔离 · 会话仅存于内存</span></footer>
       </main>
     );
   }
@@ -512,38 +526,38 @@ export default function App() {
   return (
     <main className="shell">
       <header className="topbar">
-        <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>VIRTUAL LIFE SIMULATION / 0.1.0</small></div></div>
-        <div className="connection"><span className="pulse" /> SIMULATION CORE <b>LOCAL</b><button className="logout-button" onClick={logoutAccount}>退出账户</button></div>
+        <div className="brand"><span className="brand-mark">◈</span><div><strong>MY DIGITAL LIFE</strong><small>虚拟生命模拟 / 0.1.0</small></div></div>
+        <div className="connection"><span className="pulse" /> 模拟核心 <b>本地</b><button className="logout-button" onClick={logoutAccount}>退出账户</button></div>
       </header>
 
       <section className="hero">
-        <div className="eyebrow"><span /> DIGITAL ENTITY CONTROL SYSTEM</div>
+        <div className="eyebrow"><span /> 数字生命控制系统</div>
         <h1>数字生命 <em>控制中心</em></h1>
         <p>一个持续演进的虚拟生命系统。身体、认知、记忆与世界，将在同一运行时中逐步连接。</p>
       </section>
 
       <section className="dashboard">
         <div className="viewport panel">
-          <div className="panel-head"><span><Activity size={15}/> 01 / HUMAN VIEWPORT</span><span className="live-tag">SIMULATION</span></div>
+          <div className="panel-head"><span><Activity size={15}/> 01 / 人体三维视口</span><span className="live-tag">模拟运行</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
             <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} />
           </Suspense>
-          <div className="viewport-foot"><span>MODEL: META HUMAN RECONSTRUCTION · LOD 1</span><span>RENDER: NATIVE MHR SURFACE</span></div>
+          <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
         </div>
 
         <aside className="side-stack">
           <div className="panel status-panel">
-            <div className="panel-head"><span><HeartPulse size={15}/> 02 / LIFE STATUS</span><span className="dot-status" /></div>
-            <div className="status-value">{life?.status ?? "NOT INITIALIZED"}</div>
+            <div className="panel-head"><span><HeartPulse size={15}/> 02 / 生命状态</span><span className="dot-status" /></div>
+            <div className="status-value">{displayStatus(life?.status ?? "NOT_INITIALIZED")}</div>
             <div className="metrics">
-              <div><small>REVISION</small><strong>{life?.revision ?? "—"}</strong></div>
-              <div><small>AUTONOMY</small><strong className="warning">DISABLED</strong></div>
-              <div><small>LAST ACTION</small><strong>{life?.last_action ?? "—"}</strong></div>
+              <div><small>版本</small><strong>{life?.revision ?? "—"}</strong></div>
+              <div><small>自主能力</small><strong className="warning">已关闭</strong></div>
+              <div><small>最近动作</small><strong>{displayAction(life?.last_action)}</strong></div>
             </div>
           </div>
           <div className="panel brain-panel">
-            <div className="panel-head"><span><Brain size={15}/> 03 / COGNITIVE CORE</span></div>
-            <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI RUNTIME</span></div>
+            <div className="panel-head"><span><Brain size={15}/> 03 / 认知核心</span></div>
+            <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI 运行时</span></div>
             <p>感知、情景记忆与多智能体认知已具备基础 API。已审批计划可由主人手动启动，并按步骤请求 MHR 视口执行；动作必须绑定经过人工语义审查的片段，客户端结果仍未独立验证。自主模式保持关闭。</p>
           </div>
         </aside>
@@ -553,40 +567,40 @@ export default function App() {
 
       <section className="lower-grid">
         <div className="panel controls">
-          <div className="panel-head"><span><Radio size={15}/> 04 / COMMAND CONSOLE</span></div>
-          {!life ? <button className="primary wide" disabled={busy} onClick={createLife}><Play size={15}/> {busy ? "INITIALIZING..." : "创建数字生命实例"}</button> : <>
+          <div className="panel-head"><span><Radio size={15}/> 04 / 指令控制台</span></div>
+          {!life ? <button className="primary wide" disabled={busy} onClick={createLife}><Play size={15}/> {busy ? "正在初始化..." : "创建数字生命实例"}</button> : <>
             {!skeletonSyncKey && <button className="secondary wide" disabled={busy} onClick={() => { setBusy(true); void initializeSandboxForLife(life.entity_id).catch(error => setMessage(error instanceof Error ? error.message : "仿真初始化失败")).finally(() => setBusy(false)); }}>初始化仿真环境并连接人体</button>}
-            <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{action}</button>)}</div>
+            <div className="action-grid">{actions.map(action => <button key={action} disabled={busy || ["PAUSED","STOPPED"].includes(life.status)} onClick={() => command(action)}>{actionLabels[action] ?? action}</button>)}</div>
             <div className="safety-actions">
-              {life.status === "PAUSED" && <button onClick={() => command("RESUME")} disabled={busy}><Play size={14}/> RESUME</button>}
-              <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED" || life.status === "PAUSED"}><Pause size={14}/> PAUSE</button>
-              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> EMERGENCY STOP</button>
-              <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> RESET</button>
+              {life.status === "PAUSED" && <button onClick={() => command("RESUME")} disabled={busy}><Play size={14}/> 恢复运行</button>}
+              <button onClick={() => command("PAUSE")} disabled={busy || life.status === "STOPPED" || life.status === "PAUSED"}><Pause size={14}/> 暂停</button>
+              <button className="stop" onClick={() => command("STOP")} disabled={busy}><CircleStop size={14}/> 紧急停止</button>
+              <button onClick={resetLife} disabled={busy}><RotateCcw size={14}/> 重置</button>
             </div>
           </>}
           <VoiceCommandPanel disabled={busy || !life} onCommand={command} />
           <div className="console-message"><Waves size={14}/>{message}</div>
         </div>
         <div className="panel roadmap">
-          <div className="panel-head"><span><RotateCcw size={15}/> 05 / DEVELOPMENT TRACK</span></div>
+          <div className="panel-head"><span><RotateCcw size={15}/> 05 / 开发进度</span></div>
           <ol>
-            <li className="done"><b>01</b><span>仓库与系统基础</span><small>IN PROGRESS</small></li>
+            <li className="done"><b>01</b><span>仓库与系统基础</span><small>进行中</small></li>
             <li><b>02</b><span>真实 3D 人体与动作</span><small>IN PROGRESS</small></li>
-            <li><b>03</b><span>AI 大脑与长期记忆</span><small>PLANNED</small></li>
+            <li><b>03</b><span>AI 大脑与长期记忆</span><small>计划中</small></li>
             <li><b>04</b><span>地球环境与物理交互</span><small>PLANNED</small></li>
             <li><b>05</b><span>感知、学习与自主生活</span><small>PLANNED</small></li>
           </ol>
           <div className="plan-console">
-            <div className="panel-head"><span>06 / OWNER-APPROVED PLANS</span><span className="live-tag">{plans.filter(plan => plan.status === "approved").length} READY</span></div>
-            {activePlanExecution && <p className="console-message">正在执行：{activePlanExecution.action} · REV {activePlanExecution.revision}</p>}
+            <div className="panel-head"><span>06 / 所有者已审批计划</span><span className="live-tag">{plans.filter(plan => plan.status === "approved").length} 待执行</span></div>
+            {activePlanExecution && <p className="console-message">正在执行：{displayAction(activePlanExecution.action)} · REV {activePlanExecution.revision}</p>}
             {plans.filter(plan => plan.status === "approved").length === 0
               ? <p>暂无已审批计划。认知提案需要先经过主人审核并生成计划。</p>
               : plans.filter(plan => plan.status === "approved").map(plan => (
                 <div className="plan-item" key={plan.plan_id}>
                   <strong>{plan.title}</strong>
-                  <small>{plan.steps.length} 个步骤 · {plan.steps.map(step => step.action).join(" → ")}</small>
+                  <small>{plan.steps.length} 个步骤 · {plan.steps.map(step => displayAction(step.action)).join(" → ")}</small>
                   <button className="secondary wide" disabled={busy || Boolean(activePlanExecution) || life?.status === "PAUSED" || life?.status === "STOPPED"} onClick={() => void startPlanExecution(plan)}>
-                    {busy ? "CHECKING..." : "主人确认并启动模拟计划"}
+                    {busy ? "正在检查..." : "主人确认并启动模拟计划"}
                   </button>
                 </div>
               ))}
@@ -594,7 +608,7 @@ export default function App() {
           </div>
         </div>
       </section>
-      <footer><span>MY DIGITAL LIFE © 2026</span><span>SAFE SIMULATION · HUMAN CONTROL · EVOLVING SYSTEM</span></footer>
+      <footer><span>MY DIGITAL LIFE © 2026</span><span>安全模拟 · 人类掌控 · 持续演进</span></footer>
     </main>
   );
 }
