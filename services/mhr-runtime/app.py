@@ -22,15 +22,17 @@ def _extract_pose_parameter_bounds(character: object) -> list[tuple[float, float
     if not bool(getattr(limits, "has_minmax", False)):
         return bounds
     try:
-        indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy(), dtype=np.int64)
+        raw_indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy())
         minimum = np.asarray(limits.minmax_min.detach().cpu().numpy(), dtype=np.float64)
         maximum = np.asarray(limits.minmax_max.detach().cpu().numpy(), dtype=np.float64)
     except (AttributeError, TypeError, ValueError) as exc:
         raise RuntimeError("MHR parameter limit metadata is incomplete") from exc
-    if indices.ndim != 1 or minimum.shape != indices.shape or maximum.shape != indices.shape:
-        raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions")
-    if np.any(indices < 0) or np.any(indices >= len(names)):
+    if (raw_indices.ndim != 1 or not np.issubdtype(raw_indices.dtype, np.integer) or
+            minimum.shape != raw_indices.shape or maximum.shape != raw_indices.shape):
+        raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions or index types")
+    if np.any(raw_indices < 0) or np.any(raw_indices >= len(names)):
         raise RuntimeError("MHR parameter limits reference an invalid model parameter")
+    indices = raw_indices.astype(np.int64, copy=False)
     if len(np.unique(indices)) != len(indices):
         raise RuntimeError("MHR parameter limits contain duplicate parameter indices")
     if not np.isfinite(minimum).all() or not np.isfinite(maximum).all():
@@ -223,13 +225,13 @@ class MHRInference:
             ("face_expr_coeffs", request.face_expr_coeffs, -1.0, 1.0),
         ):
             for index, value in enumerate(values):
-                if value < lower or value > upper:
+                if not np.isfinite(value) or value < lower or value > upper:
                     raise ValueError(
                         f"{field_name}[{index}] is outside the supported range [{lower}, {upper}]"
                     )
         float32_max = float(np.finfo(np.float32).max)
         for index, value in enumerate(request.model_parameters):
-            if abs(value) > float32_max:
+            if not np.isfinite(value) or abs(value) > float32_max:
                 raise ValueError(
                     f"model_parameters[{index}] cannot be represented as a finite float32 value"
                 )
