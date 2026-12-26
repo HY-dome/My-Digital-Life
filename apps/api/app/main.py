@@ -15,13 +15,15 @@ from sqlalchemy.orm import selectinload
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
+from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
+from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentProposalRecord, AgentProposalReviewRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -358,6 +360,46 @@ class MhrRigFrameRequest(BaseModel):
     @classmethod
     def validate_skeleton(cls, value: dict) -> dict:
         return _validate_mhr_skeleton_payload(value)
+
+
+class BodyActionPlanCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_pose_revision: int = Field(ge=0, strict=True)
+    excitations: dict
+    delta_seconds: float = Field(gt=0.0, le=0.05)
+    steps: int = Field(ge=1, le=20, strict=True)
+    source: Literal["owner_or_agent_review", "owner_directed"] = "owner_or_agent_review"
+
+    @field_validator("excitations", mode="before")
+    @classmethod
+    def validate_excitations(cls, value):
+        if not isinstance(value, dict) or not 1 <= len(value) <= 64:
+            raise ValueError("excitations must contain 1 to 64 muscle names")
+        if any(not isinstance(name, str) or isinstance(amount, bool) or not isinstance(amount, (int, float)) for name, amount in value.items()):
+            raise ValueError("Excitations must map muscle names to numeric values")
+        return value
+
+    @field_validator("delta_seconds", mode="before")
+    @classmethod
+    def reject_boolean_timestep(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("delta_seconds must be numeric, not boolean")
+        return value
+
+
+class BodyActionPlanReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    approved_plan_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=2000)
+
+
+class BodyActionPlanExecute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved_plan_sha256: str = Field(min_length=64, max_length=64)
 
 
 class PlanStepResultCreate(BaseModel):
@@ -1193,6 +1235,223 @@ def ingest_life_mhr_rig_frame(
         except BodyKinematicsError as exc:
             status_code = 409 if str(exc).startswith("MHR frame revision conflict") else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans")
+def create_body_action_plan(
+    entity_id: str, simulation_id: str, rig_id: str, payload: BodyActionPlanCreate,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may create body action plans")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        if simulation is None or simulation.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation owned by this life is required")
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == rig_id,
+            BodyRigRecord.simulation_id == simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        if rig is None:
+            raise HTTPException(status_code=404, detail="Body rig not found")
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == rig_id,
+            BodyPoseRecord.simulation_id == simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if pose is None:
+            raise HTTPException(status_code=409, detail="A persisted body pose is required")
+        if pose.revision != payload.expected_pose_revision:
+            raise HTTPException(status_code=409, detail="Body pose revision changed; refresh perception before planning")
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.rig_id == rig_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ).order_by(MuscleProfileRecord.name).limit(256)).all()
+        try:
+            plan = build_body_action_plan(
+                entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+                muscle_profiles=[{"name": item.name} for item in profiles],
+                excitations=payload.excitations,
+                expected_pose_revision=payload.expected_pose_revision,
+                delta_seconds=payload.delta_seconds, steps=payload.steps,
+                source=payload.source,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        record = BodyActionPlanRecord(
+            plan_id=str(uuid4()), entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, source_pose_revision=pose.revision,
+            plan_sha256=plan["plan_sha256"], plan=plan, status="pending",
+            created_by=owner_id, created_at=utc_now(),
+        )
+        db.add(record)
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "entity_id": entity_id,
+            "simulation_id": simulation_id, "rig_id": rig_id,
+            "source_pose_revision": record.source_pose_revision,
+            "plan_sha256": record.plan_sha256, "status": record.status,
+            "plan": record.plan, "execution_started": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/body-action-plans")
+def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect body action plans")
+        records = db.scalars(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).order_by(BodyActionPlanRecord.created_at.desc()).limit(limit)).all()
+        return [{
+            "plan_id": item.plan_id, "simulation_id": item.simulation_id,
+            "rig_id": item.rig_id, "source_pose_revision": item.source_pose_revision,
+            "plan_sha256": item.plan_sha256, "status": item.status,
+            "reviewed_by": item.reviewed_by, "review_note": item.review_note,
+            "resulting_pose_revision": item.resulting_pose_revision,
+            "execution_result": item.execution_result, "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/review")
+def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanReview):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review body action plans")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "pending":
+            raise HTTPException(status_code=409, detail="Only pending body action plans can be reviewed")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Review hash does not match the stored plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if payload.decision == "approved":
+            if simulation is None or pose is None:
+                raise HTTPException(status_code=409, detail="Source simulation or pose is unavailable")
+            try:
+                verify_body_action_approval(
+                    record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                    current_pose_revision=pose.revision, simulation_status=simulation.status,
+                    life_status=life.status,
+                )
+            except BodyActionPlanError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+        record.status = payload.decision
+        record.reviewed_by = owner_id
+        record.review_note = payload.note.strip()
+        record.reviewed_at = utc_now()
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "status": record.status,
+            "reviewed_by": record.reviewed_by, "reviewed_at": record.reviewed_at,
+            "execution_started": False, "side_effects_performed": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute")
+def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may execute body action plans")
+        if life.status in {"PAUSED", "STOPPED"}:
+            raise HTTPException(status_code=409, detail="Paused or stopped life cannot execute body actions")
+        if life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Autonomy must remain disabled for reviewed body action execution")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "approved" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="An owner-approved, unexecuted body action plan is required")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Execution hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Source simulation or body pose is unavailable")
+        try:
+            verify_body_action_approval(
+                record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                current_pose_revision=pose.revision, simulation_status=simulation.status,
+                life_status=life.status,
+            )
+            expected_revision = pose.revision
+            step_results = []
+            for _ in range(record.plan["steps"]):
+                result = step_body_control(
+                    db, entity_id=entity_id, simulation_id=record.simulation_id,
+                    rig_id=record.rig_id, excitations=record.plan["excitations"],
+                    delta_seconds=record.plan["delta_seconds"],
+                    expected_pose_revision=expected_revision, commit=False,
+                )
+                expected_revision = result["joint_state"]["body_pose_revision"]
+                step_results.append({
+                    "body_pose_revision": expected_revision,
+                    "control_status": result["control_status"],
+                })
+            record.status = "executed"
+            record.executed_at = utc_now()
+            record.resulting_pose_revision = expected_revision
+            record.execution_result = {
+                "schema": "digital-life.body-action-result.v1",
+                "steps_completed": len(step_results),
+                "step_results": step_results,
+                "final_pose_revision": expected_revision,
+                "sandbox_only": True,
+                "external_actuators_connected": False,
+            }
+            db.commit()
+        except (BodyActionPlanError, JointDynamicsError, KeyError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "plan_id": record.plan_id, "status": record.status,
+            "resulting_pose_revision": record.resulting_pose_revision,
+            "execution_result": record.execution_result,
+            "external_actuators_connected": False,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
