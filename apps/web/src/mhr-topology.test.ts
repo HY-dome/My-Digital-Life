@@ -98,7 +98,7 @@ describe("updateMhrGeometryAfterTopologyCheck", () => {
     const binary = Array.from(new Uint8Array(bytes), (value) => String.fromCharCode(value)).join("");
     const result = updateMhrGeometryAfterTopologyCheck(geometry, topology([0, 1, 2]), {
       vertex_count: 3, vertices: btoa(binary), coordinate_units: "meters", components_per_vertex: 3
-    });
+    }, { vertexCorrespondence: "independently-verified" });
     expect(result).toEqual({ vertexCount: 3, updatedExistingAttribute: true });
     expect(Array.from(geometry.getAttribute("position").array)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
     geometry.dispose();
@@ -109,7 +109,7 @@ describe("updateMhrGeometryAfterTopologyCheck", () => {
     const before = Array.from(geometry.getAttribute("position").array);
     expect(() => updateMhrGeometryAfterTopologyCheck(geometry, topology([0, 1, 2]), {
       vertex_count: 3, vertices: "", coordinate_units: "meters", components_per_vertex: 3
-    })).toThrow(/triangle index order differs/);
+    }, { vertexCorrespondence: "independently-verified" })).toThrow(/triangle index order differs/);
     expect(Array.from(geometry.getAttribute("position").array)).toEqual(before);
     geometry.dispose();
   });
