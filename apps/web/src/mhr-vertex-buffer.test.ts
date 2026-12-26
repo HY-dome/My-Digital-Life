@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { updateMhrVertexPositions, updateMhrVertexPositionsFromResponse, type MhrVertexPayload } from "./mhr-vertex-buffer";
+import { createMhrBufferGeometry, type MhrTopologyResponse } from "./mhr-topology";
 
 function payload(values: number[]): MhrVertexPayload {
   const bytes = new ArrayBuffer(values.length * 4);
@@ -99,5 +100,29 @@ describe("updateMhrVertexPositionsFromResponse", () => {
     expect(updateMhrVertexPositionsFromResponse(geometry, response))
       .toEqual({ vertexCount: 1, updatedExistingAttribute: true });
     expect(Array.from(attribute.array)).toEqual([0.25, 0.5, 0.75]);
+  });
+});
+
+describe("MHR topology and deformation integration", () => {
+  it("applies MHR vertices to a geometry built from the exact runtime topology", () => {
+    const indices = [0, 1, 2];
+    const indexBytes = new ArrayBuffer(indices.length * 4);
+    const indexView = new DataView(indexBytes);
+    indices.forEach((value, index) => indexView.setUint32(index * 4, value, true));
+    const indexBinary = Array.from(new Uint8Array(indexBytes), (value) => String.fromCharCode(value)).join("");
+    const topology: MhrTopologyResponse = {
+      vertex_count: 3, triangle_count: 1, index_count: 3,
+      encoding: "base64-uint32-little-endian", indices: btoa(indexBinary)
+    };
+    const geometry = createMhrBufferGeometry(topology);
+    const result = updateMhrVertexPositions(
+      geometry,
+      payload([0, 0, 0, 1, 0, 0, 0, 1, 0])
+    );
+    expect(result).toEqual({ vertexCount: 3, updatedExistingAttribute: true });
+    expect(Array.from(geometry.getIndex()!.array)).toEqual(indices);
+    expect(Array.from(geometry.getAttribute("position").array)).toEqual([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    expect(geometry.getAttribute("normal").count).toBe(3);
+    geometry.dispose();
   });
 });
