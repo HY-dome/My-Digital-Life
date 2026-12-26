@@ -31,6 +31,7 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
   if(!Number.isFinite(elapsedSeconds)||elapsedSeconds<0.0001||elapsedSeconds>0.05)throw new Error("肌肉运动学时间步长必须在0.0001到0.05秒之间");
   if(segments.length===0)throw new Error("骨骼段列表不能为空");
   const frames=new Map<string,Transform>();
+  const jointFrames:Array<{segment_id:string;parent_segment_id:string;joint_origin_world_m:Vector3;joint_axis_world:Vector3}>=[];
   for(const segment of segments){
     if(!segment.segment_id.trim()||frames.has(segment.segment_id))throw new Error("骨骼段标识不能为空或重复");
     if(segment.parent_segment_id===null){
@@ -45,6 +46,8 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     const orientation=multiplyQ(multiplyQ(parent.orientation,delta),quaternion(rest,"关节静息姿态"));
     const parentAnchorWorld=add(parent.position,rotate(parentAnchor,parent.orientation));
     const position=subtract(parentAnchorWorld,rotate(childAnchor,orientation));
+    const axisWorldRaw=rotate(axis,parent.orientation),axisWorldLength=Math.hypot(axisWorldRaw.x,axisWorldRaw.y,axisWorldRaw.z);
+    jointFrames.push({segment_id:segment.segment_id,parent_segment_id:segment.parent_segment_id,joint_origin_world_m:parentAnchorWorld,joint_axis_world:scale(axisWorldRaw,1/axisWorldLength)});
     frames.set(segment.segment_id,{position,orientation});
   }
   const previousById=new Map(previous.map(item=>[item.muscle_id,item.musculotendon_length_m]));
@@ -66,6 +69,6 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
       geometry_status:"kinematic_estimate" as const,
       notes:["长度由骨骼段层级姿态和局部肌肉附着点计算。","长度变化率为当前与上一模拟帧的差分；首次计算没有速度值。","该值是肌腱-肌肉单元几何总长度，不等于肌纤维长度；尚未根据肌腱顺应性求解纤维长度。"]};
   });
-  return {segment_frames:[...frames.entries()].map(([segment_id,frame])=>({segment_id,...frame})),muscles,model_status:"sandbox_estimate" as const,
+  return {segment_frames:[...frames.entries()].map(([segment_id,frame])=>({segment_id,...frame})),joint_frames:jointFrames,muscles,model_status:"sandbox_estimate" as const,
     assumptions:["仅支持单根、父节点先于子节点的树形骨架，每个子段通过一个理想转动关节连接。","关节使用父段局部坐标中的固定旋转轴；不支持自由度耦合、平移关节或闭环骨架约束。","未包含骨骼形变、软组织滑移、肌肉绕骨滑动、包裹路径及肌腱弹性。","几何长度与长度变化率不可直接当作肌纤维长度和缩短速度，需后续串联肌腱模型分解。","参数和附着点必须来自审核解剖数据或明确标记的假设数据，仅用于沙盒研究。"]};
 }
