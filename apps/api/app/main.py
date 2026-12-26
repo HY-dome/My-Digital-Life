@@ -1442,6 +1442,8 @@ def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
 
 
 def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
+    if record.execution_step >= record.plan["steps"]:
+        raise BodyActionPlanError("All body action checkpoints have already been completed")
     expected_revision = record.resulting_pose_revision if record.execution_step else record.source_pose_revision
     if pose.revision != expected_revision:
         raise BodyActionPlanError(
@@ -1483,6 +1485,8 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
     ))
     next_plan = dict(record.plan)
     next_plan["expected_pose_revision"] = next_revision
+    if next_pose is None:
+        raise BodyActionSafetyError("The post-step body pose was not persisted")
     next_report = _body_action_safety_report(
         db, plan=next_plan, life=life, simulation=simulation,
         pose=next_pose, rig_id=record.rig_id,
