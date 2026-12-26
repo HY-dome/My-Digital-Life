@@ -26,12 +26,12 @@ describe("reviewed human muscle structural topology", () => {
   });
 
   it("rejects reviewed topology evidence with missing provenance at its public boundary", () => {
+    const invalidEdge = edge("origin-a", "muscle-a", "originates_at", "bone-a");
+    invalidEdge.source = { ...source, evidence: "" };
     const invalid = {
       schema_version: 1,
       nodes: [node("muscle-a", "muscle"), node("bone-a", "bone")],
-      relationships: [edge("origin-a", "muscle-a", "originates_at", "bone-a", {
-        source: { ...source, evidence: "" }
-      })]
+      relationships: [invalidEdge]
     };
     expect(() => buildReviewedHumanMuscleTopology(invalid as unknown as ReturnType<typeof graph>))
       .toThrow(/来源、许可证/);
