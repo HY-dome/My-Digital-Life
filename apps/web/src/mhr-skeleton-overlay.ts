@@ -7,9 +7,21 @@ export class MhrSkeletonOverlay {
   private readonly bonesGeometry = new THREE.BufferGeometry();
   private readonly points: THREE.Points;
   private readonly bones: THREE.LineSegments;
+  private readonly pointPositions: Float32Array;
+  private readonly bonePositions: Float32Array;
+  private readonly jointNames: string[];
+  private readonly parentIndices: number[];
   private disposed = false;
 
   constructor(skeleton: MhrGlobalSkeleton) {
+    mhrGlobalSkeletonToLocal(skeleton);
+    this.jointNames = skeleton.joints.map((joint) => joint.name);
+    this.parentIndices = skeleton.joints.map((joint) => joint.parent_index);
+    this.pointPositions = new Float32Array(skeleton.joints.length * 3);
+    this.bonePositions = new Float32Array((skeleton.joints.length - 1) * 6);
+    this.pointsGeometry.setAttribute("position", new THREE.BufferAttribute(this.pointPositions, 3));
+    this.bonesGeometry.setAttribute("position", new THREE.BufferAttribute(this.bonePositions, 3));
+
     this.group.name = "MHR_SKELETON_DIAGNOSTIC_OVERLAY";
     this.points = new THREE.Points(
       this.pointsGeometry,
@@ -28,21 +40,25 @@ export class MhrSkeletonOverlay {
   update(skeleton: MhrGlobalSkeleton): void {
     if (this.disposed) throw new Error("MHR skeleton overlay is disposed");
     mhrGlobalSkeletonToLocal(skeleton);
-    const points = new Float32Array(skeleton.joints.length * 3);
-    const bones = new Float32Array((skeleton.joints.length - 1) * 6);
-    let boneOffset = 0;
+    if (skeleton.joints.length !== this.jointNames.length ||
+        skeleton.joints.some((joint, index) =>
+          joint.name !== this.jointNames[index] || joint.parent_index !== this.parentIndices[index]
+        )) {
+      throw new Error("MHR skeleton overlay topology changed; recreate the overlay");
+    }
 
+    let boneOffset = 0;
     skeleton.joints.forEach((joint, index) => {
-      points.set(joint.global_position_m, index * 3);
+      this.pointPositions.set(joint.global_position_m, index * 3);
       if (joint.parent_index === -1) return;
       const parent = skeleton.joints[joint.parent_index];
-      bones.set(parent.global_position_m, boneOffset);
-      bones.set(joint.global_position_m, boneOffset + 3);
+      this.bonePositions.set(parent.global_position_m, boneOffset);
+      this.bonePositions.set(joint.global_position_m, boneOffset + 3);
       boneOffset += 6;
     });
 
-    this.pointsGeometry.setAttribute("position", new THREE.BufferAttribute(points, 3));
-    this.bonesGeometry.setAttribute("position", new THREE.BufferAttribute(bones, 3));
+    (this.pointsGeometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
+    (this.bonesGeometry.getAttribute("position") as THREE.BufferAttribute).needsUpdate = true;
     this.pointsGeometry.computeBoundingSphere();
     this.bonesGeometry.computeBoundingSphere();
   }
