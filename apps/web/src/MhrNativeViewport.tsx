@@ -9,6 +9,7 @@ import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
+import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -65,22 +66,6 @@ const NEUTRAL_REQUEST = {
   identity_coeffs: Array(45).fill(0),
   model_parameters: Array(204).fill(0),
   face_expr_coeffs: Array(72).fill(0)
-};
-
-type MhrPoseParameter = {
-  index: number;
-  name: string;
-  label: string;
-  category: string;
-  min: number | null;
-  max: number | null;
-  bounded: boolean;
-  value: number;
-  joints: string[];
-  joint_influences: Array<{
-    joint: string;
-    channels: Array<{ channel: string; coefficient: number }>;
-  }>;
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
@@ -299,44 +284,10 @@ export default function MhrNativeViewport({
             identityRange.min >= identityRange.max) {
           throw new Error("MHR runtime returned invalid identity coefficient metadata");
         }
-        const poses = metadata.pose_parameters;
-        if (metadata.pose_metadata_available === true &&
-            (!Array.isArray(poses) || poses.length !== 204 || !poses.every((rawPose) => {
-              if (!rawPose || typeof rawPose !== "object") return false;
-              const value = rawPose as Record<string, unknown>;
-              const joints = value.joints;
-              const jointInfluences = value.joint_influences;
-              if (!Number.isInteger(value.index) || typeof value.name !== "string" ||
-                  typeof value.category !== "string" || typeof value.bounded !== "boolean") {
-                return false;
-              }
-              const validRange = value.bounded
-                ? typeof value.min === "number" && typeof value.max === "number" &&
-                  Number.isFinite(value.min) && Number.isFinite(value.max) && value.min <= value.max
-                : value.min === null && value.max === null;
-              if (!validRange || !Array.isArray(joints) ||
-                  !joints.every((joint) => typeof joint === "string") ||
-                  !Array.isArray(jointInfluences) || jointInfluences.length !== joints.length) {
-                return false;
-              }
-              return jointInfluences.every((rawInfluence, influenceIndex) => {
-                if (!rawInfluence || typeof rawInfluence !== "object") return false;
-                const influence = rawInfluence as Record<string, unknown>;
-                if (influence.joint !== joints[influenceIndex] ||
-                    !Array.isArray(influence.channels) || influence.channels.length === 0) {
-                  return false;
-                }
-                return influence.channels.every((rawChannel) => {
-                  if (!rawChannel || typeof rawChannel !== "object") return false;
-                  const channel = rawChannel as Record<string, unknown>;
-                  return typeof channel.channel === "string" &&
-                    Object.prototype.hasOwnProperty.call(MHR_TRANSFORM_CHANNEL_LABELS, channel.channel) &&
-                    typeof channel.coefficient === "number" && Number.isFinite(channel.coefficient);
-                });
-              });
-            }))) {
-          throw new Error("MHR runtime returned invalid pose parameter metadata");
-        }
+        const poses = metadata.pose_metadata_available === true
+          ? validateMhrPoseInfluenceMetadata(metadata.pose_parameters, rigMetadata)
+          : [];
+
         if (disposed || !response) return;
         if (typeof metadata.model_family !== "string" || !metadata.model_family.trim()) {
           throw new Error("MHR runtime returned invalid model family metadata");
