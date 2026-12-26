@@ -1,7 +1,7 @@
-"""Record explicit execution of approved balance corrections."""
+"""兼容历史迁移链：执行字段已由 0020_balance_control 创建。
 
-from alembic import op
-import sqlalchemy as sa
+该迁移保留 revision 节点以兼容已记录的迁移历史；不得重复添加列或重建约束。
+"""
 
 revision = "0021_balance_execution"
 down_revision = "0020_balance_control"
@@ -10,22 +10,11 @@ depends_on = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("balance_control_proposals") as batch:
-        batch.drop_constraint("ck_balance_control_proposal_status", type_="check")
-        batch.create_check_constraint(
-            "ck_balance_control_proposal_status",
-            "status IN ('pending', 'approved', 'rejected', 'executed')",
-        )
-        batch.add_column(sa.Column("executed_pose_revision", sa.Integer(), nullable=True))
-        batch.add_column(sa.Column("executed_at", sa.DateTime(timezone=True), nullable=True))
+    # 0020_balance_control 已包含 executed 状态及执行审计字段。
+    # 此节点有意为空，避免 SQLite 重建表时触发循环依赖并重复创建列。
+    pass
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("balance_control_proposals") as batch:
-        batch.drop_column("executed_at")
-        batch.drop_column("executed_pose_revision")
-        batch.drop_constraint("ck_balance_control_proposal_status", type_="check")
-        batch.create_check_constraint(
-            "ck_balance_control_proposal_status",
-            "status IN ('pending', 'approved', 'rejected')",
-        )
+    # 不删除由 0020_balance_control 管理的字段。
+    pass
