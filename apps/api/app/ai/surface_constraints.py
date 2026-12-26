@@ -1,7 +1,6 @@
-"""Explicit one-sided soft-surface clearance constraints against a bone mesh.
+"""相对于骨骼网格的显式单侧软表面间隙约束。
 
-This sandbox primitive requires caller-supplied outward directions. It does
-not infer inside/outside from triangle winding or solve contact dynamics.
+该沙盒基础模块要求调用方提供外向方向。它不会根据三角形绕序推断内外方向，也不会求解接触动力学。
 """
 from __future__ import annotations
 
@@ -38,16 +37,11 @@ def constrain_surface_clearance(
     *,
     minimum_clearance_m: float = 0.005,
 ) -> tuple[TriangleMeshSurface, dict]:
-    """Push surface vertices outward to maintain a one-sided bone clearance.
+    """将表面顶点向外推移，以维持单侧骨骼间隙。
 
-    outward_directions supplies one anatomical outward direction per surface
-    vertex, expressed in the same model frame as both meshes. For each vertex,
-    the signed gap is dot(vertex - closest_bone_point, outward_direction).
-    Vertices below the requested clearance are translated along that direction.
+    outward_directions 为每个表面顶点提供一个解剖学外向方向，并与两个网格处于同一模型坐标系。每个顶点的带符号间隙为 dot(vertex - closest_bone_point, outward_direction)。低于指定间隙的顶点会沿该方向平移。
 
-    The result is a geometric position correction only; it does not compute
-    forces, preserve volume, distribute corrections through a soft-body mesh,
-    or establish whether a point is anatomically inside/outside the bone.
+    结果仅是几何位置修正；不会计算作用力、保持体积、通过软体网格分配修正量，也不会判定某点在解剖学上位于骨骼内部还是外部。
     """
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceConstraintError("surface must be a validated TriangleMeshSurface")
