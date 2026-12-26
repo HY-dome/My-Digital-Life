@@ -23,6 +23,17 @@ describe("muscle attachment kinematics",()=>{
     expect(result.muscles[0].musculotendon_length_rate_m_s).toBeCloseTo((1-previousLength)/0.01,10);
   });
 
+  it("computes an externally supplied articulated via-point path instead of a straight chord",()=>{
+    const routed:MuscleAttachmentDefinition[]=[{...attachments[0],path_points:[{point_id:"wrap-guide",segment_id:"torso",local_m:{x:0,y:1,z:0}}]}];
+    const result=evaluateMuscleKinematics(segments(0),routed,[],0.01);
+    expect(result.muscles[0].path_points_world_m).toEqual([{x:0,y:1,z:0}]);
+    expect(result.muscles[0].musculotendon_length_m).toBeCloseTo(1+Math.sqrt(2),12);
+    expect(result.muscles[0].musculotendon_length_m).toBeGreaterThan(Math.sqrt(5));
+  });
+  it("rejects unknown path-point segments and duplicate path-point IDs",()=>{
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:"missing",local_m:{x:0,y:0,z:0}}]}],[],0.01)).toThrow(/路径点引用未知骨骼段/);
+    expect(()=>evaluateMuscleKinematics(segments(0),[{...attachments[0],path_points:[{point_id:"guide",segment_id:"torso",local_m:{x:0,y:0,z:0}},{point_id:"guide",segment_id:"torso",local_m:{x:0,y:1,z:0}}]}],[],0.01)).toThrow(/路径点标识不能为空或重复/);
+  });
   it("keeps parent and child joint anchors coincident after rotation",()=>{
     const result=evaluateMuscleKinematics(segments(Math.PI/3),attachments,[],0.01);
     const child=result.segment_frames.find(frame=>frame.segment_id==="forearm")!;

@@ -11,7 +11,8 @@ export type ArticulatedSegmentDefinition = {
   joint_axis_parent_local?:Vector3;
   joint_angle_radians?:number;
 };
-export type MuscleAttachmentDefinition = {muscle_id:string;origin_segment_id:string;origin_local_m:Vector3;insertion_segment_id:string;insertion_local_m:Vector3};
+export type MusclePathPointDefinition = {point_id:string;segment_id:string;local_m:Vector3};
+export type MuscleAttachmentDefinition = {muscle_id:string;origin_segment_id:string;origin_local_m:Vector3;insertion_segment_id:string;insertion_local_m:Vector3;path_points?:MusclePathPointDefinition[]};
 export type MuscleKinematicsPreviousState = {muscle_id:string;musculotendon_length_m:number};
 
 type Transform={position:Vector3;orientation:Quaternion};
@@ -60,15 +61,23 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     vector(item.origin_local_m,"肌肉起点局部坐标");vector(item.insertion_local_m,"肌肉止点局部坐标");
     const origin=add(originFrame.position,rotate(item.origin_local_m,originFrame.orientation));
     const insertion=add(insertionFrame.position,rotate(item.insertion_local_m,insertionFrame.orientation));
-    const delta=subtract(insertion,origin),length=Math.hypot(delta.x,delta.y,delta.z);
+    const pathPoints=item.path_points??[];
+    const pathIds=pathPoints.map(point=>point.point_id);
+    if(pathIds.some(id=>!id.trim())||new Set(pathIds).size!==pathIds.length)throw new Error(`肌肉路径点标识不能为空或重复：${item.muscle_id}`);
+    const pathWorld=pathPoints.map(point=>{const frame=frames.get(point.segment_id);if(!frame)throw new Error(`肌肉路径点引用未知骨骼段：${item.muscle_id}/${point.point_id}`);vector(point.local_m,`肌肉路径点局部坐标：${point.point_id}`);return add(frame.position,rotate(point.local_m,frame.orientation));});
+    const geometryPath=[origin,...pathWorld,insertion];
+    let length=0;
+    for(let index=1;index<geometryPath.length;index++){const delta=subtract(geometryPath[index],geometryPath[index-1]);length+=Math.hypot(delta.x,delta.y,delta.z);}
+
     if(!Number.isFinite(length)||length<1e-6||length>10)throw new Error(`肌肉几何长度超出沙盒范围：${item.muscle_id}`);
     const previousLength=previousById.get(item.muscle_id);
     const rate=previousLength===undefined?null:(length-previousLength)/elapsedSeconds;
-    return {muscle_id:item.muscle_id,origin_world_m:origin,insertion_world_m:insertion,musculotendon_length_m:length,
+    return {muscle_id:item.muscle_id,origin_world_m:origin,insertion_world_m:insertion,path_points_world_m:pathWorld,musculotendon_path_world_m:geometryPath,musculotendon_length_m:length,
       musculotendon_length_rate_m_s:rate,
       geometry_status:"kinematic_estimate" as const,
       notes:["长度由骨骼段层级姿态和局部肌肉附着点计算。","长度变化率为当前与上一模拟帧的差分；首次计算没有速度值。","该值是肌腱-肌肉单元几何总长度，不等于肌纤维长度；尚未根据肌腱顺应性求解纤维长度。"]};
   });
   return {segment_frames:[...frames.entries()].map(([segment_id,frame])=>({segment_id,...frame})),joint_frames:jointFrames,muscles,model_status:"sandbox_estimate" as const,
-    assumptions:["仅支持单根、父节点先于子节点的树形骨架，每个子段通过一个理想转动关节连接。","关节使用父段局部坐标中的固定旋转轴；不支持自由度耦合、平移关节或闭环骨架约束。","未包含骨骼形变、软组织滑移、肌肉绕骨滑动、包裹路径及肌腱弹性。","几何长度与长度变化率不可直接当作肌纤维长度和缩短速度，需后续串联肌腱模型分解。","参数和附着点必须来自审核解剖数据或明确标记的假设数据，仅用于沙盒研究。"]};
+    assumptions:["仅支持单根、父节点先于子节点的树形骨架，每个子段通过一个理想转动关节连接。","关节使用父段局部坐标中的固定旋转轴；不支持自由度耦合、平移关节或闭环骨架约束。","可选路径点由外部审核几何数据提供并绑定到骨骼段；当前仅按折线段求和，不自动推断绕骨包裹、滑轮接触或软组织滑移。",
+      "未包含骨骼形变、软组织滑移、肌肉绕骨滑动的自动求解及肌腱弹性。","几何长度与长度变化率不可直接当作肌纤维长度和缩短速度，需后续串联肌腱模型分解。","参数和附着点必须来自审核解剖数据或明确标记的假设数据，仅用于沙盒研究。"]};
 }
