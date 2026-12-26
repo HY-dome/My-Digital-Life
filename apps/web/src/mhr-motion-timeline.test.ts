@@ -262,4 +262,54 @@ describe("MHR motion timeline", () => {
     expect(playback.state).toBe("stopped");
   });
 
+
+  it("stops cleanly and reports an error when the animation scheduler cannot queue a frame", () => {
+    let reported: unknown;
+    const scheduler: MhrMotionScheduler = {
+      now: () => 0,
+      requestFrame: () => { throw new Error("animation scheduler unavailable"); },
+      cancelFrame: () => undefined
+    };
+    const playback = new MhrMotionPlaybackController(clip, async () => undefined, scheduler, {
+      onError: (error) => { reported = error; }
+    });
+    expect(playback.play()).toBe(false);
+    expect(playback.state).toBe("stopped");
+    expect(reported).toBeInstanceOf(Error);
+    expect((reported as Error).message).toBe("animation scheduler unavailable");
+  });
+
+  it("stops and aborts in-flight inference when the playback clock becomes invalid", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let signal: AbortSignal | undefined;
+    let reported: unknown;
+    const playback = new MhrMotionPlaybackController(
+      clip,
+      async (_sample, abortSignal) => {
+        signal = abortSignal;
+        await new Promise<void>(() => undefined);
+      },
+      scheduler,
+      { onError: (error) => { reported = error; } }
+    );
+    expect(playback.play()).toBe(true);
+    now = 10;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(signal?.aborted).toBe(false);
+
+    now = Number.NaN;
+    playback.pause();
+    expect(playback.state).toBe("stopped");
+    expect(signal?.aborted).toBe(true);
+    expect(reported).toBeInstanceOf(Error);
+    expect((reported as Error).message).toMatch(/finite timestamp/);
+  });
+
 });
