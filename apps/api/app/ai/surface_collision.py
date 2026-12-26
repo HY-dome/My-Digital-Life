@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 
 class SurfaceGeometryError(ValueError):
-    """Raised when a triangle surface or query is malformed."""
+    """当三角表面或查询输入格式错误时抛出。"""
 
 
 @dataclass(frozen=True, init=False)
@@ -37,7 +37,7 @@ def _vec3(value, label: str, *, bound: float = 100000.0) -> tuple[float, float, 
 
 
 def build_triangle_mesh_surface(vertices_m, triangles) -> TriangleMeshSurface:
-    """Validate and freeze a meter-space indexed triangle surface."""
+    """校验并冻结一个使用米制坐标、带索引的三角表面。"""
     if not isinstance(vertices_m, (list, tuple)) or not 3 <= len(vertices_m) <= 200000:
         raise SurfaceGeometryError("vertices_m must contain 3 to 200000 vertices")
     if not isinstance(triangles, (list, tuple)) or not 1 <= len(triangles) <= 400000:
@@ -64,8 +64,8 @@ def build_triangle_mesh_surface(vertices_m, triangles) -> TriangleMeshSurface:
         if sum(value * value for value in cross) <= 1e-24:
             raise SurfaceGeometryError(f"triangles[{face_index}] is degenerate")
         faces.append((a, b, c))
-    # Keep construction behind this validator so callers cannot create an
-    # unchecked surface by invoking the dataclass constructor directly.
+    # 将对象构建限制在此校验器之后，防止调用方直接调用 dataclass 构造器，
+    # 创建未经检查的三角表面。
     surface = object.__new__(TriangleMeshSurface)
     object.__setattr__(surface, "vertices_m", vertices)
     object.__setattr__(surface, "triangles", tuple(faces))
@@ -73,7 +73,7 @@ def build_triangle_mesh_surface(vertices_m, triangles) -> TriangleMeshSurface:
 
 
 def _closest_point_triangle(point, a, b, c):
-    """Return closest point and barycentric coordinates (Ericson region tests)."""
+    """返回最近点及其重心坐标（使用 Ericson 区域判定法）。"""
     ab = tuple(b[i] - a[i] for i in range(3))
     ac = tuple(c[i] - a[i] for i in range(3))
     ap = tuple(point[i] - a[i] for i in range(3))
@@ -131,7 +131,7 @@ def _aabb_distance_squared(point, a, b, c):
 
 
 def closest_point_on_surface(surface: TriangleMeshSurface, point_m) -> dict:
-    """Find the nearest point on the mesh; deterministic O(face-count) query."""
+    """在网格上查找最近点；这是确定性的 O(面数) 查询。"""
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
     point = _vec3(point_m, "point_m")
@@ -164,7 +164,7 @@ def closest_point_on_surface(surface: TriangleMeshSurface, point_m) -> dict:
 
 
 def _segment_triangle_hit(start, end, a, b, c):
-    """Moller-Trumbore segment hit, returning fraction and barycentric weights."""
+    """使用 Möller–Trumbore 方法检测线段命中，并返回线段比例和重心权重。"""
     direction = tuple(end[i] - start[i] for i in range(3))
     edge1 = tuple(b[i] - a[i] for i in range(3))
     edge2 = tuple(c[i] - a[i] for i in range(3))
@@ -197,7 +197,7 @@ def _segment_triangle_hit(start, end, a, b, c):
 
 
 def segment_surface_intersection(surface: TriangleMeshSurface, start_m, end_m) -> dict | None:
-    """Return the first segment/triangle hit, or None when there is no hit."""
+    """返回第一个线段/三角形命中结果；没有命中时返回 None。"""
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
     start = _vec3(start_m, "start_m")
