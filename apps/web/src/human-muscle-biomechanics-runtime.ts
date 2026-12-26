@@ -63,6 +63,12 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
       if(input.recovery_step_planning&&dynamicBalance?.stability==="outside_capture_region"&&dynamicBalance.capture_point_world_m){
         recovery_step_plan=planHumanBalanceRecoveryStep({...input.recovery_step_planning,capture_point_world_m:dynamicBalance.capture_point_world_m,
           ground_point_world_m:input.ground_contact.parameters.ground_point_world_m,ground_normal_world:input.ground_contact.parameters.ground_normal_world});
+        if(input.recovery_step_trajectory&&recovery_step_plan.target_foot_world_m){
+          recovery_step_trajectory=createHumanSwingFootTrajectory({...input.recovery_step_trajectory,
+            start_foot_world_m:recovery_step_plan.start_foot_world_m,
+            target_foot_world_m:recovery_step_plan.target_foot_world_m,
+            ground_normal_world:input.ground_contact.parameters.ground_normal_world});
+        }
       }
     }
     const jointFrameBySegment=new Map(kinematics.joint_frames.map(frame=>[frame.segment_id,frame]));
