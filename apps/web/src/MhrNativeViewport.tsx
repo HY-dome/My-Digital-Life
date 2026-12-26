@@ -44,6 +44,10 @@ const MHR_ACTION_LABELS: Record<string, string> = {
   IDLE: "待机", WALK: "行走", TURN: "转身", SIT: "坐下",
   STAND: "站立", WAVE: "挥手", LOOK: "观察",
 };
+const MHR_EXECUTION_STATUS_LABELS: Record<string, string> = {
+  queued: "排队中", running: "执行中", paused: "已暂停",
+  completed: "已完成", failed: "失败", cancelled: "已取消",
+};
 const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
 const NEUTRAL_REQUEST = {
   identity_coeffs: Array(45).fill(0),
@@ -301,7 +305,7 @@ export default function MhrNativeViewport({
                 restoredRevision = remote.revision;
               }
             } catch (remoteError) {
-              if (!disposed) setRegistryStorageStatus("CLOUD REGISTRY UNAVAILABLE · TRYING LOCAL COPY");
+              if (!disposed) setRegistryStorageStatus("云端注册表不可用 · 正在尝试本地副本");
             }
             if (!restoredDocument) {
               restoredDocument = await loadMhrActionRegistryLocally(storageNamespace, metadata.model_family, window.indexedDB);
@@ -310,16 +314,16 @@ export default function MhrNativeViewport({
               const restored = parseMhrActionRegistry(restoredDocument, validationMetadata);
               if (!disposed) {
                 setActionBindings(restored);
-                setRegistryStorageStatus(`${restoredRevision === null ? "LOCAL" : "CLOUD"} REGISTRY RESTORED · ${Object.keys(restored).length} 个动作绑定`);
+                setRegistryStorageStatus(`${restoredRevision === null ? "本地" : "云端"} 注册表已恢复 · ${Object.keys(restored).length} 个动作绑定`);
               }
-              let localRestoreStatus = "LOCAL COPY SAVED";
+              let localRestoreStatus = "本地副本已保存";
               try {
                 await saveMhrActionRegistryLocally(storageNamespace, metadata.model_family, restoredDocument, window.indexedDB);
               } catch {
-                localRestoreStatus = "LOCAL COPY UNAVAILABLE";
+                localRestoreStatus = "本地副本不可用";
               }
               if (!disposed && restoredRevision !== null && localRestoreStatus !== "LOCAL COPY SAVED") {
-                setRegistryStorageStatus(`CLOUD REGISTRY RESTORED · ${localRestoreStatus}`);
+                setRegistryStorageStatus(`云端注册表已恢复 · ${localRestoreStatus}`);
               }
               if (restoredRevision === null && registrySyncRef.current) {
                 try {
@@ -327,25 +331,25 @@ export default function MhrNativeViewport({
                     metadata.model_family,
                     serializeMhrActionRegistry(restored, validationMetadata)
                   );
-                  if (!disposed) setRegistryStorageStatus(`CLOUD REGISTRY SYNCED · REVISION ${revision}`);
+                  if (!disposed) setRegistryStorageStatus(`云端注册表已同步 · 版本 ${revision}`);
                 } catch {
-                  if (!disposed) setRegistryStorageStatus("LOCAL REGISTRY RESTORED · CLOUD SYNC PENDING");
+                  if (!disposed) setRegistryStorageStatus("本地注册表已恢复 · 等待云端同步");
                 }
               }
             } else if (!disposed) {
-              setRegistryStorageStatus("NO SAVED ACTION REGISTRY");
+              setRegistryStorageStatus("没有已保存的动作注册表");
             }
           } catch (storageError) {
             if (!disposed) {
-              setRegistryStorageStatus("REGISTRY RESTORE FAILED · IMPORT BACKUP JSON");
-              setError(storageError instanceof Error ? storageError.message : "Action registry restore failed");
+              setRegistryStorageStatus("注册表恢复失败 · 请导入 JSON 备份");
+              setError(storageError instanceof Error ? storageError.message : "动作注册表恢复失败");
             }
           }
         }
         const geometry = surface.mesh.geometry;
         geometry.computeBoundingBox();
         const bounds = geometry.boundingBox;
-        if (!bounds) throw new Error("MHR returned geometry without measurable bounds");
+        if (!bounds) throw new Error("MHR 返回的几何体缺少可测量边界");
         const size = bounds.getSize(new THREE.Vector3());
         const center = bounds.getCenter(new THREE.Vector3());
         const scale = 1.75 / Math.max(size.y, size.x, size.z, 0.001);
@@ -360,7 +364,7 @@ export default function MhrNativeViewport({
         setStatus("MHR 原生表面已就绪 · 中性姿态");
       } catch (cause) {
         if (disposed || abort.signal.aborted) return;
-        const detail = cause instanceof Error ? cause.message : "Unknown runtime error";
+        const detail = cause instanceof Error ? cause.message : "未知运行时错误";
         setError(detail);
         setStatus("MHR 运行服务或模型资产不可用");
       }
@@ -402,7 +406,7 @@ export default function MhrNativeViewport({
         setStatus(`面部表情 · ${selectedExpression} · ${expressionValue.toFixed(2)}`);
       }
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : "Expression inference failed";
+      const detail = cause instanceof Error ? cause.message : "表情推理失败";
       setError(detail);
       setStatus("面部表情更新失败");
     } finally {
@@ -430,7 +434,7 @@ export default function MhrNativeViewport({
         setStatus(`姿态参数 · ${parameter.name} · ${poseValue.toFixed(2)}`);
       }
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : "Pose inference failed";
+      const detail = cause instanceof Error ? cause.message : "姿态推理失败";
       setError(detail);
       setStatus("姿态参数更新失败");
     } finally {
@@ -457,7 +461,7 @@ export default function MhrNativeViewport({
         setStatus(`身份/体型系数 · ${selectedIdentityIndex + 1} · ${identityValue.toFixed(2)}`);
       }
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : "Identity inference failed";
+      const detail = cause instanceof Error ? cause.message : "身份/体型推理失败";
       setError(detail);
       setStatus("身份/体型更新失败");
     } finally {
@@ -684,20 +688,20 @@ export default function MhrNativeViewport({
           identityMax: identityRange.max,
           poseLimits
         });
-        let localStatus = "LOCAL SAVE FAILED";
+        let localStatus = "本地保存失败";
         try {
           await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-          localStatus = "LOCAL SAVED";
+          localStatus = "本地已保存";
         } catch {
           // Cloud persistence remains independent of browser storage availability.
         }
-        let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
+        let cloudStatus = "未配置云端同步";
         if (registrySyncRef.current) {
           try {
             const revision = await registrySyncRef.current.save(modelFamily, json);
-            cloudStatus = `CLOUD REVISION ${revision}`;
+            cloudStatus = `云端版本 ${revision}`;
           } catch {
-            cloudStatus = "CLOUD SYNC FAILED";
+            cloudStatus = "云端同步失败";
           }
         }
         setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(bindings).length} 个动作绑定`);
@@ -1007,7 +1011,7 @@ export default function MhrNativeViewport({
             <output>{poseValue.toFixed(3)} · [{selectedPoseParameter.min.toFixed(2)}, {selectedPoseParameter.max.toFixed(2)}]</output>
           </> : <small>MHR 未提供明确最小/最大限制 · 已禁用编辑</small>}
           <small>{selectedPoseParameter.joints.length ? selectedPoseParameter.joints.join(", ") : "未列出直接影响的关节"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "EVALUATING..." : "应用姿态参数"}</button>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
         </section>}
 
         {poseParameters.length === 204 && <section className="mhr-motion-control">
@@ -1026,14 +1030,14 @@ export default function MhrNativeViewport({
             <button type="button" onClick={() => actionRegistryImportInputRef.current?.click()} disabled={safetyState !== "ready" || !modelFamily || poseLimits.length !== 204 || playbackState === "playing" || motionInferenceBusy || importingMotionClip}>导入注册表</button>
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
-          {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {activeExecution.action} · {activeExecution.status.toUpperCase()} · REV {activeExecution.revision}</small>}
+          {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {MHR_ACTION_LABELS[activeExecution.action] ?? activeExecution.action} · {MHR_EXECUTION_STATUS_LABELS[activeExecution.status] ?? activeExecution.status} · 版本 {activeExecution.revision}</small>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
             <label>动作时间线</label>
             <output>{(timelinePositionMs / 1000).toFixed(2)} / {(motionDurationMs / 1000).toFixed(2)} S</output>
           </div>
-          <input aria-label="MHR motion clip duration" type="range" min="1000" max="600000" step="250" value={motionDurationMs} onChange={(event) => {
+          <input aria-label="MHR 动作片段时长" type="range" min="1000" max="600000" step="250" value={motionDurationMs} onChange={(event) => {
             const duration = Number(event.target.value);
             playbackControllerRef.current?.dispose();
             playbackControllerRef.current = null;
@@ -1046,7 +1050,7 @@ export default function MhrNativeViewport({
           }} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <div className="mhr-motion-progress"><span style={{ width: `${Math.min(100, (timelinePositionMs / motionDurationMs) * 100)}%` }}/></div>
           <label className="mhr-motion-time-label">采集时间 {(captureTimeMs / 1000).toFixed(2)} S</label>
-          <input aria-label="MHR keyframe capture time" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
+          <input aria-label="MHR 关键帧采集时间" type="range" min="0" max={motionDurationMs} step="50" value={captureTimeMs} onChange={(event) => setCaptureTimeMs(Number(event.target.value))} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip}/>
           <small>{motionFrames.length} 个关键帧 · {poseLimits.filter((limit) => limit.bounded).length}/204 项姿态参数范围已校验</small>
           <div className="mhr-motion-keyframes" aria-label="Captured motion keyframes">
             {motionFrames.map((frame) => <div className={selectedMotionKeyframeTime === frame.timeMs ? "mhr-motion-keyframe selected" : "mhr-motion-keyframe"} key={frame.timeMs}>
@@ -1064,9 +1068,9 @@ export default function MhrNativeViewport({
           </div>
           <button className="mhr-retry" onClick={captureMotionKeyframe} disabled={playbackState === "playing" || motionInferenceBusy || importingMotionClip || applyingIdentity || applyingPose || applyingExpression}>采集关键帧</button>
           <div className="mhr-motion-buttons">
-            <button onClick={playMotion} disabled={safetyState !== "ready" || playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>PLAY</button>
-            <button onClick={pauseMotion} disabled={playbackState !== "playing"}>PAUSE</button>
-            <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>STOP</button>
+            <button onClick={playMotion} disabled={safetyState !== "ready" || playbackState === "playing" || motionInferenceBusy || importingMotionClip || motionFrames.length < 2}>播放</button>
+            <button onClick={pauseMotion} disabled={playbackState !== "playing"}>暂停</button>
+            <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>停止</button>
           </div>
           <small>仅播放已采集且通过元数据校验的关键帧。未定义范围的姿态参数保持为零。</small>
         </section>}
@@ -1082,8 +1086,8 @@ export default function MhrNativeViewport({
           <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "应用表情"}</button>
         </section>
       </div>}
-      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} VERTICES · NATIVE MHR TOPOLOGY · ONE-SHOT PARAMETRIC INFERENCE` : "WAITING FOR NATIVE MHR MESH"}</div>
-      <div className="viewport-help">DRAG TO ORBIT · SCROLL TO ZOOM</div>
+      <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} 个顶点 · MHR 原生拓扑 · 单次参数推理` : "等待 MHR 原生网格"}</div>
+      <div className="viewport-help">拖动旋转视角 · 滚动缩放</div>
     </div>
   );
 }
