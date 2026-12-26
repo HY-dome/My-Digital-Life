@@ -44,6 +44,20 @@ describe("reviewed joint muscle torque sandbox model", () => {
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { joint_id: "joint-b" })])).toThrow(/拓扑未确认/);
   });
 
+  it("rejects duplicate topology entries instead of silently overwriting them", () => {
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a"), topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)])).toThrow(/拓扑标识为空或重复/);
+  });
+
+  it("requires an HTTP(S) provenance URL for reviewed moment arms", () => {
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { source_url: "javascript:alert(1)" })]))
+      .toThrow(/必须使用 HTTP/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
+      [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03, { source_url: "not-a-url" })]))
+      .toThrow(/地址无效/);
+  });
+
   it("rejects duplicate inputs, missing forces, and implausible moment arm values", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }, { muscle_id: "muscle-a", force: force(100) }],

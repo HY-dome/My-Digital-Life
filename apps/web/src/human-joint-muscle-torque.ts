@@ -40,7 +40,20 @@ export function evaluateReviewedJointMuscleTorque(
   momentArms: ReviewedMuscleMomentArm[]
 ): JointMuscleTorqueResult {
   if (!jointId.trim()) throw new Error("关节标识不能为空");
-  const topologyByMuscle = new Map(topology.map((item) => [item.muscle_id, item]));
+  const topologyByMuscle = new Map<string, HumanMuscleStructuralTopology>();
+  for (const item of topology) {
+    if (!item.muscle_id.trim() || topologyByMuscle.has(item.muscle_id)) {
+      throw new Error(`肌肉结构拓扑标识为空或重复：${item.muscle_id}`);
+    }
+    if (item.topology_status !== "structurally_connected" && item.topology_status !== "incomplete") {
+      throw new Error(`肌肉结构拓扑状态无效：${item.muscle_id}`);
+    }
+    if (!Array.isArray(item.spanned_joint_ids) || item.spanned_joint_ids.some((id) => !id.trim()) ||
+        new Set(item.spanned_joint_ids).size !== item.spanned_joint_ids.length) {
+      throw new Error(`肌肉跨越关节列表无效或重复：${item.muscle_id}`);
+    }
+    topologyByMuscle.set(item.muscle_id, item);
+  }
   const forceByMuscle = new Map<string, HillMuscleForceResult>();
   for (const item of forces) {
     if (!item.muscle_id.trim() || forceByMuscle.has(item.muscle_id)) throw new Error(`肌肉力输入标识为空或重复：${item.muscle_id}`);
@@ -51,9 +64,18 @@ export function evaluateReviewedJointMuscleTorque(
   const armByMuscle = new Map<string, ReviewedMuscleMomentArm>();
   for (const arm of momentArms) {
     if (arm.joint_id !== jointId) continue;
-    if (arm.review_status !== "reviewed" || !arm.reviewer.trim() || !arm.source_url.trim() ||
-        !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim()) {
+    if (arm.review_status !== "reviewed" || !arm.muscle_id.trim() || !arm.reviewer.trim() ||
+        !arm.source_url.trim() || !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim()) {
       throw new Error(`肌肉力臂缺少已审核状态或来源证据：${arm.muscle_id}`);
+    }
+    let sourceUrl: URL;
+    try {
+      sourceUrl = new URL(arm.source_url);
+    } catch {
+      throw new Error(`肌肉力臂来源地址无效：${arm.muscle_id}`);
+    }
+    if (sourceUrl.protocol !== "https:" && sourceUrl.protocol !== "http:") {
+      throw new Error(`肌肉力臂来源必须使用 HTTP(S)：${arm.muscle_id}`);
     }
     requireFiniteRange(arm.signed_moment_arm_m, -0.5, 0.5, "有符号肌肉力臂");
     if (armByMuscle.has(arm.muscle_id)) throw new Error(`同一肌肉与关节存在重复力臂记录：${arm.muscle_id}`);
