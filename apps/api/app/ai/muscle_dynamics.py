@@ -1,12 +1,6 @@
-"""Bounded, auditable muscle-actuator approximation for sandbox bodies.
+"""面向沙盒人体的有界、可审计肌肉执行器近似。
 
-This is not a validated human muscle model. It uses first-order activation
-dynamics, a smooth force-length curve, and a bounded phenomenological
-force-velocity multiplier to produce joint torque proposals inside the
-simulation sandbox. Its force-velocity response is not a calibrated Hill
-model. torque_axis_xyz is a signed,
-normalized axis in the target joint rotational coordinate basis; opposite
-axis directions can represent opposing muscle torque proposals.
+这不是经过验证的人体肌肉模型。它使用一阶激活动力学、平滑的力—长度曲线，以及有界的现象学力—速度乘数，在模拟沙盒内生成关节力矩提案。其力—速度响应并非经过校准的 Hill 模型。torque_axis_xyz 是目标关节旋转坐标基中的带符号归一化轴；相反方向的轴可以表示相互对抗的肌肉力矩提案。
 """
 from __future__ import annotations
 
@@ -24,7 +18,7 @@ from ..models import (
 
 
 class MuscleDynamicsError(ValueError):
-    """Raised when muscle profile or activation input is invalid."""
+    """当肌肉配置或激活输入无效时抛出。"""
 
 
 def _finite_float(value, label: str) -> float:
@@ -82,7 +76,7 @@ def _polyline_length(points: list[list[float]]) -> float:
 
 
 def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float], angle: float) -> list[float]:
-    """Rotate a world-space point around a normalized world-space axis."""
+    """围绕已归一化的世界空间轴旋转一个世界空间点。"""
     offset = [point[i] - pivot[i] for i in range(3)]
     cosine = math.cos(angle)
     sine = math.sin(angle)
@@ -100,11 +94,9 @@ def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float]
 
 
 def _joint_moves_with_target(hierarchy: list[dict], joint_name: str, target_joint: str) -> bool:
-    """Return whether a joint is the target joint or one of its descendants.
+    """判断指定关节是否为目标关节或其后代关节。
 
-    The hierarchy is expected to be the validated, index-addressed rig
-    hierarchy. A malformed or ambiguous hierarchy is rejected rather than
-    silently guessing endpoint motion.
+    此处要求传入经过校验、以索引寻址的骨架层级。若层级结构畸形或存在歧义，必须拒绝处理，不能静默猜测肌肉端点的运动情况。
     """
     if not isinstance(hierarchy, list) or not hierarchy:
         raise MuscleDynamicsError("A non-empty rig hierarchy is required")
@@ -127,8 +119,8 @@ def _joint_moves_with_target(hierarchy: list[dict], joint_name: str, target_join
         raise MuscleDynamicsError("Rig hierarchy indices must be unique")
     if any(parent != -1 and parent not in index_to_parent for parent in index_to_parent.values()):
         raise MuscleDynamicsError("Rig hierarchy contains a missing parent")
-    # Validate every ancestry chain before answering. Otherwise an early match
-    # at the target could conceal a malformed cycle elsewhere in that chain.
+    # 返回结果前先校验每一条祖先链，避免提前命中目标关节，
+    # 从而掩盖同一链路其他位置存在的错误循环。
     for start in index_to_parent:
         cursor = start
         visited = set()
@@ -150,11 +142,9 @@ def _estimate_geometric_moment_arm(
     axis_world: list[float], *, origin_moves: bool, insertion_moves: bool,
     epsilon_rad: float = 1e-5,
 ) -> float:
-    """Estimate signed moment arm as -d(musculotendon path length)/d(theta).
+    """通过肌腱肌肉路径长度对角度的负导数估计带符号力臂：-dL/dθ。
 
-    Endpoint movement flags must be derived from the articulated hierarchy:
-    an endpoint attached to the rotated joint or one of its descendants moves
-    about that joint's pivot. The result is signed in the supplied axis basis.
+    端点是否随目标关节运动，必须根据关节层级推导：附着在被旋转关节或其后代上的端点，会围绕该关节的旋转中心运动。结果的正负方向遵循传入的旋转轴基准。
     """
     origin = _vector(origin_m, "origin_m", maximum=100000.0)
     insertion = _vector(insertion_m, "insertion_m", maximum=100000.0)
@@ -182,7 +172,7 @@ def _estimate_polyline_geometric_moment_arm(
     points_m: list[list[float]], axis_world: list[float], pivot_m: list[float],
     moving_flags: list[bool], *, epsilon_rad: float = 1e-5,
 ) -> float:
-    """Estimate -d(total polyline length)/d(theta) for articulated guide points."""
+    """针对带骨骼导向点的路径，估计总折线长度对关节角度的负导数。"""
     if not isinstance(points_m, list) or len(points_m) < 2 or len(points_m) > 32:
         raise MuscleDynamicsError("A muscle path must contain 2 to 32 points")
     if not isinstance(moving_flags, list) or len(moving_flags) != len(points_m):
@@ -217,11 +207,9 @@ def _estimate_profile_geometric_moment_arm(
     origin_offset_m: list[float], insertion_offset_m: list[float],
     torque_axis_xyz: list[float], via_points: list[dict] | None = None,
 ) -> float:
-    """Estimate signed moment arm from a posed rig in the target joint axis basis.
+    """根据当前姿态的骨架，在目标关节轴基准下估计带符号力臂。
 
-    The profile axis is expressed in target-joint local coordinates. It is
-    rotated into world space for the finite-difference experiment, while the
-    returned signed scalar remains in that same positive local-axis basis.
+    配置中的旋转轴以目标关节局部坐标表示。有限差分实验前会将其旋转到世界空间；返回的带符号标量仍遵循原局部坐标轴的正方向。
     """
     if not isinstance(global_transforms, list) or not global_transforms:
         raise MuscleDynamicsError("A non-empty set of posed global transforms is required")
@@ -278,11 +266,9 @@ def _force_velocity_factor(
     eccentric_gain_scale_l0_s: float = 0.25,
     max_eccentric_factor: float = 1.5,
 ) -> float:
-    """Return a bounded phenomenological force-velocity multiplier.
+    """返回有界的现象学力—速度乘数。
 
-    Negative velocity denotes fiber shortening; positive velocity denotes
-    lengthening. This deliberately simple, bounded curve is not a calibrated
-    Hill-type muscle model and must not be interpreted as clinical physiology.
+    负速度表示肌纤维缩短，正速度表示肌纤维拉长。这条有意简化且带上下限的曲线不是经过校准的 Hill 型肌肉模型，不能解释为临床生理数据。
     """
     velocity = _bounded_number(fiber_velocity_m_s, "fiber_velocity_m_s", -100.0, 100.0)
     optimal = _bounded_number(optimal_fiber_length_m, "optimal_fiber_length_m", 1e-4, 1.0)
