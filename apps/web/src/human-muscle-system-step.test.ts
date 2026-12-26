@@ -17,7 +17,7 @@ function arm(muscle_id:string,signed_moment_arm_m:number):ReviewedMuscleMomentAr
 
 describe("integrated sandbox muscle system step",()=>{
   it("connects excitation, activation dynamics, Hill force, and signed joint torque",()=>{
-    const result=stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.04});
+    const result=stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.04});
     const expectedActivation=1-Math.exp(-1);
     expect(result.activation_steps.every(step=>Math.abs(step.next_activation-expectedActivation)<1e-12)).toBe(true);
     expect(result.muscle_forces.every(item=>item.force.tendon_force_newtons>0)).toBe(true);
@@ -27,22 +27,22 @@ describe("integrated sandbox muscle system step",()=>{
   });
 
   it("rejects mismatched muscle models and missing reviewed moment-arm evidence",()=>{
-    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels.slice(0,1),topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/完全一致/);
-    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/缺少已审核肌肉力臂/);
+    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels.slice(0,1),topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.01})).toThrow(/完全一致/);
+    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.01})).toThrow(/缺少已审核肌肉力臂/);
   });
 
   it("rejects unconnected muscles as torque contributors",()=>{
     const incomplete=topology.map(item=>({...item,topology_status:"incomplete" as const}));
-    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology:incomplete,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.01})).toThrow(/没有已审核且结构连通的肌肉/);
+    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology:incomplete,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.01})).toThrow(/没有已审核且结构连通的肌肉/);
   });
   it("solves tendon-fiber equilibrium and feeds solved fiber state into Hill force",()=>{
     const geometry=["agonist","antagonist"].map(muscle_id=>({muscle_id,musculotendon_length_m:0.31,previous_fiber_length_m:0.1,tendon_slack_length_m:0.2,tendon_strain_at_max_isometric_force:0.05,tendon_curve_shape:3}));
-    const result=stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.04,series_elastic_geometry:geometry});
+    const result=stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.04,series_elastic_geometry:geometry});
     expect(result.series_elastic_solutions).toHaveLength(2);
     expect(result.series_elastic_solutions.every(item=>Math.abs(item.equilibrium_residual_newtons)<0.01)).toBe(true);
     expect(result.muscle_forces[0].force.fiber_force_newtons).toBeGreaterThan(0);
     expect(result.muscle_forces[0].force.tendon_force_newtons).toBeCloseTo(result.series_elastic_solutions[0].tendon_force_newtons,3);
     expect(result.joint_torques[0].net_torque_newton_meters).toBeCloseTo(result.joint_torques[0].positive_torque_newton_meters+result.joint_torques[0].negative_torque_newton_meters,10);
-    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],elapsed_seconds:0.04,series_elastic_geometry:geometry.slice(0,1)})).toThrow(/完整几何输入/);
+    expect(()=>stepHumanMuscleSystem({coordination,activation_states:activationStates,muscle_models:muscleModels,topology,anatomy_graph,reviewed_moment_arms:[arm("agonist",0.04),arm("antagonist",-0.03)],joint_ids:["elbow"],joint_pose_conditions:[{joint_id:"elbow",pose:{joint_angle_radians:0.25,musculotendon_length_by_muscle_m:{agonist:0.3,antagonist:0.3}}}],elapsed_seconds:0.04,series_elastic_geometry:geometry.slice(0,1)})).toThrow(/完整几何输入/);
   });
 });

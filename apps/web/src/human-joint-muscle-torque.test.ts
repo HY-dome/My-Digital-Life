@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateReviewedJointMuscleTorque, type ReviewedMuscleMomentArm } from "./human-joint-muscle-torque";
+import { evaluateReviewedJointMuscleTorque as evaluateTorque, type JointMusclePoseCondition, type ReviewedMuscleMomentArm } from "./human-joint-muscle-torque";
 import type { HillMuscleForceResult } from "./human-muscle-force-model";
 import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
 import type { HumanAnatomyGraph } from "./human-anatomy-graph";
@@ -17,7 +17,8 @@ function topology(muscle_id: string, joint = "joint-a", status: "structurally_co
 function arm(muscle_id: string, signed_moment_arm_m: number, overrides: Partial<ReviewedMuscleMomentArm> = {}): ReviewedMuscleMomentArm {
   return { muscle_id, joint_id: "joint-a", signed_moment_arm_m, review_status: "reviewed",
     source_url: "https://example.org/moment-arm", source_title: "示例力臂来源", source_license: "示例许可待核验",
-    source_evidence: "测试占位，不代表真实人体测量", reviewer: "reviewer-1", ...overrides };
+    source_evidence: "测试占位，不代表真实人体测量", reviewer: "reviewer-1", measurement_method: "fixture protocol", population: "test-only fixture",
+    measurement_condition: { joint_angle_radians: 0.25, musculotendon_length_m: 0.3, joint_angle_tolerance_radians: 0.05, musculotendon_length_tolerance_m: 0.02 }, ...overrides };
 }
 
 function anatomyGraph(items: HumanMuscleStructuralTopology[]): HumanAnatomyGraph {
@@ -34,6 +35,11 @@ function anatomyGraph(items: HumanMuscleStructuralTopology[]): HumanAnatomyGraph
     item.spanned_joint_ids.forEach((id) => { addNode(id, "joint"); relationships.push({ id: item.muscle_id + "-span", from_node: item.muscle_id, relationship: "spans", to_node: id, review_status: "reviewed", reviewer: "test-only", source }); });
   }
   return { schema_version: 1, nodes, relationships };
+}
+
+const defaultPose: JointMusclePoseCondition = { joint_angle_radians: 0.25, musculotendon_length_by_muscle_m: { "agonist": 0.3, "antagonist": 0.3, "muscle-a": 0.3 } };
+function evaluateReviewedJointMuscleTorque(jointId: string, topologyItems: HumanMuscleStructuralTopology[], forceItems: Array<{ muscle_id: string; force: HillMuscleForceResult }>, arms: ReviewedMuscleMomentArm[], graph: HumanAnatomyGraph, pose: JointMusclePoseCondition = defaultPose) {
+  return evaluateTorque(jointId, topologyItems, forceItems, arms, graph, pose);
 }
 
 describe("reviewed joint muscle torque sandbox model", () => {
@@ -86,6 +92,19 @@ describe("reviewed joint muscle torque sandbox model", () => {
   it("rejects duplicate topology entries instead of silently overwriting them", () => {
     expect(() => evaluateReviewedJointMuscleTorque("joint-a", [topology("muscle-a"), topology("muscle-a")],
       [{ muscle_id: "muscle-a", force: force(100) }], [arm("muscle-a", 0.03)], anatomyGraph([topology("muscle-a")]))).toThrow(/拓扑标识为空或重复/);
+  });
+
+  it("rejects moment arms outside their reviewed joint-angle and muscle-length measurement condition", () => {
+    const arms = [arm("muscle-a", 0.03)];
+    const inputs = [topology("muscle-a")];
+    const forces = [{ muscle_id: "muscle-a", force: force(100) }];
+    const graph = anatomyGraph(inputs);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", inputs, forces, arms, graph,
+      { joint_angle_radians: 0.5, musculotendon_length_by_muscle_m: { "muscle-a": 0.3 } })).toThrow(/超出已审核.*测量条件/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", inputs, forces, arms, graph,
+      { joint_angle_radians: 0.25, musculotendon_length_by_muscle_m: { "muscle-a": 0.5 } })).toThrow(/超出已审核.*测量条件/);
+    expect(() => evaluateReviewedJointMuscleTorque("joint-a", inputs, forces, arms, graph,
+      { joint_angle_radians: 0.25, musculotendon_length_by_muscle_m: {} })).toThrow(/超出已审核.*测量条件/);
   });
 
   it("requires an HTTP(S) provenance URL for reviewed moment arms", () => {

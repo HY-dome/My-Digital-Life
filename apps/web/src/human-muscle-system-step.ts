@@ -1,7 +1,7 @@
 import type { MuscleCoordinationResult } from "./human-muscle-coordination";
 import { advanceCoordinatedMuscleActivations, type MuscleActivationRuntimeState } from "./human-muscle-control-step";
 import { evaluateHillMuscleForce, type HillMuscleForceResult, type HillMuscleParameters, type HillMuscleState } from "./human-muscle-force-model";
-import { evaluateReviewedJointMuscleTorque, type ReviewedMuscleMomentArm, type JointMuscleTorqueResult, type JointMuscleForceInput } from "./human-joint-muscle-torque";
+import { evaluateReviewedJointMuscleTorque, type ReviewedMuscleMomentArm, type JointMusclePoseCondition, type JointMuscleTorqueResult, type JointMuscleForceInput } from "./human-joint-muscle-torque";
 import type { HumanMuscleStructuralTopology } from "./human-muscle-topology";
 import type { HumanAnatomyGraph } from "./human-anatomy-graph";
 import { solveSeriesElasticMuscle, type SeriesElasticMuscleParameters } from "./human-muscle-tendon-series-elastic";
@@ -20,6 +20,7 @@ export type HumanMuscleSystemStepInput = {
   anatomy_graph:HumanAnatomyGraph;
   reviewed_moment_arms:ReviewedMuscleMomentArm[];
   joint_ids:string[];
+  joint_pose_conditions:Array<{joint_id:string;pose:JointMusclePoseCondition}>;
   elapsed_seconds:number;
   series_elastic_geometry?:Array<{muscle_id:string;musculotendon_length_m:number;previous_fiber_length_m:number;tendon_slack_length_m:number;tendon_strain_at_max_isometric_force:number;tendon_curve_shape:number}>;
 };
@@ -32,6 +33,8 @@ export function stepHumanMuscleSystem(input:HumanMuscleSystemStepInput) {
   if(targetIds.some(id=>!id.trim())||new Set(targetIds).size!==targetIds.length) throw new Error("肌肉协同目标标识不能为空或重复");
   if(modelIds.some(id=>!id.trim())||new Set(modelIds).size!==modelIds.length) throw new Error("肌肉模型标识不能为空或重复");
   if(targetIds.length!==modelIds.length||targetIds.some(id=>!modelIds.includes(id))) throw new Error("肌肉模型集合必须与协同兴奋目标完全一致");
+  const poseByJoint=new Map(input.joint_pose_conditions.map(item=>[item.joint_id,item.pose]));
+  if(poseByJoint.size!==input.joint_pose_conditions.length||input.joint_ids.some(id=>!poseByJoint.has(id))||input.joint_pose_conditions.some(item=>!input.joint_ids.includes(item.joint_id))) throw new Error("每个目标关节必须且只能提供一份姿态条件");
   const activationSteps=advanceCoordinatedMuscleActivations(input.coordination,input.activation_states,input.elapsed_seconds);
   const activationById=new Map(activationSteps.map(step=>[step.muscle_id,step.next_activation]));
   const seriesGeometry=input.series_elastic_geometry??[];
@@ -60,7 +63,7 @@ export function stepHumanMuscleSystem(input:HumanMuscleSystemStepInput) {
     const participatingForces=muscleForces.filter(item=>participatingIds.has(item.muscle_id));
     const participatingArms=input.reviewed_moment_arms.filter(arm=>arm.joint_id===jointId&&participatingIds.has(arm.muscle_id));
     if(participatingIds.size===0) throw new Error(`目标关节没有已审核且结构连通的肌肉：${jointId}`);
-    return evaluateReviewedJointMuscleTorque(jointId,participatingTopology,participatingForces,participatingArms,input.anatomy_graph);
+    return evaluateReviewedJointMuscleTorque(jointId,participatingTopology,participatingForces,participatingArms,input.anatomy_graph,poseByJoint.get(jointId)!);
   });
   return {activation_steps:activationSteps,muscle_forces:muscleForces,series_elastic_solutions:[...seriesElasticSolutions.entries()].map(([muscle_id,solution])=>({muscle_id,...solution})),joint_torques:jointTorques,
     model_status:"sandbox_estimate" as const,

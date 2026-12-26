@@ -12,6 +12,19 @@ export type ReviewedMuscleMomentArm = {
   source_license: string;
   source_evidence: string;
   reviewer: string;
+  measurement_method: string;
+  population: string;
+  measurement_condition: {
+    joint_angle_radians: number;
+    musculotendon_length_m: number;
+    joint_angle_tolerance_radians: number;
+    musculotendon_length_tolerance_m: number;
+  };
+};
+
+export type JointMusclePoseCondition = {
+  joint_angle_radians: number;
+  musculotendon_length_by_muscle_m: Record<string, number>;
 };
 
 export type JointMuscleForceInput = { muscle_id: string; force: HillMuscleForceResult };
@@ -49,11 +62,16 @@ export function evaluateReviewedJointMuscleTorque(
   topology: HumanMuscleStructuralTopology[],
   forces: JointMuscleForceInput[],
   momentArms: ReviewedMuscleMomentArm[],
-  anatomyGraph: HumanAnatomyGraph
+  anatomyGraph: HumanAnatomyGraph,
+  pose: JointMusclePoseCondition
 ): JointMuscleTorqueResult {
   if (!jointId.trim()) throw new Error("关节标识不能为空");
   if (topology.length > MAX_MUSCLE_ENTRIES || forces.length > MAX_MUSCLE_ENTRIES || momentArms.length > MAX_MUSCLE_ENTRIES) {
     throw new Error(`单次肌肉力矩计算的拓扑、肌力和力臂记录均不得超过 ${MAX_MUSCLE_ENTRIES} 项`);
+  }
+  if (!Number.isFinite(pose.joint_angle_radians) || !pose.musculotendon_length_by_muscle_m ||
+      typeof pose.musculotendon_length_by_muscle_m !== "object" || Array.isArray(pose.musculotendon_length_by_muscle_m)) {
+    throw new Error("目标关节姿态条件无效");
   }
   const validatedGraph = validateHumanAnatomyGraph(anatomyGraph);
   const graphTopology = new Map(buildReviewedHumanMuscleTopology(validatedGraph).map((item) => [item.muscle_id, item]));
@@ -95,7 +113,8 @@ export function evaluateReviewedJointMuscleTorque(
   for (const arm of momentArms) {
     if (arm.joint_id !== jointId) continue;
     if (arm.review_status !== "reviewed" || !arm.muscle_id.trim() || !arm.reviewer.trim() ||
-        !arm.source_url.trim() || !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim()) {
+        !arm.source_url.trim() || !arm.source_title.trim() || !arm.source_license.trim() || !arm.source_evidence.trim() ||
+        !arm.measurement_method.trim() || !arm.population.trim()) {
       throw new Error(`肌肉力臂缺少已审核状态或来源证据：${arm.muscle_id}`);
     }
     let sourceUrl: URL;
@@ -108,6 +127,19 @@ export function evaluateReviewedJointMuscleTorque(
       throw new Error(`肌肉力臂来源必须使用 HTTP(S)：${arm.muscle_id}`);
     }
     requireFiniteRange(arm.signed_moment_arm_m, -0.5, 0.5, "有符号肌肉力臂");
+    const condition = arm.measurement_condition;
+    if (!condition || !Number.isFinite(condition.joint_angle_radians) ||
+        !Number.isFinite(condition.musculotendon_length_m) || condition.musculotendon_length_m <= 0 ||
+        !Number.isFinite(condition.joint_angle_tolerance_radians) || condition.joint_angle_tolerance_radians < 0 ||
+        !Number.isFinite(condition.musculotendon_length_tolerance_m) || condition.musculotendon_length_tolerance_m < 0) {
+      throw new Error(`肌肉力臂测量姿态或容差无效：${arm.muscle_id}`);
+    }
+    const measuredLength = pose.musculotendon_length_by_muscle_m[arm.muscle_id];
+    if (!Number.isFinite(measuredLength) || measuredLength <= 0 ||
+        Math.abs(pose.joint_angle_radians - condition.joint_angle_radians) > condition.joint_angle_tolerance_radians ||
+        Math.abs(measuredLength - condition.musculotendon_length_m) > condition.musculotendon_length_tolerance_m) {
+      throw new Error(`当前姿态超出已审核肌肉力臂的测量条件：${arm.muscle_id}`);
+    }
     if (armByMuscle.has(arm.muscle_id)) throw new Error(`同一肌肉与关节存在重复力臂记录：${arm.muscle_id}`);
     armByMuscle.set(arm.muscle_id, arm);
   }
@@ -136,7 +168,8 @@ export function evaluateReviewedJointMuscleTorque(
   return { joint_id: jointId, net_torque_newton_meters: net, positive_torque_newton_meters: positive,
     negative_torque_newton_meters: negative, contributions, model_status: "sandbox_estimate",
     assumptions: ["关节力矩按肌腱方向力乘以已审核的有符号力臂计算。",
-      "力臂必须由外部来源提供；本函数不会根据骨骼几何或肌肉名称推断。",
+      "力臂必须由外部来源提供，并绑定测量方法、人群、关节角度、肌肉长度及明确容差；不在测量条件内时拒绝套用。",
+      "本函数不会在不同姿态之间插值或外推肌肉力臂。",
       "未包含关节被动结构、外载荷、惯性、阻尼、接触、肌腱动态和多体约束。",
       "结果仅用于沙盒研究，不得直接控制现实身体或医疗设备。"] };
 }
