@@ -1,30 +1,48 @@
 # Architecture overview
 
-## Runtime boundaries
+## System shape
 
-The first release uses a modular monolith. The API owns lifecycle state and validates commands. The browser owns presentation and rendering. Later services (AI, physics, speech, persistence) connect through versioned contracts rather than directly mutating shared state.
+The project is a modular application with a browser client, a Python API, an isolated MHR inference service, and supporting persistence/coordination services.
 
-## Command path
+- **Web client:** React, TypeScript and Three.js own presentation, user interaction and rendering.
+- **API:** FastAPI owns life/entity state, authorization boundaries, simulation orchestration and validated sandbox operations.
+- **Database:** PostgreSQL through SQLAlchemy models and migrations stores durable entity-scoped records, simulation state, memory, cognition audits, body rigs and pose/dynamics history.
+- **Coordination:** Redis is provisioned for transient coordination and scheduling; it is not the source of truth.
+- **MHR runtime:** an isolated Python 3.12+ service owns MHR model inference and native topology/deformation responses. It is not the authority for autonomy, user ownership or safety.
 
-1. A user or planner submits a typed command.
-2. The API identifies the target life instance.
-3. A deterministic validator checks action type and lifecycle state.
-4. The executor applies the accepted state transition.
-5. The runtime increments the revision and publishes an event (WebSocket integration is pending).
-6. The UI refreshes the visible state.
+## State and command path
 
-AI output is untrusted input. It must never bypass the validator or invoke an executor directly.
+1. A user or internal planner supplies a typed request for one life entity.
+2. The API resolves ownership and the active simulation.
+3. Deterministic validators check lifecycle, schema, bounds, provenance and permission.
+4. Proposal-only AI output remains untrusted and cannot directly invoke state-changing executors.
+5. Approved sandbox operations update persisted state and revisioned records.
+6. The client reads the resulting state and renders it through the appropriate adapter.
 
-## Lifecycle states
+WebSocket event streaming and a complete continuously running life scheduler remain pending. The current system should not be described as a completed real-time autonomous loop.
 
-Initial states: CREATED, INITIALIZING, IDLE, RUNNING, THINKING, ACTING, SLEEPING, PAUSED, STOPPED, ERROR.
+## Human-body data path
 
-The current API prototype implements only a subset. The full state machine will be introduced with tests before autonomous planning is enabled.
+The MHR runtime returns parameter metadata, native topology, deformed vertices and global skeleton transforms. The browser's native MHR surface path uses the runtime topology to create and guard its geometry; it must not apply a second skinning pass to vertices that MHR has already deformed.
 
-## Persistence strategy
+The API's body-kinematics service can register an MHR global skeleton as a local rig. A validated frame-ingestion adapter can then convert later MHR global frames into local pose deltas and persist them as sandbox body poses. This adapter rejects mismatched joint identity/hierarchy, unsupported scale changes and changed parent-relative bone offsets. It is a constrained integration path, not a general-purpose retargeter.
 
-The prototype stores instances in process memory. A later milestone will add PostgreSQL migrations, event records, snapshot versioning, and pgvector-backed memory retrieval. Redis is reserved for transient coordination and scheduling, not the source of truth.
+The generic LBS/BVH pipeline is separate: it requires explicit bind/current transforms and per-vertex influences. It must not be layered over already-deformed MHR output.
 
-## Rendering strategy
+## Cognition and memory
 
-Three.js renders the local character and scene. CesiumJS may provide a separate Earth-scale view. Both consume the same simulation state through adapters; they should not create independent competing life states.
+Cognition is a bounded, proposal-only multi-role pipeline. Cycle and proposal audit records are persisted and scoped to the owning entity. Memory retrieval supports lexical search and optional hybrid ranking from explicitly indexed embeddings. External embedding calls require explicit provider use; the default path does not silently transmit memory text.
+
+Memory consolidation candidates remain distinct from factual memory until owner review. Public reviewer administration, a full HTTP review workflow, pgvector-scale retrieval and autonomous skill learning remain incomplete.
+
+## Simulation and safety
+
+The world and body services provide sandbox simulation foundations: persistent sessions, observations/events, deterministic kinematic stepping, articulated rig poses, bounded muscle/joint approximations, root translation, geometric balance estimates and review-gated correction experiments.
+
+These are not a complete biomechanical or multibody physics engine. No physical hardware actuator is connected. Real-world execution remains outside the current runtime boundary and would require independent risk assessment, explicit human authorization, and a separate emergency-stop design.
+
+## Deployment and verification
+
+Docker Compose provisions the web app, API, PostgreSQL, Redis and optional MHR runtime. Local ports are loopback-bound by default. Production exposure is not recommended until authentication hardening, HTTPS, rate limiting, session lifecycle controls and a security review are complete.
+
+GitHub Actions defines API, web, container, human-asset-audit and MHR-contract jobs. Recent runs reported failures before runner allocation: runner ID was zero and no job steps/logs were created. Those results do not establish that tests failed or passed. Reproducible CI execution and runtime smoke testing remain release gates.
