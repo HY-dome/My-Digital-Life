@@ -46,9 +46,9 @@ def build_body_action_plan(
     for profile in muscle_profiles:
         if not isinstance(profile, dict):
             raise BodyActionPlanError("Every muscle profile must be an object")
-        muscle_id = profile.get("muscle_id")
+        muscle_id = profile.get("name")
         if not isinstance(muscle_id, str) or not muscle_id or len(muscle_id) > 128 or muscle_id in known:
-            raise BodyActionPlanError("Muscle profile identifiers must be unique non-empty strings")
+            raise BodyActionPlanError("Muscle profile names must be unique non-empty strings")
         known.add(muscle_id)
     if not isinstance(excitations, dict) or not 1 <= len(excitations) <= 64:
         raise BodyActionPlanError("excitations must target 1 to 64 configured muscles")
