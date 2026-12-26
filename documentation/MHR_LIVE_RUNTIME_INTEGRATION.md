@@ -30,7 +30,7 @@ licensed MHR model assets
 Existing FastAPI simulation API (Python 3.11)
   | life instance, command policy, PAUSE / STOP
   v
-PostgreSQL + Redis (future persistence / jobs)
+PostgreSQL (durable entity-scoped state) + Redis (transient coordination)
 ```
 
 The MHR runtime is a model-evaluation service, not the authority for life autonomy or safety. PAUSE and STOP remain enforced by the simulation controller and must be able to suspend or reject incoming parameter updates. The MHR process must bind to loopback/private Compose networking and must not expose an unauthenticated public inference endpoint.
@@ -67,7 +67,7 @@ The MHR runtime is a model-evaluation service, not the authority for life autono
 - The existing GLTF adapter and viewport diagnostics are implemented in the main Web app.
 - The collapsible rig inventory now displays actual bone names, mesh names, morph target names and animation clip durations after a GLB loads.
 - The API uses SQLAlchemy-backed PostgreSQL records and migrations for durable life, simulation, cognition, memory and body-state data. Redis is provisioned for transient coordination; it is not the source of truth.
-- The isolated MHR runtime, native topology endpoint, persistent Three.js surface, one-shot inference path, semantic expression metadata and asset-derived pose metadata are implemented in code. The latest GitHub Actions runs did not allocate runners, so they provide no build or test evidence. Actual model assets are not bundled; real-asset inference and browser deformation remain unverified.
+- The isolated MHR runtime, native topology endpoint, persistent Three.js surface, one-shot inference path, semantic expression metadata and asset-derived pose metadata are implemented in code. The API also exposes authenticated MHR rig registration and revision-guarded frame-ingestion routes. The latest GitHub Actions runs did not allocate runners, so they provide no build or test evidence. Actual model assets are not bundled; real-asset inference and browser deformation remain unverified.
 - No human GLB, MHR weights or third-party human asset is bundled in this repository.
 
 ## Upstream facts and compatibility
@@ -88,7 +88,7 @@ The independent GLTF path remains useful for licensed third-party characters, bu
 
 The main application mounts `MhrNativeViewport` rather than requiring the placeholder GLB. It connects to the MHR runtime (default browser endpoint `http://127.0.0.1:8892`, override with `VITE_MHR_API_URL`), fetches the LOD 1 topology once, requests one neutral deformation using zeroed 45 identity / 204 pose / 72 face-expression coefficients, and renders the resulting native indexed surface in Three.js. A retry control re-runs the connection after the runtime or model assets become available. When model assets are present, the viewport also exposes asset-derived pose parameter names, ranges and affected-joint information.
 
-This is intentionally a **single neutral inference**, not a continuous animation loop. The standalone `MhrNativeSurfaceController` owns one persistent mesh, rejects overlapping requests and vertex-count mismatches, and exposes explicit pause/resume/stop/dispose lifecycle operations. Live pose updates, action-to-MHR parameter mapping, and continuous frame scheduling remain separate next steps. The existing GLTF `HumanViewport` remains available as a distinct path for licensed target characters and reviewed retargeting.
+This is intentionally a **single neutral inference** for initial viewport loading, not a continuous animation loop. The standalone `MhrNativeSurfaceController` owns one persistent mesh, rejects overlapping requests and vertex-count mismatches, and exposes explicit pause/resume/stop/dispose lifecycle operations. A separate authenticated API path can now register an MHR skeleton as a sandbox rig and ingest later skeleton frames with optimistic pose-revision checks. The browser frame ingestor is not yet wired to automatically post each accepted frame to that API, and continuous MHR inference/frame scheduling remains unfinished. The existing GLTF `HumanViewport` remains available as a distinct path for licensed target characters and reviewed retargeting.
 
 The viewport can only show a real human surface after the user has installed the licensed MHR LOD 1 runtime assets under `runtime-assets/mhr/assets` and started the optional Compose profile. Missing assets or an unavailable runtime are reported visibly; the UI does not substitute a fake human mesh.
 
@@ -153,3 +153,20 @@ The API now provides `apply_mhr_skeleton_pose` for a registered `mhr_global_conv
 This adapter deliberately supports rotation and root translation updates only. It rejects changed parent-relative bone offsets and unsupported global scale changes; it is not a general retargeter and does not infer semantic correspondence between different skeletons. The input frame must use meters, XYZW quaternions and multiplicative uniform scale semantics.
 
 A regression test covers a root translation plus child-joint rotation update and rejection of a changed bone offset. The test has been committed but has not yet been executed because the current GitHub Actions runner-allocation problem prevents job steps from starting. Actual MHR asset inference is still unverified.
+
+
+## Authenticated API bridge for MHR skeleton frames
+
+After a running simulation and active agent object exist, an authenticated caller can register the current MHR global skeleton:
+
+- `POST /api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig`
+- JSON body: `{"skeleton": <MHR global skeleton>, "joint_limits": {}}`
+
+The returned `rig_id` identifies the registered MHR rig. Later frames are submitted to:
+
+- `POST /api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames`
+- JSON body: `{"expected_revision": 0, "skeleton": <MHR global skeleton>}`
+
+The caller must send the current persisted pose revision; the first frame uses revision 0 when no pose exists. A successful update returns the new pose revision. A stale revision is rejected with HTTP 409; invalid hierarchy, offset, scale or transform data is rejected with HTTP 422. Request bodies are capped before JSON parsing and the API's bearer-token and life-ownership checks apply.
+
+This bridge persists a validated sandbox pose; it does not itself run MHR inference, stream browser frames, or guarantee that a model asset is installed. The web ingestor-to-API transport and end-to-end browser/runtime test remain outstanding.
