@@ -30,4 +30,26 @@ describe("sandbox whole-body posture stability",()=>{
     expect(()=>evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],mass_kg:0}]})).toThrow(/质量必须/);
     expect(()=>evaluateHumanPostureStability({...base,gravity_direction_world:{x:1,y:0,z:0}})).toThrow(/平行/);
   });
+  it("estimates a dynamic capture point from horizontal COM velocity",()=>{
+    const result=evaluateHumanPostureStability({...base,center_of_mass_velocity_world_mps:{x:1,y:0,z:0}});
+    expect(result.dynamic_balance?.stability).toBe("outside_capture_region");
+    expect(result.dynamic_balance?.capture_point_world_m?.x).toBeGreaterThan(0.2);
+    expect(result.dynamic_balance?.natural_frequency_rad_s).toBeCloseTo(Math.sqrt(9.81),8);
+  });
+  it("keeps a stationary COM capture point at the static projection",()=>{
+    const result=evaluateHumanPostureStability({...base,center_of_mass_velocity_world_mps:{x:0,y:0,z:0}});
+    expect(result.dynamic_balance?.stability).toBe("inside_capture_region");
+    expect(result.dynamic_balance?.capture_point_world_m?.x).toBeCloseTo(0,12);
+  });
+  it("reports insufficient dynamic support geometry instead of guessing",()=>{
+    const result=evaluateHumanPostureStability({...base,support_points:supports.slice(0,2),center_of_mass_velocity_world_mps:{x:0.2,y:0,z:0}});
+    expect(result.dynamic_balance?.stability).toBe("insufficient_support_geometry");
+    expect(result.dynamic_balance?.capture_point_world_m).toBeNull();
+  });
+  it("rejects invalid gravity magnitude and marks nonphysical COM height",()=>{
+    expect(()=>evaluateHumanPostureStability({...base,center_of_mass_velocity_world_mps:{x:0,y:0,z:0},gravity_magnitude_mps2:0})).toThrow(/重力加速度/);
+    const result=evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],center_of_mass_local_m:{x:0,y:-1,z:0}}],center_of_mass_velocity_world_mps:{x:0,y:0,z:0}});
+    expect(result.dynamic_balance?.stability).toBe("invalid_com_height");
+  });
+
 });
