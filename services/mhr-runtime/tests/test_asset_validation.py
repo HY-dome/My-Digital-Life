@@ -10,9 +10,18 @@ class MHRAssetValidationTests(unittest.TestCase):
     def test_requires_rig_lod_and_upstream_license_file(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             model_dir = Path(temporary_directory)
-            (model_dir / "rig.npz").touch()
-            (model_dir / "lod1.npz").touch()
+            (model_dir / "rig.npz").write_bytes(b"rig")
+            (model_dir / "lod1.npz").write_bytes(b"lod")
             with self.assertRaisesRegex(FileNotFoundError, "LICENSE.txt"):
+                require_mhr_runtime_assets(model_dir)
+
+    def test_rejects_empty_license_file(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model_dir = Path(temporary_directory)
+            (model_dir / "rig.npz").write_bytes(b"rig")
+            (model_dir / "lod1.npz").write_bytes(b"lod")
+            (model_dir / "LICENSE.txt").write_bytes(b"")
+            with self.assertRaisesRegex(FileNotFoundError, "empty|required MHR runtime assets"):
                 require_mhr_runtime_assets(model_dir)
 
     def test_reports_every_missing_required_asset(self):
@@ -26,7 +35,7 @@ class MHRAssetValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary_directory:
             model_dir = Path(temporary_directory)
             for name in REQUIRED_MHR_ASSETS:
-                (model_dir / name).touch()
+                (model_dir / name).write_bytes(b"required asset content")
             self.assertEqual(
                 require_mhr_runtime_assets(model_dir),
                 tuple(model_dir / name for name in REQUIRED_MHR_ASSETS),
