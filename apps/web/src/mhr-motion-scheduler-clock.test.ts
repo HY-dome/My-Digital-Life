@@ -92,9 +92,9 @@ describe("MHR motion scheduler clock", () => {
       },
       cancelFrame: () => undefined
     };
-    let activeSignal: AbortSignal | null = null;
+    const activeSignal: { current: AbortSignal | null } = { current: null };
     const onFrame = vi.fn((_sample, signal: AbortSignal) => {
-      activeSignal = signal;
+      activeSignal.current = signal;
       return new Promise<void>((resolve) => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
@@ -104,12 +104,12 @@ describe("MHR motion scheduler clock", () => {
     expect(playback.play()).toBe(true);
     callbacks.shift()?.(0);
     await Promise.resolve();
-    expect(activeSignal).not.toBeNull();
+    expect(activeSignal.current).not.toBeNull();
 
     playback.pause();
 
     expect(playback.state).toBe("paused");
-    expect(activeSignal?.aborted).toBe(true);
+    expect(activeSignal.current?.aborted).toBe(true);
   });
 
   it("stops and reports an error when requesting the first animation frame throws", () => {
