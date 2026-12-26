@@ -364,14 +364,14 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     if not np.isfinite(matrix).all():
         raise RuntimeError("MHR parameter transform must contain only finite coefficients")
 
-    # MHR's 7-value local joint state is translation XYZ, quaternion XYZW, scale.
-    # These are transform-channel influences, not anatomical joint angles.
-    # The model state has seven values per joint: translation XYZ, quaternion XYZW,
-    # and scale is supplied separately in the runtime state. parameter_transform
-    # therefore maps to the seven state channels below.
+    # The upstream rig parameter transform emits seven local channels:
+    # translation XYZ, Euler rotation XYZ, and logarithmic uniform scale.
+    # The evaluated global skeleton state is a different eight-value layout:
+    # translation XYZ, quaternion XYZW, and multiplicative scale.
+    # These coefficients are transform-channel influences, not joint angles.
     joint_channels = (
         "translation_x", "translation_y", "translation_z",
-        "rotation_x", "rotation_y", "rotation_z", "rotation_w"
+        "rotation_euler_x", "rotation_euler_y", "rotation_euler_z", "log_scale"
     )
     influence = matrix[:, :204].T.reshape(204, 127, 7)
     pose_parameters = []
