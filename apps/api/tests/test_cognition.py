@@ -302,6 +302,9 @@ def test_cognition_api_runs_and_persists_auditable_agent_cycle(monkeypatch):
     assert [item["proposal"]["role"] for item in cycle["runs"]] == list(roles)
     assert cycle["requires_human_review"] is True
     assert cycle["side_effects_performed"] is False
+    assert cycle["deterministic_safety_review"]["schema"] == "digital-life.cognition-action-safety.v1"
+    assert cycle["deterministic_safety_review"]["decision"] == "cleared_for_owner_review"
+    assert cycle["deterministic_safety_review"]["execution_authorized"] is False
 
     audit = client.get(
         f"/api/v1/life/{entity_id}/cognition/cycles/{cycle['cycle_id']}"
@@ -493,6 +496,26 @@ def test_cognition_proposal_conversion_requires_planner_and_safety_approval():
         json={"decision": "approved"},
     )
     assert safety_review.status_code == 200
+
+    # LLM approvals alone cannot create a plan without the deterministic gate.
+    missing_gate = owner_client.post(
+        f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
+    )
+    assert missing_gate.status_code == 409
+
+    with SessionLocal() as db:
+        stored_cycle = db.get(AgentCycleRecord, cycle_id)
+        stored_cycle.context_snapshot = {
+            "deterministic_safety_review": {
+                "schema": "digital-life.cognition-action-safety.v1",
+                "decision": "cleared_for_owner_review",
+                "plan_creation_authorized": True,
+                "execution_authorized": False,
+                "blockers": [],
+                "missing_evidence": [],
+            }
+        }
+        db.commit()
 
     converted = owner_client.post(
         f"/api/v1/life/{entity_id}/cognition/proposals/{planner_id}/plan"
