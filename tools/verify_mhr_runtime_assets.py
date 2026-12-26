@@ -51,6 +51,9 @@ def verify_assets(assets_dir: Path, max_vertex_count: int = 1_000_000) -> dict[s
     missing = [str(path) for path in required if not path.is_file()]
     if missing:
         raise FileNotFoundError("Missing MHR LOD 1 asset files: " + ", ".join(missing))
+    empty = [str(path) for path in required if path.stat().st_size == 0]
+    if empty:
+        raise FileNotFoundError("Empty MHR LOD 1 asset files: " + ", ".join(empty))
 
     package_version = importlib.metadata.version("mhr")
     if package_version != EXPECTED_MHR_VERSION:
@@ -117,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         "--assets",
         type=Path,
         default=Path("runtime-assets/mhr/assets"),
-        help="Directory containing rig.npz and lod1.npz",
+        help="Directory containing non-empty rig.npz, lod1.npz, and LICENSE.txt",
     )
     parser.add_argument("--max-vertices", type=int, default=1_000_000)
     parser.add_argument("--json-out", type=Path, help="Optional JSON report output path")
