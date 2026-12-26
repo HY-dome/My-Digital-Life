@@ -777,3 +777,44 @@ def test_body_control_rejects_oversized_integer_timestep_before_database_access(
                 rig_id="rig",
                 delta_seconds=10 ** 1000,
             )
+
+
+def test_geometric_moment_arm_rejects_unbounded_coordinates_and_axes():
+    with pytest.raises(MuscleDynamicsError, match="finite bounded"):
+        _estimate_geometric_moment_arm(
+            origin_m=[100001, 0, 0],
+            insertion_m=[1, 0, 0],
+            pivot_m=[0, 0, 0],
+            axis_world=[0, 0, 1],
+            origin_moves=False,
+            insertion_moves=True,
+        )
+    with pytest.raises(MuscleDynamicsError, match="finite bounded"):
+        _estimate_geometric_moment_arm(
+            origin_m=[0, 1, 0],
+            insertion_m=[1, 0, 0],
+            pivot_m=[0, 0, 0],
+            axis_world=[1e308, 0, 0],
+            origin_moves=False,
+            insertion_moves=True,
+        )
+
+
+def test_body_rig_rejects_boolean_joint_index():
+    with pytest.raises(BodyKinematicsError, match="indices must be contiguous"):
+        _validated_hierarchy([
+            {
+                "index": 0,
+                "name": "root",
+                "parent_index": -1,
+                "local_position_m": [0, 0, 0],
+                "local_rotation_xyzw": [0, 0, 0, 1],
+            },
+            {
+                "index": True,
+                "name": "child",
+                "parent_index": 0,
+                "local_position_m": [0, 1, 0],
+                "local_rotation_xyzw": [0, 0, 0, 1],
+            },
+        ])
