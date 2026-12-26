@@ -1441,6 +1441,101 @@ def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         }
 
 
+def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
+    expected_revision = record.resulting_pose_revision if record.execution_step else record.source_pose_revision
+    if pose.revision != expected_revision:
+        raise BodyActionPlanError(
+            f"Body action checkpoint conflict: expected pose revision {expected_revision}, current {pose.revision}"
+        )
+    verify_body_action_approval(
+        record.plan, approved_plan_sha256=record.plan_sha256,
+        current_pose_revision=record.source_pose_revision,
+        simulation_status=simulation.status, life_status=life.status,
+    )
+    step_plan = dict(record.plan)
+    step_plan["expected_pose_revision"] = pose.revision
+    safety_report = _body_action_safety_report(
+        db, plan=step_plan, life=life, simulation=simulation,
+        pose=pose, rig_id=record.rig_id,
+    )
+    record.safety_review = safety_report
+    if safety_report["decision"] != "cleared_for_owner_review":
+        raise BodyActionSafetyError(
+            "Pre-step safety gate rejected action: " + ", ".join(safety_report["reasons"])
+        )
+
+    result = step_body_control(
+        db, entity_id=record.entity_id, simulation_id=record.simulation_id,
+        rig_id=record.rig_id, excitations=record.plan["excitations"],
+        delta_seconds=record.plan["delta_seconds"],
+        expected_pose_revision=pose.revision, commit=False,
+    )
+    next_revision = result["joint_state"]["body_pose_revision"]
+    balance_result = evaluate_body_balance(
+        db, entity_id=record.entity_id, simulation_id=record.simulation_id,
+        rig_id=record.rig_id, commit=False,
+    )
+    next_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.rig_id == record.rig_id,
+        BodyPoseRecord.simulation_id == record.simulation_id,
+        BodyPoseRecord.entity_id == record.entity_id,
+        BodyPoseRecord.revision == next_revision,
+    ))
+    next_plan = dict(record.plan)
+    next_plan["expected_pose_revision"] = next_revision
+    next_report = _body_action_safety_report(
+        db, plan=next_plan, life=life, simulation=simulation,
+        pose=next_pose, rig_id=record.rig_id,
+    )
+    if balance_result["stable"] is not True or next_report["decision"] != "cleared_for_owner_review":
+        raise BodyActionSafetyError(
+            "Post-step safety check failed: "
+            + ", ".join(next_report["reasons"] or ["body_balance_not_stable"])
+        )
+
+    record.safety_review = next_report
+    record.execution_step += 1
+    record.resulting_pose_revision = next_revision
+    previous = record.execution_result or {
+        "schema": "digital-life.body-action-result.v1",
+        "steps_completed": 0, "step_results": [],
+        "sandbox_only": True, "external_actuators_connected": False,
+    }
+    step_results = list(previous.get("step_results") or [])
+    step_results.append({
+        "ordinal": record.execution_step,
+        "body_pose_revision": next_revision,
+        "control_status": result["control_status"],
+        "balance_stable": balance_result["stable"],
+        "stability_margin_m": balance_result["stability_margin_m"],
+    })
+    complete = record.execution_step >= record.plan["steps"]
+    record.execution_result = {
+        "schema": "digital-life.body-action-result.v1",
+        "steps_completed": record.execution_step,
+        "steps_total": record.plan["steps"],
+        "step_results": step_results,
+        "final_pose_revision": next_revision,
+        "sandbox_only": True,
+        "external_actuators_connected": False,
+        "interruption": None,
+    }
+    if complete:
+        record.status = "executed"
+        record.executed_at = utc_now()
+    else:
+        record.status = "running"
+    return {
+        "plan_id": record.plan_id, "status": record.status,
+        "execution_step": record.execution_step,
+        "steps_total": record.plan["steps"],
+        "resulting_pose_revision": record.resulting_pose_revision,
+        "execution_result": record.execution_result,
+        "safety_review": record.safety_review,
+        "external_actuators_connected": False,
+    }
+
+
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute")
 def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
     owner_id = current_user_id.get()
@@ -1450,10 +1545,8 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
         life = _get_life(db, entity_id, lock=True)
         if life.owner_user_id != owner_id:
             raise HTTPException(status_code=403, detail="Only the owning account may execute body action plans")
-        if life.status in {"PAUSED", "STOPPED"}:
-            raise HTTPException(status_code=409, detail="Paused or stopped life cannot execute body actions")
-        if life.autonomy_enabled:
-            raise HTTPException(status_code=409, detail="Autonomy must remain disabled for reviewed body action execution")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
         record = db.scalar(select(BodyActionPlanRecord).where(
             BodyActionPlanRecord.plan_id == plan_id,
             BodyActionPlanRecord.entity_id == entity_id,
@@ -1493,66 +1586,207 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                     "message": "Body action blocked by independent safety gate",
                     "safety_review": safety_report,
                 })
-            expected_revision = pose.revision
-            step_results = []
-            for _ in range(record.plan["steps"]):
-                result = step_body_control(
-                    db, entity_id=entity_id, simulation_id=record.simulation_id,
-                    rig_id=record.rig_id, excitations=record.plan["excitations"],
-                    delta_seconds=record.plan["delta_seconds"],
-                    expected_pose_revision=expected_revision, commit=False,
-                )
-                expected_revision = result["joint_state"]["body_pose_revision"]
-                balance_result = evaluate_body_balance(
-                    db, entity_id=entity_id, simulation_id=record.simulation_id,
-                    rig_id=record.rig_id, commit=False,
-                )
-                step_pose = db.scalar(select(BodyPoseRecord).where(
-                    BodyPoseRecord.rig_id == record.rig_id,
-                    BodyPoseRecord.simulation_id == record.simulation_id,
-                    BodyPoseRecord.entity_id == entity_id,
-                    BodyPoseRecord.revision == expected_revision,
-                ))
-                step_plan = dict(record.plan)
-                step_plan["expected_pose_revision"] = expected_revision
-                step_report = _body_action_safety_report(
-                    db, plan=step_plan, life=life, simulation=simulation,
-                    pose=step_pose, rig_id=record.rig_id,
-                )
-                if balance_result["stable"] is not True or step_report["decision"] != "cleared_for_owner_review":
-                    raise BodyActionSafetyError(
-                        "Post-step safety check failed: "
-                        + ", ".join(step_report["reasons"] or ["body_balance_not_stable"])
-                    )
-                record.safety_review = step_report
-                step_results.append({
-                    "body_pose_revision": expected_revision,
-                    "control_status": result["control_status"],
-                    "balance_stable": balance_result["stable"],
-                    "stability_margin_m": balance_result["stability_margin_m"],
-                })
-            record.status = "executed"
-            record.executed_at = utc_now()
-            record.resulting_pose_revision = expected_revision
+            record.status = "running"
+            record.execution_step = 0
+            record.resulting_pose_revision = pose.revision
             record.execution_result = {
                 "schema": "digital-life.body-action-result.v1",
-                "steps_completed": len(step_results),
-                "step_results": step_results,
-                "final_pose_revision": expected_revision,
-                "sandbox_only": True,
-                "external_actuators_connected": False,
+                "steps_completed": 0, "steps_total": record.plan["steps"],
+                "step_results": [], "final_pose_revision": pose.revision,
+                "sandbox_only": True, "external_actuators_connected": False,
+                "interruption": None,
             }
+            response = _advance_body_action_plan_step(
+                db, record=record, life=life, simulation=simulation, pose=pose,
+            )
             db.commit()
         except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, BodyBalanceError, KeyError) as exc:
             db.rollback()
+            failed = db.scalar(select(BodyActionPlanRecord).where(
+                BodyActionPlanRecord.plan_id == plan_id,
+                BodyActionPlanRecord.entity_id == entity_id,
+            ).with_for_update())
+            if failed is not None and failed.status == "running":
+                failed.status = "failed"
+                previous = failed.execution_result or {}
+                previous["failure"] = str(exc)
+                previous["interruption"] = "safety_or_execution_failure"
+                failed.execution_result = previous
+                db.commit()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        return {
-            "plan_id": record.plan_id, "status": record.status,
-            "resulting_pose_revision": record.resulting_pose_revision,
-            "execution_result": record.execution_result,
-            "safety_review": record.safety_review,
-            "external_actuators_connected": False,
-        }
+        return response
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/continue")
+def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may continue body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "running" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only an active owner-approved body action can continue")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Continuation hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            response = _advance_body_action_plan_step(
+                db, record=record, life=life, simulation=simulation, pose=pose,
+            )
+            db.commit()
+        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, BodyBalanceError, KeyError) as exc:
+            db.rollback()
+            failed = db.scalar(select(BodyActionPlanRecord).where(
+                BodyActionPlanRecord.plan_id == plan_id,
+                BodyActionPlanRecord.entity_id == entity_id,
+            ).with_for_update())
+            if failed is not None and failed.status == "running":
+                failed.status = "failed"
+                previous = failed.execution_result or {}
+                previous["failure"] = str(exc)
+                previous["interruption"] = "safety_or_execution_failure"
+                failed.execution_result = previous
+                db.commit()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return response
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/pause")
+def pause_body_action_plan(entity_id: str, plan_id: str):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may pause body actions")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "running" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a running owner-approved action can be paused")
+        record.status = "paused"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = "owner_paused"
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "resulting_pose_revision": record.resulting_pose_revision, "execution_result": record.execution_result}
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/resume")
+def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may resume body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "paused" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a paused owner-approved action can resume")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Resume hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        expected_revision = record.resulting_pose_revision
+        if pose.revision != expected_revision:
+            record.status = "failed"
+            progress = dict(record.execution_result or {})
+            progress["failure"] = "Body pose changed while the action was paused"
+            progress["interruption"] = "stale_checkpoint"
+            record.execution_result = progress
+            db.commit()
+            raise HTTPException(status_code=409, detail="Body pose changed while the action was paused")
+        step_plan = dict(record.plan)
+        step_plan["expected_pose_revision"] = pose.revision
+        safety_report = _body_action_safety_report(
+            db, plan=step_plan, life=life, simulation=simulation,
+            pose=pose, rig_id=record.rig_id,
+        )
+        record.safety_review = safety_report
+        if safety_report["decision"] != "cleared_for_owner_review":
+            record.status = "failed"
+            progress = dict(record.execution_result or {})
+            progress["failure"] = "Safety gate rejected resumed action: " + ", ".join(safety_report["reasons"])
+            progress["interruption"] = "resume_safety_rejection"
+            record.execution_result = progress
+            db.commit()
+            raise HTTPException(status_code=409, detail={"message": "Safety gate rejected resumed action", "safety_review": safety_report})
+        record.status = "running"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = None
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "steps_total": record.plan["steps"], "resulting_pose_revision": record.resulting_pose_revision,
+                "execution_result": record.execution_result, "safety_review": record.safety_review}
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/cancel")
+def cancel_body_action_plan(entity_id: str, plan_id: str):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may cancel body actions")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status not in {"running", "paused"} or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a running or paused owner-approved action can be cancelled")
+        record.status = "cancelled"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = "owner_cancelled"
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "resulting_pose_revision": record.resulting_pose_revision, "execution_result": record.execution_result}
 
 
 @app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
