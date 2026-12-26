@@ -253,6 +253,7 @@ def evaluate_body_balance(
         stable=stable, created_at=datetime.now(timezone.utc),
     )
     db.add(frame)
+    db.flush()
     if commit:
         db.commit()
     return {
