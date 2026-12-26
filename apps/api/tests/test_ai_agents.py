@@ -172,3 +172,6 @@ def test_perception_agent_instruction_preserves_observation_evidence_boundaries(
     assert "unverified observation" in system_prompt
     assert "confidence" in system_prompt
     assert "uncertainty" in system_prompt
+    assert "body_perception" in system_prompt
+    assert "not zero" in system_prompt
+    assert "direct biological measurement" in system_prompt
