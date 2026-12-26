@@ -269,10 +269,15 @@ def step_body_control(
             rig_id=rig_id, excitations=excitations,
             delta_seconds=float(delta_seconds), commit=False,
         )
+        # SessionLocal disables autoflush. Publish the current muscle frame
+        # inside this transaction before joint dynamics reads its torque map.
+        db.flush()
         joint_state = step_joint_dynamics(
             db, entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, delta_seconds=float(delta_seconds), commit=False,
         )
+        # Make the new pose and joint frame visible to the next substep.
+        db.flush()
         if commit:
             db.commit()
     except Exception:
