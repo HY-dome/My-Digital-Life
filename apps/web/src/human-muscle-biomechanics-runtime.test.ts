@@ -40,4 +40,17 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(()=>stepHumanMuscleBiomechanics({...base,previous_fiber_lengths:[]})).toThrow(/完全一致/);
     expect(()=>stepHumanMuscleBiomechanics({...base,joint_angle_bindings:[{joint_id:"elbow",segment_id:"forearm"},{joint_id:"elbow",segment_id:"forearm"}]})).toThrow(/完全一致且唯一/);
   });
+  it("maps foot-ground reaction force into ancestor joint torque and carries contact points forward",()=>{
+    const result=stepHumanMuscleBiomechanics({...base,ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:10000,normal_damping_newton_seconds_per_meter:50,friction_coefficient:0.6,tangential_damping_newton_seconds_per_meter:100},points:[{contact_id:"foot-pad",segment_id:"forearm",local_point_m:{x:0.3,y:-0.1,z:0}}]}});
+    expect(result.ground_contact?.contacts[0].contact_active).toBe(true);
+    expect(result.ground_contact?.contacts[0].normal_force_newtons).toBeGreaterThan(0);
+    expect(result.contact_torques_by_joint[0].joint_id).toBe("elbow");
+    expect(result.contact_torques_by_joint[0].torque_newton_meters).toBeGreaterThan(0);
+    expect(result.joint_steps[0].dynamics.applied_torque_newton_meters).toBeGreaterThan(result.muscle_system.joint_torques[0].net_torque_newton_meters);
+    expect(result.next_ground_contact_points?.[0].point_world_m.y).toBeLessThan(0);
+  });
+
+  it("rejects contact points attached to unknown skeleton segments",()=>{
+    expect(()=>stepHumanMuscleBiomechanics({...base,ground_contact:{parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},normal_stiffness_newtons_per_meter:1000,normal_damping_newton_seconds_per_meter:10,friction_coefficient:0.5,tangential_damping_newton_seconds_per_meter:10},points:[{contact_id:"bad",segment_id:"missing-foot",local_point_m:{x:0,y:0,z:0}}]}})).toThrow(/未知骨骼段/);
+  });
 });
