@@ -99,3 +99,10 @@ def test_missing_context_fails_closed_for_motion():
     assert report["decision"] == "needs_more_observation"
     assert report["execution_authorized"] is False
     assert report["plan_creation_authorized"] is False
+
+
+def test_empty_planner_proposal_cannot_clear_plan_creation():
+    report = evaluate_cognition_action_safety(proposal(), context=base_context())
+    assert report["decision"] == "blocked"
+    assert "planner_proposal_has_no_steps" in report["blockers"]
+    assert report["plan_creation_authorized"] is False
