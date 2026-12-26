@@ -1,4 +1,4 @@
-"""Deterministic fail-closed safety gate for sandbox body action plans.
+"""面向沙盒身体动作计划的确定性失败关闭安全门禁。
 
 This gate is deliberately separate from language-model proposals. It evaluates
 only persisted, typed state and never issues actuator commands.
@@ -10,7 +10,7 @@ from typing import Any
 
 
 class BodyActionSafetyError(ValueError):
-    """Raised when a body action plan fails its independent safety review."""
+    """当身体动作计划未通过独立安全审查时抛出。"""
 
 
 def _finite_number(value: Any) -> bool:
