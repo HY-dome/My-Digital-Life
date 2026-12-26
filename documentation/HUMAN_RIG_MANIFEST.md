@@ -49,7 +49,7 @@ rest pose and rig semantics, before direct MHR data can be applied to it.
 The browser also provides `verifyMhrGeometryTopology(...)` for an externally
 loaded indexed geometry. It checks the exact vertex count, index count, and
 every triangle index in order before marking the geometry as verified.
-`updateVerifiedMhrGeometry(...)` is the preferred combined operation: it
+`updateMhrGeometryAfterTopologyCheck(...)` is the preferred combined operation: it
 performs that exact topology check and only then applies the deformation
 payload. A geometry with a matching vertex count but a different index order
 is rejected without changing its positions. This still does not prove
