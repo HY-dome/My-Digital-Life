@@ -156,20 +156,13 @@ def _estimate_geometric_moment_arm(
     an endpoint attached to the rotated joint or one of its descendants moves
     about that joint's pivot. The result is signed in the supplied axis basis.
     """
-    vectors = (origin_m, insertion_m, pivot_m, axis_world)
-    labels = ("origin_m", "insertion_m", "pivot_m", "axis_world")
-    normalized = []
-    for value, label in zip(vectors, labels):
-        if not isinstance(value, (list, tuple)) or len(value) != 3:
-            raise MuscleDynamicsError(f"{label} must contain exactly three numbers")
-        row = []
-        for component in value:
-            row.append(_finite_float(component, label))
-        normalized.append(row)
-    origin, insertion, pivot, axis = normalized
+    origin = _vector(origin_m, "origin_m", maximum=100000.0)
+    insertion = _vector(insertion_m, "insertion_m", maximum=100000.0)
+    pivot = _vector(pivot_m, "pivot_m", maximum=100000.0)
+    axis = _vector(axis_world, "axis_world")
     axis_norm = math.sqrt(sum(component * component for component in axis))
-    if axis_norm < 1e-8:
-        raise MuscleDynamicsError("axis_world cannot be a zero vector")
+    if not math.isfinite(axis_norm) or axis_norm < 1e-8:
+        raise MuscleDynamicsError("axis_world must have a finite, non-zero norm")
     axis = [component / axis_norm for component in axis]
     if not isinstance(origin_moves, bool) or not isinstance(insertion_moves, bool):
         raise MuscleDynamicsError("Endpoint movement flags must be booleans")
