@@ -483,7 +483,7 @@ def apply_mhr_skeleton_pose(
         parent = parents[index]
         rest = rest_by_index[index]
         if parent == -1:
-            local_positions[index] = positions[index]
+            local_positions[index] = list(rest["local_position_m"])
             local_rotations[index] = rotations[index]
             expected_global_scales[index] = float(rest.get("local_scale", 1.0))
             root_translation = [
