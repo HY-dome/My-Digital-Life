@@ -371,7 +371,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     # These coefficients are transform-channel influences, not joint angles.
     joint_channels = (
         "translation_x", "translation_y", "translation_z",
-        "rotation_euler_x", "rotation_euler_y", "rotation_euler_z", "log_scale"
+        "rotation_euler_x", "rotation_euler_y", "rotation_euler_z", "log2_scale"
     )
     influence = matrix[:, :204].T.reshape(204, 127, 7)
     pose_parameters = []
