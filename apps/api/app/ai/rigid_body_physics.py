@@ -1,4 +1,4 @@
-"""Bounded sandbox rigid-body translation with a static ground contact plane.
+"""带静态地面接触平面的有界沙盒刚体平移模型。
 
 This is a single-body translational approximation, not a general collision solver.
 """
@@ -19,7 +19,7 @@ from .body_kinematics import _finite_vector, apply_body_pose
 
 
 class RigidBodyPhysicsError(ValueError):
-    """Raised when a rigid-body profile or simulation step is invalid."""
+    """当刚体配置或模拟步进输入无效时抛出。"""
 
 
 def _finite_scalar(value, label: str, low: float, high: float, *, inclusive_low: bool = True) -> float:
