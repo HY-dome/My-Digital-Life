@@ -286,11 +286,6 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     )
     assert approved.status_code == 200
 
-    from app import main as api_main
-    def unstable_balance(*args, **kwargs):
-        return {"stable": False, "stability_margin_m": -0.01}
-    monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
-
     started = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
         headers=headers,
@@ -298,6 +293,11 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     )
     assert started.status_code == 200, started.text
     assert started.json()["execution_step"] == 1
+
+    from app import main as api_main
+    def unstable_balance(*args, **kwargs):
+        return {"stable": False, "stability_margin_m": -0.01}
+    monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
 
     from app import main as api_main
     def unstable_balance(*args, **kwargs):
