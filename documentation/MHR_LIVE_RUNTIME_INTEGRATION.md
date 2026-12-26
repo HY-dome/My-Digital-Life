@@ -66,8 +66,8 @@ The MHR runtime is a model-evaluation service, not the authority for life autono
 
 - The existing GLTF adapter and viewport diagnostics are implemented in the main Web app.
 - The collapsible rig inventory now displays actual bone names, mesh names, morph target names and animation clip durations after a GLB loads.
-- The current API remains an in-memory simulation prototype. PostgreSQL and Redis are provisioned but not integrated for persistence or jobs.
-- The isolated MHR runtime, native topology endpoint, persistent Three.js surface, one-shot inference path, semantic expression metadata and asset-derived pose metadata are implemented. CI has built the worker image and started the Compose services successfully; actual model assets are not bundled, so real-asset inference remains unverified.
+- The API uses SQLAlchemy-backed PostgreSQL records and migrations for durable life, simulation, cognition, memory and body-state data. Redis is provisioned for transient coordination; it is not the source of truth.
+- The isolated MHR runtime, native topology endpoint, persistent Three.js surface, one-shot inference path, semantic expression metadata and asset-derived pose metadata are implemented in code. The latest GitHub Actions runs did not allocate runners, so they provide no build or test evidence. Actual model assets are not bundled; real-asset inference and browser deformation remain unverified.
 - No human GLB, MHR weights or third-party human asset is bundled in this repository.
 
 ## Upstream facts and compatibility
@@ -144,3 +144,12 @@ coordinate axes, rest pose, or skeleton semantics.
 
 
 Important boundary: exact triangle-index comparison verifies connectivity only. It does not prove that two assets assign the same semantic vertex to each index, nor does it prove matching coordinate axes or rest pose. The topology-check update helper must only be used for an external target after vertex correspondence has been independently established from the licensed asset's documented mapping or a verified neutral/rest-pose comparison. Otherwise, use the native geometry created directly from the MHR topology response; do not apply MHR deformation buffers to an arbitrary GLB.
+
+
+## MHR frame ingestion into the sandbox body rig
+
+The API now provides `apply_mhr_skeleton_pose` for a registered `mhr_global_converted_v1` rig. It accepts a later global skeleton frame only when joint indices, names and parent indices match the registered rig. It converts each global joint rotation into a parent-local rotation, derives the delta relative to the registered rest rotation, and persists the resulting pose through the existing joint-limit-aware forward-kinematics path. Root translation is preserved separately.
+
+This adapter deliberately supports rotation and root translation updates only. It rejects changed parent-relative bone offsets and unsupported global scale changes; it is not a general retargeter and does not infer semantic correspondence between different skeletons. The input frame must use meters, XYZW quaternions and multiplicative uniform scale semantics.
+
+A regression test covers a root translation plus child-joint rotation update and rejection of a changed bone offset. The test has been committed but has not yet been executed because the current GitHub Actions runner-allocation problem prevents job steps from starting. Actual MHR asset inference is still unverified.
