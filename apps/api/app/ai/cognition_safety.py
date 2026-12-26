@@ -60,6 +60,8 @@ def evaluate_cognition_action_safety(
     if not isinstance(steps, list):
         blockers.append("invalid_plan_steps")
         steps = []
+    if not steps:
+        blockers.append("planner_proposal_has_no_steps")
     actions: list[str] = []
     for step in steps:
         if not isinstance(step, dict) or not isinstance(step.get("action"), str):
