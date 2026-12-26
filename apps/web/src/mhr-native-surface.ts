@@ -72,9 +72,18 @@ export class MhrNativeSurfaceController {
     try {
       const response = await this.deformClient.deform(request, { signal: requestController.signal });
       if (this.currentState !== "ready" || requestController.signal.aborted) return null;
-      const topology = this.mesh.geometry.userData.mhrTopology as { vertexCount?: number } | undefined;
-      if (!topology || topology.vertexCount !== response.vertex_count) {
-        throw new Error("MHR deformation vertex count does not match the loaded native topology");
+      const topology = this.mesh.geometry.userData.mhrTopology as {
+        vertexCount?: number; triangleCount?: number; encoding?: string
+      } | undefined;
+      const position = this.mesh.geometry.getAttribute("position");
+      const index = this.mesh.geometry.getIndex();
+      if (!topology || topology.encoding !== "base64-uint32-little-endian" ||
+          !Number.isSafeInteger(topology.vertexCount) ||
+          topology.vertexCount !== response.vertex_count ||
+          !Number.isSafeInteger(topology.triangleCount) || !index ||
+          index.count !== topology.triangleCount * 3 ||
+          !position || position.itemSize !== 3 || position.count !== topology.vertexCount) {
+        throw new Error("MHR deformation geometry does not match the loaded native topology");
       }
       updateMhrVertexPositionsFromResponse(this.mesh.geometry, response);
       return response;
