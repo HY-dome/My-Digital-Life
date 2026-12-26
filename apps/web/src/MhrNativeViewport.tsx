@@ -322,7 +322,7 @@ export default function MhrNativeViewport({
               } catch {
                 localRestoreStatus = "本地副本不可用";
               }
-              if (!disposed && restoredRevision !== null && localRestoreStatus !== "LOCAL COPY SAVED") {
+              if (!disposed && restoredRevision !== null && localRestoreStatus !== "本地副本已保存") {
                 setRegistryStorageStatus(`云端注册表已恢复 · ${localRestoreStatus}`);
               }
               if (restoredRevision === null && registrySyncRef.current) {
@@ -894,7 +894,7 @@ export default function MhrNativeViewport({
           const detail = evidence
             ? describeMhrActionPoseEvidence(evidence)
             : "Animation completed, but no final skeleton evidence was captured; pose verification is unverified.";
-          setStatus(`动作 ${action} 动画已完成 · 姿态尚未验证`);
+          setStatus(`动作 ${MHR_ACTION_LABELS[action] ?? action} 动画已完成 · 姿态尚未验证`);
           publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
         }
       }
@@ -962,11 +962,11 @@ export default function MhrNativeViewport({
       }
       setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} 个动作绑定`);
       setError("");
-      setStatus(`已登记动作片段 · ${bindingAction}`);
+      setStatus(`已登记动作片段 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`);
     } catch (storageError) {
       setRegistryStorageStatus("本地保存失败 · 请导出 JSON 备份");
       setError(storageError instanceof Error ? storageError.message : "本地动作注册表保存失败");
-      setStatus(`动作片段已登记到当前会话 · ${bindingAction}`);
+      setStatus(`动作片段已登记到当前会话 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`);
     }
   };
 
@@ -1083,7 +1083,7 @@ export default function MhrNativeViewport({
           }} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{expressions.map((name) => <option key={name} value={name}>{name}</option>)}</select>
           <input aria-label="MHR 面部表情系数" type="range" min="-1" max="1" step="0.01" value={expressionValue} onChange={(event) => setExpressionValue(Number(event.target.value))} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}/>
           <output>{expressionValue.toFixed(2)}</output>
-          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "EVALUATING..." : "应用表情"}</button>
+          <button className="mhr-retry" onClick={() => void applyExpression()} disabled={safetyState !== "ready" || applyingExpression || applyingPose || applyingIdentity}>{applyingExpression ? "正在计算..." : "应用表情"}</button>
         </section>
       </div>}
       <div className="animation-overlay">{vertexCount ? `${vertexCount.toLocaleString()} 个顶点 · MHR 原生拓扑 · 单次参数推理` : "等待 MHR 原生网格"}</div>
