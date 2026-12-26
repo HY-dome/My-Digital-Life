@@ -41,10 +41,10 @@ export function projectAngularJointConstraint(c:AngularJointConstraint) {
     violation=Math.abs(angleBefore-angleAfter);
     projected=axisAngle(axis,angleAfter);
   } else {
+    if(relative.w<0){ relative.x=-relative.x; relative.y=-relative.y; relative.z=-relative.z; relative.w=-relative.w; }
     if(!Number.isFinite(c.max_cone_angle_rad)||c.max_cone_angle_rad<0||c.max_cone_angle_rad>Math.PI) throw new Error("球窝关节锥形活动范围必须在0到π弧度之间");
     const vectorLength=Math.hypot(relative.x,relative.y,relative.z);
-    angleBefore=2*Math.atan2(vectorLength,Math.max(0,relative.w));
-    if(angleBefore>Math.PI) angleBefore=2*Math.PI-angleBefore;
+    angleBefore=2*Math.atan2(vectorLength,relative.w);
     angleAfter=Math.min(angleBefore,c.max_cone_angle_rad);
     violation=angleBefore-angleAfter;
     if(vectorLength<1e-10||violation<=1e-12) projected=relative;
