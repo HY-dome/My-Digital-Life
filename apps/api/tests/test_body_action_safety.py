@@ -154,3 +154,12 @@ def test_safety_gate_rejects_overflowing_balance_margin_without_raising():
     report = review(plan, balance)
     assert report["decision"] == "rejected"
     assert "invalid_balance_margin" in report["reasons"]
+
+
+def test_safety_gate_rejects_aggregate_excitation_overflow_without_non_finite_report():
+    plan, balance = safe_inputs()
+    plan["excitations"] = {"left_flexor": 1e308, "right_flexor": 1e308}
+    report = review(plan, balance)
+    assert report["decision"] == "rejected"
+    assert "invalid_aggregate_excitation" in report["reasons"]
+    assert report["metrics"]["aggregate_excitation"] is None
