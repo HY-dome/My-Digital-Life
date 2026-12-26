@@ -114,3 +114,25 @@ def test_cognition_gate_rejects_non_finite_or_overflowing_balance_margin():
     report = evaluate_cognition_action_safety(proposal("WALK"), context=context)
     assert report["decision"] == "needs_more_observation"
     assert "valid_balance_margin_required" in report["missing_evidence"]
+
+
+@pytest.mark.parametrize("revision", [True, False, -1, 1.5, "12", None])
+def test_motion_gate_rejects_invalid_pose_revision_types_and_values(revision):
+    context = base_context()
+    perception = context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]
+    perception["pose_revision"] = revision
+    perception["balance_observation"]["pose_revision"] = revision
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context)
+    assert report["decision"] == "needs_more_observation"
+    assert "current_stable_body_observation_required" in report["missing_evidence"]
+    assert report["body_evidence"] == []
+
+
+@pytest.mark.parametrize("revision", [True, False, -1, 12.0, "12", None])
+def test_motion_gate_rejects_invalid_balance_revision(revision):
+    context = base_context()
+    context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]["balance_observation"]["pose_revision"] = revision
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context)
+    assert report["decision"] == "needs_more_observation"
+    assert "current_stable_body_observation_required" in report["missing_evidence"]
+    assert report["body_evidence"] == []
