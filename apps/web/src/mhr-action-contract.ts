@@ -76,7 +76,7 @@ export function resolveMhrActionBinding(
     return { available: false, action, reason: "invalid-runtime-metadata", detail: "Complete active MHR model and pose-limit metadata is required." };
   }
   const binding = bindings?.[actionId];
-  if (!binding) {
+  if (binding === undefined) {
     return { available: false, action, reason: "missing-binding", detail: `No verified clip binding is registered for ${actionId}.` };
   }
   if (!binding || typeof binding !== "object" || binding.action !== actionId ||
