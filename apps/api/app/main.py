@@ -17,6 +17,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
+from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
 from .ai.agents import AgentProposal
@@ -1494,7 +1495,6 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
                 })
             expected_revision = pose.revision
             step_results = []
-            from .ai.body_balance import BodyBalanceError, evaluate_body_balance
             for _ in range(record.plan["steps"]):
                 result = step_body_control(
                     db, entity_id=entity_id, simulation_id=record.simulation_id,
