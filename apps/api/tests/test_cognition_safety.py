@@ -106,3 +106,11 @@ def test_empty_planner_proposal_cannot_clear_plan_creation():
     assert report["decision"] == "blocked"
     assert "planner_proposal_has_no_steps" in report["blockers"]
     assert report["plan_creation_authorized"] is False
+
+
+def test_cognition_gate_rejects_non_finite_or_overflowing_balance_margin():
+    context = base_context()
+    context["cognition_snapshot"]["articulated_bodies"][0]["body_perception"]["balance_observation"]["stability_margin_m"] = 10 ** 10000
+    report = evaluate_cognition_action_safety(proposal("WALK"), context=context)
+    assert report["decision"] == "needs_more_observation"
+    assert "valid_balance_margin_required" in report["missing_evidence"]
