@@ -1,4 +1,4 @@
-"""Explicit task-to-provider routing for text and consented transient media."""
+"""针对文本及已获授权临时媒体的显式任务—供应商路由。"""
 from __future__ import annotations
 
 import json
@@ -81,7 +81,7 @@ class ModelRouter:
 
 
 def build_router_from_environment() -> ModelRouter:
-    """Build providers from trusted server config; secret values stay in env vars."""
+    """根据可信服务端配置创建供应商；机密值始终保存在环境变量中。"""
     raw_providers = os.getenv("AI_PROVIDERS_JSON", "").strip()
     raw_routes = os.getenv("AI_TASK_ROUTES_JSON", "{}")
     try:
