@@ -137,6 +137,8 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
     assert feedback["status"] == "executed"
     assert feedback["resulting_pose_revision"] == 4
     assert feedback["execution_result"]["steps_completed"] == 3
+    assert feedback["safety_review"]["schema"] == "digital-life.body-action-safety.v1"
+    assert feedback["safety_review"]["decision"] == "cleared_for_owner_review"
 
     duplicate = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/execute",
