@@ -36,10 +36,9 @@ class MockProvider:
 
 
 class OpenAICompatibleProvider:
-    """Adapter for chat-completions-compatible endpoints.
+    """面向 Chat Completions 兼容端点的适配器。
 
-    The endpoint and API key must be supplied by trusted server configuration.
-    HTTP is permitted only for loopback/local model servers; remote hosts require HTTPS.
+    端点地址和 API Key 必须由可信服务端配置提供。仅允许回环地址/本地模型服务使用 HTTP；远程主机必须使用 HTTPS。
     """
 
     name = "openai_compatible"
