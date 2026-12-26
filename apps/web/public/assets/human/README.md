@@ -1,15 +1,16 @@
-# Human model asset location
+# 人体模型资产放置说明
 
-Place a legally obtained, rigged glTF binary model at:
+将合法取得、带骨架的人体 glTF 二进制模型放置在：
 
 `apps/web/public/assets/human/human.glb`
 
-The browser viewer loads this exact path. The model should:
-- Be a complete humanoid mesh, not a primitive placeholder.
-- Include a usable skeleton if animation is intended.
-- Use a documented coordinate convention and sensible real-world scale.
-- Have permission for the intended use and redistribution.
+浏览器查看器会加载此固定路径。模型应满足：
 
-Before committing the model, record its source, creator, exact version, license, attribution text, modifications, and redistribution terms in the repository's asset/model attribution registers. Do not commit an asset whose license is unknown or prohibits redistribution.
+- 是完整的人形网格，而不是基础几何体占位模型。
+- 如需动画，应包含可用骨架。
+- 使用有文档说明的坐标约定和合理的现实尺度。
+- 已获得预期用途及再分发所需的授权。
 
-The repository intentionally does not include a fabricated or unlicensed human model.
+提交模型前，必须在仓库资产/模型来源登记中记录来源、创建者、精确版本、许可证、署名文本、修改情况和再分发条款。许可证未知或禁止再分发的资产不得提交。
+
+仓库有意不包含伪造或未经许可的人体模型。
