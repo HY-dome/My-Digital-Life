@@ -1,7 +1,6 @@
-"""Sandbox rotational joint dynamics driven by recorded muscle torque proposals.
+"""由已记录的肌肉力矩提案驱动的沙盒关节转动动力学。
 
-Uses a bounded diagonal-inertia, viscous-damping approximation. It is not a
-full rigid-body solver and never connects to physical actuators.
+采用有界对角惯量和黏性阻尼近似。它不是完整刚体求解器，也不会连接任何物理执行器。
 """
 from __future__ import annotations
 
@@ -21,7 +20,7 @@ from .muscle_dynamics import step_muscle_activation
 
 
 class JointDynamicsError(ValueError):
-    """Raised when joint dynamics configuration or stepping is invalid."""
+    """当关节动力学配置或步进输入无效时抛出。"""
 
 
 def _finite_float(value, label: str) -> float:
@@ -223,7 +222,7 @@ def step_body_control(
     excitations: dict[str, float], delta_seconds: float,
     expected_pose_revision: int | None = None, commit: bool = True,
 ) -> dict:
-    """Advance one bounded sandbox step, optionally inside a caller-owned transaction."""
+    """推进一个有界沙盒步进；可选择在调用方管理的数据库事务中执行。"""
     dt = _finite_float(delta_seconds, "delta_seconds")
     if not 0.001 <= dt <= 0.05:
         raise JointDynamicsError("delta_seconds must be between 0.001 and 0.05 seconds")
@@ -247,9 +246,9 @@ def step_body_control(
             raise JointDynamicsError(
                 f"Body control revision conflict: expected {expected_pose_revision}, current {latest_pose.revision}"
             )
-    # Validate the downstream joint step before the muscle step commits its
-    # activation frames. Without this preflight, a missing pose/profile could
-    # leave muscle state advanced while the corresponding joint step failed.
+    # 在肌肉步进提交激活帧之前，先校验下游关节步进。
+    # 如果缺少姿态或关节配置却没有预检，可能出现肌肉状态已经前进，
+    # 而对应关节步进失败的状态不一致问题。
     has_joint_profile = db.scalar(select(JointDynamicsProfileRecord.profile_id).where(
         JointDynamicsProfileRecord.entity_id == entity_id,
         JointDynamicsProfileRecord.rig_id == rig_id,
@@ -280,14 +279,14 @@ def step_body_control(
             rig_id=rig_id, excitations=excitations,
             delta_seconds=dt, commit=False,
         )
-        # SessionLocal disables autoflush. Publish the current muscle frame
-        # inside this transaction before joint dynamics reads its torque map.
+        # SessionLocal 禁用了自动 flush。关节动力学读取力矩映射前，
+        # 必须先在当前事务中写入并刷新本次肌肉激活帧。
         db.flush()
         joint_state = step_joint_dynamics(
             db, entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, delta_seconds=dt, commit=False,
         )
-        # Make the new pose and joint frame visible to the next substep.
+        # 让新姿态和关节帧对下一个子步进可见。
         db.flush()
         if commit:
             db.commit()
