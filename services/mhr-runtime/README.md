@@ -16,7 +16,7 @@ python -m pip install "mhr==1.2.2"
 mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 ```
 
-该命令将资产版本固定为 `v1.2.2`，与 `mhr==1.2.2` Python 包及上游不可变提交 `137525d1f27011afe65e475b9b3071518d43f954` 相匹配。下载器将文件解压到 `runtime-assets/mhr/assets/`，运行服务需要其中的 `rig.npz` 和 `lod1.npz`，并保留上游资产包附带的 `LICENSE.txt`。对于转换后的 LOD 资产，上游下载器会在解压前使用该版本清单中的 SHA-256 值校验下载包。
+该命令将资产版本固定为 `v1.2.2`，与 `mhr==1.2.2` Python 包及上游不可变提交 `137525d1f27011afe65e475b9b3071518d43f954` 相匹配。下载器将文件解压到 `runtime-assets/mhr/assets/`，运行服务加载前会强制检查 `rig.npz`、`lod1.npz` 和上游资产包附带的 `LICENSE.txt` 三个文件；缺少任何一个文件都会拒绝启动。保留许可文件仅用于确保来源与条款可审查，不代表系统自动认可其再分发权限。对于转换后的 LOD 资产，上游下载器会在解压前使用该版本清单中的 SHA-256 值校验下载包。
 
 不要省略 `--release v1.2.2`：否则下载器默认使用 `latest`，可能导致较新的资产与固定版本运行包不匹配。
 
