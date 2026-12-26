@@ -42,6 +42,9 @@ describe("provenance-backed human anatomy graph", () => {
     expect(() => graph([node("muscle-a", "muscle"), node("bone-a", "bone")], [
       edge("e1", "muscle-a", "originates_at", "bone-a"), edge("e2", "muscle-a", "originates_at", "bone-a")
     ])).toThrow(/关系重复/);
+    expect(() => graph([node("bone-a", "bone"), node("bone-b", "bone")], [
+      edge("e1", "bone-a", "articulates_with", "bone-b"), edge("e2", "bone-b", "articulates_with", "bone-a")
+    ])).toThrow(/关系重复/);
   });
 
   it("rejects relationships incompatible with endpoint structure types", () => {
