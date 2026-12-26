@@ -1480,6 +1480,9 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         db, entity_id=record.entity_id, simulation_id=record.simulation_id,
         rig_id=record.rig_id, commit=False,
     )
+    # SessionLocal disables autoflush; the post-step safety query must see
+    # the balance frame created in this same transaction.
+    db.flush()
     next_pose = db.scalar(select(BodyPoseRecord).where(
         BodyPoseRecord.rig_id == record.rig_id,
         BodyPoseRecord.simulation_id == record.simulation_id,
