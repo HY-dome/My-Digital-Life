@@ -296,4 +296,13 @@ def test_cognition_context_includes_latest_entity_scoped_body_pose():
     assert bodies[0]["rig_id"] == rig["rig_id"]
     assert bodies[0]["latest_pose_revision"] == 1
     assert bodies[0]["global_transforms"][0]["name"] == "root"
+    perception = bodies[0]["body_perception"]
+    assert perception["schema"] == "digital-life.body-perception.v1"
+    assert perception["source"] == "persisted_sandbox_body_state"
+    assert perception["observation_status"] == "available"
+    assert perception["pose_revision"] == 1
+    assert perception["joint_transforms"][0]["name"] == "root"
+    assert perception["muscle_observation"]["status"] == "not_configured_or_unobserved"
+    assert perception["muscle_observation"]["mean_activation"] is None
+    assert perception["balance_observation"]["status"] == "not_configured"
     assert "secret-root" not in str(context)
