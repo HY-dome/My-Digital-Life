@@ -120,3 +120,72 @@ export function buildCandidateMhrAnatomyIndex(set: MhrAnatomyMappingSet): Map<st
   }
   return index;
 }
+
+export type MhrAnatomyMappingCoverage = {
+  rig_joint_count: 127;
+  mapped_joint_count: number;
+  reviewed_joint_count: number;
+  candidate_joint_count: number;
+  rejected_joint_count: number;
+  reviewed_mapping_count: number;
+  candidate_mapping_count: number;
+  rejected_mapping_count: number;
+  reviewed_coverage_ratio: number;
+  unmapped_joint_names: string[];
+  unresolved_joint_names: string[];
+};
+
+/**
+ * Summarize mapping coverage against the actual validated rig joint list.
+ * Candidate and rejected entries never count as reviewed coverage.
+ */
+export function summarizeMhrAnatomyMappingCoverage(
+  set: MhrAnatomyMappingSet,
+  rig: MhrRigMetadata
+): MhrAnatomyMappingCoverage {
+  if (rig.rig_joint_count !== 127 || rig.rig_joints.length !== 127) {
+    throw new Error("人体解剖映射覆盖统计要求真实骨架恰好包含 127 个关节");
+  }
+  const knownNames = new Set(rig.rig_joints.map((joint) => joint.name));
+  const byJoint = new Map<string, Set<MhrAnatomyMappingStatus>>();
+  for (const mapping of set.mappings) {
+    if (!knownNames.has(mapping.rig_joint_name)) {
+      throw new Error("人体解剖映射覆盖统计发现未知骨架关节");
+    }
+    const statuses = byJoint.get(mapping.rig_joint_name) ?? new Set<MhrAnatomyMappingStatus>();
+    statuses.add(mapping.review_status);
+    byJoint.set(mapping.rig_joint_name, statuses);
+  }
+  const reviewedMappingCount = set.mappings.filter((item) => item.review_status === "reviewed").length;
+  const candidateMappingCount = set.mappings.filter((item) => item.review_status === "candidate").length;
+  const rejectedMappingCount = set.mappings.filter((item) => item.review_status === "rejected").length;
+  const reviewedJointNames = rig.rig_joints
+    .filter((joint) => byJoint.get(joint.name)?.has("reviewed"))
+    .map((joint) => joint.name);
+  const candidateJointNames = rig.rig_joints
+    .filter((joint) => byJoint.get(joint.name)?.has("candidate"))
+    .map((joint) => joint.name);
+  const rejectedJointNames = rig.rig_joints
+    .filter((joint) => byJoint.get(joint.name)?.has("rejected"))
+    .map((joint) => joint.name);
+  const unmappedJointNames = rig.rig_joints
+    .filter((joint) => !byJoint.has(joint.name))
+    .map((joint) => joint.name);
+  const unresolvedJointNames = rig.rig_joints
+    .filter((joint) => !byJoint.get(joint.name)?.has("reviewed"))
+    .map((joint) => joint.name);
+
+  return {
+    rig_joint_count: 127,
+    mapped_joint_count: rig.rig_joints.length - unmappedJointNames.length,
+    reviewed_joint_count: reviewedJointNames.length,
+    candidate_joint_count: candidateJointNames.length,
+    rejected_joint_count: rejectedJointNames.length,
+    reviewed_mapping_count: reviewedMappingCount,
+    candidate_mapping_count: candidateMappingCount,
+    rejected_mapping_count: rejectedMappingCount,
+    reviewed_coverage_ratio: reviewedJointNames.length / 127,
+    unmapped_joint_names: unmappedJointNames,
+    unresolved_joint_names: unresolvedJointNames
+  };
+}
