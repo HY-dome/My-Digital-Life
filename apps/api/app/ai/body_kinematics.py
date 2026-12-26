@@ -398,6 +398,147 @@ def register_mhr_body_rig(
 
 
 
+
+def apply_mhr_skeleton_pose(
+    db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
+    skeleton: dict, commit: bool = True,
+) -> dict:
+    """Apply an MHR global skeleton frame to a previously registered sandbox rig.
+
+    The adapter accepts rotation/root-translation updates only. It rejects
+    changed joint identity, hierarchy, scale, or parent-relative bone offsets;
+    those require a different rig or an explicit retargeting contract.
+    """
+    if not isinstance(skeleton, dict) or skeleton.get("space") != "global":
+        raise BodyKinematicsError("MHR skeleton must declare global transform space")
+    if skeleton.get("coordinate_units") != "meters" or skeleton.get("quaternion_order") != "xyzw":
+        raise BodyKinematicsError("MHR skeleton must use meters and XYZW quaternions")
+    if skeleton.get("scale_semantics") != "uniform_multiplicative":
+        raise BodyKinematicsError("Unsupported MHR scale semantics")
+
+    rig = db.scalar(select(BodyRigRecord).where(
+        BodyRigRecord.rig_id == rig_id,
+        BodyRigRecord.simulation_id == simulation_id,
+        BodyRigRecord.entity_id == entity_id,
+    ))
+    if rig is None or rig.rig_format != "mhr_global_converted_v1":
+        raise BodyKinematicsError("An MHR-converted body rig is required")
+    joints = skeleton.get("joints")
+    if not isinstance(joints, list) or skeleton.get("joint_count") != len(joints) or len(joints) != rig.joint_count:
+        raise BodyKinematicsError("MHR frame joint count does not match the registered rig")
+
+    by_index = {joint["index"]: joint for joint in rig.hierarchy}
+    rest_by_index = rig.rest_pose
+    names = set()
+    parents = []
+    positions = []
+    rotations = []
+    scales = []
+    for index, joint in enumerate(joints):
+        if not isinstance(joint, dict) or joint.get("index") != index:
+            raise BodyKinematicsError("MHR frame joint indices must be contiguous and ordered")
+        name = joint.get("name")
+        parent = joint.get("parent_index")
+        expected = by_index.get(index)
+        if expected is None or name != expected["name"] or parent != expected["parent_index"]:
+            raise BodyKinematicsError("MHR frame joint identity or hierarchy differs from the registered rig")
+        if name in names:
+            raise BodyKinematicsError("MHR frame joint names must be unique")
+        names.add(name)
+        if isinstance(parent, bool) or not isinstance(parent, int) or parent < -1 or parent >= rig.joint_count or parent == index:
+            raise BodyKinematicsError(f"Invalid parent for MHR joint {name}")
+        positions.append(_finite_vector(joint.get("global_position_m"), 3, f"{name}.global_position_m"))
+        rotations.append(_normalize_quaternion(joint.get("global_rotation_xyzw"), f"{name}.global_rotation_xyzw"))
+        scale = joint.get("global_scale")
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(float(scale)) or not 0.001 <= float(scale) <= 1000:
+            raise BodyKinematicsError(f"Invalid global scale for MHR joint {name}")
+        scales.append(float(scale))
+        parents.append(parent)
+
+    if parents.count(-1) != 1:
+        raise BodyKinematicsError("MHR frame must contain exactly one root")
+    state = [0] * rig.joint_count
+    order = []
+    def visit(index: int):
+        if state[index] == 1:
+            raise BodyKinematicsError("MHR frame hierarchy contains a cycle")
+        if state[index] == 2:
+            return
+        state[index] = 1
+        parent = parents[index]
+        if parent != -1:
+            visit(parent)
+        state[index] = 2
+        order.append(index)
+    for index in range(rig.joint_count):
+        visit(index)
+
+    local_positions = [None] * rig.joint_count
+    local_rotations = [None] * rig.joint_count
+    expected_global_scales = [None] * rig.joint_count
+    root_index = next(index for index, parent in enumerate(parents) if parent == -1)
+    root_translation = None
+    delta_rotations = {}
+    for index in order:
+        parent = parents[index]
+        rest = rest_by_index[index]
+        if parent == -1:
+            local_positions[index] = positions[index]
+            local_rotations[index] = rotations[index]
+            expected_global_scales[index] = float(rest.get("local_scale", 1.0))
+            root_translation = [
+                positions[index][axis] - rest["local_position_m"][axis]
+                for axis in range(3)
+            ]
+        else:
+            parent_inverse = [
+                -rotations[parent][0], -rotations[parent][1],
+                -rotations[parent][2], rotations[parent][3],
+            ]
+            offset = [positions[index][axis] - positions[parent][axis] for axis in range(3)]
+            parent_scale = scales[parent]
+            local_positions[index] = [
+                value / parent_scale for value in _qrotate(parent_inverse, offset)
+            ]
+            local_rotations[index] = _normalize_quaternion(
+                _qmul(parent_inverse, rotations[index]), "MHR local rotation",
+            )
+            expected_global_scales[index] = (
+                expected_global_scales[parent] * float(rest.get("local_scale", 1.0))
+            )
+
+        if any(
+            abs(local_positions[index][axis] - rest["local_position_m"][axis]) > 1e-4
+            for axis in range(3)
+        ):
+            raise BodyKinematicsError(
+                f"MHR frame changes the registered bone offset for joint {by_index[index]['name']}"
+            )
+        if abs(scales[index] - expected_global_scales[index]) > 1e-4 * max(1.0, expected_global_scales[index]):
+            raise BodyKinematicsError(
+                f"MHR frame scale differs from the registered rig for joint {by_index[index]['name']}"
+            )
+        rest_rotation = _normalize_quaternion(
+            rest["local_rotation_xyzw"], "registered MHR rest rotation",
+        )
+        rest_inverse = [-rest_rotation[0], -rest_rotation[1], -rest_rotation[2], rest_rotation[3]]
+        delta_rotations[by_index[index]["name"]] = _normalize_quaternion(
+            _qmul(rest_inverse, local_rotations[index]),
+            "MHR pose delta rotation",
+        )
+
+    if root_translation is None or any(abs(value) > 100000 for value in root_translation):
+        raise BodyKinematicsError("MHR root translation is outside supported world bounds")
+
+    result = apply_body_pose(
+        db, entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        rotations=delta_rotations, root_position_m=root_translation, commit=commit,
+    )
+    result["source_skeleton_space"] = "global"
+    result["source_skeleton_joint_count"] = rig.joint_count
+    return result
+
+
 def interpolate_joint_rotations(
     start: dict[str, list[float]], end: dict[str, list[float]], alpha: float,
 ) -> dict[str, list[float]]:
