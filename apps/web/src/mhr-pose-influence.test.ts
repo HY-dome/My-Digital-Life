@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
-import { validateMhrPoseInfluenceMetadata } from "./mhr-pose-influence";
+import { buildMhrJointPoseInfluenceIndex, validateMhrPoseInfluenceMetadata } from "./mhr-pose-influence";
 
 function rig() {
   return validateMhrRigMetadata({
@@ -46,6 +46,20 @@ describe("validateMhrPoseInfluenceMetadata", () => {
       channel: "translation_x",
       coefficient: 0.25
     });
+  });
+
+  it("builds a deterministic reverse index from joints to influencing parameters", () => {
+    const parameters = validateMhrPoseInfluenceMetadata(poses(), rig());
+    const index = buildMhrJointPoseInfluenceIndex(parameters);
+    expect(index.size).toBe(1);
+    expect(index.get("joint_0")).toHaveLength(204);
+    expect(index.get("joint_0")?.[0]).toEqual({
+      parameter_index: 0,
+      parameter_name: "pose_0",
+      category: "body",
+      channels: [{ channel: "translation_x", coefficient: 0.25 }]
+    });
+    expect(index.has("joint_1")).toBe(false);
   });
 
   it("rejects missing, reordered, or duplicate parameters", () => {
