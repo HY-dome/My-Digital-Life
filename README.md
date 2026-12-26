@@ -1,121 +1,96 @@
-# My Digital Life
+# 我的数字生命（My Digital Life）
 
-An immersive, browser-based digital-life simulation platform: a persistent virtual character with a 3D body, cognition, memory, perception, action, and a simulated world.
+一个运行在浏览器中的沉浸式数字生命模拟平台。项目目标是逐步构建具有三维身体、感知、认知、记忆、行动能力，并能在虚拟世界中持续运行和学习的数字角色。
 
-> **Project status:** foundation repository. The first milestone is a working browser prototype and a safe, deterministic simulation runtime. Advanced anatomy, autonomous behavior, and high-fidelity physiology are roadmap items, not completed features.
+> **当前状态：基础平台持续开发中。** 当前仓库已包含浏览器端三维视口、API、持久化记忆与认知基础、沙盒世界、人体骨架与部分身体动力学模块。它尚不是完整的自主数字生命：真实人体资产、完整生理模型、持续自主生命循环、自然动作质量和生产级安全体系仍未完成。凡是尚无可复现验证证据的功能，均不视为已验收。
 
-## Principles
+## 项目原则
 
-- **Simulation first:** all autonomous actions initially occur inside a sandboxed virtual world.
-- **Human control:** autonomy is off by default; pause and emergency stop take priority over all ordinary actions.
-- **Honest fidelity:** simulated physiology is illustrative and is not medical measurement or diagnosis.
-- **Modular integration:** third-party body models, physics engines, speech systems, and world data are integrated through adapters after their licenses and technical compatibility are checked.
-- **Reproducibility:** pinned dependencies, tests, versioned schemas, and documented builds.
+- **先模拟，后扩展：** 自主行为首先且仅在隔离的虚拟沙盒中进行。
+- **人类始终掌控：** 自主能力默认关闭；暂停和紧急停止优先于普通任务及模型输出。
+- **如实描述能力：** 当前生理和身体动力学是简化模拟，不是医学测量、诊断或经过人体校准的生物力学模型。
+- **模块化集成：** 人体模型、物理引擎、语音系统和世界数据通过适配器接入；接入前核验技术兼容性及许可。
+- **可复现：** 固定依赖版本、自动化测试、版本化数据结构和可追溯构建。
+- **中文优先：** 面向开发者和使用者的项目说明、界面文案、部署与测试文档默认使用简体中文；源码文件、标识符及机器接口保持现有形式。
 
-## Planned architecture
+## 目标架构
 
-| Layer | Initial technology | Responsibility |
+| 层级 | 当前/计划技术 | 职责 |
 |---|---|---|
-| Web client | React, TypeScript, Vite | Control room, 3D viewport, state panels |
-| 3D | Three.js | Character, objects, local scene |
-| API | Python, FastAPI | Lifecycle, commands, snapshots |
-| Realtime | WebSocket | State and event stream |
-| Persistence | PostgreSQL, SQLAlchemy, Alembic | Life identity/state, execution history, typed memories, cognition audit records, and human review events; vector search is later |
-| Cache / jobs | Redis (later milestone) | Scheduling and transient state |
-| Physics | MuJoCo adapter (later milestone) | Dynamics and contact simulation |
-| Global world | CesiumJS adapter (later milestone) | Earth-scale geography |
+| Web 客户端 | React、TypeScript、Vite | 控制台、三维视口、状态面板和用户交互 |
+| 三维渲染 | Three.js | 人体、物体与局部场景渲染 |
+| API | Python、FastAPI | 生命实体状态、命令、快照和沙盒操作 |
+| 实时通信 | WebSocket（待完善） | 状态与事件流 |
+| 持久化 | PostgreSQL、SQLAlchemy、Alembic | 实体状态、执行历史、记忆、认知审计和身体数据 |
+| 缓存/任务 | Redis（后续完善） | 调度与临时协调 |
+| 物理模拟 | MuJoCo 适配器（后续） | 动力学与接触模拟 |
+| 全球环境 | CesiumJS 适配器（后续） | 地球尺度地理环境 |
 
-## Repository layout
+## 仓库结构
 
-```text
-apps/
-  web/                 React + TypeScript browser client
-  api/                 FastAPI service
-packages/
-  shared-schemas/      Versioned cross-service contracts
-  action-protocol/     Validated action protocol
-  ai-adapters/         Provider-neutral model interfaces
-services/
-  mhr-runtime/        Optional Python 3.12+ MHR inference worker
-  physics-engine/      Optional physics integration
-  speech-service/      Optional speech integration
-database/
-  migrations/
-deployment/
-  docker/
-documentation/
-  architecture/
-  decisions/
-  operations/
-compliance/
-  model-attribution/
-  data-attribution/
-tests/
+源码目录和技术文件名保持现状，不因中文化而重命名。主要目录如下：
+
+- `apps/web/`：React + TypeScript 浏览器客户端
+- `apps/api/`：FastAPI 服务
+- `packages/`：跨服务数据结构、动作协议和 AI 适配器
+- `services/mhr-runtime/`：可选的 MHR 推理服务
+- `documentation/`：项目设计、开发、部署和运行文档
+- `compliance/`：合规与来源记录
+- `tests/`：测试
+
+## 快速启动
+
+1. 将仓库根目录的 `.env.example` 复制为 `.env`。
+2. 设置强度足够且唯一的 `POSTGRES_PASSWORD`，并同步修改 `DATABASE_URL` 中的数据库密码。
+3. 生成至少 32 个字符的随机 `API_AUTH_TOKEN`，例如：
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-## Quick start
+4. 在仓库根目录运行：
 
-Start the local stack by copying `.env.example` to `.env`, setting a strong `POSTGRES_PASSWORD`, matching it in `DATABASE_URL`, and generating a unique `API_AUTH_TOKEN` of at least 32 characters (`python -c "import secrets; print(secrets.token_urlsafe(48))"`). Then run `docker compose up --build` from the repository root and open `http://127.0.0.1:8080`. The default port binding is localhost-only. The API requires a bearer token for life/data routes (account login and bootstrap registration are the only unauthenticated routes); the browser now supports individual account login and bootstrap-authorized account creation. Passwords are stored as scrypt hashes; account access tokens expire after eight hours and are kept in page memory only. Life entities created by an account are scoped to that owner. The deployment bootstrap token remains a privileged shared credential; keep it secret. The optional MHR inference worker requires separately obtained, license-compliant assets; start it with `docker compose --env-file .env.example --profile mhr up --build` after placing the expected files under `runtime-assets/mhr/assets/`. See [MHR Runtime Service](documentation/MHR_RUNTIME_SERVICE.md) for the isolated CPU inference worker, [Container Deployment](documentation/CONTAINER_DEPLOYMENT.md) for the Compose stack, [Development](documentation/DEVELOPMENT.md) for local setup and test commands, [Roadmap](documentation/ROADMAP.md) for milestone boundaries, [Human Model Selection](documentation/HUMAN_MODEL_SELECTION.md) for the model decision, and [MHR Export Workbench](documentation/MHR_EXPORT_WORKBENCH.md) for the export procedure.
+```bash
+docker compose up --build
+```
 
-## Safety
+5. 浏览器访问 `http://127.0.0.1:8080`。
 
-- Autonomy defaults to disabled.
-- Commands pass through validation before execution.
-- `PAUSE` and `STOP` are control-plane operations and must not depend on an AI model response.
-- No real-world device control is included in the initial scope.
-- Do not put API keys, passwords, tokens, or personal credentials in Git.
+默认端口仅绑定本机回环地址。生命数据 API 需要 Bearer Token；账户登录和首次账户注册入口除外，首次注册仍需部署引导密钥。密码以 scrypt 哈希保存；账户令牌有效期为八小时，仅保存在浏览器页面内存中。账户创建的生命实体按所有者隔离。部署引导令牌仍是高权限共享凭据，必须保密。
 
-## Licensing and third-party assets
+可选 MHR 推理服务需要另行取得符合许可要求的模型资产。将资产放入 `runtime-assets/mhr/assets/` 后，可按部署文档启用 `mhr` 配置组。请先阅读[容器部署教程](documentation/容器部署教程.md)、[开发指南](documentation/开发指南.md)、[人体模型选择说明](documentation/HUMAN_MODEL_SELECTION.md)及[MHR 运行服务说明](documentation/MHR_RUNTIME_SERVICE.md)。
 
-No blanket license is granted to third-party models, weights, datasets, maps, sounds, or 3D assets by this repository. Their licenses must be reviewed individually before download, redistribution, or bundling. See [Third-party notices](THIRD_PARTY_NOTICES.md) and [Asset attribution](ASSET_ATTRIBUTION.md).
+## 安全边界
 
-## Current milestone
+- 自主能力默认关闭；当前原型不能启用完整自主运行。
+- 所有动作必须先经过确定性校验。
+- `PAUSE` 和 `STOP` 属于控制平面命令，不得依赖 AI 模型响应。
+- 初始范围不包含真实世界设备控制。
+- 不得将 API 密钥、密码、令牌或个人凭据提交到 Git。
+- 在完成 HTTPS、身份安全加固和生产安全审查前，不得将服务直接暴露到公网。
 
-The API persistence, memory, and cognitive data foundations are implemented in `develop` but await a functioning CI runner for verification. PostgreSQL stores life identity/state, execution history, and typed memory records through SQLAlchemy and Alembic; SQLite is the local/test backend. Memory supports episodic, semantic, procedural, and autobiographical records, working/short-term/long-term tiers, expiry, recall tracking, archiving, and automatic episodic capture of terminal action outcomes. Terminal action outcomes automatically become short-term episodic memories. Persistent goals, approval-gated draft plans, auditable motivational drive profiles, and a deterministic drive-aware goal recommender are available. The recommender is advisory only; automatic drive dynamics, model-based reasoning, and plan execution remain unimplemented. AI-based memory interpretation, consolidation, embeddings, integrated model-based reasoning, authenticated review access, autonomous multi-agent orchestration, perception, physics, and autonomous life loops remain under development. The internal cognition pipeline now records proposals and one-time human review decisions; review is not exposed over HTTP and approval does not execute actions. See [Multimodal Perception Intake](documentation/MULTIMODAL_PERCEPTION.md) for the current consented image-upload boundary and retention policy. See [Memory System](documentation/MEMORY_SYSTEM.md), [Cognitive Core](documentation/COGNITIVE_CORE.md), [Motivational Drives](documentation/MOTIVATION_DRIVES.md), and [AI Model Routing](documentation/AI_MODEL_ROUTING.md) and [Cognitive Agents](documentation/COGNITIVE_AGENTS.md). See [CHANGELOG](CHANGELOG.md), [Roadmap](documentation/ROADMAP.md), and [Build information](BUILD_INFO.md).
+## 当前开发状态
 
+API 已建立生命实体持久化、记忆记录、目标、待审批计划、动机驱动、认知周期与提案审计等基础。记忆类型包括情景、语义、程序和自传记忆，并支持工作/短期/长期分层、过期、召回记录和归档。终态动作结果可自动形成短期情景记忆。
 
-### Native MHR browser viewport
+身体方向已包含 MHR 原生视口、骨架注册、姿态快照、运动学、肌肉激活近似、关节转动动力学、刚体平移、地面接触和静态平衡估计。上述模块仍属于受限沙盒近似；不能据此宣称已实现完整人体生物力学或自然动作。
 
-The primary browser viewport now uses the native MHR LOD 1 mesh path. It expects the optional MHR runtime service at `http://127.0.0.1:8892` by default; set `VITE_MHR_API_URL` at web build time to override it. The viewport fetches topology, performs one neutral inference, and displays the evaluated MHR surface. Install the separately licensed runtime assets and start the Compose `mhr` profile before expecting a real model to appear. This first integration is a static neutral-pose preview; continuous motion and AI control are still under development.
+认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
+GitHub Actions 包含 Web、API、容器、人体资产审计和 MHR 契约检查。近期部分工作流在 Runner 分配前失败，作业没有执行步骤，因此不能据此判定源码测试通过或失败。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)和[测试报告](测试报告.md)。
 
-The browser viewport also loads the official MHR v1.x semantic face-expression names from `GET /api/v1/metadata`. Select one of the 72 facial controls, adjust its coefficient in the documented [-1, 1] range, and apply it to request a new evaluated surface. This is a manual one-shot expression preview, not yet speech-driven or continuous facial animation.
+## MHR 浏览器视口现状
 
+浏览器主视口已采用原生 MHR LOD 1 网格路径，默认连接 `http://127.0.0.1:8892`。在合法安装模型资产后，视口可读取拓扑、执行一次中性推理并显示计算后的表面。当前首先是静态中性姿态预览，连续运动与 AI 控制仍在开发中。
 
-When the optional MHR assets are installed, the runtime also exposes all 204 asset-derived pose parameter names, limits, anatomical categories and affected-joint lists. The viewport provides an explicit one-parameter pose editor alongside the facial-expression editor. These controls issue one inference per Apply action and preserve the other parameter group; they do not create semantic actions automatically; reviewed clips can be registered separately through the action-binding workflow.
+界面还包含 72 个面部表情系数、204 维姿态参数和 45 维身份/体型系数的单次编辑入口，以及经过校验的关键帧时间线和 JSON 导入导出。它们是底层参数编辑与预览工具，不代表已具备自然语言动作理解或成熟的语义动作库。实际模型质量仍需安装获许可的资产并进行可视化验证。
 
+## 本地部署安全
 
-The native MHR viewport now includes a 45-coefficient identity/body-shape editor in addition to the 204-dimensional pose parameter editor and 72 semantic facial-expression controls. Identity values use the official [-3, 3] range and are latent shape coefficients, not direct anatomical measurements. Applying one parameter group preserves the other two.
+Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定到本机回环地址。账户安全仍不完整，尚缺少登录限流、密码重置、邮箱验证、多因素认证、批量会话撤销和过期会话清理等能力。开发阶段仅建议本机或 VPN 访问；不要直接将 Web 端口公开到互联网。
 
+## 许可与第三方资产
 
+本仓库的许可状态以根目录 `LICENSE` 文件为准。仓库不对第三方模型、权重、数据集、地图、声音或三维资产授予一揽子许可。每项资产在下载、修改、打包或再分发前，都必须单独核验其来源、版本、版权、许可证及限制。上游许可证原文必须保留，并提供中文解释；不得擅自改写原始许可文本。
 
-
-A validated MHR keyframe timeline is now integrated into the native browser viewport. Capture the current identity/pose/expression values at selected times, then PLAY, PAUSE or STOP the clip. Playback validates against active model metadata and drops late frames rather than building an inference queue. It is a low-level manual keyframe editor, not a library of pre-authored semantic actions; actual movement quality requires separately installed MHR assets and visual validation.
-
-
-
-Motion timeline editing now includes a timestamp-ordered keyframe strip, keyframe selection, deletion (the required time-zero start keyframe is protected), and JSON import/export. The portable format is versioned as `mhr-motion-clip/v1` and records the MHR model family plus the 45/204/72 coefficient layout. Imports are capped at 8 MiB and validated against the active MHR metadata before replacing the current clip; malformed data, model mismatches, invalid ranges and unbounded pose edits are rejected. JSON clips contain parameters only, never model weights or licensed mesh assets.
-
-
-Clip compatibility checks also compare the active identity range and ordered pose parameter names, preventing accidental playback against a different parameter mapping with the same vector dimensions. Timeline editing is locked while an import is being validated.
-
-
-Motion clip interchange additionally fingerprints all 72 ordered facial expression names, so both pose and facial semantic mappings must match the active runtime before a clip can be imported.
-
-
-Semantic action bindings are now connected to the browser viewport through a request-ID-based execution bridge. A user can register a captured clip under an action label only after entering an explicit human semantic-review record; the clip is validated against the active MHR model metadata before it can be played from the command console. Execution reports queued, running, paused, completed, failed, and cancelled states. The active registry is session-only, but versioned JSON export/import provides a model-family-checked backup and transfer path. No pre-authored semantic action library is shipped, and human review metadata is a curator attestation rather than automated proof of semantic correctness. See [MHR Action Bindings](documentation/MHR_ACTION_BINDINGS.md).
-
-
-The command console now includes explicit-start browser voice input, typed-command fallback and optional spoken acknowledgements. The initial vocabulary is intentionally allowlisted (IDLE/WALK/TURN/SIT/STAND/WAVE/LOOK/PAUSE/STOP); unknown phrases are not executed. This is a deterministic command adapter, not conversational AI. Browser speech recognition may rely on a vendor service and is not guaranteed to run offline. See [Voice Control](documentation/VOICE_CONTROL.md) for supported phrases, privacy boundaries and limitations.
-
-
-## Local deployment security
-
-The default Compose port publishing is loopback-only: the web UI is bound to `127.0.0.1:${WEB_PORT:-8080}`, while the API, MHR runtime, PostgreSQL and Redis are also bound only to localhost. The web UI now has individual account login and bootstrap-authorized registration, but account security is not yet production-complete (individual server-side logout revocation exists, but no rate limiting, password reset, email verification, MFA, bulk revocation, or expired-session cleanup). Do not expose the web port directly to the public internet or change the bind address to `0.0.0.0`; keep access local/VPN-only until HTTPS and a production security review are complete. For remote access during development, use a private VPN or SSH tunnel rather than publishing unauthenticated services.
-
-
-## Cognitive memory and retrieval foundations
-
-The cognition pipeline now has a conservative evidence-grounded memory consolidation path. Repeated identical episodic observations can become pending semantic-memory candidates with exact source IDs; they are not treated as facts until the owning account reviews them. An internal owner-review service can approve or reject each candidate once. Approval revalidates source records and creates a long-term semantic memory with provenance in the same transaction. No public review endpoint is exposed.
-
-The retrieval layer supports lexical fallback and optional hybrid ranking from explicitly supplied embeddings. OpenAI-compatible embeddings and mock providers implement a provider-neutral contract; the embedding indexer is invoked explicitly and does not run automatically in the normal cognition cycle. Memory text is sent to an external embedding service only when a caller explicitly supplies that provider. The initial vector store uses bounded JSON vectors, not pgvector; large-scale vector search remains future work. See [Memory Consolidation](documentation/MEMORY_CONSOLIDATION.md).
+相关记录见 `THIRD_PARTY_NOTICES.md`、`ASSET_ATTRIBUTION.md`、`MODEL_LICENSES.md` 和 `ACKNOWLEDGEMENTS.md`。
