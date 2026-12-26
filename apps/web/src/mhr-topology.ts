@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { updateMhrVertexPositionsFromResponse, type MhrDeformVertexResponse, type MhrVertexUpdate } from "./mhr-vertex-buffer";
 
 export type MhrTopologyResponse = {
   vertex_count: number;
@@ -168,7 +169,6 @@ export function verifyMhrGeometryTopology(
   };
 }
 
-import { updateMhrVertexPositionsFromResponse, type MhrDeformVertexResponse, type MhrVertexUpdate } from "./mhr-vertex-buffer";
 
 /** Verifies exact topology and only then applies a matching MHR deformation payload. */
 export function updateVerifiedMhrGeometry(
