@@ -96,19 +96,24 @@ export default function MhrNativeViewport({
   const showSkeletonOverlayRef = useRef(false);
   const [showSkeletonOverlay, setShowSkeletonOverlay] = useState(false);
   const [surfaceBoundsAudit, setSurfaceBoundsAudit] = useState<MhrSkeletonSurfaceBoundsAudit | null>(null);
+  const surfaceBoundsAuditLastUpdateRef = useRef(0);
   const skeletonFrameCallbackRef = useRef(onSkeletonFrame);
   skeletonFrameCallbackRef.current = onSkeletonFrame;
   const publishSkeletonFrame = (skeleton: MhrGlobalSkeleton) => {
     latestSkeletonRef.current = skeleton;
-    const meshBounds = surfaceRef.current?.mesh.geometry.boundingBox;
-    if (meshBounds) {
-      try {
-        setSurfaceBoundsAudit(auditMhrSkeletonSurfaceBounds(skeleton, meshBounds));
-      } catch {
+    const now = performance.now();
+    if (surfaceBoundsAuditLastUpdateRef.current === 0 || now - surfaceBoundsAuditLastUpdateRef.current >= 200) {
+      surfaceBoundsAuditLastUpdateRef.current = now;
+      const meshBounds = surfaceRef.current?.mesh.geometry.boundingBox;
+      if (meshBounds) {
+        try {
+          setSurfaceBoundsAudit(auditMhrSkeletonSurfaceBounds(skeleton, meshBounds));
+        } catch {
+          setSurfaceBoundsAudit(null);
+        }
+      } else {
         setSurfaceBoundsAudit(null);
       }
-    } else {
-      setSurfaceBoundsAudit(null);
     }
     try {
       skeletonOverlayRef.current?.update(skeleton);
@@ -229,6 +234,7 @@ export default function MhrNativeViewport({
     surfaceRef.current = surface;
     setSurfaceReady(false);
     setSurfaceBoundsAudit(null);
+    surfaceBoundsAuditLastUpdateRef.current = 0;
     setSafetyState("ready");
     setExpressions([]);
     setModelFamily("");
