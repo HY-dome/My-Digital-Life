@@ -10,6 +10,15 @@ from typing import Any
 
 
 MOTION_ACTIONS = frozenset({"WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"})
+def _finite_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        return False
+
+
 SUPPORTED_ACTIONS = frozenset({
     "IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK",
     "THINK", "RECALL_MEMORY", "OBSERVE", "ASK_USER", "WAIT", "SPEAK",
@@ -91,7 +100,7 @@ def evaluate_cognition_action_safety(
                 blockers.append("body_balance_not_stable")
                 continue
             margin = balance.get("stability_margin_m")
-            if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not math.isfinite(float(margin)):
+            if not _finite_number(margin):
                 missing.append("valid_balance_margin_required")
                 continue
             if margin < 0.01:
