@@ -39,7 +39,7 @@ export function evaluateMuscleKinematics(segments:ArticulatedSegmentDefinition[]
     }
     const parent=frames.get(segment.parent_segment_id);if(!parent)throw new Error(`父骨骼段必须先定义且存在：${segment.parent_segment_id}`);
     const parentAnchor=segment.parent_anchor_local_m,childAnchor=segment.child_anchor_local_m,axis=segment.joint_axis_parent_local,rest=segment.rest_orientation_parent;
-    if(!parentAnchor||!childAnchor||!axis||!rest||!Number.isFinite(segment.joint_angle_radians)||Math.abs(segment.joint_angle_radians)>Math.PI*4)throw new Error(`子骨骼段缺少完整关节锚点、轴、静息姿态或角度，或角度超出沙盒范围：${segment.segment_id}`);
+    if(!parentAnchor||!childAnchor||!axis||!rest||!Number.isFinite(segment.joint_angle_radians)||Math.abs(segment.joint_angle_radians!)>Math.PI*4)throw new Error(`子骨骼段缺少完整关节锚点、轴、静息姿态或角度，或角度超出沙盒范围：${segment.segment_id}`);
     vector(parentAnchor,"父骨骼关节锚点");vector(childAnchor,"子骨骼关节锚点");
     const delta=axisAngle(axis,segment.joint_angle_radians!);
     const orientation=multiplyQ(multiplyQ(parent.orientation,delta),quaternion(rest,"关节静息姿态"));
