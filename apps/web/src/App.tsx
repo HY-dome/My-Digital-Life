@@ -77,6 +77,11 @@ export default function App() {
       setApiToken("");
       setPassword("");
       setLife(null);
+      setSkeletonSyncKey(null);
+      mhrSyncContextRef.current = null;
+      mhrPendingSkeletonRef.current = null;
+      if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
+      mhrSyncTimerRef.current = null;
       setMessage("API 访问令牌无效或已失效，请重新输入。");
     }
     return response;
@@ -160,6 +165,59 @@ export default function App() {
     return data.revision as number;
   }
 
+  function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
+    const context = mhrSyncContextRef.current;
+    if (!context) return;
+    mhrPendingSkeletonRef.current = skeleton;
+    if (mhrSyncTimerRef.current !== null) return;
+    const elapsed = Date.now() - mhrLastPersistedAtRef.current;
+    const delay = Math.max(0, 500 - elapsed);
+    mhrSyncTimerRef.current = window.setTimeout(() => {
+      mhrSyncTimerRef.current = null;
+      const latestSkeleton = mhrPendingSkeletonRef.current;
+      mhrPendingSkeletonRef.current = null;
+      if (!latestSkeleton || mhrSyncContextRef.current !== context) return;
+      mhrSyncQueueRef.current = mhrSyncQueueRef.current.then(async () => {
+        if (mhrSyncContextRef.current !== context) return;
+        if (!context.rigId) {
+          const registerResponse = await apiFetch(
+            `/api/v1/life/${context.entityId}/simulations/${context.simulationId}/objects/${context.objectId}/mhr-rig`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ skeleton: latestSkeleton, joint_limits: {} })
+            }
+          );
+          const registered = await registerResponse.json();
+          if (!registerResponse.ok) {
+            throw new Error(registered.detail ?? "MHR 骨骼注册失败");
+          }
+          context.rigId = registered.rig_id as string;
+        }
+        const frameResponse = await apiFetch(
+          `/api/v1/life/${context.entityId}/simulations/${context.simulationId}/mhr-rigs/${context.rigId}/frames`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              expected_revision: context.revision,
+              skeleton: latestSkeleton
+            })
+          }
+        );
+        const frame = await frameResponse.json();
+        if (!frameResponse.ok) {
+          throw new Error(frame.detail ?? "MHR 姿态持久化失败");
+        }
+        context.revision = frame.revision as number;
+        mhrLastPersistedAtRef.current = Date.now();
+        setMessage(`MHR 骨骼已同步 · ${frame.source_skeleton_joint_count} 关节 · REV ${context.revision}`);
+      }).catch((error) => {
+        setMessage(error instanceof Error ? `MHR 同步暂停：${error.message}` : "MHR 骨骼同步失败");
+      });
+    }, delay);
+  }
+
   async function logoutAccount() {
     try {
       if (activePlanExecutionRef.current) await command("STOP");
@@ -226,8 +284,8 @@ export default function App() {
       setMessage("仿真环境已就绪；等待 MHR 骨骼注册与姿态同步");
       const planResponse = await apiFetch("/api/v1/life/" + state.entity_id + "/plans");
       if (planResponse.ok) setPlans(await planResponse.json() as PlanItem[]);
-    } catch {
-      setMessage("无法连接 API。请先启动后端服务。");
+    } catch (error) {
+      setMessage(error instanceof Error ? `数字生命已创建，但仿真初始化未完成：${error.message}` : "无法连接 API。请先启动后端服务。");
     } finally {
       setBusy(false);
     }
