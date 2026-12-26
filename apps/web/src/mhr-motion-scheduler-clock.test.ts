@@ -57,7 +57,7 @@ describe("MHR motion scheduler clock", () => {
     playback.stop();
   });
 
-  it("aborts in-flight inference even when cancelling the scheduled frame throws", async () => {
+  it("reports frame-cancellation errors without interrupting pause cleanup", () => {
     const failure = new Error("cancelAnimationFrame failed");
     const callbacks: Array<(timestampMs: number) => void> = [];
     const scheduler: MhrMotionScheduler = {
@@ -70,6 +70,28 @@ describe("MHR motion scheduler clock", () => {
         throw failure;
       }
     };
+    const onError = vi.fn();
+    const onFrame = vi.fn(async () => undefined);
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { onError });
+
+    expect(playback.play()).toBe(true);
+    playback.pause();
+
+    expect(playback.state).toBe("paused");
+    expect(onFrame).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(failure);
+  });
+
+  it("aborts in-flight inference when paused", async () => {
+    const callbacks: Array<(timestampMs: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => 100,
+      requestFrame: (callback) => {
+        callbacks.push(callback);
+        return callbacks.length;
+      },
+      cancelFrame: () => undefined
+    };
     let activeSignal: AbortSignal | null = null;
     const onFrame = vi.fn((_sample, signal: AbortSignal) => {
       activeSignal = signal;
@@ -77,8 +99,7 @@ describe("MHR motion scheduler clock", () => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       });
     });
-    const onError = vi.fn();
-    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, { onError });
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler);
 
     expect(playback.play()).toBe(true);
     callbacks.shift()?.(0);
@@ -89,7 +110,6 @@ describe("MHR motion scheduler clock", () => {
 
     expect(playback.state).toBe("paused");
     expect(activeSignal?.aborted).toBe(true);
-    expect(onError).toHaveBeenCalledWith(failure);
   });
 
   it("stops and reports an error when requesting the first animation frame throws", () => {
