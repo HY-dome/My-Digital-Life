@@ -8,7 +8,7 @@ from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionPlanRecord, BodyPoseRecord
+from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -222,3 +222,58 @@ def test_paused_life_cannot_execute_approved_body_action(monkeypatch):
         json={"approved_plan_sha256": plan["plan_sha256"]},
     )
     assert blocked.status_code == 409
+
+
+
+def test_unstable_balance_blocks_plan_before_owner_approval(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-unstable")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    with SessionLocal() as db:
+        frame = db.query(BodyBalanceFrameRecord).filter_by(rig_id=rig_id).one()
+        frame.stable = False
+        db.commit()
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+    assert plan["status"] == "blocked"
+    assert plan["safety_review"]["decision"] == "rejected"
+    assert "body_balance_not_stable" in plan["safety_review"]["reasons"]
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert reviewed.status_code == 409
+
+
+def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-post-step-failure")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+    approved = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert approved.status_code == 200
+
+    from app.ai import body_balance
+    def unstable_balance(*args, **kwargs):
+        return {"stable": False, "stability_margin_m": -0.01}
+    monkeypatch.setattr(body_balance, "evaluate_body_balance", unstable_balance)
+
+    executed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers,
+        json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert executed.status_code == 409
+    with SessionLocal() as db:
+        stored = db.query(BodyActionPlanRecord).filter_by(plan_id=plan["plan_id"]).one()
+        poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).all()
+    assert stored.status == "approved"
+    assert [pose.revision for pose in poses] == [1]
