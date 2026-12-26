@@ -22,6 +22,7 @@ from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
+from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
@@ -2582,6 +2583,7 @@ def create_plan_from_cognition_proposal(entity_id: str, proposal_id: str):
             or deterministic_review.get("decision") != "cleared_for_owner_review"
             or deterministic_review.get("plan_creation_authorized") is not True
             or deterministic_review.get("execution_authorized") is not False
+            or deterministic_review.get("proposal_sha256") != cognition_proposal_sha256(planner.proposal)
         ):
             raise HTTPException(
                 status_code=409,
