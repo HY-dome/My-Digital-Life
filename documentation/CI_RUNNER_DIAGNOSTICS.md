@@ -43,3 +43,11 @@ The application must remain in simulation-only mode with autonomy disabled by de
 - Follow-up run: `51827229862`, triggered by the muscle-to-joint regression-test addition.
 - All five jobs failed before executing any workflow step; each job reports `runner_id: 0`, an empty runner name, and an empty step list.
 - The new integration test is committed but has not been executed by CI. Its expected behavior must not be treated as verified until a runner executes it.
+
+
+## Follow-up after browser-to-API MHR snapshot synchronization
+
+- Latest observed run: `51904713832`, triggered by commit `ef843899ee4d0b73c90e71642122cb43f5e55a0c`.
+- All five jobs (`api`, `web`, `containers`, `mhr-contract`, and `human-asset-audit`) completed as failures before runner allocation.
+- Every job reported `runner_id: 0`, no runner name, and zero execution steps.
+- The new browser bootstrap, MHR skeleton callback, rate-limited persistence queue, and strict skeleton metadata regression tests therefore remain unexecuted by CI. This run is not evidence of a source-code test failure or success.
