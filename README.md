@@ -151,3 +151,16 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 编译模型统计：81 个 body（含 world body）、85 个 joint、85 个 qpos、85 个 qvel、700 个 actuator、700 个 activation、700 个 tendon、189 个 mesh、42 个 equality constraint、1 个 keyframe。递归 XML 清单扫描了主文件及 22 个 include 文件，统计 80 个 body 标签、85 个 joint 标签、700 个肌肉执行器定义。
 
 该验证证明固定版本模型可以由固定版本 MuJoCo 编译和短时步进，不证明人体参数校准、长期稳定性、自然动作质量或 MHR 127 关节映射。模型只在 CI 临时工作区获取，没有捆绑进本仓库。
+
+
+## MS-Human-700 三种模型变体的官方 MuJoCo 验证
+
+固定上游提交 `2d686957aefd5739cf4d2859a6acfd94c8f84400` 的主模型、步态模型和操作模型，均已在 MuJoCo `3.16.0` 中通过编译、初始 keyframe 初始化、前向动力学和 10 步数值步进；三者的 qpos/qvel/act/qacc 状态均通过有限数值检查。
+
+| 模型变体 | 编译后 body（含 world） | 关节 | 肌肉执行器 | 肌腱 | 仿真步进 |
+|---|---:|---:|---:|---:|---:|
+| 主模型 | 81 | 85 | 700 | 700 | 10 |
+| Locomotion | 81 | 36 | 100 | 100 | 10 |
+| Manipulation | 130 | 48 | 81 | 740 | 10 |
+
+主模型的 XML include 清单为 22 个依赖文件；步态模型为 15 个；操作模型为 18 个。原始 XML 标签数量与编译后对象数量不是同一统计口径。模型仅在 CI 临时工作区下载，不捆绑在本仓库，也尚未作为产品服务运行。
