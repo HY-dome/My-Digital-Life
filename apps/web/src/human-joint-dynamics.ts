@@ -60,6 +60,8 @@ export function stepHumanJointDynamics(
   const netTorque = appliedTorque + dampingTorque;
   const angularAcceleration = netTorque / parameters.moment_of_inertia_kg_m2;
   const nextVelocityRaw = state.angular_velocity_radians_per_second + angularAcceleration * input.elapsed_seconds;
+  // Keep emitted state inside the same admissible range enforced on the next integration step.
+  finiteRange(nextVelocityRaw, -100, 100, "预测关节角速度");
   const nextAngleRaw = state.angle_radians + nextVelocityRaw * input.elapsed_seconds;
   let nextAngle = nextAngleRaw;
   let nextVelocity = nextVelocityRaw;
