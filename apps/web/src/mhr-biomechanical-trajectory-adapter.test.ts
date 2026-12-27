@@ -72,11 +72,13 @@ describe("MHR biomechanical trajectory adapter", () => {
   it("rejects invalid trajectory dimensions and missing audited angle values", () => {
     expect(() => createMhrNativeFramesFromBiomechanicalTrajectory({
       ...base,
-      trajectoryFrames: [{ generalized_position_radians: [0] }]
+      trajectoryFrames: [{ generalized_position_radians: [0] }],
+      elapsedSecondsPerFrame: [0.01]
     })).toThrow(/维度/);
     expect(() => createMhrNativeFramesFromBiomechanicalTrajectory({
       ...base,
-      trajectoryFrames: [{ generalized_position_radians: [0, 2] }]
+      trajectoryFrames: [{ generalized_position_radians: [0, 2] }],
+      elapsedSecondsPerFrame: [0.01]
     })).toThrow(/超出审核限位/);
   });
 });
