@@ -313,6 +313,46 @@ describe("MHR motion timeline", () => {
   });
 
 
+  it("does not complete or reschedule after stop aborts an in-flight frame", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    let finishFrame!: () => void;
+    let signal: AbortSignal | undefined;
+    const onComplete = vi.fn();
+    const onFrame = vi.fn(async (_sample, abortSignal: AbortSignal) => {
+      signal = abortSignal;
+      await new Promise<void>((resolve) => { finishFrame = resolve; });
+    });
+    const playback = new MhrMotionPlaybackController(clip, onFrame, scheduler, {
+      minDispatchIntervalMs: 0,
+      onComplete
+    });
+
+    expect(playback.play()).toBe(true);
+    now = 100;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    expect(onFrame).toHaveBeenCalledTimes(1);
+    expect(signal?.aborted).toBe(false);
+
+    playback.stop();
+    expect(signal?.aborted).toBe(true);
+    expect(playback.state).toBe("stopped");
+    expect(callbacks).toHaveLength(0);
+
+    finishFrame();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(playback.state).toBe("stopped");
+    expect(callbacks).toHaveLength(0);
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
   it("restarts a completed clip from its beginning and completes each run once", async () => {
     let now = 0;
     const callbacks: Array<(timestamp: number) => void> = [];
