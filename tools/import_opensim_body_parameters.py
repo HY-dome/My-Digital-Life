@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 
 INERTIA_TAGS = ("inertia_xx", "inertia_yy", "inertia_zz",
@@ -162,6 +163,13 @@ def build_profile(args: argparse.Namespace) -> dict[str, Any]:
     model_path = Path(args.model).resolve()
     segments = parse_opensim_bodies(model_path)
     retrieved = args.retrieved_at or date.today().isoformat()
+    try:
+        date.fromisoformat(retrieved)
+    except ValueError as exc:
+        raise ValueError("retrieved-at 必须使用 YYYY-MM-DD 日期") from exc
+    parsed_url = urlparse(args.source_url)
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+        raise ValueError("source-url 必须是有效的 HTTP(S) URL")
     common_source = {
         "evidence_kind": "open_dataset",
         "title": args.source_title,
