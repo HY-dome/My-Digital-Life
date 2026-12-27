@@ -193,6 +193,51 @@ def parse_coordinate_range(raw: str | None) -> tuple[list[float] | None, str | N
     return values, None
 
 
+def validate_spatial_transform_layout(axes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Audit named SpatialTransform axes without inventing missing axes."""
+    expected = ["rotation1", "rotation2", "rotation3",
+                "translation1", "translation2", "translation3"]
+    names = [axis.get("name") for axis in axes]
+    issues: list[dict[str, str]] = []
+    for name in expected:
+        count = names.count(name)
+        if count == 0:
+            issues.append({"severity": "error", "code": "spatial_axis_missing",
+                           "axis": name, "detail": f"缺少 TransformAxis {name}"})
+        elif count > 1:
+            issues.append({"severity": "error", "code": "spatial_axis_duplicate",
+                           "axis": name, "detail": f"TransformAxis {name} 重复 {count} 次"})
+    for axis in axes:
+        name = axis.get("name")
+        if name not in expected:
+            issues.append({"severity": "warning", "code": "spatial_axis_unrecognized",
+                           "axis": str(name), "detail": f"未识别的 TransformAxis 名称：{name}"})
+        raw = axis.get("axis_raw")
+        if raw is None:
+            continue
+        try:
+            vector = [float(token) for token in raw.split()]
+        except ValueError:
+            vector = []
+        if len(vector) != 3 or not all(math.isfinite(value) for value in vector):
+            issues.append({"severity": "error", "code": "spatial_axis_invalid_vector",
+                           "axis": str(name), "detail": "axis 必须包含三个有限数值"})
+            continue
+        norm = math.sqrt(sum(value * value for value in vector))
+        if abs(norm - 1.0) > 1e-6:
+            issues.append({"severity": "error", "code": "spatial_axis_non_unit_vector",
+                           "axis": str(name), "detail": f"axis 长度为 {norm:.9g}，必须为单位向量"})
+    return {
+        "expected_axis_order": expected,
+        "actual_axis_order": names,
+        "status": "errors" if any(item["severity"] == "error" for item in issues) else
+                  "warnings" if issues else "passed",
+        "issues": issues,
+        "execution": "static_layout_audit_only",
+        "transform_composition": "not_implemented",
+    }
+
+
 def validate_coordinate_state(coordinate: dict[str, Any], value: float) -> dict[str, Any]:
     """Validate a proposed coordinate value without silently clamping or changing it."""
     numeric_value = float(value)
@@ -471,8 +516,10 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "unit_status": unit_status,
             })
 
+        spatial_transform_audit = validate_spatial_transform_layout(spatial_transform_axes)
         joints.append({
             "name": name,
+            "spatial_transform_audit": spatial_transform_audit,
             "joint_type": joint_type,
             "parent_frame_socket": optional_text(joint, "socket_parent_frame"),
             "child_frame_socket": optional_text(joint, "socket_child_frame"),
