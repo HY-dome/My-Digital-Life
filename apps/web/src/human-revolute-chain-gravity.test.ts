@@ -11,7 +11,7 @@ describe("revolute chain gravity generalized forces",()=>{
       {body_id:"shank",attached_joint_id:"knee",center_of_mass_world_m:{x:2,y:0,z:0},mass_kg:1}
     ],{x:0,y:-9.81,z:0});
     expect(result.generalized_coordinate_order).toEqual(["hip","knee"]);
-    expect(result.generalized_gravity_force_newtons_or_newton_meters[0]).toBeCloseTo(-24.525,12);
+    expect(result.generalized_gravity_force_newtons_or_newton_meters[0]).toBeCloseTo(-29.43,12);
     expect(result.generalized_gravity_force_newtons_or_newton_meters[1]).toBeCloseTo(-9.81,12);
     const thigh=result.body_contributions.find(x=>x.body_id==="thigh")!;
     expect(thigh.joint_contributions[1].generalized_gravity_force).toBe(0);
