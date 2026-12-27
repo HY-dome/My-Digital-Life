@@ -108,3 +108,15 @@ accompanies each of these files.
 ### 中文说明
 
 OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包。SimmSpline 的上游作者为 Peter Loan。项目参考并重新实现其样条算法时，保留上游版权、Apache-2.0 许可及 NOTICE 致谢信息。Apache-2.0 许可证全文副本随本仓库保存于上述路径；具体权利和义务以许可证原文为准。
+
+
+## OpenSim PiecewiseLinearFunction
+
+**上游项目：** OpenSim / opensim-core  
+**参考文件：** https://github.com/opensim-org/opensim-core/blob/main/OpenSim/Common/PiecewiseLinearFunction.cpp  
+**上游文件 Blob SHA：** `46166f4ce55fd0a5d91cd26bb7d8481c2593f623`  
+**原作者：** Peter Loan  
+**原版权声明：** Copyright (c) 2005-2017 Stanford University and the Authors  
+**许可证：** Apache License, Version 2.0（全文副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`）。
+
+本项目以 Python 重新实现 OpenSim PiecewiseLinearFunction 的斜率系数、分段求值、一阶导数和端点斜率外推；对重复 X 节点采用上游 `TINY_NUMBER = 0.0000001` 的最小区间长度策略，并加强有限数值与节点顺序校验。此实现不包含完整 OpenSim 运行时。上游原始版权及许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
