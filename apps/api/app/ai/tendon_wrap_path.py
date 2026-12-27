@@ -114,6 +114,92 @@ def build_tendon_wrap_candidate(start_anchor_m, end_anchor_m, bone_bvh, *, proje
 
 
 
+
+def build_tendon_path_chain_candidate(
+    start_anchor_m, end_anchor_m, bone_bvh, *,
+    maximum_mesh_vertices=200000, maximum_corridors=16,
+    maximum_face_transitions=64, maximum_expansions=100000,
+    maximum_sweeps=32, projection_tolerance_m=1e-7,
+    optimization_tolerance_m=1e-10,
+):
+    """组合自由肌腱段与连续骨面走廊，形成端点完整的肌腱路径候选。
+
+    首先用独立锚点到骨面投影检查自由段首次接触，再在投影点之间
+    搜索并优化有界三角面走廊。结果仍是点路径几何候选，不是实体肌腱
+    接触力学或解剖真实性证明。
+    """
+    wrap = build_tendon_wrap_candidate(
+        start_anchor_m, end_anchor_m, bone_bvh,
+        projection_tolerance_m=projection_tolerance_m,
+        maximum_mesh_vertices=maximum_mesh_vertices,
+    )
+    surface = build_tendon_surface_path_candidate(
+        wrap["surface_contact_start_m"], wrap["surface_contact_end_m"],
+        bone_bvh, [wrap["start_face_index"]], [wrap["end_face_index"]],
+        maximum_corridors=maximum_corridors,
+        maximum_face_transitions=maximum_face_transitions,
+        maximum_expansions=maximum_expansions,
+        maximum_sweeps=maximum_sweeps,
+        optimization_tolerance_m=optimization_tolerance_m,
+    )
+    if surface["status"] != "generated_corridor_path_candidate":
+        return {
+            "status": surface["status"],
+            "free_segment_candidate": wrap,
+            "surface_candidate": surface,
+            "search_complete": (
+                surface.get("search_complete")
+                if isinstance(surface.get("search_complete"), bool) else False
+            ),
+            "limitations": [
+                "自由段首次接触检查已通过，但当前预算内未获得连续骨面路径候选。",
+                "失败不代表整个骨面不存在其他可行路径。",
+            ],
+        }
+    surface_points = surface["selected_candidate"]["path_points_m"]
+    full_points = [list(_vec3(start_anchor_m, "start_anchor_m"))]
+    for point in surface_points:
+        parsed = list(_vec3(point, "surface_path_point_m"))
+        if _distance(full_points[-1], parsed) > projection_tolerance_m:
+            full_points.append(parsed)
+    final_anchor = list(_vec3(end_anchor_m, "end_anchor_m"))
+    if _distance(full_points[-1], final_anchor) > projection_tolerance_m:
+        full_points.append(final_anchor)
+    if len(full_points) < 2:
+        raise TendonWrapPathError("完整肌腱路径退化为零长度")
+    total_length = sum(_distance(full_points[i], full_points[i + 1]) for i in range(len(full_points) - 1))
+    selected = {
+        "status": "continuous_surface_with_free_segments_candidate",
+        "path_points_m": full_points,
+        "surface_path_points_m": surface_points,
+        "surface_face_corridor": surface["selected_candidate"]["face_corridor"],
+        "surface_path_length_m": surface["selected_candidate"]["path_length_m"],
+        "free_segment_count": wrap["free_segment_count"],
+        "path_length_m": total_length,
+        "start_anchor_m": list(_vec3(start_anchor_m, "start_anchor_m")),
+        "end_anchor_m": list(_vec3(end_anchor_m, "end_anchor_m")),
+        "surface_contact_start_m": wrap["surface_contact_start_m"],
+        "surface_contact_end_m": wrap["surface_contact_end_m"],
+        "crossing_stationarity_residuals": surface["selected_candidate"]["crossing_stationarity_residuals"],
+        "limitations": [
+            "完整路径由两个自由段和指定三角面走廊内的连续折线段组成。",
+            "自由段仅检查到最近投影点的首次表面接触；骨面段只优化有界搜索找到的面走廊。",
+            "面走廊搜索被截断时，未检查走廊可能包含更短路径；不保证全局最短测地线。",
+            "点路径不包含肌腱有限横截面，不证明实体无穿透或解剖包裹正确。",
+            "未求解接触压力、摩擦、张力平衡、材料坐标滑移或软组织变形。",
+        ],
+    }
+    return {
+        "status": "generated_tendon_path_chain_candidate",
+        "selected_candidate": selected,
+        "free_segment_candidate": wrap,
+        "surface_candidate": surface,
+        "search_complete": surface["search_complete"],
+        "path_length_m": total_length,
+        "limitations": selected["limitations"],
+    }
+
+
 def build_tendon_surface_corridor_candidate(
     start_point_m, end_point_m, bone_bvh, face_corridor, *,
     maximum_sweeps=32, optimization_tolerance_m=1e-10,

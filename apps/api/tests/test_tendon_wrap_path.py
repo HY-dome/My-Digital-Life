@@ -336,3 +336,30 @@ def test_contact_transition_rejects_invalid_tolerance_and_coordinates():
         classify_tendon_contact_transition([0, 0, 0], [1, 0, 0], movement_tolerance_m=-1)
     with pytest.raises(TendonWrapPathError, match="finite"):
         classify_tendon_contact_transition([0, 0, 0], [float("nan"), 0, 0])
+
+
+def test_complete_tendon_path_chain_combines_free_segments_and_continuous_surface_route():
+    from app.ai.tendon_wrap_path import build_tendon_path_chain_candidate
+    bvh = triangle_bvh()
+    report = build_tendon_path_chain_candidate(
+        [0.2, 0.2, 1], [0.6, 0.2, 1], bvh,
+    )
+    assert report["status"] == "generated_tendon_path_chain_candidate"
+    selected = report["selected_candidate"]
+    assert selected["status"] == "continuous_surface_with_free_segments_candidate"
+    assert selected["path_points_m"][0] == pytest.approx([0.2, 0.2, 1])
+    assert selected["path_points_m"][-1] == pytest.approx([0.6, 0.2, 1])
+    assert selected["surface_path_points_m"][0] == pytest.approx([0.2, 0.2, 0])
+    assert selected["surface_path_points_m"][-1] == pytest.approx([0.6, 0.2, 0])
+    assert selected["free_segment_count"] == 2
+    assert selected["path_length_m"] == pytest.approx(2.4, abs=1e-7)
+    assert report["search_complete"] is True
+
+
+def test_complete_tendon_path_chain_rejects_free_segment_that_does_not_first_contact_surface():
+    from app.ai.tendon_wrap_path import build_tendon_path_chain_candidate
+    with pytest.raises(TendonWrapPathError, match="首次接触"):
+        build_tendon_path_chain_candidate(
+            [0.2, 0.2, -1], [0.6, 0.2, -1], triangle_bvh(),
+        )
+

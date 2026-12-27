@@ -93,6 +93,7 @@ def _resolve_tendon_path_override(
         "continuous_face_corridor_candidate",
         "generated_corridor_path_candidate",
         "best_supplied_corridor_candidate",
+        "generated_tendon_path_chain_candidate",
     }:
         raise MuscleDynamicsError("Tendon path override has an unsupported candidate status")
     candidate = report
@@ -102,6 +103,12 @@ def _resolve_tendon_path_override(
             raise MuscleDynamicsError("Tendon path report is missing its selected candidate")
         if candidate.get("status") != "continuous_face_corridor_candidate":
             raise MuscleDynamicsError("Selected tendon path is not a continuous face-corridor candidate")
+    elif report_status == "generated_tendon_path_chain_candidate":
+        candidate = report.get("selected_candidate")
+        if not isinstance(candidate, dict):
+            raise MuscleDynamicsError("Tendon path chain report is missing its selected candidate")
+        if candidate.get("status") != "continuous_surface_with_free_segments_candidate":
+            raise MuscleDynamicsError("Selected tendon path is not a complete free-segment and surface-path candidate")
     raw_points = candidate.get("path_points_m")
     if not isinstance(raw_points, list) or not 2 <= len(raw_points) <= 512:
         raise MuscleDynamicsError("Tendon path candidate must contain 2 to 512 path points")
@@ -118,7 +125,9 @@ def _resolve_tendon_path_override(
         raise MuscleDynamicsError("Tendon path start does not match the current muscle origin")
     if distance(points[-1], expected_end_m) > tolerance:
         raise MuscleDynamicsError("Tendon path end does not match the current muscle insertion")
-    search_complete = report.get("search_complete") if report_status == "generated_corridor_path_candidate" else None
+    search_complete = report.get("search_complete") if report_status in {
+        "generated_corridor_path_candidate", "generated_tendon_path_chain_candidate",
+    } else None
     if search_complete is not None and not isinstance(search_complete, bool):
         raise MuscleDynamicsError("Tendon path search_complete must be a boolean")
     return points, {

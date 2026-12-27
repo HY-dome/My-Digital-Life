@@ -76,3 +76,23 @@ def test_rejects_invalid_path_coordinates_and_search_status():
             },
             [0, 0, 0], [1, 0, 0],
         )
+
+
+def test_complete_tendon_path_chain_is_accepted_for_muscle_length_input():
+    from app.ai.surface_collision import build_triangle_mesh_surface
+    from app.ai.surface_bvh import build_triangle_mesh_bvh
+    from app.ai.tendon_wrap_path import build_tendon_path_chain_candidate
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 1, 2]],
+    )
+    report = build_tendon_path_chain_candidate(
+        [0.2, 0.2, 1], [0.6, 0.2, 1], build_triangle_mesh_bvh(surface),
+    )
+    points, metadata = _resolve_tendon_path_override(report, [0.2, 0.2, 1], [0.6, 0.2, 1])
+    assert points[0] == [0.2, 0.2, 1]
+    assert points[-1] == [0.6, 0.2, 1]
+    assert metadata["report_status"] == "generated_tendon_path_chain_candidate"
+    assert metadata["candidate_status"] == "continuous_surface_with_free_segments_candidate"
+    assert metadata["search_complete"] is True
+
