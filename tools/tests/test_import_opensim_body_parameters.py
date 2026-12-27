@@ -1423,6 +1423,55 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_function_definition(ET.fromstring(xml))
 
+    def test_multiplier_function_scales_nested_polynomial_value_and_derivative(self):
+        function = ET.fromstring(
+            "<MultiplierFunction><scale>2.5</scale><function>"
+            "<PolynomialFunction><coefficients>2 3 4</coefficients></PolynomialFunction>"
+            "</function></MultiplierFunction>"
+        )
+        definition = parse_function_definition(function)
+        self.assertEqual(definition["type"], "MultiplierFunction")
+        self.assertEqual(definition["evaluator_status"], "supported")
+        axis = {
+            "name": "translation1",
+            "function_definition": definition,
+            "coordinates_raw": "knee_angle",
+            "axis_raw": "1 0 0",
+            "output_unit": "meter",
+        }
+        result = evaluate_transform_axis(axis, {"knee_angle": 2.0})
+        self.assertAlmostEqual(result["scalar_value"], 45.0)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 27.5)
+
+    def test_multiplier_function_defaults_scale_to_one(self):
+        function = ET.fromstring(
+            "<MultiplierFunction><function><LinearFunction>"
+            "<coefficients>3 1</coefficients></LinearFunction></function></MultiplierFunction>"
+        )
+        definition = parse_function_definition(function)
+        self.assertEqual(definition["scale"], 1.0)
+        axis = {
+            "name": "rotation1",
+            "function_definition": definition,
+            "coordinates_raw": "q",
+            "axis_raw": "0 0 1",
+        }
+        result = evaluate_transform_axis(axis, {"q": 2.0})
+        self.assertAlmostEqual(result["scalar_value"], 7.0)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 3.0)
+
+    def test_multiplier_function_rejects_invalid_scale_or_nested_function_count(self):
+        for xml in (
+            "<MultiplierFunction><scale>nan</scale><function><Constant><value>1</value>"
+            "</Constant></function></MultiplierFunction>",
+            "<MultiplierFunction><function /></MultiplierFunction>",
+            "<MultiplierFunction><function><Constant><value>1</value></Constant>"
+            "<Constant><value>2</value></Constant></function></MultiplierFunction>",
+        ):
+            with self.subTest(xml=xml):
+                with self.assertRaises(ValueError):
+                    parse_function_definition(ET.fromstring(xml))
+
     def test_polynomial_function_requires_exactly_one_coordinate(self):
         function = ET.fromstring(
             "<PolynomialFunction><coefficients>1 0</coefficients></PolynomialFunction>"
