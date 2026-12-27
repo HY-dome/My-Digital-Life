@@ -146,6 +146,39 @@ def test_corridor_search_reports_rejected_candidates_and_enforces_budget():
         )
 
 
+
+def test_unified_tendon_surface_path_pipeline_generates_and_optimizes_corridor():
+    from app.ai.tendon_wrap_path import build_tendon_surface_path_candidate
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        [[0, 1, 2], [1, 3, 2]],
+    )
+    report = build_tendon_surface_path_candidate(
+        [0.1, 0.1, 0], [0.9, 0.9, 0],
+        build_triangle_mesh_bvh(surface), [0], [1],
+    )
+    assert report["status"] == "generated_corridor_path_candidate"
+    assert report["generation"]["face_corridors"] == [[0, 1]]
+    assert report["selected_candidate"]["face_corridor"] == [0, 1]
+    assert report["search_complete"] is True
+    assert len(report["selected_candidate"]["path_points_m"]) == 3
+
+
+def test_unified_tendon_surface_path_pipeline_reports_no_corridor():
+    from app.ai.tendon_wrap_path import build_tendon_surface_path_candidate
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [3, 0, 0], [4, 0, 0], [3, 1, 0]],
+        [[0, 1, 2], [3, 4, 5]],
+    )
+    report = build_tendon_surface_path_candidate(
+        [0.1, 0.1, 0], [3.1, 0.1, 0],
+        build_triangle_mesh_bvh(surface), [0], [1],
+    )
+    assert report["status"] == "no_corridor_candidate"
+    assert report["search"] is None
+    assert report["generation"]["candidate_count"] == 0
+
+
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
     assert classify_tendon_contact_transition(None, None)["status"] == "contact_inactive"
     assert classify_tendon_contact_transition(None, [0, 0, 0])["status"] == "contact_engaged_candidate"

@@ -371,6 +371,56 @@ def search_tendon_surface_corridors(
     }
 
 
+
+def build_tendon_surface_path_candidate(
+    start_point_m, end_point_m, bone_bvh,
+    start_face_indices, end_face_indices, *,
+    maximum_corridors=16, maximum_face_transitions=64,
+    maximum_expansions=100000, maximum_sweeps=32,
+    optimization_tolerance_m=1e-10,
+):
+    """自动生成面走廊并优化候选路径的统一入口。
+
+    返回结果只覆盖有界搜索实际生成的走廊；truncated=True 表示搜索未穷尽。
+    """
+    generated = generate_tendon_surface_corridors(
+        bone_bvh, start_face_indices, end_face_indices,
+        maximum_corridors=maximum_corridors,
+        maximum_face_transitions=maximum_face_transitions,
+        maximum_expansions=maximum_expansions,
+    )
+    if not generated["face_corridors"]:
+        return {
+            "status": "no_corridor_candidate",
+            "generation": generated,
+            "search": None,
+            "limitations": [
+                "在当前面邻接图和搜索预算内未生成可用走廊；不代表几何空间中不存在可行路径。",
+                "起点和终点必须位于其指定端部三角面内。",
+            ],
+        }
+    searched = search_tendon_surface_corridors(
+        start_point_m, end_point_m, bone_bvh, generated["face_corridors"],
+        maximum_corridors=maximum_corridors,
+        maximum_sweeps=maximum_sweeps,
+        optimization_tolerance_m=optimization_tolerance_m,
+    )
+    return {
+        "status": "generated_corridor_path_candidate",
+        "selected_candidate": searched["selected_candidate"],
+        "selected_candidate_index": searched["selected_candidate_index"],
+        "generation": generated,
+        "search": searched,
+        "search_complete": not generated["truncated"],
+        "limitations": [
+            "结果仅来自有界面邻接图搜索生成的候选走廊。",
+            "若 generation.truncated 为真，未检查的走廊可能包含更短路径。",
+            "每条走廊的路径仍是坐标下降优化候选，不是全局最短测地线证明。",
+            "未求解肌腱有限横截面、接触压力、摩擦、张力平衡、材料坐标滑移或组织变形。",
+        ],
+    }
+
+
 def classify_tendon_contact_transition(previous_contact_m, current_contact_m, *, movement_tolerance_m=1e-4):
     """按世界坐标接触点位移给出状态候选，不证明材料滑移。"""
     if isinstance(movement_tolerance_m, bool) or not isinstance(movement_tolerance_m, (int, float)):
