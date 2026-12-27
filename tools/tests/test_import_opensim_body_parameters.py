@@ -1440,6 +1440,39 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(result["derivative_wrt_coordinate"], 10.0)
         self.assertAlmostEqual(result["second_derivative_wrt_coordinate"], 8.0)
 
+    def test_piecewise_constant_function_uses_steps_and_clamps_boundaries(self):
+        function = ET.fromstring(
+            "<PiecewiseConstantFunction><x>0 1 2</x><y>4 7 9</y></PiecewiseConstantFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        below = evaluate_transform_axis(axis, {"q": -1.0})
+        left = evaluate_transform_axis(axis, {"q": 0.5})
+        knot = evaluate_transform_axis(axis, {"q": 1.0})
+        above = evaluate_transform_axis(axis, {"q": 3.0})
+        self.assertAlmostEqual(below["scalar_value"], 4.0)
+        self.assertAlmostEqual(left["scalar_value"], 4.0)
+        self.assertAlmostEqual(knot["scalar_value"], 7.0)
+        self.assertAlmostEqual(above["scalar_value"], 9.0)
+        self.assertAlmostEqual(knot["derivative_wrt_coordinate"], 0.0)
+        self.assertAlmostEqual(knot["second_derivative_wrt_coordinate"], 0.0)
+
+    def test_piecewise_constant_function_rejects_invalid_data(self):
+        invalid = (
+            "<PiecewiseConstantFunction><x>0</x><y>1</y></PiecewiseConstantFunction>",
+            "<PiecewiseConstantFunction><x>0 1</x><y>1</y></PiecewiseConstantFunction>",
+            "<PiecewiseConstantFunction><x>0 1 1</x><y>0 1 2</y></PiecewiseConstantFunction>",
+            "<PiecewiseConstantFunction><x>0 inf</x><y>0 1</y></PiecewiseConstantFunction>",
+        )
+        for xml in invalid:
+            with self.subTest(xml=xml):
+                with self.assertRaises(ValueError):
+                    parse_function_definition(ET.fromstring(xml))
+
     def test_piecewise_linear_function_interpolates_and_extrapolates(self):
         function = ET.fromstring(
             "<PiecewiseLinearFunction><x>0 1 2</x><y>0 2 3</y></PiecewiseLinearFunction>"
