@@ -407,3 +407,164 @@ def screen_nonincident_triangle_aabb_overlaps(
             "达到比较预算时结果为不确定，不得将未完成筛查解释为通过。",
         ],
     }
+
+
+def classify_point_against_surface_components(
+    surface: TriangleMeshSurface,
+    point_m,
+    *,
+    boundary_tolerance_m: float = 1e-8,
+    max_pair_checks: int = 2_000_000,
+) -> dict:
+    """在拓扑与自交审计通过后，按连通分量计算点的广义绕数。
+
+    本函数只返回逐分量分类，不推断多个分量的并集、空腔或组织包含关系。
+    对边界附近点、绕数数值不稳定点、审计未通过的网格均拒绝给出内外结论。
+    """
+    from app.ai.surface_collision import closest_point_on_surface
+
+    if not isinstance(surface, TriangleMeshSurface):
+        raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
+    if (
+        isinstance(boundary_tolerance_m, bool)
+        or not isinstance(boundary_tolerance_m, (int, float))
+        or not math.isfinite(boundary_tolerance_m)
+        or not 0.0 <= boundary_tolerance_m <= 1e-2
+    ):
+        raise SurfaceGeometryError("boundary_tolerance_m must be finite and between 0 and 1e-2")
+
+    nearest = closest_point_on_surface(surface, point_m)
+    if nearest["distance_m"] <= boundary_tolerance_m:
+        return {
+            "status": "boundary",
+            "classification": "boundary",
+            "boundary_distance_m": nearest["distance_m"],
+            "nearest_face_index": nearest["face_index"],
+            "component_results": [],
+            "limitations": [
+                "边界容差内的点不分类为内部或外部。",
+                "实体分类按连通分量分别输出，不推断分量并集或空腔语义。",
+            ],
+        }
+
+    topology = audit_closed_oriented_manifold(surface)
+    if not topology["passes_closed_oriented_manifold_check"]:
+        return {
+            "status": "ineligible",
+            "classification": "indeterminate",
+            "reason": "closed_oriented_manifold_audit_failed",
+            "topology_audit": topology,
+            "component_results": [],
+        }
+
+    intersections = audit_triangle_pair_intersections(
+        surface, max_pair_checks=max_pair_checks
+    )
+    if intersections["status"] != "no_intersections_detected_within_checked_scope":
+        return {
+            "status": "ineligible",
+            "classification": "indeterminate",
+            "reason": "self_intersection_audit_not_passed",
+            "topology_audit": topology,
+            "intersection_audit": intersections,
+            "component_results": [],
+        }
+
+    # 以共享边建立连通分量，与拓扑审计采用相同的面邻接定义。
+    edge_faces = defaultdict(list)
+    for face_index, (a, b, c) in enumerate(surface.triangles):
+        for left, right in ((a, b), (b, c), (c, a)):
+            edge_faces[tuple(sorted((left, right)))].append(face_index)
+    adjacency = [set() for _ in surface.triangles]
+    for uses in edge_faces.values():
+        if len(uses) == 2:
+            first, second = uses
+            adjacency[first].add(second)
+            adjacency[second].add(first)
+
+    components = []
+    unseen = set(range(len(surface.triangles)))
+    while unseen:
+        seed = min(unseen)
+        unseen.remove(seed)
+        queue = deque([seed])
+        faces = []
+        while queue:
+            current = queue.popleft()
+            faces.append(current)
+            for neighbor in adjacency[current]:
+                if neighbor in unseen:
+                    unseen.remove(neighbor)
+                    queue.append(neighbor)
+        components.append(sorted(faces))
+
+    point = tuple(float(value) for value in point_m)
+    component_results = []
+    for component_index, face_indices in enumerate(components):
+        solid_angle = 0.0
+        for face_index in face_indices:
+            face = surface.triangles[face_index]
+            vectors = [
+                tuple(surface.vertices_m[index][axis] - point[axis] for axis in range(3))
+                for index in face
+            ]
+            lengths = [math.sqrt(sum(value * value for value in vector)) for vector in vectors]
+            if min(lengths) <= boundary_tolerance_m:
+                return {
+                    "status": "boundary",
+                    "classification": "boundary",
+                    "boundary_distance_m": nearest["distance_m"],
+                    "nearest_face_index": nearest["face_index"],
+                    "component_results": [],
+                }
+            a, b, c = vectors
+            cross_bc = (
+                b[1] * c[2] - b[2] * c[1],
+                b[2] * c[0] - b[0] * c[2],
+                b[0] * c[1] - b[1] * c[0],
+            )
+            numerator = sum(a[axis] * cross_bc[axis] for axis in range(3))
+            denominator = (
+                lengths[0] * lengths[1] * lengths[2]
+                + sum(a[axis] * b[axis] for axis in range(3)) * lengths[2]
+                + sum(b[axis] * c[axis] for axis in range(3)) * lengths[0]
+                + sum(c[axis] * a[axis] for axis in range(3)) * lengths[1]
+            )
+            solid_angle += 2.0 * math.atan2(numerator, denominator)
+
+        winding_number = solid_angle / (4.0 * math.pi)
+        magnitude = abs(winding_number)
+        if magnitude >= 0.75:
+            classification = "inside"
+        elif magnitude <= 0.25:
+            classification = "outside"
+        else:
+            classification = "indeterminate"
+        component_results.append({
+            "component_index": component_index,
+            "face_count": len(face_indices),
+            "signed_winding_number": winding_number,
+            "classification": classification,
+        })
+
+    classifications = {item["classification"] for item in component_results}
+    overall_status = "classified_per_component" if "indeterminate" not in classifications else "indeterminate"
+    return {
+        "status": overall_status,
+        "classification": "per_component_only",
+        "boundary_distance_m": nearest["distance_m"],
+        "component_results": component_results,
+        "topology_audit": {
+            "status": topology["status"],
+            "passes_closed_oriented_manifold_check": True,
+        },
+        "intersection_audit": {
+            "status": intersections["status"],
+            "self_intersection_status": intersections["self_intersection_status"],
+        },
+        "limitations": [
+            "广义绕数按连通分量分别计算；不把多个分量自动合并为并集，也不推断嵌套分量的空腔语义。",
+            "绕数绝对值不低于 0.75 判为内部、不高于 0.25 判为外部，中间区域保守返回不确定。",
+            "结果依赖当前网格、浮点精度、边界容差和自交审计预算，不代表真实人体组织解剖正确。",
+        ],
+    }

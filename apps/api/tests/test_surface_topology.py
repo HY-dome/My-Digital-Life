@@ -242,3 +242,68 @@ def test_triangle_pair_audit_combines_broad_and_narrow_phase_budget():
     report = audit_triangle_pair_intersections(tetrahedron(), max_pair_checks=1)
     assert report["status"] == "indeterminate"
     assert report["self_intersection_status"] == "indeterminate"
+
+
+
+def test_point_classifier_uses_generalized_winding_for_tetrahedron():
+    from app.ai.surface_topology import classify_point_against_surface_components
+
+    surface = tetrahedron()
+    inside = classify_point_against_surface_components(surface, [0.1, 0.1, 0.1])
+    outside = classify_point_against_surface_components(surface, [2.0, 2.0, 2.0])
+    assert inside["status"] == "classified_per_component"
+    assert inside["component_results"][0]["classification"] == "inside"
+    assert abs(inside["component_results"][0]["signed_winding_number"]) > 0.75
+    assert outside["component_results"][0]["classification"] == "outside"
+
+
+def test_point_classifier_returns_boundary_near_surface():
+    from app.ai.surface_topology import classify_point_against_surface_components
+
+    report = classify_point_against_surface_components(
+        tetrahedron(), [0.2, 0.2, 0.0], boundary_tolerance_m=1e-8
+    )
+    assert report["status"] == "boundary"
+    assert report["classification"] == "boundary"
+
+
+def test_point_classifier_refuses_open_surface():
+    from app.ai.surface_topology import classify_point_against_surface_components
+
+    open_surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]]
+    )
+    report = classify_point_against_surface_components(open_surface, [0.2, 0.2, 0.1])
+    assert report["status"] == "ineligible"
+    assert report["reason"] == "closed_oriented_manifold_audit_failed"
+
+
+def test_point_classifier_reports_multiple_components_independently():
+    from app.ai.surface_topology import classify_point_against_surface_components
+
+    vertices = [
+        [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+        [3, 0, 0], [4, 0, 0], [3, 1, 0], [3, 0, 1],
+    ]
+    faces = [
+        [0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3],
+        [4, 6, 5], [4, 5, 7], [4, 7, 6], [5, 6, 7],
+    ]
+    surface = build_triangle_mesh_surface(vertices, faces)
+    report = classify_point_against_surface_components(surface, [0.1, 0.1, 0.1])
+    assert report["status"] == "classified_per_component"
+    assert [item["classification"] for item in report["component_results"]] == [
+        "inside", "outside"
+    ]
+
+
+def test_point_classifier_handles_reversed_global_winding():
+    from app.ai.surface_topology import classify_point_against_surface_components
+
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]],
+    )
+    report = classify_point_against_surface_components(surface, [0.1, 0.1, 0.1])
+    assert report["component_results"][0]["classification"] == "inside"
+    assert report["component_results"][0]["signed_winding_number"] < -0.75
