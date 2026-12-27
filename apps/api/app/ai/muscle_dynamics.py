@@ -471,12 +471,14 @@ def step_muscle_activation(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     excitations: dict[str, float], delta_seconds: float, commit: bool = True,
     tendon_path_overrides: dict[str, dict] | None = None,
+    current_tendon_surface_revisions: dict[str, dict] | None = None,
     tendon_path_endpoint_tolerance_m: float = 1e-4,
 ) -> dict:
     """推进肌肉激活动力学；可选消费与当前附着端点吻合的外部路径候选。
 
-    外部路径必须携带生成时的身体姿态版本；只有与本步最新姿态版本一致
-    才会被消费。路径只替换本步几何长度输入，不代表真实肌腱解剖或接触力学。
+    外部路径必须携带身体姿态、骨骼资产和几何版本；三者必须与服务端
+    为本步解析的当前版本一致。路径只替换本步几何长度输入，不代表真实
+    肌腱解剖或接触力学。
     """
     dt = _bounded_number(delta_seconds, "delta_seconds", 0.001, 0.25)
     endpoint_tolerance = _bounded_number(
@@ -484,6 +486,35 @@ def step_muscle_activation(
     )
     if tendon_path_overrides is None:
         tendon_path_overrides = {}
+    if current_tendon_surface_revisions is None:
+        current_tendon_surface_revisions = {}
+    if (
+        not isinstance(current_tendon_surface_revisions, dict)
+        or len(current_tendon_surface_revisions) > 256
+    ):
+        raise MuscleDynamicsError(
+            "current_tendon_surface_revisions must be a bounded map of muscle names to current revisions"
+        )
+    if any(
+        not isinstance(name, str) or not name or len(name) > 120
+        for name in current_tendon_surface_revisions
+    ):
+        raise MuscleDynamicsError("Current tendon surface revision keys must be non-empty muscle names")
+    for revision_pair in current_tendon_surface_revisions.values():
+        if not isinstance(revision_pair, dict):
+            raise MuscleDynamicsError("Current tendon surface revisions must include asset_revision and geometry_revision")
+        for revision_key in ("asset_revision", "geometry_revision"):
+            revision_value = revision_pair.get(revision_key)
+            if (
+                isinstance(revision_value, bool)
+                or not isinstance(revision_value, int)
+                or revision_value < 0
+            ):
+                raise MuscleDynamicsError(
+                    f"Current tendon surface {revision_key} must be a non-negative integer"
+                )
+    if set(current_tendon_surface_revisions) - set(tendon_path_overrides):
+        raise MuscleDynamicsError("Current tendon surface revisions may only be supplied for overridden muscles")
     if not isinstance(tendon_path_overrides, dict) or len(tendon_path_overrides) > 256:
         raise MuscleDynamicsError("tendon_path_overrides must be a bounded map of muscle names to path reports")
     if any(not isinstance(name, str) or not name or len(name) > 120 for name in tendon_path_overrides):
@@ -574,12 +605,38 @@ def step_muscle_activation(
                     "Tendon path override pose revision is stale: "
                     f"candidate {bound_revision}, current {latest_pose.revision}"
                 )
+            bound_asset_revision = bound_override.get("asset_revision")
+            bound_geometry_revision = bound_override.get("geometry_revision")
+            current_surface_revision = current_tendon_surface_revisions.get(profile.name)
+            if current_surface_revision is None:
+                raise MuscleDynamicsError(
+                    "Tendon path override requires server-resolved current surface revisions"
+                )
+            for revision_key, revision_value in (
+                ("asset_revision", bound_asset_revision),
+                ("geometry_revision", bound_geometry_revision),
+            ):
+                if (
+                    isinstance(revision_value, bool)
+                    or not isinstance(revision_value, int)
+                    or revision_value < 0
+                ):
+                    raise MuscleDynamicsError(
+                        f"Tendon path override {revision_key} must be a non-negative integer"
+                    )
+                if revision_value != current_surface_revision[revision_key]:
+                    raise MuscleDynamicsError(
+                        f"Tendon path override {revision_key} is stale: "
+                        f"candidate {revision_value}, current {current_surface_revision[revision_key]}"
+                    )
             path_points, tendon_path_metadata = _resolve_tendon_path_override(
                 bound_override.get("report"),
                 path_points[0], path_points[-1],
                 endpoint_tolerance_m=endpoint_tolerance,
             )
             tendon_path_metadata["body_pose_revision"] = bound_revision
+            tendon_path_metadata["asset_revision"] = bound_asset_revision
+            tendon_path_metadata["geometry_revision"] = bound_geometry_revision
         mt_length = _polyline_length(path_points)
         fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
         normalized_length = fiber_length / profile.optimal_fiber_length_m
@@ -646,6 +703,8 @@ def step_muscle_activation(
             "tendon_path_candidate_status": tendon_path_metadata["candidate_status"],
             "tendon_path_search_complete": tendon_path_metadata["search_complete"],
             "tendon_path_body_pose_revision": tendon_path_metadata["body_pose_revision"],
+            "tendon_path_asset_revision": tendon_path_metadata.get("asset_revision"),
+            "tendon_path_geometry_revision": tendon_path_metadata.get("geometry_revision"),
             "normalized_fiber_length": normalized_length,
             "fiber_velocity_m_s": fiber_velocity,
             "force_length_factor": force_length,

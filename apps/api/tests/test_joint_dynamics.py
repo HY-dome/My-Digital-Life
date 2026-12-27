@@ -871,6 +871,9 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
             rig_id=rig["rig_id"],
         ).order_by(BodyPoseRecord.revision.desc()).first()
         assert current_pose is not None
+        current_surface_revisions = {
+            "path_flexor": {"asset_revision": 3, "geometry_revision": 7}
+        }
         with pytest.raises(MuscleDynamicsError, match="pose revision is stale"):
             step_body_control(
                 db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
@@ -878,8 +881,34 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
                 delta_seconds=0.05,
                 tendon_path_overrides={"path_flexor": {
                     "body_pose_revision": current_pose.revision - 1,
+                    "asset_revision": 3, "geometry_revision": 7,
                     "report": candidate,
                 }},
+                current_tendon_surface_revisions=current_surface_revisions,
+            )
+        with pytest.raises(MuscleDynamicsError, match="asset_revision is stale"):
+            step_body_control(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"path_flexor": 1.0},
+                delta_seconds=0.05,
+                tendon_path_overrides={"path_flexor": {
+                    "body_pose_revision": current_pose.revision,
+                    "asset_revision": 2, "geometry_revision": 7,
+                    "report": candidate,
+                }},
+                current_tendon_surface_revisions=current_surface_revisions,
+            )
+        with pytest.raises(MuscleDynamicsError, match="geometry_revision is stale"):
+            step_body_control(
+                db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+                rig_id=rig["rig_id"], excitations={"path_flexor": 1.0},
+                delta_seconds=0.05,
+                tendon_path_overrides={"path_flexor": {
+                    "body_pose_revision": current_pose.revision,
+                    "asset_revision": 3, "geometry_revision": 6,
+                    "report": candidate,
+                }},
+                current_tendon_surface_revisions=current_surface_revisions,
             )
         result = step_body_control(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
@@ -887,8 +916,10 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
             delta_seconds=0.05,
             tendon_path_overrides={"path_flexor": {
                 "body_pose_revision": current_pose.revision,
+                "asset_revision": 3, "geometry_revision": 7,
                 "report": candidate,
             }},
+            current_tendon_surface_revisions=current_surface_revisions,
         )
 
     muscle = result["muscle_state"]["muscles"][0]
@@ -898,6 +929,8 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
     assert muscle["tendon_path_candidate_status"] == "continuous_surface_with_free_segments_candidate"
     assert muscle["tendon_path_search_complete"] is True
     assert muscle["tendon_path_body_pose_revision"] == current_pose.revision
+    assert muscle["tendon_path_asset_revision"] == 3
+    assert muscle["tendon_path_geometry_revision"] == 7
     assert muscle["musculotendon_length_m"] == pytest.approx(2.2, abs=1e-7)
     assert joint["applied_torque_nm"][2] == pytest.approx(muscle["torque_nm"])
     assert result["control_status"] == "sandbox_only"
