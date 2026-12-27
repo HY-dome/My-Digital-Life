@@ -120,6 +120,7 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   const activationById=new Map(dynamics.muscle_system.activation_steps.map(item=>[item.muscle_id,item.next_activation]));
   const next_activation_states=input.activation_states.map(state=>({...state,activation:activationById.get(state.muscle_id)!}));
   return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,posture_stability,recovery_step_plan,recovery_step_trajectory,
+    sliding_contact_ids:ground_contact?.contacts.filter(contact=>contact.sliding).map(contact=>contact.contact_id)??[],
     contact_torques_by_joint:[...contactTorqueByJoint.entries()].map(([joint_id,torque_newton_meters])=>({joint_id,torque_newton_meters})),
     next_segments,next_fiber_lengths,next_muscle_kinematics,next_activation_states,next_ground_contact_points,
     effective_musculotendon_lengths:muscleIds.map(muscle_id=>({muscle_id,length_m:effectiveMusculotendonLength(muscle_id),source:wrapById.has(muscle_id)?"discrete_mesh_edge_candidate":"attachment_polyline"})),
