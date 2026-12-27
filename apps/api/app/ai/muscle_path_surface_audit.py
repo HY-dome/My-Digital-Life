@@ -89,9 +89,8 @@ def audit_muscle_path_against_bone_surface(
     for segment_index, intervals in enumerate(interval_counts):
         start = points[segment_index]
         end = points[segment_index + 1]
-        first_step = 0 if segment_index == 0 else 1
         segment_minimum_sampled_distance = math.inf
-        for step in range(first_step, intervals + 1):
+        for step in range(intervals + 1):
             fraction = step / intervals
             point = tuple(start[axis] + (end[axis] - start[axis]) * fraction for axis in range(3))
             try:
@@ -103,6 +102,10 @@ def audit_muscle_path_against_bone_surface(
             distance = nearest["distance_m"]
             minimum_sampled_distance = min(minimum_sampled_distance, distance)
             segment_minimum_sampled_distance = min(segment_minimum_sampled_distance, distance)
+            # Shared polyline vertices are queried for each adjacent segment's
+            # bound, but appear only once in the public sample list.
+            if segment_index > 0 and step == 0:
+                continue
             samples.append({
                 "segment_index": segment_index,
                 "fraction": fraction,
