@@ -11,7 +11,7 @@ const base={skeleton,generalized_coordinate_order:["hip"],generalized_position_r
  end_effector_joint_id:"hand",end_effector_local_offset_m:{x:0,y:0,z:0}};
 describe("动力学状态到骨骼姿态适配",()=>{
  it("将关节状态映射到骨骼并验证世界关节轴与原点",()=>{
-  const result=projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{joint_id:"hip",parent_joint_id:"root",origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}}]});
+  const result=projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{joint_id:"hip",parent_joint_id:null,origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}}]});
   expect(result.end_effector_world_m.x).toBeCloseTo(1,8);
   expect(result.end_effector_world_m.y).toBeCloseTo(1,8);
   expect(result.dynamics_skeleton_consistency.status).toBe("consistent");
