@@ -194,8 +194,6 @@ export default function App() {
   }
 
   function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
-    mhrLatestSkeletonRef.current = skeleton;
-    if (!mhrRestSkeletonRef.current) mhrRestSkeletonRef.current = skeleton;
     const context = mhrSyncContextRef.current;
     try {
       setSkeletonAudit(auditMhrSkeleton(skeleton));
@@ -206,6 +204,8 @@ export default function App() {
       }
       return;
     }
+    mhrLatestSkeletonRef.current = skeleton;
+    if (!mhrRestSkeletonRef.current) mhrRestSkeletonRef.current = skeleton;
     if (!context || !context.enabled) return;
     mhrPendingSkeletonRef.current = skeleton;
     if (mhrSyncTimerRef.current !== null) return;
