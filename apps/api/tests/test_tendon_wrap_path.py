@@ -70,15 +70,15 @@ def test_continuous_face_corridor_optimizes_crossing_inside_shared_edge():
 
 def test_continuous_face_corridor_rejects_non_adjacent_faces_and_outside_endpoint():
     surface = build_triangle_mesh_surface(
-        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 1, 0]],
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 2, 0]],
         [[0, 1, 2], [1, 3, 2], [3, 4, 2]],
     )
     bvh = build_triangle_mesh_bvh(surface)
     from app.ai.tendon_wrap_path import build_tendon_surface_corridor_candidate
     with pytest.raises(TendonWrapPathError, match="共享且仅共享"):
-        build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [1.8, 0.8, 0], bvh, [0, 2])
+        build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [0, 2])
     with pytest.raises(TendonWrapPathError, match="不在走廊端部"):
-        build_tendon_surface_corridor_candidate([0.9, 0.9, 0], [0.9, 0.9, 0.1], bvh, [0, 1])
+        build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [0.4, 0.4, 0.1], bvh, [0, 1])
 
 
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
