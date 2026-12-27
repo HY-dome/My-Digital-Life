@@ -73,6 +73,7 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.posture_stability?.total_mass_kg).toBe(60);
     expect(result.posture_stability?.stability).toBe("inside_support_polygon");
     expect(result.posture_stability?.stability_margin_m).toBeGreaterThan(0);
+    expect(result.posture_stability?.support_polygon_world_m.every(point=>Math.abs(point.y)<1e-10)).toBe(true);
     expect(result.posture_stability?.dynamic_balance?.stability).toBe("inside_capture_region");
   });
 
