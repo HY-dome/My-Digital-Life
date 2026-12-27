@@ -160,6 +160,9 @@ def build_tendon_surface_corridor_candidate(
         bary = _triangle_barycentric(point, a, b, c)
         if bary is None or min(bary) < -1e-8 or max(bary) > 1.0 + 1e-8:
             raise TendonWrapPathError(f"{label} 不在走廊端部三角面内")
+        projected = tuple(bary[0] * a[k] + bary[1] * b[k] + bary[2] * c[k] for k in range(3))
+        if _distance(point, projected) > 1e-8:
+            raise TendonWrapPathError(f"{label} 不在走廊端部三角面平面内")
 
     edges = []
     for left_index, right_index in zip(face_corridor, face_corridor[1:]):
