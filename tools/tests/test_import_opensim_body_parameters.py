@@ -269,6 +269,24 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(coordinate["validation_issues"], [])
         self.assertEqual(structure["structure_audit"]["status"], "passed")
 
+    def test_coordinate_default_outside_valid_range_is_an_audit_error(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><PinJoint name="joint_a">
+          <socket_parent_frame>/ground</socket_parent_frame>
+          <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+          <coordinates><Coordinate name="q">
+            <default_value>1.5</default_value><range>-1 1</range>
+          </Coordinate></coordinates>
+        </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        self.assertEqual(structure["structure_audit"]["status"], "errors")
+        self.assertTrue(any("超出显式 range" in issue["detail"]
+                            for issue in structure["structure_audit"]["issues"]))
+
     def test_coordinate_invalid_range_default_and_boolean_are_audit_errors(self):
         xml = """<OpenSimDocument><Model>
         <BodySet><objects><Body name="pelvis"><mass>10</mass>
