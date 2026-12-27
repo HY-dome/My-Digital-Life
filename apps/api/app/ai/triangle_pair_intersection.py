@@ -31,7 +31,7 @@ def _length(vector):
     return math.sqrt(_dot(vector, vector))
 
 
-def _resolve_shared_feature(first, second, shared_indices, tolerance):
+def _resolve_shared_feature(first, second, shared_indices, tolerance, shared_points):
     """对共享边给出保守解析；共享点/重复面不作未经证明的通过结论。"""
     count = len(shared_indices)
     if count == 0:
@@ -51,17 +51,9 @@ def _resolve_shared_feature(first, second, shared_indices, tolerance):
 
     # 两面共享一条拓扑边。不同平面沿该公共边相交时，交集只能是
     # 两个三角形各自落在公共边上的部分；近共面情形则需比较第三点侧向。
-    shared = set(shared_indices)
-    first_ids = [i for i in range(3)]
-    del first_ids
-    edge = sorted(shared)
-    # 调用方提供的坐标数组顺序与三角形顶点索引对应；公共边端点由
-    # 坐标值识别，避免依赖三角形绕序。
-    common_points = []
-    for point in first:
-        if any(_length(_sub(point, candidate)) <= tolerance for candidate in second):
-            if not any(_length(_sub(point, old)) <= tolerance for old in common_points):
-                common_points.append(point)
+    # 直接使用拓扑共享顶点的坐标，不把空间位置偶然重合的非邻接顶点
+    # 错当作公共边端点。
+    common_points = list(shared_points)
     if len(common_points) != 2:
         return {
             "status": "indeterminate_shared_edge_identity",
@@ -244,7 +236,10 @@ def classify_triangle_pair(
             surface.triangles[second_face_index]
         )
     )
-    shared_resolution = _resolve_shared_feature(first, second, shared_vertices, tolerance)
+    shared_points = [surface.vertices_m[index] for index in shared_vertices]
+    shared_resolution = _resolve_shared_feature(
+        first, second, shared_vertices, tolerance, shared_points
+    )
     if shared_resolution["status"].startswith("indeterminate"):
         status = "indeterminate"
         reason = shared_resolution["reason"]
