@@ -28,20 +28,21 @@ describe("series-elastic tendon and fiber equilibrium",()=>{
 
   it("feeds a valid tendon path polyline length into the series-elastic solver",()=>{
     const result=solveSeriesElasticMuscleFromTendonPath(
-      {parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds},
-      {status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.15,0,0],[0.31,0,0]]},
+      base,
+      {status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.20,0,0],[0.41,0,0]]},
     );
-    expect(result.musculotendon_path_length_m).toBeCloseTo(0.31,12);
+    expect(result.musculotendon_path_length_m).toBeCloseTo(0.41,12);
+    expect(result.tendon_length_m+result.fiber_length_m*result.pennation_projection).toBeCloseTo(base.musculotendon_length_m,10);
     expect(result.tendon_path_geometry_status).toBe("continuous_face_corridor_candidate");
     expect(result.tendon_force_newtons).toBeCloseTo(result.projected_fiber_force_newtons,3);
   });
 
   it("accepts the unified corridor result and preserves incomplete-search metadata",()=>{
     const result=solveSeriesElasticMuscleFromTendonPath(
-      {parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds},
-      {status:"generated_corridor_path_candidate",search_complete:false,selected_candidate:{status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.31,0,0]]}},
+      base,
+      {status:"generated_corridor_path_candidate",search_complete:false,selected_candidate:{status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.41,0,0]]}},
     );
-    expect(result.musculotendon_path_length_m).toBeCloseTo(0.31,12);
+    expect(result.musculotendon_path_length_m).toBeCloseTo(0.41,12);
     expect(result.tendon_path_search_complete).toBe(false);
   });
 

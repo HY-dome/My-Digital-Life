@@ -81,11 +81,12 @@ export type TendonPathCandidate =
   | {status:"discrete_mesh_edge_candidate"|"continuous_face_corridor_candidate";path_points_m:readonly (readonly number[])[]}
   | {status:"generated_corridor_path_candidate";search_complete?:boolean;selected_candidate:{status:"continuous_face_corridor_candidate";path_points_m:readonly (readonly number[])[]}};
 
-/** 将已生成的肌腱路径折线长度接入串联弹性肌肉模型。
+/** 将肌腱路径几何量与串联弹性肌肉模型并列耦合。
+ * 路径长度不是整个肌腱—肌肉单元长度；总长度必须由 input.musculotendon_length_m 明确提供。
  * 只接受明确成功的几何候选；不把失败报告或缺失路径转换成默认长度。
  */
 export function solveSeriesElasticMuscleFromTendonPath(
-  input:Omit<SeriesElasticMuscleInput,"musculotendon_length_m">,
+  input:SeriesElasticMuscleInput,
   candidate:TendonPathCandidate,
 ){
   let geometry:{status:string;path_points_m:readonly (readonly number[])[]};
@@ -115,7 +116,7 @@ export function solveSeriesElasticMuscleFromTendonPath(
     pathLength+=Math.hypot(dx,dy,dz);
   }
   finiteRange(pathLength,0.001,10,"肌腱路径总长度");
-  const equilibrium=solveSeriesElasticMuscle({...input,musculotendon_length_m:pathLength});
+  const equilibrium=solveSeriesElasticMuscle(input);
   return {
     ...equilibrium,
     musculotendon_path_length_m:pathLength,
@@ -123,6 +124,7 @@ export function solveSeriesElasticMuscleFromTendonPath(
     tendon_path_search_complete:searchComplete,
     coupling_status:"geometry_length_to_series_elastic_equilibrium_candidate" as const,
     coupling_limitations:[
+      "肌腱路径长度是独立几何量，不等于整个肌腱—肌肉单元长度；求解使用调用方显式提供的 musculotendon_length_m。",
       "路径长度来自输入的离散或走廊内连续折线候选；若走廊搜索未穷尽，路径可能不是最短可行路径。",
       "该接口只传递肌腱-肌肉单元总路径长度，不传递骨面接触力、摩擦、张力分布或肌肉附着点解剖真实性。",
       "串联弹性求解仍是现有沙盒近似模型，不是经过个体校准的人体生理模型。",
