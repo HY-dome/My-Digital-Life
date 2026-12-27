@@ -1,6 +1,7 @@
 import { describe,expect,it } from "vitest";
 import { stepHumanMuscleBiomechanics } from "./human-muscle-biomechanics-runtime";
 import type { HumanMuscleBiomechanicsRuntimeInput } from "./human-muscle-biomechanics-runtime";
+import { transformBodyLocalPointToWorld } from "./human-rigid-body-transform";
 
 const parameters={maximum_isometric_force_newtons:1000,optimal_fiber_length_m:0.1,active_length_width:0.5,passive_slack_length_ratio:1.05,passive_stiffness:3,maximum_eccentric_force_ratio:1.4,eccentric_saturation_velocity_ratio:1,concentric_hill_shape:0.25,pennation_angle_radians:0.1,tendon_force_transmission:1};
 const base:HumanMuscleBiomechanicsRuntimeInput={
@@ -61,6 +62,23 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.contact_torques_by_joint[0].torque_newton_meters).toBeGreaterThan(0);
     expect(result.joint_steps[0].dynamics.applied_torque_newton_meters).toBeGreaterThan(result.muscle_system.joint_torques[0].net_torque_newton_meters);
     expect(result.next_ground_contact_points?.[0].point_world_m.y).toBeLessThan(0);
+  });
+
+
+  it("surfaces sliding ground contacts through the unified biomechanics runtime",()=>{
+    const pose=stepHumanMuscleBiomechanics(base);
+    const frame=pose.kinematics.segment_frames.find(item=>item.segment_id==="forearm")!;
+    const currentPoint=transformBodyLocalPointToWorld({x:0.3,y:-0.1,z:0},frame.position,frame.orientation);
+    const result=stepHumanMuscleBiomechanics({...base,ground_contact:{
+      parameters:{ground_point_world_m:{x:0,y:0,z:0},ground_normal_world:{x:0,y:1,z:0},
+        normal_stiffness_newtons_per_meter:10000,normal_damping_newton_seconds_per_meter:0,
+        friction_coefficient:0.6,tangential_damping_newton_seconds_per_meter:100},
+      points:[{contact_id:"sliding-foot-pad",segment_id:"forearm",local_point_m:{x:0.3,y:-0.1,z:0},
+        previous_point_world_m:{x:currentPoint.x-0.1,y:currentPoint.y,z:currentPoint.z}}]
+    }});
+    expect(result.ground_contact?.contacts[0].contact_active).toBe(true);
+    expect(result.ground_contact?.contacts[0].sliding).toBe(true);
+    expect(result.sliding_contact_ids).toEqual(["sliding-foot-pad"]);
   });
 
   it("rejects contact points attached to unknown skeleton segments",()=>{
