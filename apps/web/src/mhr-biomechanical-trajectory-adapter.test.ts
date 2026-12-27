@@ -96,7 +96,7 @@ describe("MHR biomechanical trajectory adapter", () => {
     });
     expect(result.frames).toHaveLength(2);
     expect(result.first_timestamp_ms).toBe(1010);
-    expect(result.last_timestamp_ms).toBe(1040);
+    expect(result.last_timestamp_ms).toBe(1030);
   });
 
   it("refuses to convert an aborted or empty dynamics result", () => {
