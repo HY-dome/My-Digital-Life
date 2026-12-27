@@ -102,7 +102,7 @@ def test_path_outside_clearance_passes_sampled_checks():
     assert report["continuous_clearance_status"] == "indeterminate"
     assert report["passes_continuous_clearance_check"] is False
     assert report["continuous_clearance_scope"] == "unsigned_distance_to_surface_only"
-    assert report["surface_side_status"] == "not_evaluated"
+    assert report["surface_side_status"] == "ineligible_mesh_or_intersection_audit"
     assert report["passes_nonpenetration_check"] is False
     assert report["status"] == "sandbox_geometric_audit"
     assert any("连续间隙下界" in item for item in report["limitations"])
@@ -120,7 +120,7 @@ def test_dense_sampling_proves_conservative_continuous_clearance_lower_bound():
     assert report["continuous_clearance_lower_bound_m"] == pytest.approx(0.075)
     assert report["continuous_clearance_status"] == "proven_clearance"
     assert report["passes_continuous_clearance_check"] is True
-    assert report["surface_side_status"] == "not_evaluated"
+    assert report["surface_side_status"] == "ineligible_mesh_or_intersection_audit"
     assert report["passes_nonpenetration_check"] is False
 
 
@@ -155,6 +155,10 @@ def test_path_audit_rejects_invalid_points_spacing_and_sample_budgets():
         audit_muscle_path_against_bone_surface([[0, 0, 1], [0, 0, 1]], bvh)
     with pytest.raises(MusclePathSurfaceAuditError, match="sample_spacing_m"):
         audit_muscle_path_against_bone_surface([[0, 0, 1], [1, 0, 1]], bvh, sample_spacing_m=0)
+    with pytest.raises(MusclePathSurfaceAuditError, match="max_pair_checks"):
+        audit_muscle_path_against_bone_surface(
+            [[0, 0, 1], [1, 0, 1]], bvh, max_pair_checks=0
+        )
     with pytest.raises(MusclePathSurfaceAuditError, match="20000 sample"):
         audit_muscle_path_against_bone_surface(
             [[0, 0, 1], [3, 0, 1]],
