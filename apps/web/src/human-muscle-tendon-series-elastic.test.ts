@@ -1,5 +1,5 @@
 import { describe,expect,it } from "vitest";
-import { solveSeriesElasticMuscle,type SeriesElasticMuscleInput } from "./human-muscle-tendon-series-elastic";
+import { solveSeriesElasticMuscle,solveSeriesElasticMuscleFromTendonPath,type SeriesElasticMuscleInput } from "./human-muscle-tendon-series-elastic";
 
 const base:SeriesElasticMuscleInput={
   parameters:{maximum_isometric_force_newtons:1000,optimal_fiber_length_m:0.1,active_length_width:0.5,passive_slack_length_ratio:1.05,passive_stiffness:3,maximum_eccentric_force_ratio:1.4,eccentric_saturation_velocity_ratio:1,concentric_hill_shape:0.25,pennation_angle_radians:0.1,tendon_force_transmission:1,tendon_slack_length_m:0.2,tendon_strain_at_max_isometric_force:0.05,tendon_curve_shape:3},
