@@ -33,30 +33,70 @@ def _resolve_include(root_dir: Path, current_file: Path, include_ref: str) -> Pa
 
 
 def _element_counts(root: ET.Element) -> dict[str, int]:
-    elements = list(root.iter())
-    count = Counter(element.tag for element in elements)
-    muscle_actuators = sum(
-        1 for element in elements
-        if element.tag == "muscle"
-        or (element.tag == "general" and element.attrib.get("class") == "muscle")
+    counts = Counter()
+
+    def walk(
+        element: ET.Element,
+        *,
+        in_body: bool = False,
+        in_actuator: bool = False,
+        in_tendon: bool = False,
+        in_contact: bool = False,
+        in_equality: bool = False,
+        in_keyframe: bool = False,
+    ) -> None:
+        tag = element.tag
+        body_context = in_body or tag == "body"
+        actuator_context = in_actuator or tag == "actuator"
+        tendon_context = in_tendon or tag == "tendon"
+        contact_context = in_contact or tag == "contact"
+        equality_context = in_equality or tag == "equality"
+        keyframe_context = in_keyframe or tag == "keyframe"
+
+        if tag == "body":
+            counts["bodies"] += 1
+        if body_context and tag in {"joint", "freejoint"}:
+            counts["joints"] += 1
+            counts["hinge_slide_ball_free_joint_tags" if tag == "joint" else "freejoint_tags"] += 1
+        if actuator_context and (
+            tag == "muscle" or (tag == "general" and element.attrib.get("class") == "muscle")
+        ):
+            counts["muscle_actuators"] += 1
+        if tendon_context and tag in {"spatial", "fixed"}:
+            counts["tendon_elements"] += 1
+        if tag == "geom":
+            counts["geometries"] += 1
+        if tag == "site":
+            counts["sites"] += 1
+        if tag == "mesh":
+            counts["meshes"] += 1
+        if contact_context and tag in {"exclude", "pair"}:
+            counts["contact_rules"] += 1
+        if equality_context and tag in {"weld", "connect", "joint", "tendon", "distance", "flex"}:
+            counts["equality_constraints"] += 1
+        if keyframe_context and tag == "key":
+            counts["keyframes"] += 1
+        if tag == "include":
+            counts["include_directives"] += 1
+
+        for child in element:
+            walk(
+                child,
+                in_body=body_context,
+                in_actuator=actuator_context,
+                in_tendon=tendon_context,
+                in_contact=contact_context,
+                in_equality=equality_context,
+                in_keyframe=keyframe_context,
+            )
+
+    walk(root)
+    keys = (
+        "bodies", "joints", "hinge_slide_ball_free_joint_tags", "freejoint_tags",
+        "muscle_actuators", "tendon_elements", "geometries", "sites", "meshes",
+        "contact_rules", "equality_constraints", "keyframes", "include_directives",
     )
-    return {
-        "bodies": count["body"],
-        "joints": count["joint"] + count["freejoint"],
-        "hinge_slide_ball_free_joint_tags": count["joint"],
-        "freejoint_tags": count["freejoint"],
-        "muscle_actuators": muscle_actuators,
-        "tendon_elements": count["spatial"] + count["fixed"],
-        "geometries": count["geom"],
-        "sites": count["site"],
-        "meshes": count["mesh"],
-        "contact_rules": count["exclude"] + count["pair"],
-        "equality_constraints": sum(count[tag] for tag in (
-            "weld", "connect", "joint", "tendon", "distance", "flex"
-        )),
-        "keyframes": count["key"],
-        "include_directives": count["include"],
-    }
+    return {key: int(counts[key]) for key in keys}
 
 
 def build_mjcf_manifest(model_path: str | Path) -> dict[str, Any]:
