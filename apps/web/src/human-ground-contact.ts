@@ -45,13 +45,18 @@ export function evaluateHumanGroundContacts(parameters:HumanGroundContactParamet
     const normalForce=Math.max(0,parameters.normal_stiffness_newtons_per_meter*penetration-parameters.normal_damping_newton_seconds_per_meter*normalVelocity);
     const tangentialVelocity=subtract(velocity,scale(normal,normalVelocity));
     const tangentialSpeed=Math.hypot(tangentialVelocity.x,tangentialVelocity.y,tangentialVelocity.z);
-    const frictionMagnitude=Math.min(parameters.friction_coefficient*normalForce,parameters.tangential_damping_newton_seconds_per_meter*tangentialSpeed);
+    const frictionLimit=parameters.friction_coefficient*normalForce;
+    const frictionMagnitude=Math.min(frictionLimit,parameters.tangential_damping_newton_seconds_per_meter*tangentialSpeed);
     const frictionForce=tangentialSpeed>1e-10?scale(tangentialVelocity,-frictionMagnitude/tangentialSpeed):{x:0,y:0,z:0};
+    const contactActive=penetration>0&&normalForce>0;
+    const sliding=contactActive&&tangentialSpeed>0.01;
     const normalForceVector=scale(normal,normalForce),force=add(normalForceVector,frictionForce);
     return {contact_id:point.contact_id,segment_id:point.segment_id,point_world_m:{...point.point_world_m},penetration_m:penetration,
-      point_velocity_world_m_s:velocity,normal_force_newtons:normalForce,friction_force_world_newtons:frictionForce,
-      force_world_newtons:force,contact_active:penetration>0&&normalForce>0,
-      assumptions:["地面为无限刚性平面，法线在单个时间步内固定。","法向采用线性罚函数刚度与粘性阻尼，法向力不允许拉力。","切向摩擦采用速度阻尼并由库仑上限μN截断；未求解静摩擦锥内的粘着约束。","接触点速度由相邻帧位置差分估算；首帧无历史时速度置零。"]};
+      point_velocity_world_m_s:velocity,tangential_speed_m_s:tangentialSpeed,normal_force_newtons:normalForce,
+      friction_force_world_newtons:frictionForce,friction_limit_newtons:frictionLimit,
+      friction_utilization_ratio:frictionLimit>1e-10?frictionMagnitude/frictionLimit:0,
+      force_world_newtons:force,contact_active:contactActive,sliding,
+      assumptions:["地面为无限刚性平面，法线在单个时间步内固定。","法向采用线性罚函数刚度与粘性阻尼，法向力不允许拉力。","切向摩擦采用速度阻尼并由库仑上限μN截断；未求解静摩擦锥内的粘着约束。","滑动标记表示接触点切向速度超过0.01米/秒的运动学观测，不代表已求解真实粘滑转换。","接触点速度由相邻帧位置差分估算；首帧无历史时速度置零。"]};
   });
   const total=contacts.reduce((sum,item)=>add(sum,item.force_world_newtons),{x:0,y:0,z:0});
   return {contacts,total_ground_reaction_force_world_newtons:total,model_status:"sandbox_estimate" as const,
