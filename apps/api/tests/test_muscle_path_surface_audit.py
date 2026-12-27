@@ -77,7 +77,7 @@ def test_path_audit_rejects_invalid_points_spacing_and_sample_budgets():
         audit_muscle_path_against_bone_surface([[0, 0, 1], [1, 0, 1]], bvh, sample_spacing_m=0)
     with pytest.raises(MusclePathSurfaceAuditError, match="20000 sample"):
         audit_muscle_path_against_bone_surface(
-            [[0, 0, 1], [1, 0, 1]],
+            [[0, 0, 1], [3, 0, 1]],
             bvh,
             sample_spacing_m=0.0001,
         )
