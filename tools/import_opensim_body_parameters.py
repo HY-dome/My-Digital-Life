@@ -498,6 +498,89 @@ def compose_opensim_spatial_transform(
     }
 
 
+def _multiply_homogeneous_transforms(
+    left: list[list[float]], right: list[list[float]]
+) -> list[list[float]]:
+    return [
+        [sum(left[row][k] * right[k][column] for k in range(4)) for column in range(4)]
+        for row in range(4)
+    ]
+
+
+def _validate_rigid_homogeneous_transform(matrix: Any, field: str) -> list[list[float]]:
+    if (not isinstance(matrix, list) or len(matrix) != 4
+            or any(not isinstance(row, list) or len(row) != 4 for row in matrix)):
+        raise ValueError(f"{field} 必须是 4×4 矩阵")
+    result = [[float(value) for value in row] for row in matrix]
+    if not all(math.isfinite(value) for row in result for value in row):
+        raise ValueError(f"{field} 包含非有限数值")
+    if any(abs(result[3][index] - expected) > 1e-9
+           for index, expected in enumerate([0.0, 0.0, 0.0, 1.0])):
+        raise ValueError(f"{field} 的齐次矩阵末行非法")
+    rotation = [row[:3] for row in result[:3]]
+    for i in range(3):
+        for j in range(3):
+            dot_value = sum(rotation[k][i] * rotation[k][j] for k in range(3))
+            expected = 1.0 if i == j else 0.0
+            if abs(dot_value - expected) > 1e-6:
+                raise ValueError(f"{field} 的旋转部分不是正交矩阵")
+    determinant = (
+        rotation[0][0] * (rotation[1][1]*rotation[2][2] - rotation[1][2]*rotation[2][1])
+        - rotation[0][1] * (rotation[1][0]*rotation[2][2] - rotation[1][2]*rotation[2][0])
+        + rotation[0][2] * (rotation[1][0]*rotation[2][1] - rotation[1][1]*rotation[2][0])
+    )
+    if abs(determinant - 1.0) > 1e-6:
+        raise ValueError(f"{field} 的旋转部分行列式必须为 +1")
+    return result
+
+
+def _invert_rigid_homogeneous_transform(matrix: list[list[float]]) -> list[list[float]]:
+    rotation = [row[:3] for row in matrix[:3]]
+    translation = [matrix[row][3] for row in range(3)]
+    inverse_rotation = [[rotation[column][row] for column in range(3)] for row in range(3)]
+    inverse_translation = [
+        -sum(inverse_rotation[row][column] * translation[column] for column in range(3))
+        for row in range(3)
+    ]
+    return [
+        [*inverse_rotation[0], inverse_translation[0]],
+        [*inverse_rotation[1], inverse_translation[1]],
+        [*inverse_rotation[2], inverse_translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+
+
+def compose_opensim_joint_frame_transform(
+    parent_body_to_joint_frame: list[list[float]],
+    joint_transform: dict[str, Any],
+    child_body_to_joint_frame: list[list[float]],
+    reverse: bool = False,
+) -> dict[str, Any]:
+    """Compose X_PB = X_PF * X_FM * inverse(X_BM) for a forward joint."""
+    if reverse:
+        raise ValueError("reverse=true 的关节树方向尚未实现；拒绝按 forward 公式猜测")
+    x_pf = _validate_rigid_homogeneous_transform(
+        parent_body_to_joint_frame, "parent_body_to_joint_frame"
+    )
+    x_bm = _validate_rigid_homogeneous_transform(
+        child_body_to_joint_frame, "child_body_to_joint_frame"
+    )
+    x_fm = _validate_rigid_homogeneous_transform(
+        joint_transform.get("homogeneous_matrix_4x4"), "joint_transform"
+    )
+    x_pb = _multiply_homogeneous_transforms(
+        _multiply_homogeneous_transforms(x_pf, x_fm),
+        _invert_rigid_homogeneous_transform(x_bm),
+    )
+    return {
+        "body_transform_parent_to_child": x_pb,
+        "composition": "X_PB = X_PF * X_FM * inverse(X_BM)",
+        "reverse": False,
+        "execution": "forward_joint_frame_composition",
+        "world_fk": "not_computed",
+    }
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
