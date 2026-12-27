@@ -416,6 +416,88 @@ def evaluate_spatial_transform_axes(
     }
 
 
+def _multiply_rotation_matrices(left: list[list[float]], right: list[list[float]]) -> list[list[float]]:
+    return [
+        [sum(left[row][k] * right[k][column] for k in range(3)) for column in range(3)]
+        for row in range(3)
+    ]
+
+
+def _axis_angle_rotation(axis: list[float], angle: float) -> list[list[float]]:
+    """Rodrigues active rotation matrix for a unit axis and radian angle."""
+    x, y, z = axis
+    c = math.cos(angle)
+    sine = math.sin(angle)
+    one_minus_c = 1.0 - c
+    return [
+        [c + x*x*one_minus_c, x*y*one_minus_c - z*sine, x*z*one_minus_c + y*sine],
+        [y*x*one_minus_c + z*sine, c + y*y*one_minus_c, y*z*one_minus_c - x*sine],
+        [z*x*one_minus_c - y*sine, z*y*one_minus_c + x*sine, c + z*z*one_minus_c],
+    ]
+
+
+def compose_opensim_spatial_transform(
+    evaluated: dict[str, Any]
+) -> dict[str, Any]:
+    """Compose OpenSim FunctionBased X_FM: R1*R2*R3 and fixed-axis translation sum."""
+    axes = evaluated.get("axes")
+    expected = ["rotation1", "rotation2", "rotation3",
+                "translation1", "translation2", "translation3"]
+    if not isinstance(axes, list) or len(axes) != 6:
+        raise ValueError("SpatialTransform 必须包含六个已求值轴")
+    if [axis.get("axis_name") for axis in axes] != expected:
+        raise ValueError("SpatialTransform 六轴顺序不正确")
+    rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    translation = [0.0, 0.0, 0.0]
+    for index in range(3):
+        axis = axes[index]
+        vector = axis.get("axis_vector")
+        angle = axis.get("scalar_value")
+        if (not isinstance(vector, list) or len(vector) != 3
+                or not all(math.isfinite(float(value)) for value in vector)
+                or not math.isfinite(float(angle))):
+            raise ValueError(f"{expected[index]} 轴向或角度非法")
+        norm = math.sqrt(sum(float(value) ** 2 for value in vector))
+        if abs(norm - 1.0) > 1e-6:
+            raise ValueError(f"{expected[index]} 轴向必须为单位向量")
+        rotation = _multiply_rotation_matrices(
+            rotation, _axis_angle_rotation([float(value) for value in vector], float(angle))
+        )
+    for index in range(3, 6):
+        axis = axes[index]
+        vector = axis.get("axis_vector")
+        distance = axis.get("scalar_value")
+        if (not isinstance(vector, list) or len(vector) != 3
+                or not all(math.isfinite(float(value)) for value in vector)
+                or not math.isfinite(float(distance))):
+            raise ValueError(f"{expected[index]} 轴向或位移非法")
+        norm = math.sqrt(sum(float(value) ** 2 for value in vector))
+        if abs(norm - 1.0) > 1e-6:
+            raise ValueError(f"{expected[index]} 轴向必须为单位向量")
+        for component in range(3):
+            translation[component] += float(vector[component]) * float(distance)
+    matrix = [
+        [*rotation[0], translation[0]],
+        [*rotation[1], translation[1]],
+        [*rotation[2], translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    if not all(math.isfinite(value) for row in matrix for value in row):
+        raise ValueError("SpatialTransform 组合结果包含非有限数值")
+    return {
+        "rotation_matrix_3x3": rotation,
+        "translation_vector": translation,
+        "homogeneous_matrix_4x4": matrix,
+        "transform_convention": "X_FM",
+        "rotation_composition": "R1 * R2 * R3",
+        "translation_composition": "sum(axis_i * scalar_i) in fixed F axes",
+        "source_semantics": "Simbody MobilizedBody::FunctionBased",
+        "execution": "composed_spatial_transform_only",
+        "frame_offsets_applied": False,
+        "reverse_applied": False,
+    }
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
