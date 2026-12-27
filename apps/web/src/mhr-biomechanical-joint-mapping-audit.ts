@@ -20,6 +20,8 @@ export type MhrBiomechanicalJointMapping = {
   minimumAngleRadians: number;
   maximumAngleRadians: number;
   coordinateFrame: "source_joint_local";
+  /** Rotation taking source-joint local vectors into target MHR-joint local basis (XYZW). */
+  sourceToTargetBasis: [number, number, number, number];
   evidence: MhrJointMappingEvidence;
   validationStatus: "pending" | "passed" | "failed";
   validationNotes?: string[];
@@ -174,6 +176,11 @@ export function auditMhrBiomechanicalJointMappings(input: {
     if (mapping.coordinateFrame !== "source_joint_local") {
       add("COORDINATE_FRAME_UNSUPPORTED", "必须明确声明旋转轴位于源关节局部坐标系", index);
     }
+    const basis = mapping.sourceToTargetBasis;
+    if (!Array.isArray(basis) || basis.length !== 4 || !basis.every(value => typeof value === "number" && finite(value)) ||
+        Math.hypot(...basis) < 1e-8 || Math.abs(Math.hypot(...basis) - 1) > 1e-3) {
+      add("BASIS_TRANSFORM_INVALID", "源关节局部坐标到 MHR 目标关节局部坐标的四元数必须有限、非零且归一化", index);
+    }
 
     if (typeof sourceId === "string" && sourceById.has(sourceId) &&
         typeof targetName === "string" && targetNames.has(targetName)) {
@@ -210,7 +217,7 @@ export function auditMhrBiomechanicalJointMappings(input: {
     ["SOURCE_SKELETON_EMPTY", "MHR_RIG_INVALID", "MAPPINGS_INVALID", "SOURCE_JOINT_ID_INVALID",
       "TARGET_JOINT_INVALID", "TARGET_PARENT_INVALID", "TARGET_ROOT_INVALID", "TARGET_HIERARCHY_CYCLE", "SOURCE_HIERARCHY_INVALID", "MAPPING_PARENT_MISMATCH", "SOURCE_JOINT_NOT_FOUND", "SOURCE_JOINT_DUPLICATED",
       "TARGET_JOINT_NOT_FOUND", "TARGET_JOINT_DUPLICATED", "AXIS_INVALID",
-      "ANGLE_LIMITS_INVALID", "COORDINATE_FRAME_UNSUPPORTED"].includes(issue.code));
+      "ANGLE_LIMITS_INVALID", "COORDINATE_FRAME_UNSUPPORTED", "BASIS_TRANSFORM_INVALID"].includes(issue.code));
   const status = hasStructuralError ? "invalid" : issues.length > 0 || verifiedMappingCount === 0 ? "incomplete" : "ready";
 
   return {
