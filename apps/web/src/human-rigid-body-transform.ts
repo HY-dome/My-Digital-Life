@@ -19,9 +19,11 @@ function rotationMatrix(input: Quaternion): Matrix3 {
 function matrixTensor(i: SymmetricInertiaTensor): Matrix3 {
   const values=[i.xx,i.xy,i.xz,i.yy,i.yz,i.zz];
   if (values.some(v=>!Number.isFinite(v)||Math.abs(v)>1e8)) throw new Error("局部惯性张量必须是有限且有界的数值");
+  const scale=Math.max(...values.map(v=>Math.abs(v)));
   const det2=i.xx*i.yy-i.xy*i.xy;
   const det3=i.xx*(i.yy*i.zz-i.yz*i.yz)-i.xy*(i.xy*i.zz-i.xz*i.yz)+i.xz*(i.xy*i.yz-i.xz*i.yy);
-  if (i.xx<=0||det2<=1e-12||det3<=1e-12) throw new Error("局部惯性张量必须对称正定");
+  if (scale<=0||i.xx<=scale*1e-12||det2<=scale*scale*1e-12||det3<=scale*scale*scale*1e-12)
+    throw new Error("局部惯性张量必须对称正定");
   return [[i.xx,i.xy,i.xz],[i.xy,i.yy,i.yz],[i.xz,i.yz,i.zz]];
 }
 function transpose(m: Matrix3): Matrix3 { return [[m[0][0],m[1][0],m[2][0]],[m[0][1],m[1][1],m[2][1]],[m[0][2],m[1][2],m[2][2]]]; }
