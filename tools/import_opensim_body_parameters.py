@@ -451,9 +451,8 @@ def _calculate_simm_spline_coefficients(
 
     c[n - 1] /= b[n - 1]
     for j in range(n - 1):
-        i = n - 2 - j - 1
-        if i >= 0:
-            c[i] = (c[i] - d[i] * c[i + 1]) / b[i]
+        i = n - 2 - j
+        c[i] = (c[i] - d[i] * c[i + 1]) / b[i]
 
     b[n - 1] = (
         (y_values[n - 1] - y_values[n - 2]) / d[n - 2]
