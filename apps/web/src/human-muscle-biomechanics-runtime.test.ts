@@ -30,6 +30,18 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
     expect(result.next_activation_states[0].activation).toBeGreaterThan(0);
   });
 
+  it("uses an explicitly supplied discrete wrap candidate length in series elasticity and joint pose conditions",()=>{
+    const result=stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0.33}]});
+    expect(result.effective_musculotendon_lengths).toEqual([{muscle_id:"biceps",length_m:0.33,source:"discrete_mesh_edge_candidate"}]);
+    expect(result.muscle_system.series_elastic_solutions[0].tendon_length_m+result.muscle_system.series_elastic_solutions[0].fiber_length_m*result.muscle_system.series_elastic_solutions[0].pennation_projection).toBeCloseTo(0.33,8);
+  });
+  it("rejects unsupported, invalid, duplicate, and unknown wrap candidates",()=>{
+    expect(()=>stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"continuous_geodesic",path_length_m:0.33}]})).toThrow(/状态不可用于长度耦合/);
+    expect(()=>stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0}]})).toThrow(/长度无效/);
+    expect(()=>stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0.33},{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0.34}]})).toThrow(/不能为空或重复/);
+    expect(()=>stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"unknown",status:"discrete_mesh_edge_candidate",path_length_m:0.33}]})).toThrow(/未知肌肉/);
+  });
+
   it("carries all next-step states forward and updates muscle geometry",()=>{
     const first=stepHumanMuscleBiomechanics(base);
     const second=stepHumanMuscleBiomechanics({...base,segments:first.next_segments,previous_muscle_kinematics:first.next_muscle_kinematics,previous_fiber_lengths:first.next_fiber_lengths,activation_states:first.next_activation_states,joint_runtime:[{...base.joint_runtime[0],state:first.joint_steps[0].dynamics.next_state}]});

@@ -15,6 +15,7 @@ export type HumanMuscleBiomechanicsRuntimeInput=BaseMuscleInput & {
   previous_muscle_kinematics:MuscleKinematicsPreviousState[];
   previous_fiber_lengths:Array<{muscle_id:string;fiber_length_m:number}>;
   tendon_parameters:Array<{muscle_id:string;tendon_slack_length_m:number;tendon_strain_at_max_isometric_force:number;tendon_curve_shape:number}>;
+  tendon_wrap_path_candidates?:Array<{muscle_id:string;status:string;path_length_m:number}>;
   joint_runtime:JointRuntime;
   joint_angle_bindings:Array<{joint_id:string;segment_id:string}>;
   body_mass_properties?:SegmentMassProperty[];
@@ -39,16 +40,31 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   for(const binding of input.joint_angle_bindings){const segment=input.segments.find(item=>item.segment_id===binding.segment_id);if(!segment||segment.parent_segment_id===null||!Number.isFinite(segment.joint_angle_radians))throw new Error(`关节角度绑定指向无效子骨骼段：${binding.segment_id}`);}
   const kinematics=evaluateMuscleKinematics(input.segments,input.attachments,input.previous_muscle_kinematics,input.elapsed_seconds);
   const geometryById=new Map(kinematics.muscles.map(item=>[item.muscle_id,item]));
+  const wrapCandidates=input.tendon_wrap_path_candidates??[];
+  const wrapById=new Map(wrapCandidates.map(item=>[item.muscle_id,item]));
+  if(wrapById.size!==wrapCandidates.length||wrapCandidates.some(item=>!item.muscle_id.trim()))throw new Error("肌腱绕骨候选标识不能为空或重复");
+  if(wrapCandidates.some(item=>!muscleIds.includes(item.muscle_id)))throw new Error("肌腱绕骨候选引用了未知肌肉");
+  for(const candidate of wrapCandidates){
+    if(candidate.status!=="discrete_mesh_edge_candidate")throw new Error(`肌腱绕骨候选状态不可用于长度耦合：${candidate.muscle_id}`);
+    if(!Number.isFinite(candidate.path_length_m)||candidate.path_length_m<=0||candidate.path_length_m>10)throw new Error(`肌腱绕骨候选长度无效：${candidate.muscle_id}`);
+  }
+  const effectiveMusculotendonLength=(muscleId:string)=>{
+    const candidate=wrapById.get(muscleId);
+    if(candidate)return candidate.path_length_m;
+    const geometry=geometryById.get(muscleId);
+    if(!geometry||!Number.isFinite(geometry.musculotendon_length_m)||geometry.musculotendon_length_m<=0)throw new Error(`肌肉姿态缺少有效肌腱长度：${muscleId}`);
+    return geometry.musculotendon_length_m;
+  };
   const joint_pose_conditions=input.joint_angle_bindings.map(binding=>{
     const segment=input.segments.find(item=>item.segment_id===binding.segment_id);
     if(!segment||!Number.isFinite(segment.joint_angle_radians)) throw new Error(`关节姿态缺少有效角度：${binding.joint_id}`);
     const musculotendon_length_by_muscle_m:Record<string,number>={};
-    for(const muscleId of muscleIds){const geometry=geometryById.get(muscleId);if(!geometry||!Number.isFinite(geometry.musculotendon_length_m)||geometry.musculotendon_length_m<=0)throw new Error(`肌肉姿态缺少有效肌腱长度：${muscleId}`);musculotendon_length_by_muscle_m[muscleId]=geometry.musculotendon_length_m;}
+    for(const muscleId of muscleIds){musculotendon_length_by_muscle_m[muscleId]=effectiveMusculotendonLength(muscleId);}
     return {joint_id:binding.joint_id,pose:{joint_angle_radians:segment.joint_angle_radians!,musculotendon_length_by_muscle_m}};
   });
   const fiberById=new Map(input.previous_fiber_lengths.map(item=>[item.muscle_id,item.fiber_length_m]));
   const tendonById=new Map(input.tendon_parameters.map(item=>[item.muscle_id,item]));
-  const series_elastic_geometry=muscleIds.map(muscle_id=>{const geometry=geometryById.get(muscle_id),fiberLength=fiberById.get(muscle_id),tendon=tendonById.get(muscle_id);if(!geometry||fiberLength===undefined||!tendon)throw new Error(`肌肉串联弹性输入不完整：${muscle_id}`);return {muscle_id,musculotendon_length_m:geometry.musculotendon_length_m,previous_fiber_length_m:fiberLength,tendon_slack_length_m:tendon.tendon_slack_length_m,tendon_strain_at_max_isometric_force:tendon.tendon_strain_at_max_isometric_force,tendon_curve_shape:tendon.tendon_curve_shape};});
+  const series_elastic_geometry=muscleIds.map(muscle_id=>{const geometry=geometryById.get(muscle_id),fiberLength=fiberById.get(muscle_id),tendon=tendonById.get(muscle_id);if(!geometry||fiberLength===undefined||!tendon)throw new Error(`肌肉串联弹性输入不完整：${muscle_id}`);return {muscle_id,musculotendon_length_m:effectiveMusculotendonLength(muscle_id),previous_fiber_length_m:fiberLength,tendon_slack_length_m:tendon.tendon_slack_length_m,tendon_strain_at_max_isometric_force:tendon.tendon_strain_at_max_isometric_force,tendon_curve_shape:tendon.tendon_curve_shape};});
   let ground_contact:ReturnType<typeof evaluateHumanGroundContacts>|undefined;
   let next_ground_contact_points:Array<{contact_id:string;segment_id:string;point_world_m:Vector3}>|undefined;
   const contactTorqueByJoint=new Map<string,number>();
@@ -106,10 +122,12 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
   return {kinematics,muscle_system:dynamics.muscle_system,joint_steps:dynamics.joint_steps,ground_contact,posture_stability,recovery_step_plan,recovery_step_trajectory,
     contact_torques_by_joint:[...contactTorqueByJoint.entries()].map(([joint_id,torque_newton_meters])=>({joint_id,torque_newton_meters})),
     next_segments,next_fiber_lengths,next_muscle_kinematics,next_activation_states,next_ground_contact_points,
+    effective_musculotendon_lengths:muscleIds.map(muscle_id=>({muscle_id,length_m:effectiveMusculotendonLength(muscle_id),source:wrapById.has(muscle_id)?"discrete_mesh_edge_candidate":"attachment_polyline"})),
     model_status:"sandbox_estimate" as const,
     assumptions:["单步顺序为当前骨骼姿态运动学、肌腱-肌纤维串联弹性求解、Hill肌力、审核力臂净力矩和单自由度关节积分。",
       "输出的next_segments、next_fiber_lengths、next_muscle_kinematics和next_activation_states必须作为下一步状态输入，形成显式离散闭环。",
       "关节积分发生在当前姿态几何求解之后，因此新关节角度在下一模拟步进入肌肉长度计算；这是显式时间步而非隐式耦合求解。",
+      "调用方可提供离散肌腱绕骨候选长度覆盖附着点折线长度，并用于串联弹性平衡和关节姿态长度条件；候选仍非连续曲面解或真实解剖路径，需由上游逐帧重新计算并审查。",
       "可选地面接触使用平面罚函数模型，并将接触力通过关节轴与关节中心的力矩投影加入对应关节外力矩；可选质量属性计算全身质心与支撑多边形静态稳定裕度；显式提供质心速度时可计算线性倒立摆捕获点估计；仅在捕获点越界且调用方提供明确支撑侧与双脚位置时生成限幅恢复迈步计划；若同时提供轨迹参数，则生成带位置和速度采样的摆脚轨迹。计划与轨迹均不执行。尚无全身多体惯性耦合、骨段平移自由度、足底压力分布、肌肉绕骨包裹、腱膜粘弹性、感觉神经反馈或人体个体校准。",
       "仅限数值沙盒研究，禁止直接控制现实人体、外骨骼或医疗设备。"]};
 }
