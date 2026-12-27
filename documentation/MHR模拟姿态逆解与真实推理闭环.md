@@ -146,3 +146,20 @@ python tools\export_glb_rig_reference.py --input apps\web\public\assets\human\hu
 接下来优先使用 MHR 原生 rig 完成模拟骨架适配和单帧 round-trip，不等待外部 GLB；同时并行建立经过来源标注的关节/刚体/肌肉参数配置。若未来需要更换人体模型，再单独走 GLB 源骨架与跨模型映射审核流程。
 
 另外，适配器已补充 `mhrGlobalSkeletonToRigSkeleton` 与 `createMhrNativeSimulationSkeletonFromGlobal`：可直接消费 MHR runtime 的全局骨架响应，调用既有 global→local 变换，再转换成模拟器骨架。这样后续主界面可以从 MHR 视口发布的骨架帧构建同坐标系的本地 rig，不必依赖手工复制本机导出 JSON。该转换仍要求真实 MHR skeleton 满足 127 关节契约，并拒绝动力学骨架当前无法表达的非单位缩放。
+
+
+## MHR 204 姿态参数的旋转坐标审计（2026-12-27 新增）
+
+MHR runtime 的 `runtime_metadata` 从上游资产 `parameter_transform` 提取 204 个姿态参数对 127×7 局部变换通道的线性影响。七通道顺序是平移 XYZ、Euler 旋转 XYZ、log2 uniform scale。上游代码明确指出这些系数是 transform-channel influences，不是关节角。
+
+新增 `mhr-pose-rotation-coordinate-audit.ts`，对全部 204 个参数进行保守分类：
+
+- 单参数→单关节→单 Euler 旋转通道：列为模型局部坐标候选，并保留通道、轴基向量、变换系数和资产范围。
+- 同时影响多个关节：标记为耦合参数。
+- 同时影响多个变换通道：标记为混合通道。
+- 仅平移/比例：不视为旋转坐标。
+- 没有关节影响：单独标记。
+
+**所有结果均固定 `dynamics_actuator_ready=false`。** Euler 通道的局部基向量不是经生物力学验证的解剖转轴；参数单位、Euler 组合顺序、姿态依赖轴方向、关节生理限位和力学自由度仍需额外验证。即使参数单独影响一个 MHR 关节，也不能直接把它投入现有固定世界轴旋转关节动力学。
+
+新增测试覆盖单通道候选、多关节耦合、平移/比例、混合通道、无有限资产范围和非法参数元数据。此审计为后续筛选模型坐标与建立人工审核清单提供数据基础，不宣称已完成真实人体执行器辨识。
