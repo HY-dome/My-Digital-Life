@@ -199,11 +199,20 @@ def validate_spatial_transform_layout(axes: list[dict[str, Any]]) -> dict[str, A
                 "translation1", "translation2", "translation3"]
     names = [axis.get("name") for axis in axes]
     issues: list[dict[str, str]] = []
+    default_vectors = {
+        "rotation1": [1.0, 0.0, 0.0], "rotation2": [0.0, 1.0, 0.0],
+        "rotation3": [0.0, 0.0, 1.0], "translation1": [1.0, 0.0, 0.0],
+        "translation2": [0.0, 1.0, 0.0], "translation3": [0.0, 0.0, 1.0],
+    }
+    defaulted_axes = []
     for name in expected:
         count = names.count(name)
         if count == 0:
-            issues.append({"severity": "error", "code": "spatial_axis_missing",
-                           "axis": name, "detail": f"缺少 TransformAxis {name}"})
+            defaulted_axes.append({
+                "name": name, "axis": default_vectors[name],
+                "function": {"type": "Constant", "value": 0.0},
+                "origin": "opensim_constructor_default",
+            })
         elif count > 1:
             issues.append({"severity": "error", "code": "spatial_axis_duplicate",
                            "axis": name, "detail": f"TransformAxis {name} 重复 {count} 次"})
@@ -230,6 +239,8 @@ def validate_spatial_transform_layout(axes: list[dict[str, Any]]) -> dict[str, A
     return {
         "expected_axis_order": expected,
         "actual_axis_order": names,
+        "defaulted_axes": defaulted_axes,
+        "effective_axis_order": expected,
         "status": "errors" if any(item["severity"] == "error" for item in issues) else
                   "warnings" if issues else "passed",
         "issues": issues,
