@@ -98,3 +98,5 @@ python tools/export_mhr_retarget_reference.py --base-url http://127.0.0.1:8892 -
 5. 输出原始 `metadata.json`、原始 `neutral-deform.json`、转换后的 `mhr-rest-rig.json` 和带 SHA-256 的 `export-report.json`。
 
 导出文件只写入用户指定目录，不会进入 Git 索引或上传模型资产。生成的 `mhr-rest-rig.json` 仅是 MHR 自身中性骨架，不包含任何模拟器到 MHR 的解剖映射。候选映射仍须结合实际关节名称、层级、坐标基和人工审查另行建立。
+
+导出脚本还会将 metadata 中的 127 关节层级与 neutral deform 返回的 127 关节逐项交叉核对（索引、名称、父索引），并单独输出 `mhr-joint-hierarchy.json`。任何一处不一致都会终止导出，避免把元数据中的关节顺序与真实推理骨架错配。
