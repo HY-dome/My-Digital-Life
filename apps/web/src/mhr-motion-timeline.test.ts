@@ -313,3 +313,42 @@ describe("MHR motion timeline", () => {
   });
 
 });
+
+  it("restarts a completed clip from its beginning and completes each run once", async () => {
+    let now = 0;
+    const callbacks: Array<(timestamp: number) => void> = [];
+    const scheduler: MhrMotionScheduler = {
+      now: () => now,
+      requestFrame: (next) => { callbacks.push(next); return callbacks.length; },
+      cancelFrame: () => { callbacks.length = 0; }
+    };
+    const appliedTimes: number[] = [];
+    const onComplete = vi.fn();
+    const playback = new MhrMotionPlaybackController(
+      clip,
+      async (sample) => { appliedTimes.push(sample.timeMs); },
+      scheduler,
+      { onComplete }
+    );
+
+    expect(playback.play()).toBe(true);
+    now = clip.durationMs;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(appliedTimes).toEqual([clip.durationMs]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(playback.state).toBe("stopped");
+    expect(playback.elapsedMs).toBe(clip.durationMs);
+
+    expect(playback.play()).toBe(true);
+    expect(playback.elapsedMs).toBe(0);
+    now += 80;
+    callbacks.shift()?.(now);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(appliedTimes).toEqual([clip.durationMs, 80]);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    playback.stop();
+  });
+
