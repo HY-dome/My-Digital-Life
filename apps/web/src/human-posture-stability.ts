@@ -73,6 +73,11 @@ export function evaluateHumanPostureStability(input:{
     if(Math.abs(signedDistance)>1e-4)throw new Error("足底支撑点必须位于同一地面平面，偏离不得超过0.1毫米");
     return to2(point.point_world_m);
   }));
+  const polygonScale=polygon.length>0?Math.hypot(
+    Math.max(...polygon.map(point=>point.x))-Math.min(...polygon.map(point=>point.x)),
+    Math.max(...polygon.map(point=>point.y))-Math.min(...polygon.map(point=>point.y))
+  ):0;
+  const marginTolerance=Math.max(polygonScale*1e-9,Number.EPSILON*polygonScale*32);
   const projected2=to2(projected);
   const supportPolygonWorld=polygon.map(p=>add(origin,add(scale(u,p.x),scale(v,p.y))));
   const marginFor=(point:Point2)=>{let margin=Infinity;for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],length=Math.hypot(b.x-a.x,b.y-a.y);margin=Math.min(margin,cross2(a,b,point)/length);}return margin;};
@@ -91,7 +96,7 @@ export function evaluateHumanPostureStability(input:{
       const naturalFrequency=Math.sqrt(gravityMagnitude/comHeight);
       const capturePoint=add(projected,scale(tangentialVelocity,1/naturalFrequency));
       const captureMargin=marginFor(to2(capturePoint));
-      dynamic_balance={capture_point_world_m:capturePoint,capture_point_margin_m:captureMargin,stability:captureMargin>=-1e-9?"inside_capture_region":"outside_capture_region",natural_frequency_rad_s:naturalFrequency,model:"linear_inverted_pendulum"};
+      dynamic_balance={capture_point_world_m:capturePoint,capture_point_margin_m:captureMargin,stability:captureMargin>=-marginTolerance?"inside_capture_region":"outside_capture_region",natural_frequency_rad_s:naturalFrequency,model:"linear_inverted_pendulum"};
     }
   }
   if(polygon.length<3){
@@ -107,6 +112,6 @@ export function evaluateHumanPostureStability(input:{
   }
   return {total_mass_kg:totalMass,center_of_mass_world_m:centerOfMass,projected_center_of_mass_world_m:projected,
     support_polygon_world_m:polygon.map(p=>add(origin,add(scale(u,p.x),scale(v,p.y)))),
-    stability_margin_m:margin,stability:margin>=-1e-9?"inside_support_polygon" as const:"outside_support_polygon" as const,dynamic_balance,
+    stability_margin_m:margin,stability:margin>=-marginTolerance?"inside_support_polygon" as const:"outside_support_polygon" as const,dynamic_balance,
     assumptions:["稳定裕度为质心重力线投影到支撑多边形边界的最小有符号距离；正值在内，负值在外。","静态稳定裕度是几何判据；可选动态捕获点使用线性倒立摆近似，不包含角动量、可变质心高度、支撑切换延迟或多接触动力学。","集中质量与局部质心必须来自可追溯人体测量或明确标记的假设参数。","该估计不包含全身多体动力学、肌肉控制闭环或真实人体校准，仅用于数值沙盒。"]};
 }
