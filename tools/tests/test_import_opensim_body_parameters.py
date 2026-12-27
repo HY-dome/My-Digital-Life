@@ -1423,6 +1423,52 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_function_definition(ET.fromstring(xml))
 
+    def test_piecewise_linear_function_interpolates_and_extrapolates(self):
+        function = ET.fromstring(
+            "<PiecewiseLinearFunction><x>0 1 2</x><y>0 2 3</y></PiecewiseLinearFunction>"
+        )
+        definition = parse_function_definition(function)
+        axis = {
+            "name": "translation1",
+            "function_definition": definition,
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        middle = evaluate_transform_axis(axis, {"q": 1.5})
+        below = evaluate_transform_axis(axis, {"q": -1.0})
+        above = evaluate_transform_axis(axis, {"q": 3.0})
+        self.assertAlmostEqual(middle["scalar_value"], 2.5)
+        self.assertAlmostEqual(middle["derivative_wrt_coordinate"], 1.0)
+        self.assertAlmostEqual(middle["second_derivative_wrt_coordinate"], 0.0)
+        self.assertAlmostEqual(below["scalar_value"], -2.0)
+        self.assertAlmostEqual(above["scalar_value"], 4.0)
+
+    def test_piecewise_linear_function_matches_opensim_duplicate_knot_rule(self):
+        function = ET.fromstring(
+            "<PiecewiseLinearFunction><x>0 1 1 2</x><y>0 1 3 4</y></PiecewiseLinearFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        at_duplicate = evaluate_transform_axis(axis, {"q": 1.0})
+        self.assertAlmostEqual(at_duplicate["scalar_value"], 3.0)
+        self.assertAlmostEqual(at_duplicate["derivative_wrt_coordinate"], 1.0)
+
+    def test_piecewise_linear_function_rejects_invalid_data(self):
+        invalid = (
+            "<PiecewiseLinearFunction><x>0</x><y>1</y></PiecewiseLinearFunction>",
+            "<PiecewiseLinearFunction><x>0 1</x><y>1</y></PiecewiseLinearFunction>",
+            "<PiecewiseLinearFunction><x>0 2 1</x><y>0 1 2</y></PiecewiseLinearFunction>",
+            "<PiecewiseLinearFunction><x>0 nan</x><y>0 1</y></PiecewiseLinearFunction>",
+        )
+        for xml in invalid:
+            with self.subTest(xml=xml):
+                with self.assertRaises(ValueError):
+                    parse_function_definition(ET.fromstring(xml))
+
     def test_simm_spline_four_point_end_conditions_match_opensim_algorithm(self):
         # 固定回归值按上游 OpenSim SimmSpline.cpp 的四节点系数求解流程计算。
         function = ET.fromstring(
