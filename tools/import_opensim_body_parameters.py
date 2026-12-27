@@ -681,15 +681,84 @@ def audit_opensim_joint_body_graph(
                       else ("warnings" if issues else "passed")}
 
 
+def compose_opensim_ellipsoid_joint_motion(
+    coordinates: list[dict[str, Any]],
+    coordinate_values: dict[str, float],
+    radii_x_y_z: list[float],
+    mirror_axis: str | None = None,
+) -> dict[str, Any]:
+    """Compose the OpenSim/Simbody Ellipsoid mobilizer transform X_FM."""
+    if len(coordinates) != 3:
+        raise ValueError(f"EllipsoidJoint 需要 3 个 Coordinate，模型实际提供 {len(coordinates)} 个")
+    if (not isinstance(radii_x_y_z, list) or len(radii_x_y_z) != 3
+            or not all(math.isfinite(float(value)) and float(value) > 0
+                       for value in radii_x_y_z)):
+        raise ValueError("EllipsoidJoint radii_x_y_z 必须包含三个正的有限半轴长度")
+    if mirror_axis not in (None, "", "x", "y", "z"):
+        raise ValueError("EllipsoidJoint mirror_axis 只能是 x、y、z 或省略")
+
+    values: list[float] = []
+    names: list[str] = []
+    for coordinate in coordinates:
+        name = coordinate.get("name")
+        if not name or name not in coordinate_values:
+            raise ValueError(f"EllipsoidJoint 缺少显式 Coordinate 状态：{name or '<unnamed>'}")
+        if coordinate.get("motion_type_effective") != "rotational":
+            raise ValueError(f"EllipsoidJoint Coordinate {name} 必须为 rotational")
+        value = float(coordinate_values[name])
+        if not math.isfinite(value):
+            raise ValueError(f"EllipsoidJoint Coordinate {name} 必须是有限数值")
+        names.append(name)
+        values.append(value)
+
+    rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    for axis, angle in zip(
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        values,
+    ):
+        rotation = _multiply_rotation_matrices(
+            rotation, _axis_angle_rotation(list(axis), angle)
+        )
+
+    # Simbody's Ellipsoid mobilizer places M on the ellipsoid using p=diag(a,b,c)*Mz.
+    normal = [rotation[row][2] for row in range(3)]
+    translation = [float(radii_x_y_z[i]) * normal[i] for i in range(3)]
+    signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
+    if mirror_axis:
+        rotation = [
+            [rotation[i][j] * signs[i] * signs[j] for j in range(3)]
+            for i in range(3)
+        ]
+        translation = [signs[i] * translation[i] for i in range(3)]
+
+    matrix = [
+        [*rotation[0], translation[0]],
+        [*rotation[1], translation[1]],
+        [*rotation[2], translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    return {
+        "homogeneous_matrix_4x4": matrix,
+        "transform_convention": "X_FM",
+        "execution": "native_opensim_ellipsoid_mobilizer",
+        "coordinate_values": dict(zip(names, values)),
+        "rotation_sequence": "body_fixed_XYZ",
+        "translation_constraint": "ellipsoid_surface_p_equals_diag_radii_times_Mz",
+        "radii_x_y_z": [float(value) for value in radii_x_y_z],
+        "mirror_axis": mirror_axis or None,
+    }
+
+
 def compose_opensim_native_joint_motion(
     joint_type: str,
     coordinates: list[dict[str, Any]],
     coordinate_values: dict[str, float],
+    joint_properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compose the explicitly supported native OpenSim Weld/Pin/Slider mobilizers."""
+    """Compose explicitly supported native OpenSim mobilizer transforms."""
     expected_count = {
         "WeldJoint": 0, "PinJoint": 1, "SliderJoint": 1,
-        "BallJoint": 3, "FreeJoint": 6,
+        "BallJoint": 3, "FreeJoint": 6, "EllipsoidJoint": 3,
     }
     if joint_type not in expected_count:
         raise ValueError(f"原生 Joint 类型 {joint_type} 尚未实现独立运动学求解")
@@ -697,6 +766,14 @@ def compose_opensim_native_joint_motion(
         raise ValueError(
             f"{joint_type} 需要 {expected_count[joint_type]} 个 Coordinate，"
             f"模型实际提供 {len(coordinates)} 个"
+        )
+    if joint_type == "EllipsoidJoint":
+        properties = joint_properties or {}
+        return compose_opensim_ellipsoid_joint_motion(
+            coordinates,
+            coordinate_values,
+            properties.get("radii_x_y_z"),
+            properties.get("mirror_axis"),
         )
     if joint_type == "WeldJoint":
         matrix = _identity_homogeneous_transform()
@@ -850,7 +927,8 @@ def build_opensim_joint_body_transforms(
             mobilizer = compose_opensim_spatial_transform(evaluated)
         else:
             mobilizer = compose_opensim_native_joint_motion(
-                joint_type, joint.get("coordinates", []), validated_values
+                joint_type, joint.get("coordinates", []), validated_values,
+                joint.get("ellipsoid_properties")
             )
         composed = compose_opensim_joint_frame_transform(
             parent["body_to_frame"], mobilizer, child["body_to_frame"]
@@ -890,10 +968,10 @@ def compute_opensim_model_world_fk(
         "joint_body_transforms": joint_transforms,
         "coordinate_values": dict(coordinate_values),
         "pipeline": "osim_xml_to_custom_joint_to_body_world_fk",
-        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint"],
+        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint"],
         "unsupported_joint_types": sorted({
             joint.get("joint_type") for joint in structure.get("joints", [])
-            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint")
+            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint")
         }),
     }
 
@@ -1234,6 +1312,19 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "unit_status": unit_status,
             })
 
+        ellipsoid_radii_raw = optional_text(joint, "radii_x_y_z")
+        ellipsoid_radii = None
+        if ellipsoid_radii_raw is not None:
+            try:
+                ellipsoid_radii = [float(token) for token in ellipsoid_radii_raw.split()]
+            except ValueError:
+                ellipsoid_radii = None
+        ellipsoid_properties = {
+            "radii_x_y_z_raw": ellipsoid_radii_raw,
+            "radii_x_y_z": ellipsoid_radii,
+            "mirror_axis": optional_text(joint, "mirror_axis"),
+        }
+
         spatial_transform_audit = (
             validate_spatial_transform_layout(spatial_transform_axes)
             if joint_type == "CustomJoint" else
@@ -1250,6 +1341,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             "frames": frames,
             "coordinates": coordinates,
             "spatial_transform_axes": spatial_transform_axes,
+            "ellipsoid_properties": ellipsoid_properties,
             "review_status": "candidate",
             "anatomical_mapping": None,
         })
