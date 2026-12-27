@@ -73,6 +73,49 @@ def test_shared_topological_edge_is_explicitly_unresolved():
     assert result["shared_feature_resolution"] == "requires_additional_overlap_analysis"
 
 
+def test_coplanar_shared_edge_on_opposite_sides_resolves_to_edge_contact():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]],
+        [[0, 1, 2], [1, 0, 3]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "resolved_shared_edge_only"
+    assert result["shared_feature_extra_overlap"] is False
+
+
+def test_coplanar_shared_edge_on_same_side_reports_extra_overlap():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0.5, 1, 0]],
+        [[0, 1, 2], [1, 0, 3]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "shared_edge_extra_overlap"
+    assert result["shared_feature_extra_overlap"] is True
+
+
+def test_non_coplanar_shared_edge_resolves_to_edge_only_contact():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0, 1, 2], [1, 0, 3]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "resolved_shared_edge_only"
+    assert result["shared_feature_extra_overlap"] is False
+
+
+def test_shared_single_vertex_remains_indeterminate():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
+        [[0, 1, 2], [0, 3, 4]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "indeterminate"
+    assert result["shared_feature_resolution"] == "indeterminate_shared_vertex"
+
+
 def test_nearly_collinear_triangle_pair_is_indeterminate():
     surface = make_pair(
         [[0, 0, 0], [1, 0, 0], [2, 1e-7, 0]],
