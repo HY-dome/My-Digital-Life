@@ -330,6 +330,34 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "MultiplierFunction":
+        raw_scale = optional_text(function_node, "scale")
+        try:
+            scale = 1.0 if raw_scale is None else float(raw_scale)
+        except ValueError as exc:
+            raise ValueError("MultiplierFunction scale 不是数值") from exc
+        if not math.isfinite(scale):
+            raise ValueError("MultiplierFunction scale 必须是有限数值")
+        function_container = function_node.find("function")
+        nested_nodes = list(function_container) if function_container is not None else []
+        if len(nested_nodes) != 1:
+            raise ValueError("MultiplierFunction 必须且只能包含一个嵌套 function")
+        nested_definition = parse_function_definition(nested_nodes[0])
+        if nested_definition is None or nested_definition.get("evaluator_status") != "supported":
+            nested_type = nested_definition.get("type") if nested_definition else "missing"
+            return {
+                "type": function_type,
+                "scale": scale,
+                "function_definition": nested_definition,
+                "evaluator_status": "unsupported_nested_function",
+                "unsupported_nested_type": nested_type,
+            }
+        return {
+            "type": function_type,
+            "scale": scale,
+            "function_definition": nested_definition,
+            "evaluator_status": "supported",
+        }
     return {"type": function_type, "evaluator_status": "unsupported_requires_opensim_runtime"}
 
 
@@ -352,6 +380,32 @@ def resolve_transform_axis_function(
     return None, "missing_function_with_multiple_coordinates"
 
 
+def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: float) -> tuple[float, float]:
+    """Evaluate supported scalar functions and their first derivative."""
+    function_type = definition.get("type")
+    if function_type == "Constant":
+        return float(definition["value"]), 0.0
+    if function_type == "LinearFunction":
+        slope, intercept = definition["coefficients"]
+        return slope * coordinate_value + intercept, slope
+    if function_type == "PolynomialFunction":
+        coefficients = definition["coefficients"]
+        value = 0.0
+        for coefficient in coefficients:
+            value = value * coordinate_value + coefficient
+        derivative = 0.0
+        for index, coefficient in enumerate(coefficients[:-1]):
+            derivative = derivative * coordinate_value + coefficient * (len(coefficients) - 1 - index)
+        return value, derivative
+    if function_type == "MultiplierFunction":
+        nested_value, nested_derivative = _evaluate_scalar_function(
+            definition["function_definition"], coordinate_value
+        )
+        scale = float(definition["scale"])
+        return scale * nested_value, scale * nested_derivative
+    raise ValueError(f"尚不支持的标量函数：{function_type}")
+
+
 def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, float]) -> dict[str, Any]:
     """Evaluate one supported TransformAxis scalar function; does not compose a Joint transform."""
     definition = axis.get("function_definition")
@@ -359,8 +413,10 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("该 TransformAxis 函数尚不支持独立求值，必须交由 OpenSim 运行时")
     raw_refs = axis.get("coordinates_raw") or ""
     references = [token for token in raw_refs.replace(",", " ").split() if token]
-    derivative = 0.0
-    if definition["type"] in ("LinearFunction", "PolynomialFunction"):
+    coordinate_dependent = definition["type"] in (
+        "LinearFunction", "PolynomialFunction", "MultiplierFunction"
+    )
+    if coordinate_dependent:
         if len(references) != 1:
             raise ValueError(f"{definition['type']} TransformAxis 必须且只能引用一个 Coordinate")
         coordinate_name = references[0]
@@ -369,24 +425,9 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         coordinate_value = float(coordinate_values[coordinate_name])
         if not math.isfinite(coordinate_value):
             raise ValueError(f"Coordinate {coordinate_name} 不是有限数值")
-        if definition["type"] == "LinearFunction":
-            slope, intercept = definition["coefficients"]
-            value = slope * coordinate_value + intercept
-            derivative = slope
-        else:
-            coefficients = definition["coefficients"]
-            value = 0.0
-            for coefficient in coefficients:
-                value = value * coordinate_value + coefficient
-            derivative_coefficients = [
-                coefficient * (len(coefficients) - 1 - index)
-                for index, coefficient in enumerate(coefficients[:-1])
-            ]
-            derivative = 0.0
-            for coefficient in derivative_coefficients:
-                derivative = derivative * coordinate_value + coefficient
     else:
-        value = definition["value"]
+        coordinate_value = 0.0
+    value, derivative = _evaluate_scalar_function(definition, coordinate_value)
     if not math.isfinite(value) or not math.isfinite(derivative):
         raise ValueError("TransformAxis 函数求值或导数结果不是有限数值")
     raw_axis = axis.get("axis_raw") or ""
