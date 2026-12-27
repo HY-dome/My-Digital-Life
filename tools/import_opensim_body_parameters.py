@@ -338,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
             structure = parse_opensim_structure(Path(args.model).resolve())
             structure_output = Path(args.structure_output)
             structure_output.parent.mkdir(parents=True, exist_ok=True)
-            structure_output.write_text(json.dumps(structure, ensure_ascii=False, indent=2) + "\\n",
+            structure_output.write_text(json.dumps(structure, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8")
             print(f"已导出 {structure['joint_count']} 个待审核关节结构：{structure_output}")
         output = Path(args.output)
