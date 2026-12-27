@@ -1109,6 +1109,8 @@ export default function MhrNativeViewport({
             <small>扰动：{poseSensitivityResult.parameter.delta >= 0 ? "+" : ""}{poseSensitivityResult.parameter.delta.toFixed(4)} · 变化关节：{poseSensitivityResult.response.changed_joint_count}/{rigJointCount}</small>
             <small>网格顶点：{poseSensitivityResult.response.vertex_count.toLocaleString()} · 位移 RMS：{(poseSensitivityResult.response.vertex_displacement_rms_m * 1000).toFixed(3)} mm</small>
             <small>最大顶点位移：{(poseSensitivityResult.response.vertex_displacement_max_m * 1000).toFixed(3)} mm</small>
+            {poseSensitivityResult.response.joint_deltas.slice(0, 5).map((joint) => <small key={joint.joint_index}>{joint.joint_name} · 平移 {Math.hypot(...joint.translation_delta_m).toFixed(4)} m · 旋转 {joint.rotation_delta_degrees.toFixed(3)}° · 缩放 {joint.scale_delta.toFixed(5)}</small>)}
+            {poseSensitivityResult.response.joint_deltas.length > 5 && <small>另有 {poseSensitivityResult.response.joint_deltas.length - 5} 个变化关节未展开。</small>}
             <small>此结果仅表示模型输出对参数的响应，不是医学解剖、关节活动度或生物力学验证。</small>
           </div>}
         </section>}
