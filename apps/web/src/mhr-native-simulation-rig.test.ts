@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createMhrNativeIdentityMappings,
   createMhrNativeSimulationPoseRequest,
+  createMhrNativeSimulationPoseRequestFromRigFrame,
   createMhrNativeSimulationSkeleton,
   createMhrNativeSimulationSkeletonFromGlobal,
   mhrGlobalSkeletonToRigSkeleton
@@ -98,3 +99,42 @@ describe("MHR native simulation rig adapter", () => {
     expect(() => createMhrNativeIdentityMappings(rig)).toThrow(/127-joint/);
   });
 });
+
+
+  describe("timestamped native trajectory frame adapter", () => {
+    it("accepts one frame only when it matches the reviewed native MHR rig topology", () => {
+      const rest = makeMhrRig();
+      const current: RigSkeleton = {
+        joints: rest.joints.map((joint, index) => index === 8
+          ? { ...joint, quaternion: [0, 0, Math.sin(0.2), Math.cos(0.2)] }
+          : { ...joint })
+      };
+      const request = createMhrNativeSimulationPoseRequestFromRigFrame({
+        requestId: "native-trajectory-0008",
+        frame: { timestampMs: 1080, skeleton: current },
+        targetRest: rest
+      });
+      expect(request.requestId).toBe("native-trajectory-0008");
+      expect(request.targetCurrent.joints).toHaveLength(127);
+      expect(request.targetCurrent.joints[8].quaternion[2]).toBeCloseTo(Math.sin(0.2));
+    });
+
+    it("rejects missing frames, invalid timestamps, and cross-topology rigs", () => {
+      const rest = makeMhrRig();
+      const base = { requestId: "native-trajectory-invalid", targetRest: rest };
+      expect(() => createMhrNativeSimulationPoseRequestFromRigFrame({
+        ...base, frame: null as never
+      })).toThrow(/finite timestamp/);
+      expect(() => createMhrNativeSimulationPoseRequestFromRigFrame({
+        ...base, frame: { timestampMs: Number.POSITIVE_INFINITY, skeleton: rest }
+      })).toThrow(/finite timestamp/);
+      const mismatched = makeMhrRig();
+      mismatched.joints[30] = { ...mismatched.joints[30], name: "unreviewed_joint" };
+      expect(() => createMhrNativeSimulationPoseRequestFromRigFrame({
+        ...base, frame: { timestampMs: 1200, skeleton: mismatched }
+      })).toThrow(/topology must exactly match/);
+      expect(() => createMhrNativeSimulationPoseRequestFromRigFrame({
+        ...base, frame: { timestampMs: 1200, skeleton: { joints: rest.joints.slice(1) } }
+      })).toThrow(/127 joints/);
+    });
+  });
