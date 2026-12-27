@@ -9,6 +9,7 @@ import math
 from collections import defaultdict, deque
 
 from app.ai.surface_collision import SurfaceGeometryError, TriangleMeshSurface
+from app.ai.triangle_pair_intersection import classify_triangle_pair
 
 
 def audit_closed_oriented_manifold(surface: TriangleMeshSurface) -> dict:
@@ -166,6 +167,152 @@ def audit_closed_oriented_manifold(surface: TriangleMeshSurface) -> dict:
             "该检查验证组合拓扑和一致面绕序，不检测三角形之间的几何自交或重叠。",
             "通过本检查不证明网格是无自交的嵌入曲面，不证明哪一侧为实体内部，也不授权点内外分类。",
             "多个封闭连通分量分别报告；分量之间的相交关系尚未检查。",
+        ],
+    }
+
+
+def audit_triangle_pair_intersections(
+    surface: TriangleMeshSurface,
+    *,
+    max_pair_checks: int = 2_000_000,
+    max_reported_pairs: int = 256,
+) -> dict:
+    """结合 AABB 候选筛查与三角形对窄相位，保守审计网格自交。
+
+    非邻接面仅在 AABB 重叠时进入精确 SAT；共享顶点/边的邻接面
+    进入公共特征解析。共享单顶点及重复面当前保持 indeterminate。
+    预算耗尽或候选截断绝不报告通过。
+    """
+    if not isinstance(surface, TriangleMeshSurface):
+        raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
+    for name, value, minimum, maximum in (
+        ("max_pair_checks", max_pair_checks, 1, 20_000_000),
+        ("max_reported_pairs", max_reported_pairs, 1, 10_000),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+            raise SurfaceGeometryError(f"{name} must be an integer from {minimum} to {maximum}")
+
+    screen = screen_nonincident_triangle_aabb_overlaps(
+        surface,
+        max_pair_checks=max_pair_checks,
+        max_reported_pairs=max_reported_pairs,
+    )
+    if screen["status"] == "indeterminate_pair_check_budget_exhausted" or screen["candidate_pairs_truncated"]:
+        return {
+            "status": "indeterminate",
+            "reason": "aabb_screen_incomplete_or_candidate_report_truncated",
+            "screen": screen,
+            "pair_checks": 0,
+            "self_intersection_status": "indeterminate",
+            "solid_classification_status": "not_eligible_self_intersection_unresolved",
+        }
+
+    incident_pairs = set()
+    vertex_faces = defaultdict(list)
+    for face_index, face in enumerate(surface.triangles):
+        for vertex_index in face:
+            vertex_faces[vertex_index].append(face_index)
+    for faces in vertex_faces.values():
+        for offset, first_index in enumerate(faces):
+            for second_index in faces[offset + 1:]:
+                incident_pairs.add((first_index, second_index) if first_index < second_index else (second_index, first_index))
+                if len(incident_pairs) + len(screen["candidate_pairs"]) > max_pair_checks:
+                    return {
+                        "status": "indeterminate",
+                        "reason": "triangle_pair_check_budget_exhausted",
+                        "screen": screen,
+                        "pair_checks": len(incident_pairs),
+                        "self_intersection_status": "indeterminate",
+                        "solid_classification_status": "not_eligible_self_intersection_unresolved",
+                    }
+
+    candidate_pairs = {
+        tuple(item["face_indices"]) for item in screen["candidate_pairs"]
+    }
+    all_pairs = sorted(incident_pairs.union(candidate_pairs))
+    if len(all_pairs) > max_pair_checks:
+        return {
+            "status": "indeterminate",
+            "reason": "triangle_pair_check_budget_exhausted",
+            "screen": screen,
+            "pair_checks": 0,
+            "self_intersection_status": "indeterminate",
+            "solid_classification_status": "not_eligible_self_intersection_unresolved",
+        }
+
+    intersecting_pairs = []
+    unresolved_pairs = []
+    resolved_incident_contacts = 0
+    separated_pairs = 0
+    for first_index, second_index in all_pairs:
+        result = classify_triangle_pair(surface, first_index, second_index)
+        shared_count = result.get("shared_vertex_count", 0)
+        if result["status"] == "separated":
+            separated_pairs += 1
+            continue
+        if shared_count:
+            extra_overlap = result.get("shared_feature_extra_overlap")
+            if extra_overlap is False:
+                resolved_incident_contacts += 1
+                continue
+            if extra_overlap is True:
+                intersecting_pairs.append({
+                    "face_indices": [first_index, second_index],
+                    "reason": result["reason"],
+                    "shared_feature_resolution": result.get("shared_feature_resolution"),
+                })
+                continue
+            unresolved_pairs.append({
+                "face_indices": [first_index, second_index],
+                "reason": result.get("reason", "shared_feature_unresolved"),
+                "shared_feature_resolution": result.get("shared_feature_resolution"),
+            })
+            continue
+        if result["status"] == "intersecting":
+            intersecting_pairs.append({
+                "face_indices": [first_index, second_index],
+                "reason": result["reason"],
+                "shared_feature_resolution": "not_applicable",
+            })
+        else:
+            unresolved_pairs.append({
+                "face_indices": [first_index, second_index],
+                "reason": result["reason"],
+                "shared_feature_resolution": "not_applicable",
+            })
+
+    if intersecting_pairs:
+        status = "self_intersection_detected"
+        self_intersection_status = "detected"
+    elif unresolved_pairs:
+        status = "indeterminate"
+        self_intersection_status = "indeterminate"
+    else:
+        status = "no_intersections_detected_within_checked_scope"
+        self_intersection_status = "not_detected_within_checked_scope"
+
+    return {
+        "status": status,
+        "pair_checks": len(all_pairs),
+        "incident_pair_count": len(incident_pairs),
+        "nonincident_aabb_candidate_count": len(candidate_pairs),
+        "resolved_incident_contact_count": resolved_incident_contacts,
+        "separated_pair_count": separated_pairs,
+        "intersecting_pair_count": len(intersecting_pairs),
+        "intersecting_pairs": intersecting_pairs[:max_reported_pairs],
+        "unresolved_pair_count": len(unresolved_pairs),
+        "unresolved_pairs": unresolved_pairs[:max_reported_pairs],
+        "screen": screen,
+        "self_intersection_status": self_intersection_status,
+        "solid_classification_status": (
+            "not_eligible_self_intersection_detected" if intersecting_pairs
+            else "not_eligible_self_intersection_unresolved" if unresolved_pairs
+            else "not_eligible_until_topology_and_orientation_are_also_validated"
+        ),
+        "limitations": [
+            "该审计只覆盖 AABB 候选及共享顶点邻接面组合；结果不替代封闭流形拓扑审计。",
+            "共享单顶点和重复面当前保守返回不确定，不能作为通过。",
+            "只有本函数与封闭定向流形审计均通过，才可继续研究实体内外分类；本函数本身不执行内外分类。",
         ],
     }
 
