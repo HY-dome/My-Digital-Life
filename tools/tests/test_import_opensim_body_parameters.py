@@ -21,6 +21,7 @@ from tools.import_opensim_body_parameters import (
     build_opensim_joint_body_transforms,
     compose_opensim_native_joint_motion,
     compose_opensim_ellipsoid_joint_motion,
+    compute_opensim_native_joint_velocity_jacobian,
     compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
@@ -508,6 +509,99 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             for column in range(3):
                 dot = sum(rotation[k][row] * rotation[k][column] for k in range(3))
                 self.assertAlmostEqual(dot, 1.0 if row == column else 0.0, places=12)
+
+    def test_native_joint_velocity_jacobian_matches_simbody_mobilizer_axes(self):
+        universal = compute_opensim_native_joint_velocity_jacobian(
+            "UniversalJoint",
+            [
+                {"name": "ux", "motion_type_effective": "rotational"},
+                {"name": "uy", "motion_type_effective": "rotational"},
+            ],
+            {"ux": 0.31, "uy": -0.47},
+        )["spatial_velocity_jacobian_6xn"]
+        self.assertEqual([universal[row][0] for row in range(3)], [1.0, 0.0, 0.0])
+        self.assertAlmostEqual(universal[0][1], 0.0, places=12)
+        self.assertAlmostEqual(universal[1][1], math.cos(0.31), places=12)
+        self.assertAlmostEqual(universal[2][1], math.sin(0.31), places=12)
+
+        gimbal = compute_opensim_native_joint_velocity_jacobian(
+            "GimbalJoint",
+            [{"name": n, "motion_type_effective": "rotational"} for n in ("x", "y", "z")],
+            {"x": 0.31, "y": -0.47, "z": 0.82},
+        )["spatial_velocity_jacobian_6xn"]
+        self.assertEqual([gimbal[row][0] for row in range(3)], [1.0, 0.0, 0.0])
+        self.assertAlmostEqual(gimbal[1][1], math.cos(0.31), places=12)
+        self.assertAlmostEqual(gimbal[2][1], math.sin(0.31), places=12)
+        self.assertAlmostEqual(gimbal[0][2], math.sin(-0.47), places=12)
+        self.assertAlmostEqual(gimbal[1][2], -math.sin(0.31) * math.cos(-0.47), places=12)
+        self.assertAlmostEqual(gimbal[2][2], math.cos(0.31) * math.cos(-0.47), places=12)
+
+        free = compute_opensim_native_joint_velocity_jacobian(
+            "FreeJoint",
+            [
+                {"name": n, "motion_type_effective": kind}
+                for n, kind in (
+                    ("rx", "rotational"), ("ry", "rotational"), ("rz", "rotational"),
+                    ("tx", "translational"), ("ty", "translational"), ("tz", "translational"),
+                )
+            ],
+            {"rx": 0.1, "ry": 0.2, "rz": 0.3, "tx": 0.4, "ty": 0.5, "tz": 0.6},
+        )["spatial_velocity_jacobian_6xn"]
+        self.assertEqual(free, [
+            [1, 0, 0, 0, 0, 0],
+            [0, 1, 0, 0, 0, 0],
+            [0, 0, 1, 0, 0, 0],
+            [0, 0, 0, 1, 0, 0],
+            [0, 0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 0, 1],
+        ])
+
+        planar = compute_opensim_native_joint_velocity_jacobian(
+            "PlanarJoint",
+            [
+                {"name": "rz", "motion_type_effective": "rotational"},
+                {"name": "tx", "motion_type_effective": "translational"},
+                {"name": "ty", "motion_type_effective": "translational"},
+            ],
+            {"rz": 0.2, "tx": 0.3, "ty": 0.4},
+        )["spatial_velocity_jacobian_6xn"]
+        self.assertEqual(planar, [
+            [0, 0, 0], [0, 0, 0], [1, 0, 0],
+            [0, 1, 0], [0, 0, 1], [0, 0, 0],
+        ])
+
+    def test_ellipsoid_velocity_jacobian_matches_surface_derivative_with_mirroring(self):
+        coordinates = [
+            {"name": name, "motion_type_effective": "rotational"}
+            for name in ("rx", "ry", "rz")
+        ]
+        radii = [0.2, 0.3, 0.4]
+        values = {"rx": 0.31, "ry": -0.47, "rz": 0.82}
+        for mirror_axis in (None, "x", "y", "z"):
+            result = compute_opensim_native_joint_velocity_jacobian(
+                "EllipsoidJoint", coordinates, values,
+                {"radii_x_y_z": radii, "mirror_axis": mirror_axis},
+            )
+            jacobian = result["spatial_velocity_jacobian_6xn"]
+            pose = compose_opensim_ellipsoid_joint_motion(
+                coordinates, values, radii, mirror_axis
+            )["homogeneous_matrix_4x4"]
+            normal = [pose[row][2] for row in range(3)]
+            signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
+            k = -1.0 if mirror_axis == "z" else 1.0
+            for column in range(3):
+                omega = [0.0, 0.0, 0.0]
+                omega[column] = -signs[column] if mirror_axis else 1.0
+                cross = [
+                    omega[1] * normal[2] - omega[2] * normal[1],
+                    omega[2] * normal[0] - omega[0] * normal[2],
+                    omega[0] * normal[1] - omega[1] * normal[0],
+                ]
+                expected_linear = [k * radii[i] * cross[i] for i in range(3)]
+                for axis in range(3):
+                    self.assertAlmostEqual(jacobian[axis][column], omega[axis], places=12)
+                    self.assertAlmostEqual(jacobian[axis + 3][column], expected_linear[axis], places=12)
+            self.assertEqual(result["jacobian_time_derivative"], "not_implemented")
 
     def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
         ball = compose_opensim_native_joint_motion(
