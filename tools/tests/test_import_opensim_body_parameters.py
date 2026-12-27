@@ -657,9 +657,9 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             {"rx": 0.1, "ry": 0.2, "rz": 0.3, "tx": 0.4, "ty": 0.5, "tz": 0.6},
         )["spatial_velocity_jacobian_6xn"]
         self.assertEqual(free, [
-            [1, 0, 0, 0, 0, 0],
-            [0, 1, 0, 0, 0, 0],
-            [0, 0, 1, 0, 0, 0],
+            [1, 0, math.sin(0.2), 0, 0, 0],
+            [0, math.cos(0.1), -math.sin(0.1) * math.cos(0.2), 0, 0, 0],
+            [0, math.sin(0.1), math.cos(0.1) * math.cos(0.2), 0, 0, 0],
             [0, 0, 0, 1, 0, 0],
             [0, 0, 0, 0, 1, 0],
             [0, 0, 0, 0, 0, 1],
@@ -695,9 +695,9 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             pose = compose_opensim_ellipsoid_joint_motion(
                 coordinates, values, radii, mirror_axis
             )["homogeneous_matrix_4x4"]
-            normal = [pose[row][2] for row in range(3)]
+            normal = [pose[row][3] / radii[row] for row in range(3)]
             signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
-            k = -1.0 if mirror_axis == "z" else 1.0
+            k = -1.0 if mirror_axis else 1.0
             for column in range(3):
                 omega = [0.0, 0.0, 0.0]
                 omega[column] = -signs[column] if mirror_axis else 1.0
