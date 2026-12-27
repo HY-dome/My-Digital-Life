@@ -37,10 +37,114 @@ def _resolve_shared_feature(first, second, shared_indices, tolerance, shared_poi
     if count == 0:
         return {"status": "not_applicable", "extra_overlap": None}
     if count == 1:
+        shared = shared_points[0]
+        first_third = [point for point in first if _length(_sub(point, shared)) > tolerance]
+        second_third = [point for point in second if _length(_sub(point, shared)) > tolerance]
+        if len(first_third) != 2 or len(second_third) != 2:
+            return {
+                "status": "indeterminate_shared_vertex",
+                "extra_overlap": None,
+                "reason": "shared_vertex_wedge_not_resolved",
+            }
+        first_edges = [_sub(point, shared) for point in first_third]
+        second_edges = [_sub(point, shared) for point in second_third]
+        first_normal = _cross(first_edges[0], first_edges[1])
+        second_normal = _cross(second_edges[0], second_edges[1])
+        first_normal_length = _length(first_normal)
+        second_normal_length = _length(second_normal)
+        if min(first_normal_length, second_normal_length) <= max(1e-30, tolerance * tolerance):
+            return {
+                "status": "indeterminate_shared_vertex",
+                "extra_overlap": None,
+                "reason": "shared_vertex_triangle_is_ill_conditioned",
+            }
+
+        def ray_in_wedge(direction, edges):
+            aa = _dot(edges[0], edges[0])
+            ab = _dot(edges[0], edges[1])
+            bb = _dot(edges[1], edges[1])
+            determinant = aa * bb - ab * ab
+            if determinant <= max(1e-30, aa * bb * 1e-12):
+                return None
+            da = _dot(direction, edges[0])
+            db = _dot(direction, edges[1])
+            alpha = (da * bb - db * ab) / determinant
+            beta = (db * aa - da * ab) / determinant
+            reconstructed = tuple(alpha * edges[0][axis] + beta * edges[1][axis] for axis in range(3))
+            residual = _length(_sub(direction, reconstructed))
+            direction_length = _length(direction)
+            coefficient_tolerance = max(1e-10, tolerance / max(direction_length, tolerance))
+            if residual > max(tolerance, direction_length * 1e-9):
+                return False
+            return alpha >= -coefficient_tolerance and beta >= -coefficient_tolerance
+
+        plane_cross = _cross(first_normal, second_normal)
+        plane_cross_length = _length(plane_cross)
+        angular_sine = plane_cross_length / (first_normal_length * second_normal_length)
+        if angular_sine > 1e-8:
+            direction = tuple(value / plane_cross_length for value in plane_cross)
+            for ray in (direction, tuple(-value for value in direction)):
+                first_contains = ray_in_wedge(ray, first_edges)
+                second_contains = ray_in_wedge(ray, second_edges)
+                if first_contains is None or second_contains is None:
+                    break
+                if first_contains and second_contains:
+                    return {
+                        "status": "shared_vertex_extra_overlap",
+                        "extra_overlap": True,
+                        "reason": "non_coplanar_triangle_wedges_share_intersection_ray",
+                    }
+            else:
+                return {
+                    "status": "resolved_shared_vertex_only",
+                    "extra_overlap": False,
+                    "reason": "non_coplanar_triangle_wedges_meet_only_at_shared_vertex",
+                }
+
+        first_unit = tuple(value / first_normal_length for value in first_normal)
+        plane_gaps = [
+            abs(_dot(_sub(point, shared), first_unit))
+            for point in second_third
+        ]
+        if max(plane_gaps) > tolerance:
+            return {
+                "status": "indeterminate_shared_vertex",
+                "extra_overlap": None,
+                "reason": "near_coplanar_shared_vertex_planes_not_coincident",
+            }
+        # 共面时，任一三角形的边射线落入另一个三角形在公共点处的
+        # 局部扇形，即表示公共点之外仍有线段或面积重叠。
+        for direction in first_edges:
+            inside = ray_in_wedge(direction, second_edges)
+            if inside is None:
+                break
+            if inside:
+                return {
+                    "status": "shared_vertex_extra_overlap",
+                    "extra_overlap": True,
+                    "reason": "coplanar_triangle_wedges_overlap_beyond_shared_vertex",
+                }
+        else:
+            for direction in second_edges:
+                inside = ray_in_wedge(direction, first_edges)
+                if inside is None:
+                    break
+                if inside:
+                    return {
+                        "status": "shared_vertex_extra_overlap",
+                        "extra_overlap": True,
+                        "reason": "coplanar_triangle_wedges_overlap_beyond_shared_vertex",
+                    }
+            else:
+                return {
+                    "status": "resolved_shared_vertex_only",
+                    "extra_overlap": False,
+                    "reason": "coplanar_triangle_wedges_are_disjoint_beyond_shared_vertex",
+                }
         return {
             "status": "indeterminate_shared_vertex",
             "extra_overlap": None,
-            "reason": "shared_vertex_requires_exact_wedge_intersection",
+            "reason": "shared_vertex_wedge_numerics_unresolved",
         }
     if count == 3:
         return {
