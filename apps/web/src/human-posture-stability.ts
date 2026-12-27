@@ -57,7 +57,16 @@ export function evaluateHumanPostureStability(input:{
   const v={x:normal.y*u.z-normal.z*u.y,y:normal.z*u.x-normal.x*u.z,z:normal.x*u.y-normal.y*u.x};
   const origin=input.ground_point_world_m;
   const to2=(point:Vector3):Point2=>{const d=subtract(point,origin);return{x:dot(d,u),y:dot(d,v)};};
-  const polygon=hull(input.support_points.map(point=>{validateVector(point.point_world_m,"足底支撑点");return to2(point.point_world_m);}));
+  const supportIds=input.support_points.map(point=>point.contact_id);
+  if(supportIds.some(id=>typeof id!=="string"||!id.trim())||new Set(supportIds).size!==supportIds.length){
+    throw new Error("足底支撑点标识不能为空或重复");
+  }
+  const polygon=hull(input.support_points.map(point=>{
+    validateVector(point.point_world_m,"足底支撑点");
+    const signedDistance=dot(subtract(point.point_world_m,input.ground_point_world_m),normal);
+    if(Math.abs(signedDistance)>1e-4)throw new Error("足底支撑点必须位于同一地面平面，偏离不得超过0.1毫米");
+    return to2(point.point_world_m);
+  }));
   const projected2=to2(projected);
   const supportPolygonWorld=polygon.map(p=>add(origin,add(scale(u,p.x),scale(v,p.y))));
   const marginFor=(point:Point2)=>{let margin=Infinity;for(let i=0;i<polygon.length;i++){const a=polygon[i],b=polygon[(i+1)%polygon.length],length=Math.hypot(b.x-a.x,b.y-a.y);margin=Math.min(margin,cross2(a,b,point)/length);}return margin;};
