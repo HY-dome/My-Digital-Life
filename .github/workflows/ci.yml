@@ -80,6 +80,14 @@ jobs:
         run: python tools/import_mujoco_model_manifest.py /tmp/ms-human-700/MS-Human-700.xml --output /tmp/ms-human-700-manifest.json
       - name: Compile and step pinned MS-Human-700 with official runtime
         run: python tools/validate_mujoco_model.py /tmp/ms-human-700/MS-Human-700.xml --steps 10 --output /tmp/ms-human-700-runtime.json
+      - name: Audit and compile MS-Human-700 locomotion variant
+        run: |
+          python tools/import_mujoco_model_manifest.py /tmp/ms-human-700/MS-Human-700-Locomotion.xml --output /tmp/ms-human-700-locomotion-manifest.json
+          python tools/validate_mujoco_model.py /tmp/ms-human-700/MS-Human-700-Locomotion.xml --steps 10 --output /tmp/ms-human-700-locomotion-runtime.json
+      - name: Audit and compile MS-Human-700 manipulation variant
+        run: |
+          python tools/import_mujoco_model_manifest.py /tmp/ms-human-700/MS-Human-700-Manipulation.xml --output /tmp/ms-human-700-manipulation-manifest.json
+          python tools/validate_mujoco_model.py /tmp/ms-human-700/MS-Human-700-Manipulation.xml --steps 10 --output /tmp/ms-human-700-manipulation-runtime.json
       - name: Upload model validation reports
         uses: actions/upload-artifact@v4
         with:
@@ -87,6 +95,10 @@ jobs:
           path: |
             /tmp/ms-human-700-manifest.json
             /tmp/ms-human-700-runtime.json
+            /tmp/ms-human-700-locomotion-manifest.json
+            /tmp/ms-human-700-locomotion-runtime.json
+            /tmp/ms-human-700-manipulation-manifest.json
+            /tmp/ms-human-700-manipulation-runtime.json
           if-no-files-found: error
 
   containers:
