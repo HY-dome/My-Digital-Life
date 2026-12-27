@@ -12,8 +12,10 @@ describe("generalized coordinate dynamics",()=>{
     });
     expect(result.generalized_acceleration_per_second_squared[0]).toBeCloseTo(1,12);
     expect(result.generalized_acceleration_per_second_squared[1]).toBeCloseTo(1,12);
-    expect(result.generalized_velocity_per_second).toEqual([0.01,0.01]);
-    expect(result.generalized_position).toEqual([0.0001,1.0001]);
+    expect(result.generalized_velocity_per_second[0]).toBeCloseTo(0.01,12);
+    expect(result.generalized_velocity_per_second[1]).toBeCloseTo(0.01,12);
+    expect(result.generalized_position[0]).toBeCloseTo(0.0001,12);
+    expect(result.generalized_position[1]).toBeCloseTo(1.0001,12);
     expect(result.max_absolute_mass_matrix_residual).toBeLessThan(1e-12);
   });
 
