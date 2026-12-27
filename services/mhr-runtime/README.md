@@ -4,7 +4,7 @@
 
 ## 唯一运行入口
 
-本目录根部的 `app.py` 是唯一运行实现，Docker 镜像以 `app:app` 启动。此前的 `app/main.py` 和 `app/schemas.py` 副本已移除，因为它们形成了第二条不一致的 API 路径，且镜像和 CI 契约检查并未使用。保留的 `app/skeleton.py` 是单独测试的序列化工具，不是 ASGI 入口。Docker、CI、本地命令和后续服务修改必须统一遵循根目录 `app.py` 与 `schemas.py` 契约。
+本目录根部的 `app.py` 是唯一运行实现，Docker 镜像以 `app:app` 启动。此前的 `app/main.py` 和 `app/schemas.py` 副本已移除，因为它们形成了第二条不一致的 API 路径，且镜像和 CI 契约检查并未使用。保留的 `mhr_runtime/skeleton.py` 是单独测试的序列化工具，不是 ASGI 入口。Docker、CI、本地命令和后续服务修改必须统一遵循根目录 `app.py` 与 `schemas.py` 契约。
 
 ## 准备模型资产
 

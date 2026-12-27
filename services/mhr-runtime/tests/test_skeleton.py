@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from app.skeleton import serialize_skeleton_state
+from mhr_runtime.skeleton import serialize_skeleton_state
 
 
 class SkeletonSerializationTests(unittest.TestCase):
