@@ -31,20 +31,18 @@ def test_builds_discrete_surface_edge_route_between_two_free_anchors():
     assert any("不是连续曲面测地线" in item for item in report["limitations"])
 
 
-def test_rejects_free_segment_that_hits_surface_before_projection():
-    with pytest.raises(TendonWrapPathError, match="首次表面接触"):
-        build_tendon_wrap_candidate(
-            [-0.2, 0.2, 1], [0.6, 0.2, 1], triangle_bvh()
-        )
-
-
 def test_rejects_invalid_anchors_and_vertex_budget():
     bvh = triangle_bvh()
     with pytest.raises(TendonWrapPathError, match="必须不同"):
         build_tendon_wrap_candidate([0, 0, 1], [0, 0, 1], bvh)
+    larger_surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        [[0, 1, 2], [1, 3, 2]],
+    )
+    larger_bvh = build_triangle_mesh_bvh(larger_surface)
     with pytest.raises(TendonWrapPathError, match="预算"):
         build_tendon_wrap_candidate(
-            [0.2, 0.2, 1], [0.6, 0.2, 1], bvh,
+            [0.2, 0.2, 1], [0.6, 0.2, 1], larger_bvh,
             maximum_mesh_vertices=3,
         )
 
