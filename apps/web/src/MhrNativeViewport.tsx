@@ -13,6 +13,7 @@ import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { RigSkeleton } from "./rig-retargeter";
 import type { MhrPoseRoundTripMetrics, MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
 import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
+import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
@@ -75,7 +76,6 @@ const NEUTRAL_REQUEST = {
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
-export type MhrSimulationPoseRequest = { requestId: string; targetRest: RigSkeleton; targetCurrent: RigSkeleton };
 export type MhrSimulationPoseResult = {
   requestId: string;
   status: "applied" | "failed";
