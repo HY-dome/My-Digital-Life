@@ -46,6 +46,9 @@ export async function applyMhrSimulationPoseToSurface(input: {
     baseline: input.baseline,
     options: input.options
   });
+  if (!solve.converged) {
+    throw new Error(`MHR pose inverse solver did not converge within ${solve.iterations} iterations`);
+  }
   const request: MhrDeformRequest = {
     identity_coeffs: [...input.identityCoefficients],
     model_parameters: [...solve.model_parameters],
