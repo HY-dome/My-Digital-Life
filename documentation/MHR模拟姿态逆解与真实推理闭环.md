@@ -41,20 +41,20 @@ MHR 资产元数据为每个姿态参数提供对关节局部七通道的线性�
 - `simulationPoseRequest`：包含唯一 `requestId`、`targetRest` 和 `targetCurrent`。每次新姿态必须使用新的请求 ID。
 - `onSimulationPoseResult`：接收 `applied` 或 `failed`，成功时包含逆解指标与 MHR 骨架回读指标。
 
-示例（调用方需先完成映射与重定向）：
+示例（调用方需先从 MHR 中性帧取得 127 关节目标静止姿态，并准备经过审核的映射配置）：
 
 ```tsx
+const simulationRequest = createMhrSimulationPoseRequest({
+  requestId: frameRequestId,
+  sourceRest: simulationRestRig,
+  sourceCurrent: simulationFrame.skeleton,
+  targetRest: mhrRestRig,
+  sourceToTargetBasis: reviewedBasisQuaternion,
+  mappings: reviewedJointMappings
+});
+
 <MhrNativeViewport
-  simulationPoseRequest={{
-    requestId: frameRequestId,
-    targetRest: mhrRetargetConfig.targetRest,
-    targetCurrent: {
-      joints: buildRetargetPose({
-        ...mhrRetargetConfig,
-        sourceCurrent: simulationFrame
-      })
-    }
-  }}
+  simulationPoseRequest={simulationRequest}
   onSimulationPoseResult={(result) => {
     if (result.status === "applied") {
       console.log(result.solve?.residual_rms, result.roundTrip?.position_rms_m);
@@ -63,7 +63,7 @@ MHR 资产元数据为每个姿态参数提供对关节局部七通道的线性�
 />
 ```
 
-请求会等待视口完成初始化及 204 项姿态元数据加载。表面必须处于 `ready` 安全状态；暂停、停止或推理取消时，不应用迟到的响应。每次请求只处理一帧，不自动创建无界队列。连续轨迹应由上层调度器根据推理耗时节流，并为每帧分配唯一请求 ID。
+`createMhrSimulationPoseRequest` 会调用已有 `buildRetargetPose`，并沿用其一对一映射、父子层级和坐标基校验。调用方不能省略审核过的映射，也不能仅凭关节索引构造映射。
 
 ## 当前局限与后续验证
 
