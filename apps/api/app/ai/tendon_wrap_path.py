@@ -383,6 +383,8 @@ def build_tendon_surface_path_candidate(
 
     返回结果只覆盖有界搜索实际生成的走廊；truncated=True 表示搜索未穷尽。
     """
+    if isinstance(maximum_corridors, bool) or not isinstance(maximum_corridors, int) or not 1 <= maximum_corridors <= 64:
+        raise TendonWrapPathError("maximum_corridors 必须在 1 到 64 之间")
     generated = generate_tendon_surface_corridors(
         bone_bvh, start_face_indices, end_face_indices,
         maximum_corridors=maximum_corridors,
@@ -399,12 +401,24 @@ def build_tendon_surface_path_candidate(
                 "起点和终点必须位于其指定端部三角面内。",
             ],
         }
-    searched = search_tendon_surface_corridors(
-        start_point_m, end_point_m, bone_bvh, generated["face_corridors"],
-        maximum_corridors=maximum_corridors,
-        maximum_sweeps=maximum_sweeps,
-        optimization_tolerance_m=optimization_tolerance_m,
-    )
+    try:
+        searched = search_tendon_surface_corridors(
+            start_point_m, end_point_m, bone_bvh, generated["face_corridors"],
+            maximum_corridors=maximum_corridors,
+            maximum_sweeps=maximum_sweeps,
+            optimization_tolerance_m=optimization_tolerance_m,
+        )
+    except TendonWrapPathError as exc:
+        return {
+            "status": "no_valid_geometry_candidate",
+            "generation": generated,
+            "search": None,
+            "error": str(exc),
+            "limitations": [
+                "拓扑走廊已生成，但没有候选通过端点面内和连续几何校验。",
+                "该结果不代表整个骨骼表面不存在其他可行路径。",
+            ],
+        }
     return {
         "status": "generated_corridor_path_candidate",
         "selected_candidate": searched["selected_candidate"],

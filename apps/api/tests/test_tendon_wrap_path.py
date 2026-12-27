@@ -164,6 +164,32 @@ def test_unified_tendon_surface_path_pipeline_generates_and_optimizes_corridor()
     assert len(report["selected_candidate"]["path_points_m"]) == 3
 
 
+
+def test_unified_tendon_surface_path_pipeline_reports_invalid_geometry_candidates():
+    from app.ai.tendon_wrap_path import build_tendon_surface_path_candidate
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        [[0, 1, 2], [1, 3, 2]],
+    )
+    report = build_tendon_surface_path_candidate(
+        [0.1, 0.1, 0.2], [0.9, 0.9, 0],
+        build_triangle_mesh_bvh(surface), [0], [1],
+    )
+    assert report["status"] == "no_valid_geometry_candidate"
+    assert report["search"] is None
+    assert "不在走廊端部" in report["error"]
+
+
+def test_unified_tendon_surface_path_pipeline_caps_search_candidates():
+    from app.ai.tendon_wrap_path import build_tendon_surface_path_candidate
+    bvh = triangle_bvh()
+    with pytest.raises(TendonWrapPathError, match="maximum_corridors"):
+        build_tendon_surface_path_candidate(
+            [0.1, 0.1, 0], [0.2, 0.2, 0],
+            bvh, [0], [0], maximum_corridors=65,
+        )
+
+
 def test_unified_tendon_surface_path_pipeline_reports_no_corridor():
     from app.ai.tendon_wrap_path import build_tendon_surface_path_candidate
     surface = build_triangle_mesh_surface(
