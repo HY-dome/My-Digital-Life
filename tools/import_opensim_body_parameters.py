@@ -474,8 +474,8 @@ def _calculate_simm_spline_coefficients(
 
 def _evaluate_simm_spline(
     definition: dict[str, Any], coordinate_value: float
-) -> tuple[float, float]:
-    """求值 OpenSim SIMM 分段三次样条；范围外按端点斜率线性外推。"""
+) -> tuple[float, float, float]:
+    """求值 OpenSim SIMM 分段三次样条及一、二阶导数；范围外线性外推。"""
     xs = definition["x"]
     ys = definition["y"]
     coefficients = definition["spline_coefficients"]
@@ -483,13 +483,13 @@ def _evaluate_simm_spline(
     n = len(xs)
     x = coordinate_value
     if x < xs[0]:
-        return ys[0] + (x - xs[0]) * b[0], b[0]
+        return ys[0] + (x - xs[0]) * b[0], b[0], 0.0
     if x > xs[-1]:
-        return ys[-1] + (x - xs[-1]) * b[-1], b[-1]
+        return ys[-1] + (x - xs[-1]) * b[-1], b[-1], 0.0
     if x == xs[0]:
-        return ys[0], b[0]
+        return ys[0], b[0], 2.0 * c[0]
     if x == xs[-1]:
-        return ys[-1], b[-1]
+        return ys[-1], b[-1], 2.0 * c[-1]
 
     low, high = 0, n
     while True:
@@ -503,17 +503,20 @@ def _evaluate_simm_spline(
     dx = x - xs[index]
     value = ys[index] + dx * (b[index] + dx * (c[index] + dx * d[index]))
     derivative = b[index] + dx * (2.0 * c[index] + 3.0 * dx * d[index])
-    return value, derivative
+    second_derivative = 2.0 * c[index] + 6.0 * dx * d[index]
+    return value, derivative, second_derivative
 
 
-def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: float) -> tuple[float, float]:
-    """Evaluate supported scalar functions and their first derivative."""
+def _evaluate_scalar_function(
+    definition: dict[str, Any], coordinate_value: float
+) -> tuple[float, float, float]:
+    """Evaluate supported scalar functions and their first two derivatives."""
     function_type = definition.get("type")
     if function_type == "Constant":
-        return float(definition["value"]), 0.0
+        return float(definition["value"]), 0.0, 0.0
     if function_type == "LinearFunction":
         slope, intercept = definition["coefficients"]
-        return slope * coordinate_value + intercept, slope
+        return slope * coordinate_value + intercept, slope, 0.0
     if function_type == "SimmSpline":
         return _evaluate_simm_spline(definition, coordinate_value)
     if function_type == "PolynomialFunction":
@@ -524,13 +527,18 @@ def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: floa
         derivative = 0.0
         for index, coefficient in enumerate(coefficients[:-1]):
             derivative = derivative * coordinate_value + coefficient * (len(coefficients) - 1 - index)
-        return value, derivative
+        second_derivative = 0.0
+        degree = len(coefficients) - 1
+        for index, coefficient in enumerate(coefficients[:-2]):
+            power = degree - index
+            second_derivative = second_derivative * coordinate_value + coefficient * power * (power - 1)
+        return value, derivative, second_derivative
     if function_type == "MultiplierFunction":
-        nested_value, nested_derivative = _evaluate_scalar_function(
+        nested_value, nested_derivative, nested_second_derivative = _evaluate_scalar_function(
             definition["function_definition"], coordinate_value
         )
         scale = float(definition["scale"])
-        return scale * nested_value, scale * nested_derivative
+        return scale * nested_value, scale * nested_derivative, scale * nested_second_derivative
     raise ValueError(f"尚不支持的标量函数：{function_type}")
 
 
@@ -563,8 +571,8 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
             raise ValueError(f"Coordinate {coordinate_name} 不是有限数值")
     else:
         coordinate_value = 0.0
-    value, derivative = _evaluate_scalar_function(definition, coordinate_value)
-    if not math.isfinite(value) or not math.isfinite(derivative):
+    value, derivative, second_derivative = _evaluate_scalar_function(definition, coordinate_value)
+    if not all(math.isfinite(item) for item in (value, derivative, second_derivative)):
         raise ValueError("TransformAxis 函数求值或导数结果不是有限数值")
     raw_axis = axis.get("axis_raw") or ""
     try:
@@ -580,6 +588,7 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         "axis_name": axis.get("name"),
         "scalar_value": value,
         "derivative_wrt_coordinate": derivative,
+        "second_derivative_wrt_coordinate": second_derivative,
         "axis_vector": vector,
         "vector_component": [component * value for component in vector],
         "output_unit": axis.get("output_unit"),
