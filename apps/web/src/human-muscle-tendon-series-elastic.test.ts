@@ -26,7 +26,7 @@ describe("series-elastic tendon and fiber equilibrium",()=>{
 
 
 
-  it("feeds a valid tendon path polyline length into the series-elastic solver",()=>{
+  it("reports tendon path length separately from series-elastic equilibrium",()=>{
     const result=solveSeriesElasticMuscleFromTendonPath(
       base,
       {status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.20,0,0],[0.41,0,0]]},

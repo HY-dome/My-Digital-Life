@@ -122,11 +122,11 @@ export function solveSeriesElasticMuscleFromTendonPath(
     musculotendon_path_length_m:pathLength,
     tendon_path_geometry_status:geometry.status,
     tendon_path_search_complete:searchComplete,
-    coupling_status:"geometry_length_to_series_elastic_equilibrium_candidate" as const,
+    coupling_status:"tendon_path_geometry_with_series_elastic_equilibrium_candidate" as const,
     coupling_limitations:[
       "肌腱路径长度是独立几何量，不等于整个肌腱—肌肉单元长度；求解使用调用方显式提供的 musculotendon_length_m。",
       "路径长度来自输入的离散或走廊内连续折线候选；若走廊搜索未穷尽，路径可能不是最短可行路径。",
-      "该接口只传递肌腱-肌肉单元总路径长度，不传递骨面接触力、摩擦、张力分布或肌肉附着点解剖真实性。",
+      "该接口分别报告肌腱路径几何长度与串联弹性求解结果；不建立二者之间未经定义的长度等式，也不传递骨面接触力、摩擦或张力分布。",
       "串联弹性求解仍是现有沙盒近似模型，不是经过个体校准的人体生理模型。",
     ],
   };
