@@ -13,6 +13,8 @@ RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu 
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+# 在不挂载模型权重的情况下验证 MHR 包及其 PyMomentum 原生依赖可导入。
+RUN python -c "from mhr import MHR; print('MHR and PyMomentum runtime imports are ready')"
 
 COPY app.py schemas.py asset_validation.py ./
 COPY mhr_runtime ./mhr_runtime
