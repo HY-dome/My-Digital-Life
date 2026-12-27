@@ -10,6 +10,8 @@ import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import type { RigSkeleton } from "./rig-retargeter";
+import { measureMhrPoseRoundTrip, solveMhrPoseParametersFromRigPose, type MhrPoseRoundTripMetrics, type MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
@@ -72,7 +74,17 @@ const NEUTRAL_REQUEST = {
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
+export type MhrSimulationPoseRequest = { requestId: string; targetRest: RigSkeleton; targetCurrent: RigSkeleton };
+export type MhrSimulationPoseResult = {
+  requestId: string;
+  status: "applied" | "failed";
+  solve?: MhrPoseSolveResult;
+  roundTrip?: MhrPoseRoundTripMetrics;
+  detail?: string;
+};
 export type MhrNativeViewportProps = {
+  simulationPoseRequest?: MhrSimulationPoseRequest | null;
+  onSimulationPoseResult?: (result: MhrSimulationPoseResult) => void;
   actionRequest?: MhrViewportActionRequest;
   onActionExecution?: (execution: MhrActionExecution) => void;
   storageNamespace?: string;
@@ -90,7 +102,9 @@ export default function MhrNativeViewport({
   storageNamespace = "local",
   registrySync,
   skeletonSyncKey = null,
-  onSkeletonFrame
+  onSkeletonFrame,
+  simulationPoseRequest = null,
+  onSimulationPoseResult
 }: MhrNativeViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const latestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
@@ -150,6 +164,12 @@ export default function MhrNativeViewport({
   const [selectedPoseIndex, setSelectedPoseIndex] = useState(0);
   const [poseValue, setPoseValue] = useState(0);
   const [poseCoefficients, setPoseCoefficients] = useState<number[]>(Array(204).fill(0));
+  const poseCoefficientsRef = useRef(poseCoefficients);
+  poseCoefficientsRef.current = poseCoefficients;
+  const identityCoefficientsRef = useRef(identityCoefficients);
+  identityCoefficientsRef.current = identityCoefficients;
+  const expressionCoefficientsRef = useRef(expressionCoefficients);
+  expressionCoefficientsRef.current = expressionCoefficients;
   const [poseSensitivityResult, setPoseSensitivityResult] = useState<MhrPoseSensitivityResponse | null>(null);
   const [runningPoseSensitivity, setRunningPoseSensitivity] = useState(false);
   const selectedJointInspection = jointInspection[selectedJointIndex] ?? null;
@@ -188,6 +208,69 @@ export default function MhrNativeViewport({
   const finalPoseEvidenceRef = useRef<ReturnType<typeof createMhrActionPoseEvidence> | null>(null);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
+  const handledSimulationPoseRequestRef = useRef<string | null>(null);
+  const simulationPoseAbortRef = useRef<AbortController | null>(null);
+  const simulationPoseResultCallbackRef = useRef(onSimulationPoseResult);
+  simulationPoseResultCallbackRef.current = onSimulationPoseResult;
+
+  useEffect(() => {
+    const request = simulationPoseRequest;
+    if (!request || handledSimulationPoseRequestRef.current === request.requestId ||
+        !surfaceReady || poseParameters.length !== 204) return;
+    if (typeof request.requestId !== "string" || !request.requestId.trim()) return;
+    handledSimulationPoseRequestRef.current = request.requestId;
+    const surface = surfaceRef.current;
+    const publishResult = (result: MhrSimulationPoseResult) => {
+      simulationPoseResultCallbackRef.current?.(result);
+    };
+    if (!surface || surface.state !== "ready" || safetyState !== "ready") {
+      const detail = "MHR 表面未就绪或安全状态不允许应用模拟姿态";
+      setError(detail);
+      publishResult({ requestId: request.requestId, status: "failed", detail });
+      return;
+    }
+    const controller = new AbortController();
+    simulationPoseAbortRef.current?.abort();
+    simulationPoseAbortRef.current = controller;
+    setApplyingPose(true);
+    void (async () => {
+      try {
+        const solve = solveMhrPoseParametersFromRigPose({
+          parameters: poseParameters,
+          targetRest: request.targetRest,
+          targetCurrent: request.targetCurrent,
+          baseline: poseCoefficientsRef.current
+        });
+        const response = await surface.deform({
+          identity_coeffs: identityCoefficientsRef.current,
+          model_parameters: solve.model_parameters,
+          face_expr_coeffs: expressionCoefficientsRef.current
+        }, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (!response) throw new Error("MHR 表面未接受模拟姿态推理请求");
+        const roundTrip = measureMhrPoseRoundTrip(request.targetCurrent, response.skeleton);
+        publishSkeletonFrame(response.skeleton);
+        setPoseCoefficients(solve.model_parameters);
+        setPoseValue(solve.model_parameters[selectedPoseIndex] ?? 0);
+        setError("");
+        setStatus(`模拟姿态已应用到 MHR · 参数逆解 RMS ${solve.residual_rms.toFixed(5)} · 推理回读位置 RMS ${roundTrip.position_rms_m.toFixed(5)} m`);
+        publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip });
+      } catch (cause) {
+        if (controller.signal.aborted) return;
+        const detail = cause instanceof Error ? cause.message : "模拟姿态映射到 MHR 失败";
+        setError(detail);
+        setStatus("模拟姿态未能应用到 MHR");
+        publishResult({ requestId: request.requestId, status: "failed", detail });
+      } finally {
+        if (simulationPoseAbortRef.current === controller) simulationPoseAbortRef.current = null;
+        if (!controller.signal.aborted) setApplyingPose(false);
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (simulationPoseAbortRef.current === controller) simulationPoseAbortRef.current = null;
+    };
+  }, [simulationPoseRequest, surfaceReady, poseParameters, safetyState]);
 
   useEffect(() => {
     const host = hostRef.current;
