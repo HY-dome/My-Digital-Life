@@ -60,6 +60,7 @@ def test_closed_mesh_path_outside_every_component_passes_nonpenetration():
     assert report["surface_side_status"] == "proven_outside_all_checked_components"
     assert report["passes_nonpenetration_check"] is True
     assert len(report["path_point_classifications"]) == 2
+    assert report["surface_audit_reused_for_path_points"] is True
     assert all(
         item["component_results"][0]["classification"] == "outside"
         for item in report["path_point_classifications"]
