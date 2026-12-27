@@ -16,7 +16,7 @@ const result = {
     delta: 0.1, asset_min: -1, asset_max: 1
   },
   response: {
-    changed_joint_count: 2, vertex_count: 100,
+    changed_joint_count: 1, joint_deltas: [{ joint_index: 2, joint_name: "joint_2", translation_delta_m: [0.001, 0, 0], rotation_delta_degrees: 0.5, scale_delta: 0 }], vertex_count: 100,
     vertex_displacement_rms_m: 0.002, vertex_displacement_max_m: 0.01
   },
   limitations: ["不是生物力学测量"]
@@ -35,7 +35,7 @@ describe("MhrPoseSensitivityClient", () => {
     const client = new MhrPoseSensitivityClient({ fetchImpl: fetchImpl as unknown as typeof fetch });
     await expect(client.run(baseline, 4, 0.1)).resolves.toMatchObject({
       experiment: "single_parameter_finite_difference",
-      response: { changed_joint_count: 2, vertex_count: 100 }
+      response: { changed_joint_count: 1, vertex_count: 100, joint_deltas: [{ joint_name: "joint_2" }] }
     });
     expect(fetchImpl).toHaveBeenCalledWith(
       "http://127.0.0.1:8892/api/v1/pose-sensitivity",
