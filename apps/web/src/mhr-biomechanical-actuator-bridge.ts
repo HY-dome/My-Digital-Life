@@ -52,7 +52,7 @@ export function createMhrNativeActuatorsFromAuditedMappings(input: {
     mappings: input.mappings
   });
   if (audit.status !== "ready" || audit.verifiedMappingCount !== audit.mappingCount || audit.mappingCount === 0) {
-    throw new Error("MHR 生物力学映射未完整通过来源、拓扑、坐标基和独立验证审核");
+    throw new Error("MHR 生物力学映射未完整通过来源、拓扑、坐标基和独立验证审核：" + audit.issues.map(issue => issue.message).join("；"));
   }
   if (!input.sourceAnglesRadians || typeof input.sourceAnglesRadians !== "object" ||
       Array.isArray(input.sourceAnglesRadians)) {
