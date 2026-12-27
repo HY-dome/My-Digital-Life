@@ -6,6 +6,7 @@ from app.ai.surface_collision import (
 )
 from app.ai.surface_topology import (
     audit_closed_oriented_manifold,
+    audit_triangle_pair_intersections,
     screen_nonincident_triangle_aabb_overlaps,
 )
 
@@ -200,3 +201,50 @@ def test_aabb_touching_boundary_is_retained_as_a_candidate():
     report = screen_nonincident_triangle_aabb_overlaps(surface)
     assert report["candidate_pair_count_reported"] == 1
     assert report["candidate_pairs"][0]["classification"] == "aabb_overlap_candidate_only"
+
+
+
+def test_triangle_pair_audit_resolves_tetrahedron_incident_edges():
+    report = audit_triangle_pair_intersections(tetrahedron())
+    assert report["status"] == "no_intersections_detected_within_checked_scope"
+    assert report["resolved_incident_contact_count"] == 6
+    assert report["unresolved_pair_count"] == 0
+    assert report["self_intersection_status"] == "not_detected_within_checked_scope"
+
+
+def test_triangle_pair_audit_detects_nonincident_crossing_faces():
+    surface = build_triangle_mesh_surface(
+        [
+            [0, 0, 0], [2, 0, 0], [0, 2, 0],
+            [0.5, 0.5, -1], [0.5, 0.5, 1], [1.5, 0.5, 0],
+        ],
+        [[0, 1, 2], [3, 4, 5]],
+    )
+    report = audit_triangle_pair_intersections(surface)
+    assert report["status"] == "self_intersection_detected"
+    assert report["intersecting_pair_count"] == 1
+    assert report["self_intersection_status"] == "detected"
+
+
+def test_triangle_pair_audit_keeps_shared_vertex_pair_indeterminate():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
+        [[0, 1, 2], [0, 3, 4]],
+    )
+    report = audit_triangle_pair_intersections(surface)
+    assert report["status"] == "indeterminate"
+    assert report["unresolved_pair_count"] == 1
+    assert report["self_intersection_status"] == "indeterminate"
+
+
+def test_triangle_pair_audit_combines_broad_and_narrow_phase_budget():
+    surface = build_triangle_mesh_surface(
+        [
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+            [0, 0, 1], [1, 0, 1], [0, 1, 1],
+        ],
+        [[0, 1, 2], [3, 4, 5]],
+    )
+    report = audit_triangle_pair_intersections(surface, max_pair_checks=1)
+    assert report["status"] == "indeterminate"
+    assert report["self_intersection_status"] == "indeterminate"
