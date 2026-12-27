@@ -101,3 +101,26 @@ def test_segment_touching_triangle_edge_is_detected():
     assert hit is not None
     assert hit["fraction"] == pytest.approx(0.5)
     assert hit["point_m"] == pytest.approx([0, 0, 0])
+
+def test_segment_coplanar_endpoint_touching_triangle_vertex_is_detected():
+    hit = segment_surface_intersection(
+        triangle_surface(), [-1, -1, 0], [0, 0, 0]
+    )
+    assert hit is not None
+    assert hit["fraction"] == pytest.approx(1.0)
+    assert hit["point_m"] == pytest.approx([0, 0, 0])
+    assert hit["barycentric"] == pytest.approx([1, 0, 0])
+
+
+def test_segment_coplanar_entry_fraction_is_consistent_when_direction_is_reversed():
+    forward = segment_surface_intersection(
+        triangle_surface(), [-0.5, 0.25, 0], [0.75, 0.25, 0]
+    )
+    reverse = segment_surface_intersection(
+        triangle_surface(), [0.75, 0.25, 0], [-0.5, 0.25, 0]
+    )
+    assert forward is not None and reverse is not None
+    assert forward["fraction"] == pytest.approx(0.4)
+    assert reverse["fraction"] == pytest.approx(0.0)
+    assert forward["point_m"] == pytest.approx([0, 0.25, 0])
+    assert reverse["point_m"] == pytest.approx([0.75, 0.25, 0])
