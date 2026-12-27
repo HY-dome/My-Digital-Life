@@ -316,3 +316,37 @@ def test_point_classifier_handles_reversed_global_winding():
     report = classify_point_against_surface_components(surface, [0.1, 0.1, 0.1])
     assert report["component_results"][0]["classification"] == "inside"
     assert report["component_results"][0]["signed_winding_number"] < -0.75
+
+
+
+def test_batch_point_classifier_reuses_one_mesh_eligibility_audit(monkeypatch):
+    import app.ai.surface_topology as topology_module
+
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[1, 2, 3], [0, 2, 1], [0, 1, 3], [0, 3, 2]],
+    )
+    calls = {"topology": 0, "intersections": 0}
+    original_topology = topology_module.audit_closed_oriented_manifold
+    original_intersections = topology_module.audit_triangle_pair_intersections
+
+    def count_topology(*args, **kwargs):
+        calls["topology"] += 1
+        return original_topology(*args, **kwargs)
+
+    def count_intersections(*args, **kwargs):
+        calls["intersections"] += 1
+        return original_intersections(*args, **kwargs)
+
+    monkeypatch.setattr(topology_module, "audit_closed_oriented_manifold", count_topology)
+    monkeypatch.setattr(topology_module, "audit_triangle_pair_intersections", count_intersections)
+
+    report = topology_module.classify_points_against_surface_components(
+        surface,
+        [[2, 2, 2], [0.1, 0.1, 0.1], [3, 2, 2]],
+    )
+    assert report["status"] == "classified"
+    assert [item["component_results"][0]["classification"] for item in report["point_results"]] == [
+        "outside", "inside", "outside"
+    ]
+    assert calls == {"topology": 1, "intersections": 1}
