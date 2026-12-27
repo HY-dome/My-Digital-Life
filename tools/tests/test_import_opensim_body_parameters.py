@@ -199,8 +199,8 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(main(args), 0)
             raw = structure_path.read_bytes()
-            self.assertTrue(raw.endswith(b"\\n"))
-            self.assertFalse(raw.endswith(b"\\\\n"))
+            self.assertTrue(raw.endswith(b"\n"))
+            self.assertFalse(raw.endswith(b"\\n"))
             self.assertEqual(json.loads(raw)["joint_count"], 1)
 
     def test_accepts_small_but_physical_inertia_scale(self):
