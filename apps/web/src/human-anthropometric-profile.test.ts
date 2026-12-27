@@ -81,7 +81,9 @@ describe("source-backed anthropometric profile", () => {
   });
 
   it("rejects missing evidence and non-traceable measured values", () => {
-    const value = makeProfile();
+    const value = makeProfile() as unknown as {
+      segments: { source: { url: string | null } }[];
+    };
     value.segments[0].source.url = null;
     expect(() => validateHumanAnthropometricProfile(value)).toThrow(/可追溯 URL/);
   });
