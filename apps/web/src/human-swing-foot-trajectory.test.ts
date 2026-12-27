@@ -26,6 +26,15 @@ describe("sandbox swing foot trajectory",()=>{
   const clear=createHumanSwingFootTrajectory({...base,obstacles:[{obstacle_id:"far",min_world_m:{x:1,y:1,z:1},max_world_m:{x:2,y:2,z:2}}]});
   expect(clear.collision_check.status).toBe("clear_at_samples");
  });
+ it("detects an obstacle between samples with conservative segment checks",()=>{
+  const r=createHumanSwingFootTrajectory({...base,sample_count:3,foot_clearance_radius_m:0,obstacles:[{obstacle_id:"between",min_world_m:{x:0.11,y:0.045,z:-0.01},max_world_m:{x:0.14,y:0.075,z:0.01}}]});
+  expect(r.collision_check.status).toBe("possible_segment_collision");
+  expect(r.collision_check.collisions.some(item=>item.check==="conservative_segment"&&item.obstacle_id==="between")).toBe(true);
+ });
+ it("rejects excessive obstacle counts",()=>{
+  const obstacles=Array.from({length:257},(_,i)=>({obstacle_id:"o"+i,min_world_m:{x:2,y:2,z:2},max_world_m:{x:3,y:3,z:3}}));
+  expect(()=>createHumanSwingFootTrajectory({...base,obstacles})).toThrow(/不能超过256/);
+ });
  it("rejects malformed obstacle boxes and clearance radius",()=>{
   expect(()=>createHumanSwingFootTrajectory({...base,obstacles:[{obstacle_id:"bad",min_world_m:{x:1,y:0,z:0},max_world_m:{x:0,y:1,z:1}}]})).toThrow(/包围盒/);
   expect(()=>createHumanSwingFootTrajectory({...base,foot_clearance_radius_m:0.3})).toThrow(/碰撞检测半径/);
