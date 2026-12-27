@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""将 AddBiomechanics/OpenSim .osim 刚体质量属性导出为待审核的人体参数档案。
+
+只读取 OpenSim Body 的质量、局部质心和质心处惯性张量；不推断关节映射、
+解剖侧别或人体群体代表性。输出状态始终为 candidate。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import xml.etree.ElementTree as ET
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+
+INERTIA_TAGS = ("inertia_xx", "inertia_yy", "inertia_zz",
+                "inertia_xy", "inertia_xz", "inertia_yz")
+
+
+def local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def direct_child(element: ET.Element, name: str) -> ET.Element | None:
+    return next((child for child in list(element) if local_name(child.tag) == name), None)
+
+
+def scalar_text(element: ET.Element, name: str, label: str) -> float:
+    child = direct_child(element, name)
+    if child is None or child.text is None:
+        raise ValueError(f"{label} 缺少 <{name}>")
+    try:
+        value = float(child.text.strip())
+    except ValueError as exc:
+        raise ValueError(f"{label} 的 <{name}> 不是数值") from exc
+    if not math.isfinite(value):
+        raise ValueError(f"{label} 的 <{name}> 不是有限数值")
+    return value
+
+
+def vector_text(element: ET.Element, name: str, label: str) -> list[float]:
+    child = direct_child(element, name)
+    if child is None or child.text is None:
+        raise ValueError(f"{label} 缺少 <{name}>")
+    try:
+        values = [float(token) for token in child.text.split()]
+    except ValueError as exc:
+        raise ValueError(f"{label} 的 <{name}> 包含非数值") from exc
+    if len(values) != 3 or not all(math.isfinite(value) for value in values):
+        raise ValueError(f"{label} 的 <{name}> 必须是三个有限数值")
+    return values
+
+
+def inertia_values(body: ET.Element, label: str) -> list[float]:
+    vector = direct_child(body, "inertia")
+    if vector is not None:
+        if vector.text is None:
+            raise ValueError(f"{label} 的 <inertia> 为空")
+        try:
+            values = [float(token) for token in vector.text.split()]
+        except ValueError as exc:
+            raise ValueError(f"{label} 的 <inertia> 包含非数值") from exc
+        if len(values) != 6 or not all(math.isfinite(value) for value in values):
+            raise ValueError(f"{label} 的 <inertia> 必须按 OpenSim 顺序提供六个有限数值")
+        if any(direct_child(body, tag) is not None for tag in INERTIA_TAGS):
+            raise ValueError(f"{label} 同时提供了 <inertia> 和分量标签，拒绝有歧义的输入")
+        return values
+    return [scalar_text(body, tag, label) for tag in INERTIA_TAGS]
+
+
+def principal_moments(values: list[float]) -> tuple[float, float, float]:
+    xx, yy, zz, xy, xz, yz = values
+    off = xy * xy + xz * xz + yz * yz
+    if off < 1e-30:
+        return tuple(sorted((xx, yy, zz)))
+    mean = (xx + yy + zz) / 3.0
+    p = math.sqrt(((xx - mean) ** 2 + (yy - mean) ** 2 +
+                   (zz - mean) ** 2 + 2.0 * off) / 6.0)
+    if p <= 0 or not math.isfinite(p):
+        return (mean, mean, mean)
+    a, b, c = (xx - mean) / p, (yy - mean) / p, (zz - mean) / p
+    d, e, f = xy / p, xz / p, yz / p
+    determinant = a * (b * c - f * f) - d * (d * c - e * f) + e * (d * f - e * b)
+    phi = math.acos(max(-1.0, min(1.0, determinant / 2.0))) / 3.0
+    first = mean + 2.0 * p * math.cos(phi)
+    third = mean + 2.0 * p * math.cos(phi + 2.0 * math.pi / 3.0)
+    second = xx + yy + zz - first - third
+    return tuple(sorted((first, second, third)))
+
+
+def validate_inertia(values: list[float], label: str) -> None:
+    xx, yy, zz, xy, xz, yz = values
+    minor2 = xx * yy - xy * xy
+    determinant = (xx * (yy * zz - yz * yz) -
+                   xy * (xy * zz - xz * yz) +
+                   xz * (xy * yz - xz * yy))
+    if xx <= 0 or minor2 <= 1e-12 or determinant <= 1e-12:
+        raise ValueError(f"{label} 的惯性张量不是正定矩阵")
+    smallest, middle, largest = principal_moments(values)
+    if smallest + middle + 1e-9 < largest:
+        raise ValueError(f"{label} 的主惯性矩不满足刚体三角不等式")
+
+
+def parse_opensim_bodies(model_path: Path) -> list[dict[str, Any]]:
+    try:
+        root = ET.parse(model_path).getroot()
+    except (ET.ParseError, OSError) as exc:
+        raise ValueError(f"无法读取 OpenSim 模型 XML：{exc}") from exc
+    body_sets = [element for element in root.iter() if local_name(element.tag) == "BodySet"]
+    if len(body_sets) != 1:
+        raise ValueError(f"模型必须且只能包含一个 BodySet，实际 {len(body_sets)} 个")
+    objects = direct_child(body_sets[0], "objects")
+    if objects is None:
+        raise ValueError("OpenSim BodySet 缺少 objects 容器")
+    body_elements = [child for child in list(objects) if local_name(child.tag) == "Body"]
+    if not body_elements:
+        raise ValueError("OpenSim BodySet 中没有 Body")
+    segments: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for body in body_elements:
+        name = body.attrib.get("name", "").strip()
+        if not name or name in seen:
+            raise ValueError("OpenSim Body 名称为空或重复")
+        seen.add(name)
+        label = f"OpenSim Body '{name}'"
+        mass = scalar_text(body, "mass", label)
+        if mass == 0 and name.lower() == "ground":
+            continue
+        if mass <= 0 or mass > 1000:
+            raise ValueError(f"{label} 质量必须大于 0 且不超过 1000 kg")
+        center = vector_text(body, "mass_center", label)
+        inertia = inertia_values(body, label)
+        validate_inertia(inertia, label)
+        segments.append({
+            "segment_id": name,
+            "anatomical_label": name,
+            "laterality": "unspecified",
+            "mass_kg": mass,
+            "center_of_mass_local_m": {
+                "x": center[0], "y": center[1], "z": center[2]
+            },
+            "segment_frame_id": f"opensim-body:{name}",
+            "inertia_tensor_com_local_kg_m2": {
+                "xx": inertia[0], "yy": inertia[1], "zz": inertia[2],
+                "xy": inertia[3], "xz": inertia[4], "yz": inertia[5]
+            },
+            "review_status": "candidate",
+            "reviewer": None,
+            "source_locator": name
+        })
+    if not segments:
+        raise ValueError("模型没有可导入的非地面刚体")
+    return segments
+
+
+def build_profile(args: argparse.Namespace) -> dict[str, Any]:
+    model_path = Path(args.model).resolve()
+    segments = parse_opensim_bodies(model_path)
+    retrieved = args.retrieved_at or date.today().isoformat()
+    common_source = {
+        "evidence_kind": "open_dataset",
+        "title": args.source_title,
+        "publisher_or_author": args.source_author,
+        "version_or_publication_date": args.source_version,
+        "url": args.source_url,
+        "locator": f"{model_path.name}; OpenSim BodySet",
+        "license_or_terms": args.license,
+        "retrieved_at": retrieved,
+        "method_or_derivation": "直接读取 OpenSim Body 的 mass、mass_center 与质心处 inertia；未重新估计或外推",
+        "sample_description": args.sample_description
+    }
+    for segment in segments:
+        segment["source"] = {
+            **common_source,
+            "locator": f"{model_path.name}; Body name={segment.pop('source_locator')}"
+        }
+    return {
+        "schema_version": 1,
+        "profile_id": args.profile_id or model_path.stem,
+        "profile_label": args.profile_label or f"OpenSim 导入候选档案：{model_path.stem}",
+        "reference_population": args.reference_population,
+        "reference_body_mass_kg": args.reference_body_mass_kg,
+        "reference_stature_m": args.reference_stature_m,
+        "coverage": args.coverage,
+        "segments": segments,
+        "profile_source": {
+            **common_source,
+            "locator": f"{model_path.name}; BodySet"
+        },
+        "review_status": "candidate",
+        "reviewer": None
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="将 OpenSim .osim 刚体质量属性导出为待审核的人体参数 JSON。"
+    )
+    parser.add_argument("--model", required=True, help="输入 .osim 文件路径")
+    parser.add_argument("--output", required=True, help="输出 JSON 文件路径")
+    parser.add_argument("--profile-id")
+    parser.add_argument("--profile-label")
+    parser.add_argument("--reference-population", required=True,
+                        help="来源模型所代表的人群说明；不得猜测")
+    parser.add_argument("--reference-body-mass-kg", type=float)
+    parser.add_argument("--reference-stature-m", type=float)
+    parser.add_argument("--coverage", choices=("partial_body", "full_body"),
+                        default="partial_body")
+    parser.add_argument("--source-title", required=True)
+    parser.add_argument("--source-author", required=True)
+    parser.add_argument("--source-version", required=True)
+    parser.add_argument("--source-url", required=True)
+    parser.add_argument("--license", required=True)
+    parser.add_argument("--retrieved-at")
+    parser.add_argument("--sample-description", required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        profile = build_profile(args)
+        output = Path(args.output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n",
+                          encoding="utf-8")
+        print(f"已导出 {len(profile['segments'])} 个候选刚体分段：{output}")
+        print("注意：输出仍为 candidate，必须审核群体适用性、关节映射和坐标系后才能用于动力学。")
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"导入失败：{exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
