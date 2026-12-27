@@ -193,6 +193,32 @@ def parse_coordinate_range(raw: str | None) -> tuple[list[float] | None, str | N
     return values, None
 
 
+def validate_coordinate_state(coordinate: dict[str, Any], value: float) -> dict[str, Any]:
+    """Validate a proposed coordinate value without silently clamping or changing it."""
+    numeric_value = float(value)
+    if not math.isfinite(numeric_value):
+        raise ValueError("Coordinate 值必须是有限数值")
+    if coordinate.get("locked") is True:
+        default_value = coordinate.get("default_value")
+        if default_value is None:
+            raise ValueError("锁定 Coordinate 缺少可验证的 default_value")
+        if not math.isclose(numeric_value, float(default_value), rel_tol=0.0, abs_tol=1e-9):
+            raise ValueError("锁定 Coordinate 不允许偏离 default_value")
+    coordinate_range = coordinate.get("range")
+    if coordinate.get("clamped") is True:
+        if not isinstance(coordinate_range, list) or len(coordinate_range) != 2:
+            raise ValueError("clamped Coordinate 缺少有效 range")
+        lower, upper = coordinate_range
+        if numeric_value < lower or numeric_value > upper:
+            raise ValueError("Coordinate 值超出 clamped range；不会自动截断")
+    return {
+        "value": numeric_value,
+        "range_enforced": coordinate.get("clamped") is True,
+        "locked": coordinate.get("locked") is True,
+        "execution": "validated_without_clamping",
+    }
+
+
 def parse_coordinate_boolean(raw: str | None, field: str) -> tuple[bool | None, str | None]:
     if raw is None:
         return None, None
@@ -390,9 +416,9 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                     clamped_error, locked_error,
                 ) if issue
             ]
-            if (default_value is not None and coordinate_range is not None
+            if (clamped is True and default_value is not None and coordinate_range is not None
                     and not coordinate_range[0] <= default_value <= coordinate_range[1]):
-                coordinate_issues.append("default_value 超出显式 range")
+                coordinate_issues.append("clamped Coordinate 的 default_value 超出显式 range")
             coordinates.append({
                 "name": coordinate.attrib.get("name"),
                 "motion_type_raw": motion_type_raw,
