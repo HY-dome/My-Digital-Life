@@ -746,6 +746,7 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("TransformAxis axis 必须是单位向量；拒绝自动归一化")
     return {
         "axis_name": axis.get("name"),
+        "coordinate_name": references[0] if coordinate_dependent else None,
         "scalar_value": value,
         "derivative_wrt_coordinate": derivative,
         "second_derivative_wrt_coordinate": second_derivative,
@@ -926,6 +927,92 @@ def _invert_rigid_homogeneous_transform(matrix: list[list[float]]) -> list[list[
         [*inverse_rotation[2], inverse_translation[2]],
         [0.0, 0.0, 0.0, 1.0],
     ]
+
+
+def compute_opensim_custom_joint_velocity_jacobian(
+    evaluated: dict[str, Any],
+    coordinates: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """计算 CustomJoint SpatialTransform 的 qdot→父 Frame 空间速度雅可比。"""
+    axes = evaluated.get("axes")
+    expected = ["rotation1", "rotation2", "rotation3",
+                "translation1", "translation2", "translation3"]
+    if not isinstance(axes, list) or len(axes) != 6:
+        raise ValueError("CustomJoint 雅可比必须包含六个已求值 TransformAxis")
+    if [axis.get("axis_name") for axis in axes] != expected:
+        raise ValueError("CustomJoint 雅可比六轴顺序不正确")
+    column_order = [item.get("name") for item in coordinates]
+    if any(not isinstance(name, str) or not name for name in column_order):
+        raise ValueError("CustomJoint Coordinate 缺少有效名称")
+    if len(set(column_order)) != len(column_order):
+        raise ValueError("CustomJoint Coordinate 名称重复")
+    column_index = {name: index for index, name in enumerate(column_order)}
+    jacobian = [[0.0 for _ in column_order] for _ in range(6)]
+    rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+
+    def add_column(name: str | None, angular: list[float], linear: list[float]) -> None:
+        if name is None:
+            return
+        if name not in column_index:
+            raise ValueError(f"TransformAxis 引用了不属于该 CustomJoint 的 Coordinate：{name}")
+        column = column_index[name]
+        for row in range(3):
+            jacobian[row][column] += angular[row]
+            jacobian[row + 3][column] += linear[row]
+
+    for index in range(3):
+        axis = axes[index]
+        vector = axis.get("axis_vector")
+        angle = axis.get("scalar_value")
+        derivative = axis.get("derivative_wrt_coordinate", 0.0)
+        name = axis.get("coordinate_name")
+        if (not isinstance(vector, list) or len(vector) != 3
+                or not all(math.isfinite(float(value)) for value in vector)
+                or not math.isfinite(float(angle))
+                or not math.isfinite(float(derivative))):
+            raise ValueError(f"{expected[index]} 轴数据或导数非法")
+        axis_vector = [float(value) for value in vector]
+        norm = math.sqrt(sum(value * value for value in axis_vector))
+        if abs(norm - 1.0) > 1e-6:
+            raise ValueError(f"{expected[index]} 轴向必须为单位向量")
+        axis_in_parent = [
+            sum(rotation[row][k] * axis_vector[k] for k in range(3))
+            for row in range(3)
+        ]
+        add_column(name, [derivative * value for value in axis_in_parent], [0.0, 0.0, 0.0])
+        rotation = _multiply_rotation_matrices(
+            rotation, _axis_angle_rotation(axis_vector, float(angle))
+        )
+
+    for index in range(3, 6):
+        axis = axes[index]
+        vector = axis.get("axis_vector")
+        derivative = axis.get("derivative_wrt_coordinate", 0.0)
+        name = axis.get("coordinate_name")
+        if (not isinstance(vector, list) or len(vector) != 3
+                or not all(math.isfinite(float(value)) for value in vector)
+                or not math.isfinite(float(derivative))):
+            raise ValueError(f"{expected[index]} 轴数据或导数非法")
+        axis_vector = [float(value) for value in vector]
+        norm = math.sqrt(sum(value * value for value in axis_vector))
+        if abs(norm - 1.0) > 1e-6:
+            raise ValueError(f"{expected[index]} 轴向必须为单位向量")
+        add_column(name, [0.0, 0.0, 0.0],
+                   [float(derivative) * value for value in axis_vector])
+
+    if not all(math.isfinite(value) for row in jacobian for value in row):
+        raise ValueError("CustomJoint 空间速度雅可比包含非有限数值")
+    return {
+        "spatial_velocity_jacobian_6xn": jacobian,
+        "row_order": ["angular_x", "angular_y", "angular_z",
+                      "linear_x", "linear_y", "linear_z"],
+        "column_order": column_order,
+        "speed_convention": "coordinate_rates",
+        "jacobian_semantics": "TransformAxis qdot to parent_frame spatial velocity",
+        "coordinate_rate_mapping": "identity",
+        "jacobian_time_derivative": "not_implemented",
+        "execution": "custom_joint_spatial_transform_analytic_jacobian",
+    }
 
 
 def compose_opensim_joint_frame_transform(
@@ -1460,7 +1547,9 @@ def build_opensim_joint_body_transforms(
                 joint.get("spatial_transform_axes", []), validated_values
             )
             mobilizer = compose_opensim_spatial_transform(evaluated)
-            velocity_jacobian = None
+            velocity_jacobian = compute_opensim_custom_joint_velocity_jacobian(
+                evaluated, joint.get("coordinates", [])
+            )
         else:
             mobilizer = compose_opensim_native_joint_motion(
                 joint_type, joint.get("coordinates", []), validated_values,
@@ -1487,7 +1576,7 @@ def build_opensim_joint_body_transforms(
             "spatial_velocity_jacobian_status": (
                 "available_native_mobilizer"
                 if velocity_jacobian is not None
-                else "not_implemented_for_custom_joint"
+                else "available_custom_spatial_transform"
             ),
             "generalized_speed_convention": (
                 velocity_jacobian["speed_convention"]
