@@ -24,7 +24,7 @@ const base={
  },
  skeleton,
  actuator_axes_local:{shoulder:{x:0,y:0,z:1},elbow:{x:0,y:0,z:1}},
- end_effector_local_offset_m:{x:0,y:0,z:0}
+ end_effector_local_offset_m:{x:1,y:0,z:0}
 };
 describe("逆运动学与前向骨骼运动学闭环验算",()=>{
  it("对同一关节链求解并用前向运动学复核末端位置",()=>{
