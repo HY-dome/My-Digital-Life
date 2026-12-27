@@ -173,13 +173,13 @@ def test_path_audit_rejects_invalid_points_spacing_and_sample_budgets():
 
 def test_coplanar_path_crossing_triangle_is_reported_as_surface_contact():
     report = audit_muscle_path_against_bone_surface(
-        [[-0.5, 0.25, 0], [0.75, 0.25, 0]],
+        [[-2.0, 0.25, 0], [0.75, 0.25, 0]],
         bone_bvh(),
         minimum_clearance_m=0.0,
         sample_spacing_m=0.1,
     )
     assert report["intersection_count"] == 1
-    assert report["intersections"][0]["fraction"] == pytest.approx(0.4)
+    assert report["intersections"][0]["fraction"] == pytest.approx(4 / 11)
     assert report["surface_side_status"] == "surface_intersection_or_boundary_contact"
     assert report["passes_nonpenetration_check"] is False
 
@@ -199,13 +199,13 @@ def test_path_endpoint_touching_triangle_is_reported_as_surface_contact():
 
 def test_path_touching_triangle_edge_coplanarly_is_reported_as_contact():
     report = audit_muscle_path_against_bone_surface(
-        [[-0.5, 0, 0], [0.5, 0, 0]],
+        [[-1.5, -1, 0], [0.5, -1, 0]],
         bone_bvh(),
         minimum_clearance_m=0.0,
         sample_spacing_m=0.1,
     )
     assert report["intersection_count"] == 1
-    assert report["intersections"][0]["fraction"] == pytest.approx(0.5)
+    assert report["intersections"][0]["fraction"] == pytest.approx(0.25)
     assert report["surface_side_status"] == "surface_intersection_or_boundary_contact"
     assert report["passes_nonpenetration_check"] is False
 
