@@ -75,7 +75,7 @@ describe("MHR biomechanical joint mapping audit", () => {
       sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: [validMappings()[0], item]
     });
     expect(result.status).toBe("incomplete");
-    expect(result.verifiedMappingCount).toBe(2);
+    expect(result.verifiedMappingCount).toBe(1);
     expect(result.issues.map(issue => issue.code)).toContain("PROVENANCE_UNVERIFIED");
     expect(result.issues.map(issue => issue.code)).toContain("VALIDATION_NOT_PASSED");
   });
