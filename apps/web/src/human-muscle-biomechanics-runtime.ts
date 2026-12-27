@@ -79,7 +79,7 @@ export function stepHumanMuscleBiomechanics(input:HumanMuscleBiomechanicsRuntime
     next_ground_contact_points=contactPoints.map(point=>({contact_id:point.contact_id,segment_id:point.segment_id,point_world_m:point.point_world_m}));
     if(input.body_mass_properties){
       posture_stability=evaluateHumanPostureStability({segment_frames:kinematics.segment_frames,mass_properties:input.body_mass_properties,
-        support_points:ground_contact.contacts.filter(contact=>contact.contact_active).map(contact=>({contact_id:contact.contact_id,point_world_m:contact.point_world_m})),
+        support_points:ground_contact.contacts.filter(contact=>contact.contact_active).map(contact=>{const normal=input.ground_contact!.parameters.ground_normal_world;const length=Math.hypot(normal.x,normal.y,normal.z);const unit={x:normal.x/length,y:normal.y/length,z:normal.z/length};const offset={x:contact.point_world_m.x-input.ground_contact!.parameters.ground_point_world_m.x,y:contact.point_world_m.y-input.ground_contact!.parameters.ground_point_world_m.y,z:contact.point_world_m.z-input.ground_contact!.parameters.ground_point_world_m.z};const distance=offset.x*unit.x+offset.y*unit.y+offset.z*unit.z;return {contact_id:contact.contact_id,point_world_m:{x:contact.point_world_m.x-unit.x*distance,y:contact.point_world_m.y-unit.y*distance,z:contact.point_world_m.z-unit.z*distance}};}),
         ground_point_world_m:input.ground_contact.parameters.ground_point_world_m,ground_normal_world:input.ground_contact.parameters.ground_normal_world,
         gravity_direction_world:input.ground_contact.gravity_direction_world??{x:0,y:-1,z:0},center_of_mass_velocity_world_mps:input.body_com_velocity_world_mps});
       const dynamicBalance=posture_stability.dynamic_balance;
