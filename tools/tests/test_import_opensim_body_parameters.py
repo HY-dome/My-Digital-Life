@@ -282,7 +282,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 {"bad": 0.1},
             )
         with self.assertRaisesRegex(ValueError, "尚未实现"):
-            compose_opensim_native_joint_motion("BallJoint", [], {})
+            compose_opensim_native_joint_motion("EllipsoidJoint", [], {})
 
     def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
         ball = compose_opensim_native_joint_motion(
@@ -389,7 +389,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(transform[0][0], 0.0, places=7)
         self.assertAlmostEqual(transform[1][0], 1.0, places=7)
         self.assertEqual(result["supported_joint_types"],
-                         ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint"])
+                         ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint"])
 
     def test_physical_offset_frame_builds_intrinsic_xyz_transform(self):
         result = opensim_offset_frame_transform("1 2 3", "0 0 1.5707963267948966")
