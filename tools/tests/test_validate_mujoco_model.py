@@ -51,7 +51,7 @@ class MujocoRuntimeValidationTests(unittest.TestCase):
                 validate_mujoco_model(bad)
             good = self.write_model(root, "good.xml", "<mujoco><worldbody/></mujoco>")
             with self.assertRaisesRegex(MujocoRuntimeValidationError, "步数"):
-                validate_mujoco_model(good)
+                validate_mujoco_model(good, steps=-1)
 
 if __name__ == "__main__":
     unittest.main()
