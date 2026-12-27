@@ -1440,6 +1440,56 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(result["derivative_wrt_coordinate"], 10.0)
         self.assertAlmostEqual(result["second_derivative_wrt_coordinate"], 8.0)
 
+    def test_step_function_matches_simtk_quintic_rising_and_derivatives(self):
+        function = ET.fromstring(
+            "<StepFunction><transition_start_time>1</transition_start_time>"
+            "<transition_end_time>3</transition_end_time><start_value>2</start_value>"
+            "<end_value>6</end_value></StepFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        middle = evaluate_transform_axis(axis, {"q": 2.0})
+        before = evaluate_transform_axis(axis, {"q": 0.0})
+        after = evaluate_transform_axis(axis, {"q": 4.0})
+        self.assertAlmostEqual(middle["scalar_value"], 4.0)
+        self.assertAlmostEqual(middle["derivative_wrt_coordinate"], 3.75)
+        self.assertAlmostEqual(middle["second_derivative_wrt_coordinate"], 0.0)
+        self.assertAlmostEqual(before["scalar_value"], 2.0)
+        self.assertAlmostEqual(after["scalar_value"], 6.0)
+        self.assertAlmostEqual(before["derivative_wrt_coordinate"], 0.0)
+
+    def test_step_function_supports_descending_transition_interval(self):
+        function = ET.fromstring(
+            "<StepFunction><transition_start_time>3</transition_start_time>"
+            "<transition_end_time>1</transition_end_time><start_value>6</start_value>"
+            "<end_value>2</end_value></StepFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        middle = evaluate_transform_axis(axis, {"q": 2.0})
+        self.assertAlmostEqual(middle["scalar_value"], 4.0)
+        self.assertAlmostEqual(middle["derivative_wrt_coordinate"], 3.75)
+
+    def test_step_function_defaults_and_rejects_invalid_interval(self):
+        default = parse_function_definition(ET.fromstring("<StepFunction />"))
+        self.assertEqual(default["transition_start_time"], 0.99)
+        self.assertEqual(default["transition_end_time"], 1.01)
+        with self.assertRaises(ValueError):
+            parse_function_definition(
+                ET.fromstring(
+                    "<StepFunction><transition_start_time>2</transition_start_time>"
+                    "<transition_end_time>2</transition_end_time></StepFunction>"
+                )
+            )
+
     def test_piecewise_constant_function_uses_steps_and_clamps_boundaries(self):
         function = ET.fromstring(
             "<PiecewiseConstantFunction><x>0 1 2</x><y>4 7 9</y></PiecewiseConstantFunction>"
