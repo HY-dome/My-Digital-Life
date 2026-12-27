@@ -106,13 +106,13 @@ def test_corridor_search_reports_rejected_candidates_and_enforces_budget():
     )
     bvh = build_triangle_mesh_bvh(surface)
     result = search_tendon_surface_corridors(
-        [0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [[0, 2], [0, 1]]
+        [0.1, 0.1, 0], [0.6, 0.6, 0], bvh, [[0, 2], [0, 1]]
     )
-    assert result["valid_candidate_count"] == 0 if False else True
+    assert result["valid_candidate_count"] == 1
     assert result["rejected_candidates"][0]["candidate_index"] == 0
     with pytest.raises(TendonWrapPathError, match="数量超过"):
         search_tendon_surface_corridors(
-            [0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [[0, 1], [0, 1]], maximum_corridors=1
+            [0.1, 0.1, 0], [0.6, 0.6, 0], bvh, [[0, 1], [0, 1]], maximum_corridors=1
         )
 
 
