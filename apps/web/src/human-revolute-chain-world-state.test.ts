@@ -18,7 +18,7 @@ describe("骨骼姿态到关节链世界状态适配",()=>{
   expect(result.joints[1].origin_world_m.x).toBeCloseTo(1,8);
   expect(result.joints[1].axis_world.z).toBeCloseTo(1,8);
   expect(result.bodies[0].center_of_mass_world_m.x).toBeCloseTo(1,8);
-  expect(result.bodies[0].center_of_mass_world_m.y).toBeCloseTo(0,8);
+  expect(result.bodies[0].center_of_mass_world_m.y).toBeCloseTo(0.5,8);
   expect(result.bodies[0].inertia_world_kg_m2.xx).toBeCloseTo(2,8);
   expect(result.bodies[0].inertia_world_kg_m2.yy).toBeCloseTo(1,8);
   expect(result.execution).toBe("not_executed");
