@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   createMhrNativeIdentityMappings,
   createMhrNativeSimulationPoseRequest,
-  createMhrNativeSimulationSkeleton
+  createMhrNativeSimulationSkeleton,
+  createMhrNativeSimulationSkeletonFromGlobal,
+  mhrGlobalSkeletonToRigSkeleton
 } from "./mhr-native-simulation-rig";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { RigSkeleton } from "./rig-retargeter";
 
 function makeMhrRig(): RigSkeleton {
@@ -30,6 +33,31 @@ describe("MHR native simulation rig adapter", () => {
     });
     expect(result.skeleton[1].parent_joint_id).toBe("mhr:body_world");
     expect(result.rigJointNames["mhr:joint_126"]).toBe("joint_126");
+  });
+
+
+  it("converts the actual MHR global runtime contract into a local rig without changing the basis", () => {
+    const global: MhrGlobalSkeleton = {
+      space: "global",
+      coordinate_units: "meters",
+      quaternion_order: "xyzw",
+      scale_semantics: "uniform_multiplicative",
+      joint_count: 127,
+      joints: Array.from({ length: 127 }, (_, index) => ({
+        index,
+        name: index === 0 ? "body_world" : `joint_${index}`,
+        parent_index: index === 0 ? -1 : index - 1,
+        global_position_m: [0, 0.9 + index * 0.01, 0],
+        global_rotation_xyzw: [0, 0, 0, 1],
+        global_scale: 1
+      }))
+    };
+    const rig = mhrGlobalSkeletonToRigSkeleton(global);
+    expect(rig.joints).toHaveLength(127);
+    expect(rig.joints[0].position[1]).toBeCloseTo(0.9);
+    expect(rig.joints[1].position[1]).toBeCloseTo(0.01);
+    expect(rig.joints[126].parentIndex).toBe(125);
+    expect(createMhrNativeSimulationSkeletonFromGlobal(global).skeleton).toHaveLength(127);
   });
 
   it("creates a complete identity mapping for the same MHR rig only", () => {
