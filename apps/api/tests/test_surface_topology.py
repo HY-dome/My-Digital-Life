@@ -238,13 +238,6 @@ def test_triangle_pair_audit_keeps_shared_vertex_pair_indeterminate():
 
 
 def test_triangle_pair_audit_combines_broad_and_narrow_phase_budget():
-    surface = build_triangle_mesh_surface(
-        [
-            [0, 0, 0], [1, 0, 0], [0, 1, 0],
-            [0, 0, 1], [1, 0, 1], [0, 1, 1],
-        ],
-        [[0, 1, 2], [3, 4, 5]],
-    )
-    report = audit_triangle_pair_intersections(surface, max_pair_checks=1)
+    report = audit_triangle_pair_intersections(tetrahedron(), max_pair_checks=1)
     assert report["status"] == "indeterminate"
     assert report["self_intersection_status"] == "indeterminate"
