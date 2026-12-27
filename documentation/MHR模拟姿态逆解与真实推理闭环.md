@@ -79,3 +79,22 @@ const simulationRequest = createMhrSimulationPoseRequest({
 `mhr-pose-inverse-solver.test.ts` 覆盖线性参数估计、无范围参数冻结、参数限幅、骨架拓扑校验、非法影响元数据和 MHR 骨架回读误差。
 
 `mhr-simulation-pose-bridge.test.ts` 覆盖推理回调提交、真实骨架回读测量、表面拒绝请求和预先取消请求。
+
+
+## 本机 MHR 重定向参考数据导出
+
+仓库提供标准库脚本 `tools/export_mhr_retarget_reference.py`，从正在运行的本机 MHR Runtime 读取真实中性姿态，不需要安装额外 Python 包：
+
+```powershell
+python tools/export_mhr_retarget_reference.py --base-url http://127.0.0.1:8892 --output-dir C:\Users\<用户名>\mdl\mdl-accept\mhr-simulation-retarget
+```
+
+脚本执行以下操作：
+
+1. 读取 `/api/v1/metadata`。
+2. 使用 45 个身份零系数、204 个姿态零系数和 72 个表情零系数调用 `/api/v1/deform`。
+3. 校验返回骨架确为 127 个关节，检查唯一根节点、父索引、关节名称、四元数和有限变换。
+4. 使用与前端 `mhrGlobalSkeletonToLocal` 相同的父级逆旋转/缩放约定，将全局骨架转换为 MHR 自身坐标基下的局部 `RigSkeleton`。
+5. 输出原始 `metadata.json`、原始 `neutral-deform.json`、转换后的 `mhr-rest-rig.json` 和带 SHA-256 的 `export-report.json`。
+
+导出文件只写入用户指定目录，不会进入 Git 索引或上传模型资产。生成的 `mhr-rest-rig.json` 仅是 MHR 自身中性骨架，不包含任何模拟器到 MHR 的解剖映射。候选映射仍须结合实际关节名称、层级、坐标基和人工审查另行建立。
