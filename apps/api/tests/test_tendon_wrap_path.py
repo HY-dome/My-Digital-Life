@@ -356,10 +356,10 @@ def test_complete_tendon_path_chain_combines_free_segments_and_continuous_surfac
     assert report["search_complete"] is True
 
 
-def test_complete_tendon_path_chain_rejects_free_segment_that_does_not_first_contact_surface():
+def test_complete_tendon_path_chain_rejects_coincident_anchor_points():
     from app.ai.tendon_wrap_path import build_tendon_path_chain_candidate
-    with pytest.raises(TendonWrapPathError, match="首次接触"):
+    with pytest.raises(TendonWrapPathError, match="必须不同"):
         build_tendon_path_chain_candidate(
-            [0.2, 0.2, -1], [0.6, 0.2, -1], triangle_bvh(),
+            [0.2, 0.2, 1], [0.2, 0.2, 1], triangle_bvh(),
         )
 
