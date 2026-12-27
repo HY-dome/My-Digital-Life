@@ -126,7 +126,9 @@ jobs:
         run: python tools/export_mhr_retarget_reference.py --help
       - name: Check GLB rig reference export CLI
         run: python tools/export_glb_rig_reference.py --help
-      - name: Run GLB auditor unit tests
+      - name: Check OpenSim body parameter importer CLI
+        run: python tools/import_opensim_body_parameters.py --help
+      - name: Run human asset tooling unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 
   windows-mhr-setup:
