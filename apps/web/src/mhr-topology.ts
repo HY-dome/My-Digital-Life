@@ -106,7 +106,7 @@ export class MhrTopologyClient {
     this.endpoint = options.endpoint ?? "http://127.0.0.1:8892/api/v1/topology";
     this.maxVertexCount = options.maxVertexCount ?? 1_000_000;
     this.maxTriangleCount = options.maxTriangleCount ?? 2_000_000;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     if (!Number.isSafeInteger(this.maxVertexCount) || this.maxVertexCount < 1 ||
         !Number.isSafeInteger(this.maxTriangleCount) || this.maxTriangleCount < 1) {
       throw new Error("MHR topology limits must be positive safe integers");
