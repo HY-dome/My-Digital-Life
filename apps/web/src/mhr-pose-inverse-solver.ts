@@ -171,17 +171,16 @@ export function solveMhrPoseParametersFromRigPose(input: {
         seenChannels.add(channel.channel);
         const row = rowByKey.get(influence.joint + "::" + channel.channel);
         if (row === undefined) throw new Error("MHR pose influence references an unknown rig channel");
-        if (enabled[parameter.index]) columns[parameter.index].push({ row, coefficient: channel.coefficient });
+        columns[parameter.index].push({ row, coefficient: channel.coefficient });
       }
     }
   }
 
   const values = [...baseline];
-  const residual = target.values.map((value, index) => value -
-    columns.reduce((sum, entries, parameterIndex) => {
-      const entry = entries.find(item => item.row === index);
-      return sum + (entry ? entry.coefficient * values[parameterIndex] : 0);
-    }, 0));
+  const residual = [...target.values];
+  columns.forEach((entries, parameterIndex) => {
+    for (const entry of entries) residual[entry.row] -= entry.coefficient * baseline[parameterIndex];
+  });
   const denominators = columns.map(entries =>
     entries.reduce((sum, entry) => sum + entry.coefficient * entry.coefficient, 0) + regularization
   );
