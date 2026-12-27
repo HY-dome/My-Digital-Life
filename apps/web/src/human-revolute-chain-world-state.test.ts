@@ -25,7 +25,7 @@ describe("骨骼姿态到关节链世界状态适配",()=>{
  });
  it("拒绝无效的关节顺序、刚体附着和质量",()=>{
   expect(()=>buildRevoluteChainWorldStateFromSkeletonPose({skeleton,actuators,bodies:[body],generalized_coordinate_order:["hip"]})).toThrow(/一一对应/);
-  expect(()=>buildRevoluteChainWorldStateFromSkeletonPose({skeleton,actuators,bodies:[{...body,attached_joint_id:"missing"}]})).toThrow(/附着关节/);
+  expect(()=>buildRevoluteChainWorldStateFromSkeletonPose({skeleton,actuators,bodies:[{...body,attached_joint_id:"missing"}]})).toThrow(/附着骨骼/);
   expect(()=>buildRevoluteChainWorldStateFromSkeletonPose({skeleton,actuators,bodies:[{...body,mass_kg:0}]})).toThrow(/质量/);
  });
  it("将非执行骨骼节点折叠到最近动力学祖先并更新其质心",()=>{
