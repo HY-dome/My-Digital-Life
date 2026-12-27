@@ -159,6 +159,105 @@ def parse_opensim_bodies(model_path: Path) -> list[dict[str, Any]]:
     return segments
 
 
+def optional_text(element: ET.Element, name: str) -> str | None:
+    child = direct_child(element, name)
+    if child is None or child.text is None:
+        return None
+    value = child.text.strip()
+    return value or None
+
+
+def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
+    """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
+    try:
+        root = ET.parse(model_path).getroot()
+    except (ET.ParseError, OSError) as exc:
+        raise ValueError(f"无法读取 OpenSim 模型 XML：{exc}") from exc
+
+    body_sets = [element for element in root.iter() if local_name(element.tag) == "BodySet"]
+    joint_sets = [element for element in root.iter() if local_name(element.tag) == "JointSet"]
+    if len(body_sets) != 1:
+        raise ValueError(f"模型必须且只能包含一个 BodySet，实际 {len(body_sets)} 个")
+    if len(joint_sets) != 1:
+        raise ValueError(f"模型必须且只能包含一个 JointSet，实际 {len(joint_sets)} 个")
+
+    body_objects = direct_child(body_sets[0], "objects")
+    joint_objects = direct_child(joint_sets[0], "objects")
+    if body_objects is None or joint_objects is None:
+        raise ValueError("OpenSim BodySet 或 JointSet 缺少 objects 容器")
+
+    bodies = []
+    body_names: set[str] = set()
+    for body in list(body_objects):
+        if local_name(body.tag) != "Body":
+            continue
+        name = body.attrib.get("name", "").strip()
+        if not name or name in body_names:
+            raise ValueError("OpenSim Body 名称为空或重复")
+        body_names.add(name)
+        bodies.append({"name": name, "source_type": local_name(body.tag)})
+
+    joints = []
+    joint_names: set[str] = set()
+    for joint in list(joint_objects):
+        joint_type = local_name(joint.tag)
+        if not joint_type.endswith("Joint"):
+            continue
+        name = joint.attrib.get("name", "").strip()
+        if not name or name in joint_names:
+            raise ValueError("OpenSim Joint 名称为空或重复")
+        joint_names.add(name)
+
+        frames = []
+        for frame in joint.iter():
+            frame_type = local_name(frame.tag)
+            if frame is joint or not frame_type.endswith("Frame"):
+                continue
+            frames.append({
+                "name": frame.attrib.get("name"),
+                "type": frame_type,
+                "socket_parent": optional_text(frame, "socket_parent"),
+                "translation_raw": optional_text(frame, "translation"),
+                "orientation_raw": optional_text(frame, "orientation"),
+            })
+
+        coordinates = []
+        for coordinate in joint.iter():
+            if local_name(coordinate.tag) != "Coordinate":
+                continue
+            coordinates.append({
+                "name": coordinate.attrib.get("name"),
+                "default_value_raw": optional_text(coordinate, "default_value"),
+                "range_raw": optional_text(coordinate, "range"),
+                "clamped_raw": optional_text(coordinate, "clamped"),
+                "locked_raw": optional_text(coordinate, "locked"),
+                "unit_status": "unresolved_model_coordinate_unit",
+            })
+
+        joints.append({
+            "name": name,
+            "joint_type": joint_type,
+            "parent_frame_socket": optional_text(joint, "socket_parent_frame"),
+            "child_frame_socket": optional_text(joint, "socket_child_frame"),
+            "frames": frames,
+            "coordinates": coordinates,
+            "review_status": "candidate",
+            "anatomical_mapping": None,
+        })
+
+    if not bodies:
+        raise ValueError("OpenSim BodySet 中没有 Body")
+    return {
+        "schema_version": 1,
+        "model_file": model_path.name,
+        "body_names": bodies,
+        "joint_count": len(joints),
+        "joints": joints,
+        "review_status": "candidate",
+        "mapping_policy": "保留 OpenSim 原始 socket 与坐标定义；不推断 MHR 或解剖学关节映射",
+    }
+
+
 def build_profile(args: argparse.Namespace) -> dict[str, Any]:
     model_path = Path(args.model).resolve()
     segments = parse_opensim_bodies(model_path)
@@ -210,7 +309,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="将 OpenSim .osim 刚体质量属性导出为待审核的人体参数 JSON。"
     )
     parser.add_argument("--model", required=True, help="输入 .osim 文件路径")
-    parser.add_argument("--output", required=True, help="输出 JSON 文件路径")
+    parser.add_argument("--output", required=True, help="输出人体参数档案 JSON 文件路径")
+    parser.add_argument("--structure-output", help="可选：另行输出 OpenSim Body/Joint/Frame/Coordinate 结构 JSON")
     parser.add_argument("--profile-id")
     parser.add_argument("--profile-label")
     parser.add_argument("--reference-population", required=True,
@@ -234,6 +334,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         profile = build_profile(args)
+        if args.structure_output:
+            structure = parse_opensim_structure(Path(args.model).resolve())
+            structure_output = Path(args.structure_output)
+            structure_output.parent.mkdir(parents=True, exist_ok=True)
+            structure_output.write_text(json.dumps(structure, ensure_ascii=False, indent=2) + "\\n",
+                                        encoding="utf-8")
+            print(f"已导出 {structure['joint_count']} 个待审核关节结构：{structure_output}")
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n",
