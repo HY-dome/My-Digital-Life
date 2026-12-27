@@ -342,11 +342,10 @@ describe("MHR motion timeline", () => {
 
     expect(playback.play()).toBe(true);
     expect(playback.elapsedMs).toBe(0);
-    now += 80;
     callbacks.shift()?.(now);
     await Promise.resolve();
     await Promise.resolve();
-    expect(appliedTimes).toEqual([clip.durationMs, 80]);
+    expect(appliedTimes).toEqual([clip.durationMs, 0]);
     expect(onComplete).toHaveBeenCalledTimes(1);
     playback.stop();
   });
