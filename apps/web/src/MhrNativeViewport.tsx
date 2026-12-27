@@ -11,7 +11,8 @@ import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { RigSkeleton } from "./rig-retargeter";
-import { measureMhrPoseRoundTrip, solveMhrPoseParametersFromRigPose, type MhrPoseRoundTripMetrics, type MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
+import type { MhrPoseRoundTripMetrics, MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
+import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
@@ -235,20 +236,18 @@ export default function MhrNativeViewport({
     setApplyingPose(true);
     void (async () => {
       try {
-        const solve = solveMhrPoseParametersFromRigPose({
+        const bridge = await applyMhrSimulationPoseToSurface({
           parameters: poseParameters,
           targetRest: request.targetRest,
           targetCurrent: request.targetCurrent,
-          baseline: poseCoefficientsRef.current
+          baseline: poseCoefficientsRef.current,
+          identityCoefficients: identityCoefficientsRef.current,
+          expressionCoefficients: expressionCoefficientsRef.current,
+          signal: controller.signal,
+          deform: (deformRequest, options) => surface.deform(deformRequest, options)
         });
-        const response = await surface.deform({
-          identity_coeffs: identityCoefficientsRef.current,
-          model_parameters: solve.model_parameters,
-          face_expr_coeffs: expressionCoefficientsRef.current
-        }, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        if (!response) throw new Error("MHR 表面未接受模拟姿态推理请求");
-        const roundTrip = measureMhrPoseRoundTrip(request.targetCurrent, response.skeleton);
+        const { solve, roundTrip, response } = bridge;
         publishSkeletonFrame(response.skeleton);
         setPoseCoefficients(solve.model_parameters);
         setPoseValue(solve.model_parameters[selectedPoseIndex] ?? 0);
