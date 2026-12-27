@@ -1,0 +1,110 @@
+# 第三方版权与许可证通知
+
+本文件记录本仓库实际采用的第三方代码/算法来源。项目根目录的 `LICENSE` 仍保持项目自身许可状态原文；本文件及随附第三方许可证副本不代表项目整体已获得开源许可。
+
+## OpenSim SimmSpline
+
+**上游项目：** OpenSim / opensim-core  
+**上游固定提交：** `7e60ab548bd77562a78d1fdac1447a7bec64c17f`  
+**参考源文件：** https://github.com/opensim-org/opensim-core/blob/7e60ab548bd77562a78d1fdac1447a7bec64c17f/OpenSim/Common/SimmSpline.cpp  
+**原作者：** Peter Loan  
+**原版权声明：** Copyright (c) 2005-2017 Stanford University and the Authors  
+**许可证：** Apache License, Version 2.0  
+**许可证原文副本：** [third_party_licenses/OpenSim-Apache-2.0.txt](third_party_licenses/OpenSim-Apache-2.0.txt)
+
+### 修改说明
+
+本项目在 `tools/import_opensim_body_parameters.py` 中以 Python 重新实现 OpenSim SimmSpline 的三次样条系数求解与求值流程，包含一阶导数及端点斜率线性外推；另外增加有限数值、节点数量、X 严格递增校验，并支持嵌套 MultiplierFunction。该实现不是 OpenSim 源码的逐字复制，也不是完整 OpenSim 运行时，不能据此宣称完成官方运行时数值一致性验证。
+
+### 上游原始版权与许可证声明
+
+以下为上游 `SimmSpline.cpp` 文件头中的版权/许可声明原文：
+
+```text
+Copyright (c) 2005-2017 Stanford University and the Authors
+Author(s): Peter Loan
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may
+not use this file except in compliance with the License. You may obtain a
+copy of the License at http://www.apache.org/licenses/LICENSE-2.0.
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
+### OpenSim 上游 NOTICE 原文
+
+以下保留上游 NOTICE 中的项目身份、资金支持和建议引用信息；其内容不表示 OpenSim 对本项目的认可。
+
+```text
+OpenSim: NOTICE
+---------------
+The OpenSim API uses the open source Apache 2.0 license (below), making it
+suitable for any use commercial, government, academic, or personal. Please see
+the notes below the license for more information about how to acknowledge us.
+
+/* -------------------------------------------------------------------------- *
+ *                               OpenSim License                              *
+ * -------------------------------------------------------------------------- *
+ * The OpenSim API is a toolkit for musculoskeletal modeling and simulation.  *
+ * See http://opensim.stanford.edu and the NOTICE file for more information.  *
+ * OpenSim is developed at Stanford University and supported by the US        *
+ * National Institutes of Health (U54 GM072970, P2C HD065690, U54 EB020405)   *
+ * and by DARPA through the Warrior Web program.                              *
+ *                                                                            *
+ * Copyright (c) 2005-2017 Stanford University and the Authors                *
+ *                                                                            *
+ * Licensed under the Apache License, Version 2.0 (the "License"); you may    *
+ * not use this file except in compliance with the License. You may obtain a  *
+ * copy of the License at http://www.apache.org/licenses/LICENSE-2.0.         *
+ *                                                                            *
+ * Unless required by applicable law or agreed to in writing, software        *
+ * distributed under the License is distributed on an "AS IS" BASIS,          *
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.   *
+ * See the License for the specific language governing permissions and        *
+ * limitations under the License.                                             *
+ * -------------------------------------------------------------------------- */
+
+How to Acknowledge Us
+---------------------
+Acknowledging the OpenSim project helps us and helps you. It allows us to track
+our impact, which is essential for securing funding to improve the software and
+provide support to our users (you). We would be extremely grateful if you
+acknowledge us by citing the following papers.
+
+Delp SL, Anderson FC, Arnold AS, Loan P, Habib A, John CT, Guendelman E, Thelen
+DG. OpenSim: Open-source Software to Create and Analyze Dynamic Simulations of
+Movement. IEEE Transactions on Biomedical Engineering. (2007)
+
+Seth A, Sherman M, Reinbolt JA,  Delp SL. OpenSim: a musculoskeletal modeling
+and simulation framework for in silico investigations and exchange.
+Procedia IUTAM. (2011)
+
+Please note that OpenSim employs its own exact method of computing moment-arms 
+and does not numerically compute the partial derivative of muscle length w.r.t.
+joint angle. Please use the following when for a reference to how OpenSim computes 
+moment-arms.
+
+Sherman MA, Seth A, Delp SL. What is a Moment Arm? Calculating Muscle Effectiveness
+in Biomechanical Models Using Generalized Coordinates. ASME. International Design
+Engineering Technical Conferences and Computers and Information in Engineering
+Conference, Volume 7B: 9th International Conference on Multibody Systems, Nonlinear
+Dynamics, and Control. (2013)
+
+We would also be grateful if you mention that OpenSim is funded by NIH Roadmap
+grant U54 GM072970, the NIH research infrastructure grant P2C HD065690, the NIH
+BD2K Initiative grant U54 EB020405 and the DARPA Warrior Web Program. We greatly 
+appreciate this support, and the NIH and DARPA appreciate knowing that their funds 
+are having an impact, particularly on medical research and human health.
+
+If you use plugins, models, or other components contributed by your fellow
+researchers, you must acknowledge their work as described in the license that
+accompanies each of these files.
+```
+
+### 中文说明
+
+OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包。SimmSpline 的上游作者为 Peter Loan。项目参考并重新实现其样条算法时，保留上游版权、Apache-2.0 许可及 NOTICE 致谢信息。Apache-2.0 许可证全文副本随本仓库保存于上述路径；具体权利和义务以许可证原文为准。

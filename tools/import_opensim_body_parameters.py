@@ -408,6 +408,8 @@ def resolve_transform_axis_function(
     return None, "missing_function_with_multiple_coordinates"
 
 
+# Reimplemented from the OpenSim SimmSpline algorithm; adapted for Python and strict input validation.
+# Upstream: opensim-org/opensim-core OpenSim/Common/SimmSpline.cpp, commit 7e60ab548bd77562a78d1fdac1447a7bec64c17f (Apache-2.0).
 def _calculate_simm_spline_coefficients(
     x_values: list[float], y_values: list[float]
 ) -> dict[str, list[float]]:
