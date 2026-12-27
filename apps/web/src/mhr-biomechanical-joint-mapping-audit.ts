@@ -1,5 +1,6 @@
 import type { RigSkeleton } from "./rig-retargeter";
 import type { SkeletonJointDefinition } from "./human-skeleton-hierarchy";
+import { evaluateSkeletonWorldPoses } from "./human-skeleton-hierarchy";
 
 export type MhrJointMappingEvidence = {
   sourceName: string;
@@ -87,9 +88,40 @@ export function auditMhrBiomechanicalJointMappings(input: {
       continue;
     }
     targetNames.add(joint.name);
-    targetParentByName.set(joint.name, joint.parentIndex === -1
-      ? null
-      : input.targetMhrRig.joints[joint.parentIndex]?.name ?? "__invalid_parent__");
+    const parentIndex = joint.parentIndex;
+    if (!Number.isInteger(parentIndex) || parentIndex < -1 || parentIndex >= input.targetMhrRig.joints.length || parentIndex === index) {
+      add("TARGET_PARENT_INVALID", `MHR 目标关节 ${joint.name} 的父索引无效`);
+      targetParentByName.set(joint.name, "__invalid_parent__");
+    } else {
+      targetParentByName.set(joint.name, parentIndex === -1 ? null : input.targetMhrRig.joints[parentIndex]?.name ?? "__invalid_parent__");
+    }
+  }
+
+  if (Array.isArray(input?.sourceSkeleton) && input.sourceSkeleton.length > 0) {
+    try {
+      evaluateSkeletonWorldPoses(input.sourceSkeleton);
+    } catch (error) {
+      add("SOURCE_HIERARCHY_INVALID", error instanceof Error ? error.message : "源骨架层级无效");
+    }
+  }
+
+  if (Array.isArray(input?.targetMhrRig?.joints) && input.targetMhrRig.joints.length > 0) {
+    const roots = input.targetMhrRig.joints.filter(joint => joint?.parentIndex === -1);
+    if (roots.length !== 1) add("TARGET_ROOT_INVALID", "MHR 目标骨架必须且只能有一个根关节");
+    const states = new Array(input.targetMhrRig.joints.length).fill(0);
+    const visitTarget = (index: number): void => {
+      if (states[index] === 1) throw new Error("MHR 目标骨架存在父子循环");
+      if (states[index] === 2) return;
+      states[index] = 1;
+      const parent = input.targetMhrRig.joints[index]?.parentIndex;
+      if (Number.isInteger(parent) && parent >= 0 && parent < states.length) visitTarget(parent);
+      states[index] = 2;
+    };
+    try {
+      input.targetMhrRig.joints.forEach((_, index) => visitTarget(index));
+    } catch {
+      add("TARGET_HIERARCHY_CYCLE", "MHR 目标骨架父子关系存在循环");
+    }
   }
 
   const sourceUsed = new Set<string>();
@@ -143,6 +175,21 @@ export function auditMhrBiomechanicalJointMappings(input: {
       add("COORDINATE_FRAME_UNSUPPORTED", "必须明确声明旋转轴位于源关节局部坐标系", index);
     }
 
+    if (typeof sourceId === "string" && sourceById.has(sourceId) &&
+        typeof targetName === "string" && targetNames.has(targetName)) {
+      const sourceParentId = sourceById.get(sourceId)!.parent_joint_id;
+      const targetParentName = targetParentByName.get(targetName);
+      if (sourceParentId === null) {
+        if (targetParentName !== null) add("MAPPING_PARENT_MISMATCH", "源根关节必须映射到 MHR 根关节", index);
+      } else {
+        const parentMapping = mappings.find(candidate =>
+          isRecord(candidate) && candidate.sourceJointId === sourceParentId);
+        if (!parentMapping || parentMapping.targetMhrJointName !== targetParentName) {
+          add("MAPPING_PARENT_MISMATCH", "映射必须保持源骨架与 MHR 骨架的直接父子关系", index);
+        }
+      }
+    }
+
     const evidence = mapping.evidence as Record<string, unknown> | undefined;
     const evidenceFields = ["sourceName", "sourceVersion", "sourceLocator", "method", "reviewedAt", "reviewer"];
     const evidenceComplete = !!evidence && evidenceFields.every(key =>
@@ -161,7 +208,7 @@ export function auditMhrBiomechanicalJointMappings(input: {
 
   const hasStructuralError = issues.some(issue =>
     ["SOURCE_SKELETON_EMPTY", "MHR_RIG_INVALID", "MAPPINGS_INVALID", "SOURCE_JOINT_ID_INVALID",
-      "TARGET_JOINT_INVALID", "SOURCE_JOINT_NOT_FOUND", "SOURCE_JOINT_DUPLICATED",
+      "TARGET_JOINT_INVALID", "TARGET_PARENT_INVALID", "TARGET_ROOT_INVALID", "TARGET_HIERARCHY_CYCLE", "SOURCE_HIERARCHY_INVALID", "MAPPING_PARENT_MISMATCH", "SOURCE_JOINT_NOT_FOUND", "SOURCE_JOINT_DUPLICATED",
       "TARGET_JOINT_NOT_FOUND", "TARGET_JOINT_DUPLICATED", "AXIS_INVALID",
       "ANGLE_LIMITS_INVALID", "COORDINATE_FRAME_UNSUPPORTED"].includes(issue.code));
   const status = hasStructuralError ? "invalid" : issues.length > 0 || verifiedMappingCount === 0 ? "incomplete" : "ready";
