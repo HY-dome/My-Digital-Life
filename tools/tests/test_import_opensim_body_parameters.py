@@ -697,16 +697,27 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             )["homogeneous_matrix_4x4"]
             normal = [pose[row][3] / radii[row] for row in range(3)]
             signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
-            k = -1.0 if mirror_axis else 1.0
+            determinant_sign = -1.0 if mirror_axis else 1.0
+            q0, q1 = values["rx"], values["ry"]
+            angular_axes = [
+                [1.0, 0.0, 0.0],
+                [0.0, math.cos(q0), math.sin(q0)],
+                [math.sin(q1), -math.sin(q0) * math.cos(q1),
+                 math.cos(q0) * math.cos(q1)],
+            ]
             for column in range(3):
-                omega = [0.0, 0.0, 0.0]
-                omega[column] = -signs[column] if mirror_axis else 1.0
+                omega = angular_axes[column]
+                if mirror_axis:
+                    omega = [
+                        determinant_sign * signs[i] * omega[i]
+                        for i in range(3)
+                    ]
                 cross = [
                     omega[1] * normal[2] - omega[2] * normal[1],
                     omega[2] * normal[0] - omega[0] * normal[2],
                     omega[0] * normal[1] - omega[1] * normal[0],
                 ]
-                expected_linear = [k * radii[i] * cross[i] for i in range(3)]
+                expected_linear = [radii[i] * cross[i] for i in range(3)]
                 for axis in range(3):
                     self.assertAlmostEqual(jacobian[axis][column], omega[axis], places=12)
                     self.assertAlmostEqual(jacobian[axis + 3][column], expected_linear[axis], places=12)
