@@ -13,6 +13,7 @@ from tools.import_opensim_body_parameters import (
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
+    resolve_transform_axis_function,
     validate_coordinate_state,
     validate_inertia,
 )
@@ -195,6 +196,20 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_opensim_implicit_transform_axis_function_defaults(self):
+        linear, linear_origin = resolve_transform_axis_function(None, "knee_angle")
+        self.assertEqual(linear["type"], "LinearFunction")
+        self.assertEqual(linear["coefficients"], [1.0, 0.0])
+        self.assertEqual(linear_origin, "opensim_implicit_linear_default")
+        constant, constant_origin = resolve_transform_axis_function(None, "")
+        self.assertEqual(constant, {
+            "type": "Constant", "value": 0.0, "evaluator_status": "supported"
+        })
+        self.assertEqual(constant_origin, "opensim_implicit_constant_default")
+        unresolved, origin = resolve_transform_axis_function(None, "q1 q2")
+        self.assertIsNone(unresolved)
+        self.assertEqual(origin, "missing_function_with_multiple_coordinates")
 
     def test_evaluates_linear_and_constant_transform_axis_components(self):
         xml = """<OpenSimDocument><Model>
