@@ -66,6 +66,8 @@ def test_continuous_face_corridor_optimizes_crossing_inside_shared_edge():
     crossing = report["path_points_m"][1]
     assert crossing[0] + crossing[1] == pytest.approx(1.0)
     assert report["path_length_m"] == pytest.approx(2 ** 0.5 * 0.8, abs=1e-7)
+    assert len(report["crossing_stationarity_residuals"]) == 1
+    assert report["maximum_crossing_stationarity_residual"] == pytest.approx(0.0, abs=1e-7)
     assert any("不保证全局最短测地线" in item for item in report["limitations"])
 
 

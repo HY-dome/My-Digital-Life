@@ -218,6 +218,31 @@ def build_tendon_surface_corridor_candidate(
             break
 
     path_points = points_for(parameters)
+    # 对每个跨边点计算路径长度沿公共边参数的归一化一阶导数。
+    # 该残差用于诊断固定走廊内的驻点程度，不是全局最优证明。
+    crossing_stationarity = []
+    for index, edge in enumerate(edges):
+        previous_point = path_points[index]
+        crossing_point = path_points[index + 1]
+        next_point = path_points[index + 2]
+        left_length = _distance(previous_point, crossing_point)
+        right_length = _distance(crossing_point, next_point)
+        edge_length = _distance(edge[0], edge[1])
+        if min(left_length, right_length, edge_length) <= 1e-12:
+            residual = None
+        else:
+            gradient = tuple(
+                (crossing_point[k] - previous_point[k]) / left_length
+                + (crossing_point[k] - next_point[k]) / right_length
+                for k in range(3)
+            )
+            edge_direction = tuple(
+                (edge[1][k] - edge[0][k]) / edge_length for k in range(3)
+            )
+            residual = abs(sum(gradient[k] * edge_direction[k] for k in range(3)))
+        crossing_stationarity.append(residual)
+    finite_residuals = [value for value in crossing_stationarity if value is not None]
+    max_stationarity = max(finite_residuals, default=None)
     # 每段必须位于其对应的凸三角形内；公共边交点由参数化构造保证。
     for segment_index, face_index in enumerate(face_corridor):
         face = faces[face_index]
@@ -233,6 +258,8 @@ def build_tendon_surface_corridor_candidate(
         "face_corridor": list(face_corridor),
         "edge_crossing_parameters": list(parameters),
         "path_length_m": length,
+        "crossing_stationarity_residuals": crossing_stationarity,
+        "maximum_crossing_stationarity_residual": max_stationarity,
         "optimization": "fixed_corridor_coordinate_descent_with_golden_section",
         "limitations": [
             "路径在指定三角面走廊内连续，并由各面内直线段组成；只得到该走廊内的局部优化候选。",
