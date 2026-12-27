@@ -277,6 +277,15 @@ def test_point_classifier_refuses_open_surface():
     assert report["status"] == "ineligible"
     assert report["reason"] == "closed_oriented_manifold_audit_failed"
 
+    # Even a point geometrically on an open surface is ineligible: boundary
+    # is a classification result only after topology and self-intersection audits.
+    boundary_report = classify_point_against_surface_components(
+        open_surface, [0.2, 0.2, 0.0]
+    )
+    assert boundary_report["status"] == "ineligible"
+    assert boundary_report["classification"] == "indeterminate"
+    assert boundary_report["reason"] == "closed_oriented_manifold_audit_failed"
+
 
 def test_point_classifier_reports_multiple_components_independently():
     from app.ai.surface_topology import classify_point_against_surface_components
