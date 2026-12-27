@@ -1423,6 +1423,23 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_function_definition(ET.fromstring(xml))
 
+    def test_multiplier_function_scales_polynomial_second_derivative(self):
+        function = ET.fromstring(
+            "<MultiplierFunction><scale>2</scale><function>"
+            "<PolynomialFunction><coefficients>2 3 4</coefficients></PolynomialFunction>"
+            "</function></MultiplierFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        result = evaluate_transform_axis(axis, {"q": 0.5})
+        self.assertAlmostEqual(result["scalar_value"], 12.0)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 10.0)
+        self.assertAlmostEqual(result["second_derivative_wrt_coordinate"], 8.0)
+
     def test_piecewise_linear_function_interpolates_and_extrapolates(self):
         function = ET.fromstring(
             "<PiecewiseLinearFunction><x>0 1 2</x><y>0 2 3</y></PiecewiseLinearFunction>"
