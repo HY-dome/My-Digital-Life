@@ -15,6 +15,7 @@ from tools.import_opensim_body_parameters import (
     parse_opensim_structure,
     resolve_transform_axis_function,
     validate_coordinate_state,
+    validate_spatial_transform_layout,
     validate_inertia,
 )
 
@@ -196,6 +197,32 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_spatial_transform_layout_requires_six_unique_named_axes(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        axes = [{"name": name, "axis_raw": "1 0 0"} for name in names]
+        result = validate_spatial_transform_layout(axes)
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["actual_axis_order"], names)
+        self.assertEqual(result["transform_composition"], "not_implemented")
+
+        missing = validate_spatial_transform_layout(axes[:-1])
+        self.assertEqual(missing["status"], "errors")
+        self.assertIn("spatial_axis_missing",
+                      {issue["code"] for issue in missing["issues"]})
+
+        duplicate = validate_spatial_transform_layout(axes + [axes[0]])
+        self.assertIn("spatial_axis_duplicate",
+                      {issue["code"] for issue in duplicate["issues"]})
+
+    def test_spatial_transform_layout_rejects_nonunit_and_nonfinite_axis_vectors(self):
+        axes = [{"name": "rotation1", "axis_raw": "0 0 2"},
+                {"name": "rotation2", "axis_raw": "0 nan 1"}]
+        result = validate_spatial_transform_layout(axes)
+        codes = {issue["code"] for issue in result["issues"]}
+        self.assertIn("spatial_axis_non_unit_vector", codes)
+        self.assertIn("spatial_axis_invalid_vector", codes)
 
     def test_opensim_implicit_transform_axis_function_defaults(self):
         linear, linear_origin = resolve_transform_axis_function(None, "knee_angle")
