@@ -486,6 +486,10 @@ def step_muscle_activation(
     )
     if tendon_path_overrides is None:
         tendon_path_overrides = {}
+    if not isinstance(tendon_path_overrides, dict) or len(tendon_path_overrides) > 256:
+        raise MuscleDynamicsError("tendon_path_overrides must be a bounded map of muscle names to path reports")
+    if any(not isinstance(name, str) or not name or len(name) > 120 for name in tendon_path_overrides):
+        raise MuscleDynamicsError("Tendon path override keys must be non-empty muscle names")
     if current_tendon_surface_revisions is None:
         current_tendon_surface_revisions = {}
     if (
@@ -515,10 +519,6 @@ def step_muscle_activation(
                 )
     if set(current_tendon_surface_revisions) - set(tendon_path_overrides):
         raise MuscleDynamicsError("Current tendon surface revisions may only be supplied for overridden muscles")
-    if not isinstance(tendon_path_overrides, dict) or len(tendon_path_overrides) > 256:
-        raise MuscleDynamicsError("tendon_path_overrides must be a bounded map of muscle names to path reports")
-    if any(not isinstance(name, str) or not name or len(name) > 120 for name in tendon_path_overrides):
-        raise MuscleDynamicsError("Tendon path override keys must be non-empty muscle names")
     if not isinstance(excitations, dict) or len(excitations) > 256:
         raise MuscleDynamicsError("excitations must be a bounded map of muscle names to values")
     if any(not isinstance(name, str) or len(name) > 120 for name in excitations):
