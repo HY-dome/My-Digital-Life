@@ -759,6 +759,7 @@ def compose_opensim_native_joint_motion(
     expected_count = {
         "WeldJoint": 0, "PinJoint": 1, "SliderJoint": 1,
         "BallJoint": 3, "FreeJoint": 6, "EllipsoidJoint": 3,
+        "UniversalJoint": 2, "GimbalJoint": 3, "PlanarJoint": 3,
     }
     if joint_type not in expected_count:
         raise ValueError(f"原生 Joint 类型 {joint_type} 尚未实现独立运动学求解")
@@ -775,6 +776,36 @@ def compose_opensim_native_joint_motion(
             properties.get("radii_x_y_z"),
             properties.get("mirror_axis"),
         )
+    if joint_type == "PlanarJoint":
+        values: list[float] = []
+        names: list[str] = []
+        expected_motion = ["rotational", "translational", "translational"]
+        for index, coordinate in enumerate(coordinates):
+            name = coordinate.get("name")
+            if not name or name not in coordinate_values:
+                raise ValueError(f"PlanarJoint 缺少显式 Coordinate 状态：{name or '<unnamed>'}")
+            if coordinate.get("motion_type_effective") != expected_motion[index]:
+                raise ValueError(f"PlanarJoint Coordinate {name} 必须为 {expected_motion[index]}")
+            value = float(coordinate_values[name])
+            if not math.isfinite(value):
+                raise ValueError(f"PlanarJoint Coordinate {name} 必须是有限数值")
+            names.append(name)
+            values.append(value)
+        rotation = _axis_angle_rotation([0.0, 0.0, 1.0], values[0])
+        matrix = [
+            [*rotation[0], values[1]],
+            [*rotation[1], values[2]],
+            [*rotation[2], 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        return {
+            "homogeneous_matrix_4x4": matrix,
+            "transform_convention": "X_FM",
+            "execution": "native_planar_joint_mobilizer",
+            "coordinate_values": dict(zip(names, values)),
+            "rotation_axis": "parent_frame_z",
+            "translation_axes": "parent_frame_xy",
+        }
     if joint_type == "WeldJoint":
         matrix = _identity_homogeneous_transform()
         return {
@@ -784,11 +815,11 @@ def compose_opensim_native_joint_motion(
             "coordinate_values": {},
         }
 
-    if joint_type in ("BallJoint", "FreeJoint"):
-        rotation_count = 3
+    if joint_type in ("BallJoint", "FreeJoint", "UniversalJoint", "GimbalJoint"):
+        rotation_count = 2 if joint_type == "UniversalJoint" else 3
         expected_motion = (
-            ["rotational"] * 3
-            if joint_type == "BallJoint"
+            ["rotational"] * rotation_count
+            if joint_type != "FreeJoint"
             else ["rotational"] * 3 + ["translational"] * 3
         )
         values: list[float] = []
@@ -812,10 +843,12 @@ def compose_opensim_native_joint_motion(
         rotation = [[1.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
                     [0.0, 0.0, 1.0]]
-        for axis, angle in zip(
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-            values[:rotation_count],
-        ):
+        axes = (
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+            if joint_type == "UniversalJoint"
+            else ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+        )
+        for axis, angle in zip(axes, values[:rotation_count]):
             rotation = _multiply_rotation_matrices(
                 rotation, _axis_angle_rotation(list(axis), angle)
             )
@@ -833,8 +866,10 @@ def compose_opensim_native_joint_motion(
             "transform_convention": "X_FM",
             "execution": f"native_{joint_type.lower()}_mobilizer",
             "coordinate_values": dict(zip(names, values)),
-            "rotation_sequence": "body_fixed_XYZ",
-            "translation_sequence": "parent_frame_XYZ",
+            "rotation_sequence": (
+                "body_fixed_XY" if joint_type == "UniversalJoint" else "body_fixed_XYZ"
+            ),
+            "translation_sequence": "parent_frame_XYZ" if joint_type == "FreeJoint" else None,
         }
 
     coordinate = coordinates[0]
@@ -968,10 +1003,10 @@ def compute_opensim_model_world_fk(
         "joint_body_transforms": joint_transforms,
         "coordinate_values": dict(coordinate_values),
         "pipeline": "osim_xml_to_custom_joint_to_body_world_fk",
-        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint"],
+        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint", "UniversalJoint", "GimbalJoint", "PlanarJoint"],
         "unsupported_joint_types": sorted({
             joint.get("joint_type") for joint in structure.get("joints", [])
-            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint")
+            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint", "UniversalJoint", "GimbalJoint", "PlanarJoint")
         }),
     }
 
