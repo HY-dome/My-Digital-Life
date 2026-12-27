@@ -911,7 +911,7 @@ def compute_opensim_native_joint_velocity_jacobian(
     coordinate_values: dict[str, float],
     joint_properties: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """计算 Simbody 原生 mobilizer 的 H_FM（父 Frame 中表达的空间速度雅可比）。"""
+    """计算显式 Coordinate rates（qdot）到父 Frame 空间速度的雅可比；不冒充 Simbody H_FM。"""
     motion = compose_opensim_native_joint_motion(
         joint_type, coordinates, coordinate_values, joint_properties
     )
@@ -1007,6 +1007,16 @@ def compute_opensim_native_joint_velocity_jacobian(
         "row_order": ["angular_x", "angular_y", "angular_z", "linear_x", "linear_y", "linear_z"],
         "column_order": [item.get("name") for item in coordinates],
         "speed_convention": speed_convention,
+        "jacobian_semantics": "coordinate_rate_qdot_to_parent_frame_spatial_velocity",
+        "input_rate_convention": "OpenSim Coordinate rates qdot",
+        "simbody_generalized_speed_H_FM": (
+            "not_equivalent_without_N_q_mapping"
+            if speed_convention in (
+                "spatial_velocity_in_parent_frame",
+                "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling",
+            )
+            else "requires_official_runtime_confirmation"
+        ),
         "coordinate_rate_mapping": (
             "identity" if speed_convention in ("coordinate_rates", "no_generalized_speeds")
             else "requires_nontrivial_N_q_mapping"
