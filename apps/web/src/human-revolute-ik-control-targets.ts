@@ -1,4 +1,4 @@
-import type { RevoluteIkInput, solveRevoluteChainInverseKinematics } from "./human-revolute-chain-inverse-kinematics";
+import type { RevoluteIkInput } from "./human-revolute-chain-inverse-kinematics";
 import { solveRevoluteChainInverseKinematics as solveIk } from "./human-revolute-chain-inverse-kinematics";
 import type { RevoluteJointControlTarget } from "./human-revolute-joint-pd-controller";
 
