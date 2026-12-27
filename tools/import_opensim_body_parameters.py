@@ -746,6 +746,110 @@ def compute_opensim_body_world_transforms(
     }
 
 
+def opensim_offset_frame_transform(
+    translation_raw: str | None,
+    orientation_raw: str | None,
+) -> dict[str, Any]:
+    """Build X_parent_frame for PhysicalOffsetFrame's frame-fixed intrinsic XYZ angles."""
+    def parse_vec3(raw: str | None, field: str) -> list[float]:
+        if raw is None:
+            return [0.0, 0.0, 0.0]
+        try:
+            values = [float(token) for token in raw.split()]
+        except ValueError as exc:
+            raise ValueError(f"{field} 包含非数值") from exc
+        if len(values) != 3 or not all(math.isfinite(value) for value in values):
+            raise ValueError(f"{field} 必须包含三个有限数值")
+        return values
+
+    translation = parse_vec3(translation_raw, "PhysicalOffsetFrame.translation")
+    angles = parse_vec3(orientation_raw, "PhysicalOffsetFrame.orientation")
+    rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    for axis, angle in zip(([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), angles):
+        rotation = _multiply_rotation_matrices(
+            rotation, _axis_angle_rotation(axis, angle)
+        )
+    matrix = [
+        [*rotation[0], translation[0]],
+        [*rotation[1], translation[1]],
+        [*rotation[2], translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    return {
+        "homogeneous_matrix_4x4": matrix,
+        "translation_m": translation,
+        "orientation_rad": angles,
+        "rotation_sequence": "intrinsic_frame_fixed_XYZ",
+        "transform_convention": "X_parent_frame",
+        "execution": "physical_offset_frame_transform",
+    }
+
+
+def resolve_opensim_frame_transform(
+    socket: str,
+    bodies: set[str],
+    joints: list[dict[str, Any]],
+    body_frames: dict[str, list[dict[str, Any]]] | None = None,
+    visited: set[str] | None = None,
+) -> dict[str, Any]:
+    """Resolve a Body/Joint Frame socket and accumulate its transform from the owning Body."""
+    visited = set() if visited is None else visited
+    value = socket.strip()
+    if value in visited:
+        raise ValueError(f"Frame Socket 存在循环引用：{value}")
+    visited.add(value)
+    if value in ("/ground", "ground"):
+        return {"body": "ground", "body_to_frame": _identity_homogeneous_transform(),
+                "chain": [value]}
+    parts = [part for part in value.split("/") if part]
+    if len(parts) == 2 and parts[0] == "bodyset":
+        if parts[1] not in bodies:
+            raise ValueError(f"Frame Socket 引用不存在的 Body：{value}")
+        return {"body": parts[1], "body_to_frame": _identity_homogeneous_transform(),
+                "chain": [value]}
+    frame = None
+    if len(parts) == 3 and parts[0] == "bodyset":
+        if parts[1] not in bodies:
+            raise ValueError(f"Frame Socket 引用不存在的 Body：{value}")
+        frame = next((item for item in (body_frames or {}).get(parts[1], [])
+                      if item.get("name") == parts[2]), None)
+    elif len(parts) == 3 and parts[0] == "jointset":
+        joint = next((item for item in joints if item.get("name") == parts[1]), None)
+        if joint is not None:
+            frame = next((item for item in joint.get("frames", [])
+                          if item.get("name") == parts[2]), None)
+    if frame is None:
+        raise ValueError(f"Frame Socket 路径无法解析：{value}")
+    if frame.get("type") != "PhysicalOffsetFrame":
+        raise ValueError(f"暂不支持非 PhysicalOffsetFrame：{value} ({frame.get('type')})")
+    parent_socket = frame.get("socket_parent")
+    if not parent_socket:
+        raise ValueError(f"PhysicalOffsetFrame 缺少 socket_parent：{value}")
+    parent = resolve_opensim_frame_transform(
+        parent_socket, bodies, joints, body_frames, visited
+    )
+    offset = frame.get("offset_transform")
+    if not isinstance(offset, dict):
+        offset = opensim_offset_frame_transform(
+            frame.get("translation_raw"), frame.get("orientation_raw")
+        )
+    local = _validate_rigid_homogeneous_transform(
+        offset.get("homogeneous_matrix_4x4"), f"Frame {value}"
+    )
+    return {
+        "body": parent["body"],
+        "body_to_frame": _multiply_homogeneous_transforms(parent["body_to_frame"], local),
+        "chain": [value, *parent["chain"]],
+    }
+
+
+def _identity_homogeneous_transform() -> list[list[float]]:
+    return [[1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]]
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
@@ -782,6 +886,11 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             "socket_parent": optional_text(frame, "socket_parent"),
             "translation_raw": optional_text(frame, "translation"),
             "orientation_raw": optional_text(frame, "orientation"),
+            "offset_transform": (
+                opensim_offset_frame_transform(
+                    optional_text(frame, "translation"), optional_text(frame, "orientation")
+                ) if local_name(frame.tag) == "PhysicalOffsetFrame" else None
+            ),
         } for frame in body.iter()
             if frame is not body and local_name(frame.tag).endswith("Frame")]
 
@@ -807,6 +916,11 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "socket_parent": optional_text(frame, "socket_parent"),
                 "translation_raw": optional_text(frame, "translation"),
                 "orientation_raw": optional_text(frame, "orientation"),
+                "offset_transform": (
+                    opensim_offset_frame_transform(
+                        optional_text(frame, "translation"), optional_text(frame, "orientation")
+                    ) if frame_type == "PhysicalOffsetFrame" else None
+                ),
             })
 
         spatial_transform_axes = []
