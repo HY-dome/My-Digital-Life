@@ -42,6 +42,12 @@ describe("sandbox single-DOF joint dynamics", () => {
     expect(low.constraint_applied).toBe("minimum_angle");
   });
 
+  it("rejects a step that would emit an angular velocity outside the next-step state bounds", () => {
+    expect(() => stepHumanJointDynamics({ ...parameters, moment_of_inertia_kg_m2: 0.00001 },
+      { angle_radians: 0, angular_velocity_radians_per_second: 0 },
+      { muscle_torque_newton_meters: 10000, elapsed_seconds: 0.05 })).toThrow(/预测关节角速度/);
+  });
+
   it("rejects invalid inertia, limits, states, and time steps", () => {
     expect(() => stepHumanJointDynamics({ ...parameters, moment_of_inertia_kg_m2: 0 },
       { angle_radians: 0, angular_velocity_radians_per_second: 0 }, { muscle_torque_newton_meters: 1, elapsed_seconds: 0.01 })).toThrow(/转动惯量/);
