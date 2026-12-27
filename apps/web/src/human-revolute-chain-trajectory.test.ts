@@ -43,7 +43,7 @@ describe("连续帧旋转关节轨迹闭环",()=>{
    frames:[{target_world_m:{x:1,y:0,z:0},elapsed_seconds:0.01,joint_muscle_torques:[torque]}]});
   expect(result.status).toBe("aborted");
   expect(result.failed_frame_index).toBe(0);
-  expect(result.reason.length).toBeGreaterThan(0);
+  expect(result.reason ?? "").not.toBe("");
   expect(result.final_generalized_position_radians[0]).toBe(0);
  });
 
