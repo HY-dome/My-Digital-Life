@@ -8,7 +8,7 @@ import math
 
 from app.ai.surface_bvh import TriangleMeshBVH, closest_point_on_bvh, segment_bvh_intersection
 from app.ai.surface_collision import SurfaceGeometryError, _vec3
-from app.ai.surface_topology import classify_point_against_surface_components
+from app.ai.surface_topology import classify_points_against_surface_components
 
 
 class MusclePathSurfaceAuditError(ValueError):
@@ -92,25 +92,26 @@ def audit_muscle_path_against_bone_surface(
     # Classify each polyline control point against every independently
     # audited closed component. This deliberately does not infer a union,
     # cavity, or anatomical tissue-side relationship between components.
-    point_classifications = []
-    for point_index, point in enumerate(points):
-        try:
-            classification = classify_point_against_surface_components(
-                bone_bvh.surface,
-                point,
-                max_pair_checks=max_pair_checks,
-            )
-        except SurfaceGeometryError as exc:
-            raise MusclePathSurfaceAuditError(str(exc)) from exc
-        point_classifications.append({
+    try:
+        batch_classification = classify_points_against_surface_components(
+            bone_bvh.surface,
+            points,
+            max_pair_checks=max_pair_checks,
+        )
+    except SurfaceGeometryError as exc:
+        raise MusclePathSurfaceAuditError(str(exc)) from exc
+    point_classifications = [
+        {
             "point_index": point_index,
             "status": classification["status"],
             "classification": classification["classification"],
             "component_results": classification.get("component_results", []),
             "reason": classification.get("reason"),
-        })
-        if classification["status"] == "ineligible":
-            break
+        }
+        for point_index, classification in enumerate(
+            batch_classification["point_results"]
+        )
+    ]
 
     all_components_outside = (
         len(point_classifications) == len(points)
@@ -212,6 +213,7 @@ def audit_muscle_path_against_bone_surface(
         "surface_side_status": surface_side_status,
         "passes_nonpenetration_check": passes_nonpenetration,
         "path_point_classifications": point_classifications,
+        "surface_audit_reused_for_path_points": batch_classification["audit_reused_for_all_points"],
         "intersection_count": len(intersections),
         "intersections": intersections,
         "below_clearance_sample_count": len(violations),
