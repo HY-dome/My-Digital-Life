@@ -929,6 +929,8 @@ def _invert_rigid_homogeneous_transform(matrix: list[list[float]]) -> list[list[
     ]
 
 
+# Reimplemented from OpenSim CustomJoint/SpatialTransform and Simbody MobilizedBody::FunctionBased semantics.
+# Upstream authors: Frank C. Anderson, Peter Loan, Ajay Seth; Simbody: Peter Eastman (contributor Ajay Seth); Apache-2.0.
 def compute_opensim_custom_joint_velocity_jacobian(
     evaluated: dict[str, Any],
     coordinates: list[dict[str, Any]],

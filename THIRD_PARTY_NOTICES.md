@@ -143,3 +143,13 @@ OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包
 **许可证：** Apache License, Version 2.0；Simbody 许可证全文副本见 `third_party_licenses/Simbody-Apache-2.0.txt`；OpenSim 许可证副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`。
 
 OpenSim 的 StepFunction 将计算委托给 SimTK `Function::Step`。本项目以 Python 重新实现五次平滑阶跃、上升/下降过渡、一、二阶导数和端点常值行为，并对参数进行额外校验。该实现不是完整 OpenSim/Simbody 运行时，也不构成上游背书。
+
+
+### OpenSim CustomJoint / SpatialTransform 与 Simbody FunctionBased 速度雅可比
+
+- OpenSim：[CustomJoint.cpp](https://github.com/opensim-org/opensim-core/blob/main/OpenSim/Simulation/SimbodyEngine/CustomJoint.cpp)（当前上游 Blob SHA `7f2b9b`，以仓库源文件为准），作者 Frank C. Anderson、Peter Loan、Ajay Seth；版权 Copyright (c) 2005-2025 Stanford University and the Authors；Apache-2.0。
+- OpenSim：[SpatialTransform.cpp](https://github.com/opensim-org/opensim-core/blob/main/OpenSim/Simulation/SimbodyEngine/SpatialTransform.cpp)，作者 Ajay Seth；Apache-2.0。
+- Simbody：[MobilizedBody_FunctionBased.h](https://github.com/simbody/simbody/blob/master/Simbody/include/simbody/internal/MobilizedBody_FunctionBased.h)，作者 Peter Eastman，贡献者 Ajay Seth；Portions copyright (c) 2007-13 Stanford University and the Authors；Apache-2.0。
+- 本项目修改：根据上游六轴空间变换及 FunctionBased 的 `qdot == u` 定义，以解析方式计算单坐标 TransformAxis 函数的 6×N 父 Frame 空间速度雅可比；旋转轴按前序旋转变换到父 Frame，平移轴按固定父 Frame 轴求导，并将结果接入 CustomJoint FK 输出。
+- 范围限制：每个 TransformAxis 当前最多引用一个 Coordinate；雅可比时间导数、加速度偏置项、多坐标函数和反向关节仍未实现。不是 Simbody 官方二进制运行时差分，也不代表上游背书。
+- 许可证原文副本：`third_party_licenses/OpenSim-Apache-2.0.txt`、`third_party_licenses/Simbody-Apache-2.0.txt`。
