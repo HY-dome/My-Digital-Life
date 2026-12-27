@@ -19,6 +19,7 @@ from tools.import_opensim_body_parameters import (
     audit_opensim_joint_body_graph,
     compute_opensim_body_world_transforms,
     build_opensim_joint_body_transforms,
+    compose_opensim_native_joint_motion,
     compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
@@ -255,6 +256,60 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["body"], "femur")
         self.assertEqual(len(result["chain"]), 3)
+
+    def test_native_weld_pin_slider_joint_mobilizers(self):
+        weld = compose_opensim_native_joint_motion("WeldJoint", [], {})
+        self.assertEqual(weld["homogeneous_matrix_4x4"][0][0], 1.0)
+        pin = compose_opensim_native_joint_motion(
+            "PinJoint",
+            [{"name": "knee_flexion", "motion_type_effective": "rotational"}],
+            {"knee_flexion": math.pi / 2},
+        )
+        self.assertAlmostEqual(pin["homogeneous_matrix_4x4"][0][0], 0.0, places=7)
+        self.assertAlmostEqual(pin["homogeneous_matrix_4x4"][1][0], 1.0, places=7)
+        slider = compose_opensim_native_joint_motion(
+            "SliderJoint",
+            [{"name": "prismatic", "motion_type_effective": "translational"}],
+            {"prismatic": 0.25},
+        )
+        self.assertEqual(slider["homogeneous_matrix_4x4"][0][3], 0.25)
+        with self.assertRaisesRegex(ValueError, "必须为 rotational"):
+            compose_opensim_native_joint_motion(
+                "PinJoint",
+                [{"name": "bad", "motion_type_effective": "translational"}],
+                {"bad": 0.1},
+            )
+        with self.assertRaisesRegex(ValueError, "尚未实现"):
+            compose_opensim_native_joint_motion("BallJoint", [], {})
+
+    def test_native_pin_joint_runs_through_body_world_fk(self):
+        structure = {
+            "body_names": [{"name": "pelvis"}, {"name": "femur"}],
+            "body_frames": {},
+            "body_joint_graph": {
+                "status": "passed",
+                "edges": [{"parent": "pelvis", "child": "femur", "joint": "hip"}],
+            },
+            "joints": [{
+                "name": "hip",
+                "joint_type": "PinJoint",
+                "parent_frame_socket": "/bodyset/pelvis",
+                "child_frame_socket": "/bodyset/femur",
+                "frames": [],
+                "coordinates": [{
+                    "name": "hip_rotation",
+                    "motion_type_effective": "rotational",
+                    "locked": False,
+                    "clamped": False,
+                }],
+            }],
+        }
+        result = compute_opensim_model_world_fk(structure, {"hip_rotation": math.pi / 2})
+        transform = result["body_world_transforms"]["femur"]
+        self.assertAlmostEqual(transform[0][0], 0.0, places=7)
+        self.assertAlmostEqual(transform[1][0], 1.0, places=7)
+        self.assertEqual(result["supported_joint_types"],
+                         ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint"])
 
     def test_physical_offset_frame_builds_intrinsic_xyz_transform(self):
         result = opensim_offset_frame_transform("1 2 3", "0 0 1.5707963267948966")
