@@ -125,3 +125,22 @@ python tools\export_glb_rig_reference.py --input apps\web\public\assets\human\hu
 - `apps/web/public/assets/human/human.glb` 在仓库中只有放置说明，没有随仓库分发真实 GLB 模型。
 
 因此 MHR 模拟姿态桥接目前属于经过单元测试的可调用能力，不是已经贯通主界面的真实人体动作链。下一步必须先从本机实际 GLB skin 或实际动力学源骨架导出 source rest rig，再完成映射审查、坐标基校准和主界面调用接线。不得用测试夹具、MHR 自身骨架或关节名称猜测来伪造源骨架。
+
+
+## MHR 原生骨架直连路线（2026-12-27 新增）
+
+豆包本机验收已经证明 MHR 服务可导出真实的 127 关节 neutral rig；而当前仓库没有外部 GLB。为避免把 GLB 变成所有模拟工作的前置条件，新增 `mhr-native-simulation-rig.ts`：
+
+- `createMhrNativeSimulationSkeleton`：把 MHR 自身的 127 关节 local RigSkeleton 转换为现有 `SkeletonJointDefinition[]`，保留名称、父级、米制局部位置和 XYZW 局部四元数。
+- `createMhrNativeIdentityMappings`：仅为同一 MHR rig 创建完整 127 项同名一对一映射，禁止从不同骨架猜测对应关系。
+- `createMhrNativeSimulationPoseRequest`：以 MHR neutral rig 同时作为 source rest 与 target rest，使用单位坐标基，把已经处于 MHR 局部坐标基的模拟帧转换为现有 viewport 请求。
+
+该路线不需要 GLB，也不声称存在跨模型解剖映射；它只解决“同一个 MHR 骨架上的模拟姿态如何进入 MHR 参数逆解与真实 deform”这一接口问题。
+
+**仍未解决、不得误读为已完成：**
+1. MHR rig 的真实局部姿态数据仍需从本机导出物或运行时服务加载；仓库不包含模型权重。
+2. 动力学执行器轴、关节限位、人体分段质量、质心、惯性张量、肌肉附着和力臂仍须建立独立且可审计的参数配置。MHR 的 127 个 rig 节点不等于 127 个真实旋转自由度。
+3. 当前连续轨迹输入仍要求调用方提供每帧肌肉力矩；本适配器不会凭空生成生理驱动力。
+4. 主界面尚未调用该适配器，也没有把连续轨迹控制器接入视口；因此它是新增的可测试桥接基础，不是已完成的产品动作链。
+
+接下来优先使用 MHR 原生 rig 完成模拟骨架适配和单帧 round-trip，不等待外部 GLB；同时并行建立经过来源标注的关节/刚体/肌肉参数配置。若未来需要更换人体模型，再单独走 GLB 源骨架与跨模型映射审核流程。
