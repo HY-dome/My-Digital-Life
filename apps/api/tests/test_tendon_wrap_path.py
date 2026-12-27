@@ -272,6 +272,40 @@ def test_relative_contact_motion_rejects_degenerate_current_bone_triangle():
         )
 
 
+
+def test_contact_kinematic_state_classifies_separation_stick_slide_and_penetration():
+    from app.ai.tendon_wrap_path import (
+        classify_tendon_contact_kinematic_state,
+        compute_tendon_bone_relative_contact_motion,
+    )
+    triangle = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    def report(current):
+        return compute_tendon_bone_relative_contact_motion(
+            triangle, triangle, [0.2, 0.3, 0.5],
+            [0.3, 0.5, 0.0], current,
+        )
+    assert classify_tendon_contact_kinematic_state(report([0.3, 0.5, 0.0002]))["status"] == "separated_candidate"
+    assert classify_tendon_contact_kinematic_state(report([0.3, 0.5, 0.0]))["status"] == "sticking_kinematics_candidate"
+    assert classify_tendon_contact_kinematic_state(report([0.5, 0.5, 0.0]))["status"] == "sliding_kinematics_candidate"
+    assert classify_tendon_contact_kinematic_state(report([0.3, 0.5, -0.0002]))["status"] == "geometric_penetration_candidate"
+
+
+def test_contact_kinematic_state_rejects_invalid_report_and_tolerances():
+    from app.ai.tendon_wrap_path import classify_tendon_contact_kinematic_state
+    with pytest.raises(TendonWrapPathError, match="有效的相对接触"):
+        classify_tendon_contact_kinematic_state({})
+    report = {
+        "status": "relative_contact_kinematics_candidate",
+        "current_signed_normal_gap_m": 0.0,
+        "tangential_relative_displacement_length_m": 0.0,
+    }
+    with pytest.raises(TendonWrapPathError, match="gap_tolerance"):
+        classify_tendon_contact_kinematic_state(report, gap_tolerance_m=0)
+    report["tangential_relative_displacement_length_m"] = float("nan")
+    with pytest.raises(TendonWrapPathError, match="tangential_relative"):
+        classify_tendon_contact_kinematic_state(report)
+
+
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
     assert classify_tendon_contact_transition(None, None)["status"] == "contact_inactive"
     assert classify_tendon_contact_transition(None, [0, 0, 0])["status"] == "contact_engaged_candidate"

@@ -590,6 +590,57 @@ def compute_tendon_bone_relative_contact_motion(
 
 
 
+
+def classify_tendon_contact_kinematic_state(
+    relative_contact_report, *,
+    gap_tolerance_m=1e-4, tangential_motion_tolerance_m=1e-4,
+):
+    """根据相对运动学报告分类接触状态候选，不求解接触力学。
+
+    间隙为正表示肌腱接触点位于当前三角面法向正侧；负值表示点间几何
+    穿入候选。此点模型不含肌腱半径，不能作为实体穿透结论。
+    """
+    if not isinstance(relative_contact_report, dict) or relative_contact_report.get("status") != "relative_contact_kinematics_candidate":
+        raise TendonWrapPathError("relative_contact_report 不是有效的相对接触运动学报告")
+    def tolerance(value, name):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TendonWrapPathError(f"{name} 必须是有限正数")
+        number = float(value)
+        if not math.isfinite(number) or not 1e-12 <= number <= 0.1:
+            raise TendonWrapPathError(f"{name} 必须在 1e-12 到 0.1 米之间")
+        return number
+    gap_tol = tolerance(gap_tolerance_m, "gap_tolerance_m")
+    motion_tol = tolerance(tangential_motion_tolerance_m, "tangential_motion_tolerance_m")
+    gap = relative_contact_report.get("current_signed_normal_gap_m")
+    tangential = relative_contact_report.get("tangential_relative_displacement_length_m")
+    for value, name in ((gap, "current_signed_normal_gap_m"), (tangential, "tangential_relative_displacement_length_m")):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+            raise TendonWrapPathError(f"运动学报告缺少有效的 {name}")
+    gap, tangential = float(gap), float(tangential)
+    if gap > gap_tol:
+        status = "separated_candidate"
+    elif gap < -gap_tol:
+        status = "geometric_penetration_candidate"
+    elif tangential <= motion_tol:
+        status = "sticking_kinematics_candidate"
+    else:
+        status = "sliding_kinematics_candidate"
+    return {
+        "status": status,
+        "current_signed_normal_gap_m": gap,
+        "tangential_relative_displacement_length_m": tangential,
+        "gap_tolerance_m": gap_tol,
+        "tangential_motion_tolerance_m": motion_tol,
+        "limitations": [
+            "这是基于点间有符号间隙和离散时间切向相对位移的几何候选分类，不是接触力学求解。",
+            "未包含肌腱横截面、骨面曲率、软组织厚度或连续时间轨迹；负间隙不等于已证明实体穿透。",
+            "未计算法向接触力、摩擦力、摩擦系数、张力平衡或能量耗散。",
+            "粘着/滑动候选只反映本次采样间隔的运动学阈值，不代表库仑摩擦状态。",
+        ],
+    }
+
+
+
 def classify_tendon_contact_transition(previous_contact_m, current_contact_m, *, movement_tolerance_m=1e-4):
     """按世界坐标接触点位移给出状态候选，不证明材料滑移。"""
     if isinstance(movement_tolerance_m, bool) or not isinstance(movement_tolerance_m, (int, float)):
