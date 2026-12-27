@@ -208,9 +208,10 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(result["transform_composition"], "not_implemented")
 
         missing = validate_spatial_transform_layout(axes[:-1])
-        self.assertEqual(missing["status"], "errors")
-        self.assertIn("spatial_axis_missing",
-                      {issue["code"] for issue in missing["issues"]})
+        self.assertEqual(missing["status"], "passed")
+        self.assertEqual(missing["defaulted_axes"][0]["name"], "translation3")
+        self.assertEqual(missing["defaulted_axes"][0]["axis"], [0.0, 0.0, 1.0])
+        self.assertEqual(missing["defaulted_axes"][0]["origin"], "opensim_constructor_default")
 
         duplicate = validate_spatial_transform_layout(axes + [axes[0]])
         self.assertIn("spatial_axis_duplicate",
