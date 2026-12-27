@@ -1574,9 +1574,9 @@ def build_opensim_joint_body_transforms(
                 if velocity_jacobian is not None else None
             ),
             "spatial_velocity_jacobian_status": (
-                "available_native_mobilizer"
-                if velocity_jacobian is not None
-                else "available_custom_spatial_transform"
+                "available_custom_spatial_transform"
+                if joint_type == "CustomJoint"
+                else "available_native_mobilizer"
             ),
             "generalized_speed_convention": (
                 velocity_jacobian["speed_convention"]
