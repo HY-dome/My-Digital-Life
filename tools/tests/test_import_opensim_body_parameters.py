@@ -273,6 +273,8 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             {"prismatic": 0.25},
         )
         self.assertEqual(slider["homogeneous_matrix_4x4"][0][3], 0.25)
+        self.assertEqual(len(slider["homogeneous_matrix_4x4"]), 4)
+        self.assertTrue(all(len(row) == 4 for row in slider["homogeneous_matrix_4x4"]))
         with self.assertRaisesRegex(ValueError, "必须为 rotational"):
             compose_opensim_native_joint_motion(
                 "PinJoint",
