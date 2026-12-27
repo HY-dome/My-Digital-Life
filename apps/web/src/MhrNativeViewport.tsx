@@ -262,13 +262,18 @@ export default function MhrNativeViewport({
         setStatus("模拟姿态未能应用到 MHR");
         publishResult({ requestId: request.requestId, status: "failed", detail });
       } finally {
-        if (simulationPoseAbortRef.current === controller) simulationPoseAbortRef.current = null;
-        if (!controller.signal.aborted) setApplyingPose(false);
+        if (simulationPoseAbortRef.current === controller) {
+          simulationPoseAbortRef.current = null;
+          setApplyingPose(false);
+        }
       }
     })();
     return () => {
       controller.abort();
-      if (simulationPoseAbortRef.current === controller) simulationPoseAbortRef.current = null;
+      if (simulationPoseAbortRef.current === controller) {
+        simulationPoseAbortRef.current = null;
+        setApplyingPose(false);
+      }
     };
   }, [simulationPoseRequest, surfaceReady, poseParameters, safetyState]);
 
