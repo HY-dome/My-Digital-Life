@@ -733,6 +733,34 @@ def build_opensim_joint_body_transforms(
     return results
 
 
+def compute_opensim_model_world_fk(
+    structure: dict[str, Any],
+    coordinate_values: dict[str, float],
+    root_world_transforms: dict[str, list[list[float]]] | None = None,
+) -> dict[str, Any]:
+    """Run the supported XML→CustomJoint→Body-world-FK pipeline for an OpenSim model."""
+    body_names = {
+        item["name"] for item in structure.get("body_names", [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    graph = structure.get("body_joint_graph", {})
+    joint_transforms = build_opensim_joint_body_transforms(structure, coordinate_values)
+    world = compute_opensim_body_world_transforms(
+        body_names, graph, joint_transforms, root_world_transforms
+    )
+    return {
+        **world,
+        "joint_body_transforms": joint_transforms,
+        "coordinate_values": dict(coordinate_values),
+        "pipeline": "osim_xml_to_custom_joint_to_body_world_fk",
+        "supported_joint_types": ["CustomJoint"],
+        "unsupported_joint_types": sorted({
+            joint.get("joint_type") for joint in structure.get("joints", [])
+            if joint.get("joint_type") != "CustomJoint"
+        }),
+    }
+
+
 def compute_opensim_body_world_transforms(
     body_names: set[str],
     body_joint_graph: dict[str, Any],
