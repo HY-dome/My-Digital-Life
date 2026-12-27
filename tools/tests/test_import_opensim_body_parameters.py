@@ -230,6 +230,19 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             "unclassified",
         )
 
+    def test_frame_socket_resolution_stops_recursive_frame_cycles(self):
+        joints = [
+            {"name": "loop", "frames": [
+                {"name": "a", "socket_parent": "/jointset/loop/b"},
+                {"name": "b", "socket_parent": "/jointset/loop/a"},
+            ]}
+        ]
+        result = resolve_opensim_frame_socket(
+            "/jointset/loop/a", set(), joints
+        )
+        self.assertEqual(result["status"], "unresolved")
+        self.assertEqual(result["reason"], "frame_socket_cycle")
+
     def test_joint_body_graph_detects_multiple_parents_and_cycles(self):
         bodies = {"a", "b", "c"}
         joints = [
