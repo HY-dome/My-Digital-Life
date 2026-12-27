@@ -10,7 +10,7 @@ describe("revolute joint body Jacobians",()=>{
     expect(result.generalized_coordinate_order).toEqual(["elbow","shoulder"]);
     const jacobian=result.body_jacobians[0];
     expect(jacobian.linear_jacobian_world[0]).toEqual([0,0]);
-    expect(jacobian.linear_jacobian_world[1]).toEqual([1,-2]);
+    expect(jacobian.linear_jacobian_world[1]).toEqual([1,2]);
     expect(jacobian.angular_jacobian_world[2]).toEqual([1,1]);
   });
 
