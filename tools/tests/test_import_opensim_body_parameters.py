@@ -244,6 +244,50 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OpenSim 运行时"):
             evaluate_transform_axis(axis, {})
 
+    def test_coordinate_defaults_ranges_and_control_flags_are_parsed(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><PinJoint name="joint_a">
+          <socket_parent_frame>/ground</socket_parent_frame>
+          <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+          <coordinates><Coordinate name="q">
+            <motion_type>rotational</motion_type><default_value>0.5</default_value>
+            <default_speed_value>-0.2</default_speed_value><range>-1.0 1.0</range>
+            <clamped>true</clamped><locked>false</locked>
+          </Coordinate></coordinates>
+        </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        coordinate = structure["joints"][0]["coordinates"][0]
+        self.assertEqual(coordinate["default_value"], 0.5)
+        self.assertEqual(coordinate["default_speed_value"], -0.2)
+        self.assertEqual(coordinate["range"], [-1.0, 1.0])
+        self.assertIs(coordinate["clamped"], True)
+        self.assertIs(coordinate["locked"], False)
+        self.assertEqual(coordinate["validation_issues"], [])
+        self.assertEqual(structure["structure_audit"]["status"], "passed")
+
+    def test_coordinate_invalid_range_default_and_boolean_are_audit_errors(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><PinJoint name="joint_a">
+          <socket_parent_frame>/ground</socket_parent_frame>
+          <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+          <coordinates><Coordinate name="q">
+            <default_value>2</default_value><range>1 -1</range>
+            <clamped>sometimes</clamped>
+          </Coordinate></coordinates>
+        </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        self.assertEqual(structure["structure_audit"]["status"], "errors")
+        codes = {issue["code"] for issue in structure["structure_audit"]["issues"]}
+        self.assertIn("coordinate_value_invalid", codes)
+
     def test_coordinate_units_follow_motion_type_and_documented_default(self):
         xml = """<OpenSimDocument><Model>
         <BodySet><objects><Body name="pelvis"><mass>10</mass>
