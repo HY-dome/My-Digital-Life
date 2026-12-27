@@ -99,4 +99,18 @@ describe("MhrPoseSensitivityClient", () => {
     const client = new MhrPoseSensitivityClient({ fetchImpl: vi.fn() as unknown as typeof fetch });
     await expect(client.run(baseline, 4, 0.1, { signal: abort.signal })).rejects.toThrow(/aborted/);
   });
+
+  it("calls the default fetch implementation with the global receiver", async () => {
+    const nativeFetch = vi.fn(function (this: typeof globalThis) {
+      expect(this).toBe(globalThis);
+      return Promise.resolve(new Response(JSON.stringify(result), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", nativeFetch);
+    try {
+      await new MhrPoseSensitivityClient().run(baseline, 4, 0.1);
+      expect(nativeFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
