@@ -4,6 +4,8 @@ import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
+import type { MhrSimulationPoseRequest, MhrSimulationPoseResult } from "./MhrNativeViewport";
 import { auditMhrSkeleton, type MhrSkeletonAudit } from "./mhr-skeleton-audit";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
@@ -60,6 +62,10 @@ export default function App() {
   const [life, setLife] = useState<LifeState | null>(null);
   const [skeletonSyncKey, setSkeletonSyncKey] = useState<string | null>(null);
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
+  const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
+  const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
+  const mhrRestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
+  const mhrLatestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待创建数字生命实例");
   const [actionRequest, setActionRequest] = useState<{ requestId: string; action: string } | null>(null);
@@ -184,6 +190,8 @@ export default function App() {
   }
 
   function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
+    mhrLatestSkeletonRef.current = skeleton;
+    if (!mhrRestSkeletonRef.current) mhrRestSkeletonRef.current = skeleton;
     const context = mhrSyncContextRef.current;
     try {
       setSkeletonAudit(auditMhrSkeleton(skeleton));
@@ -243,6 +251,36 @@ export default function App() {
         setMessage(error instanceof Error ? `MHR 同步暂停：${error.message}` : "MHR 骨骼同步失败");
       });
     }, delay);
+  }
+
+  function requestMhrPoseRoundTrip() {
+    const rest = mhrRestSkeletonRef.current;
+    const current = mhrLatestSkeletonRef.current;
+    if (!rest || !current) {
+      setSimulationPoseStatus("等待有效的 MHR 基准骨架与当前骨架");
+      return;
+    }
+    try {
+      const request = createMhrNativeSimulationPoseRequest({
+        requestId: crypto.randomUUID(),
+        targetRest: mhrGlobalSkeletonToRigSkeleton(rest),
+        targetCurrent: mhrGlobalSkeletonToRigSkeleton(current)
+      });
+      setSimulationPoseRequest(request);
+      setSimulationPoseStatus("已提交单次姿态逆解与真实 MHR 变形回读请求");
+    } catch (error) {
+      setSimulationPoseStatus(error instanceof Error ? `姿态请求构建失败：${error.message}` : "姿态请求构建失败");
+    }
+  }
+
+  function handleSimulationPoseResult(result: MhrSimulationPoseResult) {
+    if (result.status === "failed") {
+      setSimulationPoseStatus(`回读失败：${result.detail ?? "未知错误"}`);
+      return;
+    }
+    setSimulationPoseStatus(
+      `回读完成 · 参数拟合 RMS ${(result.solve?.residual_rms ?? 0).toFixed(5)} · 位置 RMS ${(result.roundTrip?.position_rms_m ?? 0).toFixed(5)} m · 旋转最大误差 ${(result.roundTrip?.rotation_max_degrees ?? 0).toFixed(2)}°`
+    );
   }
 
   async function logoutAccount() {
@@ -554,10 +592,11 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / 人体三维视口</span><span className="live-tag">模拟运行</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} simulationPoseRequest={simulationPoseRequest} onSimulationPoseResult={handleSimulationPoseResult} />
           </Suspense>
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
+          <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy}>验证当前姿态回读</button></div>
         </div>
 
         <aside className="side-stack">
