@@ -60,8 +60,23 @@ function validateRigPair(rest: RigSkeleton, current: RigSkeleton): void {
       throw new Error(`MHR target current rig does not match rest topology at joint ${joint.name}`);
     }
   });
-  if (rest.joints.filter(joint => joint.parentIndex === -1).length !== 1) {
-    throw new Error("MHR target rig must contain exactly one root");
+  const roots = rest.joints.flatMap((joint, index) => joint.parentIndex === -1 ? [index] : []);
+  if (roots.length !== 1) throw new Error("MHR target rig must contain exactly one root");
+  const visited = new Uint8Array(rest.joints.length);
+  for (let start = 0; start < rest.joints.length; start += 1) {
+    if (visited[start] === 2) continue;
+    const path: number[] = [];
+    let cursor = start;
+    while (cursor !== -1 && visited[cursor] !== 2) {
+      if (visited[cursor] === 1) throw new Error("MHR target rig hierarchy contains a cycle");
+      visited[cursor] = 1;
+      path.push(cursor);
+      cursor = rest.joints[cursor].parentIndex;
+    }
+    if (cursor === -1 && path[path.length - 1] !== roots[0]) {
+      throw new Error("MHR target rig contains a joint disconnected from its root");
+    }
+    path.forEach(index => { visited[index] = 2; });
   }
 }
 
