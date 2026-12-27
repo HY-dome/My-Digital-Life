@@ -42,12 +42,15 @@ export function projectRevoluteDynamicsStateToSkeletonPose(input:{
     end_effector_local_offset_m:input.end_effector_local_offset_m
   });
   const poseById=new Map(forward.joint_world_poses.map(pose=>[pose.joint_id,pose]));
+  const skeletonById=new Map(input.skeleton.map(joint=>[joint.joint_id,joint]));
   const axisErrors:Array<{joint_id:string;position_error_m:number;axis_error_radians:number}>=[];
   for(const id of order){
     const dynamic=dynamicById.get(id)!;
     const pose=poseById.get(id);
     if(!pose)throw new Error("动力学关节未映射到骨骼层级："+id);
-    if(dynamic.parent_joint_id!==pose.parent_joint_id)throw new Error("动力学与骨骼父子层级不一致："+id);
+    let expectedParent=pose.parent_joint_id;
+    while(expectedParent!==null&&!actuatorById.has(expectedParent))expectedParent=skeletonById.get(expectedParent)?.parent_joint_id??null;
+    if(dynamic.parent_joint_id!==expectedParent)throw new Error("动力学与骨骼折叠后的父子层级不一致："+id);
     const positionError=Math.hypot(dynamic.origin_world_m.x-pose.position_world_m.x,dynamic.origin_world_m.y-pose.position_world_m.y,dynamic.origin_world_m.z-pose.position_world_m.z);
     const localAxis=actuatorById.get(id)!.axis_local;
     const expectedAxis=rotateBodyLocalVectorToWorld(localAxis,pose.orientation_world);
