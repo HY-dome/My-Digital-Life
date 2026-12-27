@@ -980,6 +980,7 @@ def compute_opensim_native_joint_velocity_jacobian(
                      for axis in ("x", "y", "z")]
             determinant_sign = -1.0 if mirror_axis else 1.0
             position = [transform[row][3] for row in range(3)]
+            normal = [position[i] / float(radii[i]) for i in range(3)]
             for axis, angular in enumerate(angular_axes):
                 if mirror_axis:
                     angular = [
@@ -987,11 +988,16 @@ def compute_opensim_native_joint_velocity_jacobian(
                         for i in range(3)
                     ]
                 cross = [
-                    angular[1] * position[2] - angular[2] * position[1],
-                    angular[2] * position[0] - angular[0] * position[2],
-                    angular[0] * position[1] - angular[1] * position[0],
+                    angular[1] * normal[2] - angular[2] * normal[1],
+                    angular[2] * normal[0] - angular[0] * normal[2],
+                    angular[0] * normal[1] - angular[1] * normal[0],
                 ]
-                set_column(axis, angular, cross)
+                # p = D*n, so p_dot = det(S)*D*(omega x n) after reflection.
+                linear = [
+                    determinant_sign * float(radii[i]) * cross[i]
+                    for i in range(3)
+                ]
+                set_column(axis, angular, linear)
             speed_convention = "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling"
     else:
         raise ValueError(f"原生 Joint 类型 {joint_type} 尚无速度雅可比实现")
