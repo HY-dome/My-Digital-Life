@@ -210,6 +210,34 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertIn("transform_coordinate_unresolved", codes)
         self.assertEqual(structure["review_status"], "candidate")
 
+    def test_cli_returns_nonzero_but_keeps_diagnostic_json_on_structure_errors(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><PinJoint name="root_joint">
+        <socket_parent_frame>/ground</socket_parent_frame>
+        <socket_child_frame>/bodyset/missing</socket_child_frame>
+        </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            model = write_model(xml, directory)
+            profile_path = Path(directory) / "profile.json"
+            structure_path = Path(directory) / "structure.json"
+            args = [
+                "--model", str(model), "--output", str(profile_path),
+                "--structure-output", str(structure_path),
+                "--reference-population", "待核验",
+                "--source-title", "Test dataset", "--source-author", "Test author",
+                "--source-version", "1", "--source-url", "https://example.org/data",
+                "--license", "Test license", "--sample-description", "Test sample",
+            ]
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(main(args), 3)
+            self.assertTrue(profile_path.exists())
+            self.assertTrue(structure_path.exists())
+            self.assertEqual(json.loads(structure_path.read_text(encoding="utf-8"))
+                             ["structure_audit"]["status"], "errors")
+
     def test_cli_writes_structure_json_with_real_newline(self):
         xml = """<OpenSimDocument><Model>
         <BodySet><objects><Body name="pelvis"><mass>10</mass>
