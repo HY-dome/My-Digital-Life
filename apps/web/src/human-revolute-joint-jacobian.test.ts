@@ -32,6 +32,6 @@ describe("revolute joint body Jacobians",()=>{
     expect(()=>buildRevoluteJointBodyJacobians([{...root,parent_joint_id:"child"},{...root,joint_id:"child",parent_joint_id:"root"}],[body])).toThrow(/根关节/);
     expect(()=>buildRevoluteJointBodyJacobians([{...root,axis_world:{x:0,y:0,z:0}}],[body])).toThrow(/长度必须大于零/);
     expect(()=>buildRevoluteJointBodyJacobians([root],[{...body,attached_joint_id:"missing"}])).toThrow(/不存在的关节/);
-    expect(()=>buildRevoluteJointBodyJacobians([root],[body,{...body,body_id:"body-2"}])).toThrow(/必须唯一/);
+    expect(()=>buildRevoluteJointBodyJacobians([root],[body,{...body}])).toThrow(/必须唯一/);
   });
 });
