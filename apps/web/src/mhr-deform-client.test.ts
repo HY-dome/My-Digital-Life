@@ -145,4 +145,18 @@ describe("MhrDeformClient", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(buffer.sample(20)?.skeleton.joints[0].name).toBe("root");
   });
+
+  it("calls the default fetch implementation with the global receiver", async () => {
+    const nativeFetch = vi.fn(function (this: typeof globalThis) {
+      expect(this).toBe(globalThis);
+      return Promise.resolve(new Response(JSON.stringify(response), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", nativeFetch);
+    try {
+      await new MhrDeformClient().deform(request);
+      expect(nativeFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
