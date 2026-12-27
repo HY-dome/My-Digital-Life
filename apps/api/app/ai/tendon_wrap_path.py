@@ -462,6 +462,65 @@ def build_tendon_surface_path_candidate(
     }
 
 
+
+def track_tendon_surface_material_point(
+    reference_triangle_vertices_m, current_triangle_vertices_m,
+    barycentric_coordinates, *,
+    degeneracy_tolerance_m=1e-12,
+):
+    """沿同一三角面材料坐标追踪接触候选点。
+
+    barycentric_coordinates 固定于参考三角面顶点顺序；当前三角面必须
+    使用相同顶点身份与顺序。该函数不推断材料滑移或接触力。
+    """
+    try:
+        reference = tuple(_vec3(point, "reference_triangle_vertex") for point in reference_triangle_vertices_m)
+        current = tuple(_vec3(point, "current_triangle_vertex") for point in current_triangle_vertices_m)
+    except (SurfaceGeometryError, TypeError) as exc:
+        raise TendonWrapPathError(str(exc)) from exc
+    if len(reference) != 3 or len(current) != 3:
+        raise TendonWrapPathError("参考和当前三角面必须各包含三个顶点")
+    if isinstance(degeneracy_tolerance_m, bool) or not isinstance(degeneracy_tolerance_m, (int, float)):
+        raise TendonWrapPathError("degeneracy_tolerance_m 必须是有限正数")
+    tolerance = float(degeneracy_tolerance_m)
+    if not math.isfinite(tolerance) or not 1e-15 <= tolerance <= 1e-6:
+        raise TendonWrapPathError("degeneracy_tolerance_m 超出允许范围")
+    if not isinstance(barycentric_coordinates, (list, tuple)) or len(barycentric_coordinates) != 3:
+        raise TendonWrapPathError("barycentric_coordinates 必须包含三个有限数值")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) for value in barycentric_coordinates):
+        raise TendonWrapPathError("重心坐标必须是有限数值")
+    weights = tuple(float(value) for value in barycentric_coordinates)
+    if min(weights) < -1e-10 or max(weights) > 1.0 + 1e-10 or abs(sum(weights) - 1.0) > 1e-8:
+        raise TendonWrapPathError("重心坐标必须位于三角面内且总和为一")
+    def area_twice(vertices):
+        u = tuple(vertices[1][i] - vertices[0][i] for i in range(3))
+        v = tuple(vertices[2][i] - vertices[0][i] for i in range(3))
+        cross = (
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        )
+        return math.sqrt(sum(value * value for value in cross))
+    if area_twice(reference) <= tolerance or area_twice(current) <= tolerance:
+        raise TendonWrapPathError("参考或当前三角面退化，不能追踪材料点")
+    reference_point = tuple(sum(weights[j] * reference[j][i] for j in range(3)) for i in range(3))
+    current_point = tuple(sum(weights[j] * current[j][i] for j in range(3)) for i in range(3))
+    return {
+        "status": "barycentric_material_point_tracked",
+        "barycentric_coordinates": list(weights),
+        "reference_point_m": list(reference_point),
+        "current_point_m": list(current_point),
+        "world_displacement_m": list(current_point[i] - reference_point[i] for i in range(3)),
+        "world_displacement_length_m": _distance(reference_point, current_point),
+        "limitations": [
+            "仅当参考和当前三角面的顶点身份、顺序与拓扑对应关系保持不变时，重心坐标才代表同一离散材料点。",
+            "世界位移包含骨面整体运动与局部形变，不等同于肌腱相对骨面的材料滑移。",
+            "未求解接触状态、摩擦、法向压力、肌腱张力或组织变形。",
+        ],
+    }
+
+
+
 def classify_tendon_contact_transition(previous_contact_m, current_contact_m, *, movement_tolerance_m=1e-4):
     """按世界坐标接触点位移给出状态候选，不证明材料滑移。"""
     if isinstance(movement_tolerance_m, bool) or not isinstance(movement_tolerance_m, (int, float)):

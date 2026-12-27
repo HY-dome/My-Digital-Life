@@ -207,6 +207,32 @@ def test_unified_tendon_surface_path_pipeline_reports_no_corridor():
     assert report["generation"]["candidate_count"] == 0
 
 
+
+def test_tracks_same_barycentric_material_point_under_triangle_motion():
+    from app.ai.tendon_wrap_path import track_tendon_surface_material_point
+    report = track_tendon_surface_material_point(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 0, 1], [2, 0, 1], [0, 2, 1]],
+        [0.2, 0.3, 0.5],
+    )
+    assert report["status"] == "barycentric_material_point_tracked"
+    assert report["reference_point_m"] == pytest.approx([0.3, 0.5, 0])
+    assert report["current_point_m"] == pytest.approx([0.6, 1.0, 1])
+    assert report["world_displacement_m"] == pytest.approx([0.3, 0.5, 1])
+    assert any("不等同于肌腱相对骨面的材料滑移" in item for item in report["limitations"])
+
+
+def test_material_point_tracker_rejects_invalid_barycentric_coordinates_and_degenerate_face():
+    from app.ai.tendon_wrap_path import track_tendon_surface_material_point
+    triangle = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    with pytest.raises(TendonWrapPathError, match="总和为一"):
+        track_tendon_surface_material_point(triangle, triangle, [0.2, 0.2, 0.2])
+    with pytest.raises(TendonWrapPathError, match="退化"):
+        track_tendon_surface_material_point(
+            triangle, [[0, 0, 0], [1, 0, 0], [2, 0, 0]], [0.2, 0.3, 0.5]
+        )
+
+
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
     assert classify_tendon_contact_transition(None, None)["status"] == "contact_inactive"
     assert classify_tendon_contact_transition(None, [0, 0, 0])["status"] == "contact_engaged_candidate"
