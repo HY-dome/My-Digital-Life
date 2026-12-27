@@ -63,6 +63,7 @@ describe("solveMhrPoseParametersFromRigPose", () => {
     const current = rig();
     current.joints[1].position[0] = 0.25;
     const metadata = parameters();
+    metadata[0] = { ...metadata[0], joints: [], joint_influences: [] };
     metadata[2] = {
       ...metadata[2],
       joints: ["joint_1"],
