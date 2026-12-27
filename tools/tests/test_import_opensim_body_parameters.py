@@ -1423,6 +1423,75 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_function_definition(ET.fromstring(xml))
 
+    def test_simm_spline_interpolates_knots_and_interior_with_first_derivative(self):
+        function = ET.fromstring(
+            "<SimmSpline><x>0 1 2</x><y>0 1 0</y></SimmSpline>"
+        )
+        definition = parse_function_definition(function)
+        self.assertEqual(definition["interpolation"], "opensim_simm_cubic")
+        axis = {
+            "name": "translation1",
+            "function_definition": definition,
+            "coordinates_raw": "knee_angle",
+            "axis_raw": "1 0 0",
+        }
+        at_first = evaluate_transform_axis(axis, {"knee_angle": 0.0})
+        at_middle = evaluate_transform_axis(axis, {"knee_angle": 1.0})
+        at_last = evaluate_transform_axis(axis, {"knee_angle": 2.0})
+        inside = evaluate_transform_axis(axis, {"knee_angle": 0.5})
+        self.assertAlmostEqual(at_first["scalar_value"], 0.0)
+        self.assertAlmostEqual(at_middle["scalar_value"], 1.0)
+        self.assertAlmostEqual(at_last["scalar_value"], 0.0)
+        self.assertAlmostEqual(inside["scalar_value"], 0.875)
+        self.assertAlmostEqual(inside["derivative_wrt_coordinate"], 1.25)
+
+    def test_simm_spline_extrapolates_linearly_with_endpoint_slope(self):
+        function = ET.fromstring(
+            "<SimmSpline><x>0 1</x><y>2 4</y></SimmSpline>"
+        )
+        definition = parse_function_definition(function)
+        axis = {
+            "name": "translation1",
+            "function_definition": definition,
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        below = evaluate_transform_axis(axis, {"q": -2.0})
+        above = evaluate_transform_axis(axis, {"q": 3.0})
+        self.assertAlmostEqual(below["scalar_value"], -2.0)
+        self.assertAlmostEqual(above["scalar_value"], 8.0)
+        self.assertAlmostEqual(below["derivative_wrt_coordinate"], 2.0)
+        self.assertAlmostEqual(above["derivative_wrt_coordinate"], 2.0)
+
+    def test_simm_spline_validates_nodes_and_finite_values(self):
+        invalid = (
+            "<SimmSpline><x>0</x><y>1</y></SimmSpline>",
+            "<SimmSpline><x>0 1</x><y>1</y></SimmSpline>",
+            "<SimmSpline><x>0 0</x><y>1 2</y></SimmSpline>",
+            "<SimmSpline><x>0 nan</x><y>1 2</y></SimmSpline>",
+            "<SimmSpline><x>0 1</x><y>1 inf</y></SimmSpline>",
+        )
+        for xml in invalid:
+            with self.subTest(xml=xml):
+                with self.assertRaises(ValueError):
+                    parse_function_definition(ET.fromstring(xml))
+
+    def test_simm_spline_can_be_nested_in_multiplier_function(self):
+        function = ET.fromstring(
+            "<MultiplierFunction><scale>1.5</scale><function>"
+            "<SimmSpline><x>0 1</x><y>2 4</y></SimmSpline>"
+            "</function></MultiplierFunction>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        result = evaluate_transform_axis(axis, {"q": 0.5})
+        self.assertAlmostEqual(result["scalar_value"], 4.5)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 3.0)
+
     def test_multiplier_function_scales_nested_polynomial_value_and_derivative(self):
         function = ET.fromstring(
             "<MultiplierFunction><scale>2.5</scale><function>"
