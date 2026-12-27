@@ -267,6 +267,17 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             hip_transform["execution"],
             "custom_joint_frame_and_spatial_transform_composition",
         )
+        self.assertEqual(
+            hip_transform["spatial_velocity_jacobian_status"],
+            "available_custom_spatial_transform",
+        )
+        self.assertEqual(
+            hip_transform["spatial_velocity_jacobian_6xn"][2],
+            [1.0],
+        )
+        self.assertEqual(
+            hip_transform["generalized_speed_convention"], "coordinate_rates"
+        )
         world_fk = compute_opensim_model_world_fk(
             structure, {"hip_flexion_r": 0.25}
         )
