@@ -21,7 +21,7 @@ def test_path_segment_intersection_is_detected_even_when_endpoints_are_clear():
         [[0.2, 0.2, 1], [0.2, 0.2, -1]],
         bone_bvh(),
         minimum_clearance_m=0.01,
-        sample_spacing_m=0.5,
+        sample_spacing_m=0.25,
     )
     assert report["intersection_count"] == 1
     assert report["intersections"][0]["point_m"] == pytest.approx([0.2, 0.2, 0])
