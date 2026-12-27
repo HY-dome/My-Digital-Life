@@ -138,13 +138,6 @@ export default function App() {
       setTrajectoryRecording(false);
       setTrajectoryFrames([]);
       setTrajectoryPlaybackState("stopped");
-      trajectoryControllerRef.current?.stop();
-      trajectoryControllerRef.current = null;
-      trajectoryRecordingRef.current = false;
-      trajectoryFramesRef.current = [];
-      setTrajectoryRecording(false);
-      setTrajectoryFrames([]);
-      setTrajectoryPlaybackState("stopped");
       setSimulationPoseRequest(null);
       mhrRestSkeletonRef.current = null;
       mhrLatestSkeletonRef.current = null;
@@ -454,6 +447,13 @@ export default function App() {
       setLife(null);
       setSkeletonSyncKey(null);
       setSkeletonAudit(null);
+      trajectoryControllerRef.current?.stop();
+      trajectoryControllerRef.current = null;
+      trajectoryRecordingRef.current = false;
+      trajectoryFramesRef.current = [];
+      setTrajectoryRecording(false);
+      setTrajectoryFrames([]);
+      setTrajectoryPlaybackState("stopped");
       setSimulationPoseRequest(null);
       mhrRestSkeletonRef.current = null;
       mhrLatestSkeletonRef.current = null;
