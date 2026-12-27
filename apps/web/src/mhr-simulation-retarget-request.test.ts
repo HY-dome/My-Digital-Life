@@ -54,7 +54,7 @@ describe("createMhrSimulationPoseRequest", () => {
     const targetRest = rig("mhr");
     expect(() => createMhrSimulationPoseRequest({
       requestId: "x", sourceRest, sourceCurrent, targetRest,
-      sourceToTargetBasis: [0, 0, 0, 1], mappings: mappings().slice(0, 126)
+      sourceToTargetBasis: [0, 0, 0, 1], mappings: mappings().filter(mapping => mapping.source !== "source_125")
     })).toThrow(/Missing source joint mapping|Mapped parent hierarchy mismatch/);
 
     expect(() => createMhrSimulationPoseRequest({
