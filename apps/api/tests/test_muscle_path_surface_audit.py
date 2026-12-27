@@ -72,6 +72,8 @@ def test_dense_sampling_proves_conservative_continuous_clearance_lower_bound():
     assert report["continuous_clearance_lower_bound_m"] == pytest.approx(0.075)
     assert report["continuous_clearance_status"] == "proven_clearance"
     assert report["passes_continuous_clearance_check"] is True
+    assert report["surface_side_status"] == "not_evaluated"
+    assert report["passes_nonpenetration_check"] is False
 
 
 def test_intersection_forces_continuous_clearance_failure():
