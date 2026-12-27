@@ -979,22 +979,22 @@ def compute_opensim_native_joint_velocity_jacobian(
             signs = [-1.0 if mirror_axis == axis else 1.0
                      for axis in ("x", "y", "z")]
             determinant_sign = -1.0 if mirror_axis else 1.0
-            position = [transform[row][3] for row in range(3)]
-            normal = [position[i] / float(radii[i]) for i in range(3)]
-            for axis, angular in enumerate(angular_axes):
-                if mirror_axis:
-                    angular = [
-                        determinant_sign * signs[i] * angular[i]
-                        for i in range(3)
-                    ]
-                cross = [
-                    angular[1] * normal[2] - angular[2] * normal[1],
-                    angular[2] * normal[0] - angular[0] * normal[2],
-                    angular[0] * normal[1] - angular[1] * normal[0],
-                ]
-                # p = D*n, so p_dot = det(S)*D*(omega x n) after reflection.
+            # 对 n=Rx(q0)Ry(q1)e_z 直接求导，p=S*diag(a,b,c)*n。
+            # 这样各向异性半轴的缩放次序明确，不把椭球面误当球面。
+            dn_dq = [
+                [0.0, -math.cos(q0) * math.cos(q1),
+                 -math.sin(q0) * math.cos(q1)],
+                [math.cos(q1), math.sin(q0) * math.sin(q1),
+                 -math.cos(q0) * math.sin(q1)],
+                [0.0, 0.0, 0.0],
+            ]
+            for axis, angular_unmirrored in enumerate(angular_axes):
+                angular = [
+                    determinant_sign * signs[i] * angular_unmirrored[i]
+                    for i in range(3)
+                ] if mirror_axis else angular_unmirrored
                 linear = [
-                    float(radii[i]) * cross[i]
+                    signs[i] * float(radii[i]) * dn_dq[axis][i]
                     for i in range(3)
                 ]
                 set_column(axis, angular, linear)
