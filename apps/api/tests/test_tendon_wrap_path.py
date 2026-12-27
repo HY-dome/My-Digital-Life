@@ -1,3 +1,4 @@
+# 肌腱绕骨离散候选与接触状态的边界测试。
 import pytest
 
 from app.ai.surface_collision import build_triangle_mesh_surface
