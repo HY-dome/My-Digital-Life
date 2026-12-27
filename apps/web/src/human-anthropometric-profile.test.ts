@@ -27,7 +27,7 @@ function makeProfile() {
     reference_body_mass_kg: 70,
     reference_stature_m: 1.7,
     coverage: "partial_body",
-    profile_source: source,
+    profile_source: { ...source },
     review_status: "reviewed",
     reviewer: "test-reviewer",
     segments: [{
@@ -40,7 +40,7 @@ function makeProfile() {
       inertia_tensor_com_local_kg_m2: { xx: 1.5, xy: 0, xz: 0, yy: 2, yz: 0, zz: 2.5 },
       review_status: "reviewed",
       reviewer: "test-reviewer",
-      source
+      source: { ...source }
     }]
   };
 }
