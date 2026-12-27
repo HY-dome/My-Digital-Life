@@ -1423,6 +1423,28 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     parse_function_definition(ET.fromstring(xml))
 
+    def test_simm_spline_four_point_end_conditions_match_opensim_algorithm(self):
+        # 固定回归值按上游 OpenSim SimmSpline.cpp 的四节点系数求解流程计算。
+        function = ET.fromstring(
+            "<SimmSpline><x>0 1 2 3</x><y>0 1 0 2</y></SimmSpline>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        first = evaluate_transform_axis(axis, {"q": 0.5})
+        last = evaluate_transform_axis(axis, {"q": 2.8})
+        self.assertAlmostEqual(first["scalar_value"], 1.0625, places=10)
+        self.assertAlmostEqual(
+            first["derivative_wrt_coordinate"], 0.791666666666667, places=10
+        )
+        self.assertAlmostEqual(last["scalar_value"], 1.12, places=10)
+        self.assertAlmostEqual(
+            last["derivative_wrt_coordinate"], 3.666666666666666, places=10
+        )
+
     def test_simm_spline_interpolates_knots_and_interior_with_first_derivative(self):
         function = ET.fromstring(
             "<SimmSpline><x>0 1 2</x><y>0 1 0</y></SimmSpline>"
