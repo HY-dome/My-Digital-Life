@@ -226,13 +226,26 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             if local_name(axis.tag) != "TransformAxis":
                 continue
             function = direct_child(axis, "function")
+            function_node = list(function)[0] if function is not None and len(function) > 0 else None
+            axis_name = axis.attrib.get("name")
+            axis_kind = (
+                "rotational" if (axis_name or "").startswith("rotation") else
+                "translational" if (axis_name or "").startswith("translation") else
+                "unclassified"
+            )
             spatial_transform_axes.append({
-                "name": axis.attrib.get("name"),
+                "name": axis_name,
+                "axis_kind": axis_kind,
+                "output_unit": (
+                    "radian" if axis_kind == "rotational" else
+                    "meter" if axis_kind == "translational" else None
+                ),
                 "coordinates_raw": optional_text(axis, "coordinates"),
                 "axis_raw": optional_text(axis, "axis"),
+                "function_type": local_name(function_node.tag) if function_node is not None else None,
                 "function_xml": (
-                    ET.tostring(list(function)[0], encoding="unicode")
-                    if function is not None and len(function) > 0 else None
+                    ET.tostring(function_node, encoding="unicode")
+                    if function_node is not None else None
                 ),
                 "review_status": "candidate",
             })
@@ -241,8 +254,23 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
         for coordinate in joint.iter():
             if local_name(coordinate.tag) != "Coordinate":
                 continue
+            motion_type_raw = optional_text(coordinate, "motion_type")
+            motion_type = motion_type_raw or "rotational"
+            unit_status = (
+                "radian" if motion_type == "rotational" else
+                "meter" if motion_type == "translational" else
+                "unresolved_invalid_motion_type"
+            )
             coordinates.append({
                 "name": coordinate.attrib.get("name"),
+                "motion_type_raw": motion_type_raw,
+                "motion_type_effective": motion_type,
+                "motion_type_defaulted": motion_type_raw is None,
+                "value_unit": unit_status,
+                "speed_unit": (
+                    "radian_per_second" if motion_type == "rotational" else
+                    "meter_per_second" if motion_type == "translational" else None
+                ),
                 "default_value_raw": optional_text(coordinate, "default_value"),
                 "default_speed_value_raw": optional_text(coordinate, "default_speed_value"),
                 "range_raw": optional_text(coordinate, "range"),
@@ -253,7 +281,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 ),
                 "clamped_raw": optional_text(coordinate, "clamped"),
                 "locked_raw": optional_text(coordinate, "locked"),
-                "unit_status": "unresolved_model_coordinate_unit",
+                "unit_status": unit_status,
             })
 
         joints.append({
@@ -284,6 +312,10 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 issues.append({"severity": "error", "code": "coordinate_name_missing",
                                "joint": joint["name"], "detail": "Coordinate 缺少 name"})
                 continue
+            if coordinate.get("motion_type_effective") not in ("rotational", "translational"):
+                issues.append({"severity": "error", "code": "coordinate_motion_type_invalid",
+                               "joint": joint["name"],
+                               "detail": f"Coordinate {coordinate_name} 的 motion_type 无法识别"})
             if coordinate_name in coordinate_names:
                 duplicate_coordinates.add(coordinate_name)
             coordinate_names.add(coordinate_name)
