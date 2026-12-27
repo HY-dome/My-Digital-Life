@@ -85,10 +85,12 @@ def audit_muscle_path_against_bone_surface(
 
     samples = []
     minimum_sampled_distance = math.inf
+    segment_clearance_lower_bounds = []
     for segment_index, intervals in enumerate(interval_counts):
         start = points[segment_index]
         end = points[segment_index + 1]
         first_step = 0 if segment_index == 0 else 1
+        segment_minimum_sampled_distance = math.inf
         for step in range(first_step, intervals + 1):
             fraction = step / intervals
             point = tuple(start[axis] + (end[axis] - start[axis]) * fraction for axis in range(3))
@@ -100,6 +102,7 @@ def audit_muscle_path_against_bone_surface(
                 raise MusclePathSurfaceAuditError("bone BVH contains no queryable surface")
             distance = nearest["distance_m"]
             minimum_sampled_distance = min(minimum_sampled_distance, distance)
+            segment_minimum_sampled_distance = min(segment_minimum_sampled_distance, distance)
             samples.append({
                 "segment_index": segment_index,
                 "fraction": fraction,
@@ -109,8 +112,25 @@ def audit_muscle_path_against_bone_surface(
                 "distance_m": distance,
                 "below_minimum_clearance": distance < clearance,
             })
+        # Distance to a fixed surface is 1-Lipschitz. Every point on a
+        # uniformly sampled segment is at most half one sample interval from
+        # its nearest sample, so this is a conservative continuous lower bound.
+        actual_sample_interval_m = segment_lengths[segment_index] / intervals
+        segment_clearance_lower_bounds.append(
+            max(0.0, segment_minimum_sampled_distance - actual_sample_interval_m / 2.0)
+        )
 
     violations = [sample for sample in samples if sample["below_minimum_clearance"]]
+    continuous_clearance_lower_bound = min(segment_clearance_lower_bounds)
+    if intersections:
+        continuous_clearance_status = "intersection_detected"
+        continuous_clearance_lower_bound = 0.0
+    elif violations:
+        continuous_clearance_status = "sampled_clearance_violation"
+    elif continuous_clearance_lower_bound >= clearance:
+        continuous_clearance_status = "proven_clearance"
+    else:
+        continuous_clearance_status = "indeterminate"
     return {
         "status": "sandbox_geometric_audit",
         "path_length_m": total_length,
@@ -118,6 +138,9 @@ def audit_muscle_path_against_bone_surface(
         "maximum_sample_spacing_m": spacing,
         "sample_count": len(samples),
         "minimum_sampled_distance_m": minimum_sampled_distance,
+        "continuous_clearance_lower_bound_m": continuous_clearance_lower_bound,
+        "continuous_clearance_status": continuous_clearance_status,
+        "passes_continuous_clearance_check": continuous_clearance_status == "proven_clearance",
         "intersection_count": len(intersections),
         "intersections": intersections,
         "below_clearance_sample_count": len(violations),
@@ -125,7 +148,7 @@ def audit_muscle_path_against_bone_surface(
         "passes_sampled_checks": not intersections and not violations,
         "limitations": [
             "线段/三角形相交检查针对输入折线段和当前骨骼网格，不代表肌肉具有真实横截面或体积。",
-            "间隙只在离散采样点测量；未证明采样点之间的连续最小距离。",
+            "连续间隙下界使用距离函数的 1-Lipschitz 性质及每段实际采样间隔的一半构造；下界不足阈值时只报告不确定，不推断采样点之间发生穿透。",
             "未推断骨骼表面内外方向、组织侧别、接触力、滑移或肌腱包裹路径。",
             "输入网格和路径必须处于同一米制模型坐标系，且应来自独立审核的数据来源。",
             "通过本审计仅表示当前折线在指定采样设置下未发现相交或间隙违规，不代表解剖学真实性。",
