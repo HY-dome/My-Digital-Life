@@ -331,6 +331,30 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "StepFunction":
+        fields = {
+            "transition_start_time": 0.99,
+            "transition_end_time": 1.01,
+            "start_value": 0.0,
+            "end_value": 1.0,
+        }
+        for field, default in tuple(fields.items()):
+            raw = optional_text(function_node, field)
+            if raw is not None:
+                try:
+                    fields[field] = float(raw)
+                except ValueError as exc:
+                    raise ValueError(f"StepFunction {field} 不是数值") from exc
+        if not all(math.isfinite(value) for value in fields.values()):
+            raise ValueError("StepFunction 参数必须全部是有限数值")
+        if fields["transition_start_time"] == fields["transition_end_time"]:
+            raise ValueError("StepFunction transition_start_time 与 transition_end_time 不能相等")
+        return {
+            "type": function_type,
+            **fields,
+            "interpolation": "simtk_quintic_smooth_step",
+            "evaluator_status": "supported",
+        }
     if function_type == "PiecewiseConstantFunction":
         raw_x = optional_text(function_node, "x")
         raw_y = optional_text(function_node, "y")
@@ -536,6 +560,36 @@ def _calculate_simm_spline_coefficients(
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
 # Reimplemented from OpenSim PiecewiseConstantFunction.cpp; adapted for Python validation.
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
+def _evaluate_step_function(
+    definition: dict[str, Any], coordinate_value: float
+) -> tuple[float, float, float]:
+    """按 SimTK Function::Step 的五次平滑阶跃及一、二阶导数求值。"""
+    x0 = definition["transition_start_time"]
+    x1 = definition["transition_end_time"]
+    y0 = definition["start_value"]
+    y1 = definition["end_value"]
+    interval = x1 - x0
+    sign = 1.0 if interval > 0.0 else -1.0
+    if (coordinate_value - x0) * sign <= 0.0:
+        return y0, 0.0, 0.0
+    if (coordinate_value - x1) * sign >= 0.0:
+        return y1, 0.0, 0.0
+    u = (coordinate_value - x0) / interval
+    u2 = u * u
+    u3 = u2 * u
+    u4 = u3 * u
+    u5 = u4 * u
+    smooth = 6.0 * u5 - 15.0 * u4 + 10.0 * u3
+    first_u = 30.0 * u2 * (1.0 - u) * (1.0 - u)
+    second_u = 60.0 * u * (1.0 - u) * (1.0 - 2.0 * u)
+    value_range = y1 - y0
+    return (
+        y0 + value_range * smooth,
+        value_range * first_u / interval,
+        value_range * second_u / (interval * interval),
+    )
+
+
 def _evaluate_piecewise_constant(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
@@ -615,6 +669,8 @@ def _evaluate_scalar_function(
     if function_type == "LinearFunction":
         slope, intercept = definition["coefficients"]
         return slope * coordinate_value + intercept, slope, 0.0
+    if function_type == "StepFunction":
+        return _evaluate_step_function(definition, coordinate_value)
     if function_type == "PiecewiseConstantFunction":
         return _evaluate_piecewise_constant(definition, coordinate_value)
     if function_type == "PiecewiseLinearFunction":
@@ -646,7 +702,7 @@ def _evaluate_scalar_function(
 
 def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
     function_type = definition.get("type")
-    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction", "PiecewiseConstantFunction"):
+    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction", "PiecewiseConstantFunction", "StepFunction"):
         return True
     if function_type == "MultiplierFunction":
         nested = definition.get("function_definition")
