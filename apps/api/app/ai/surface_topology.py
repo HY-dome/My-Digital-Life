@@ -230,7 +230,7 @@ def audit_triangle_pair_intersections(
         tuple(item["face_indices"]) for item in screen["candidate_pairs"]
     }
     all_pairs = sorted(incident_pairs.union(candidate_pairs))
-    if len(all_pairs) > max_pair_checks:
+    if screen["pair_checks"] + len(all_pairs) > max_pair_checks:
         return {
             "status": "indeterminate",
             "reason": "triangle_pair_check_budget_exhausted",
@@ -293,7 +293,7 @@ def audit_triangle_pair_intersections(
 
     return {
         "status": status,
-        "pair_checks": len(all_pairs),
+        "pair_checks": screen["pair_checks"] + len(all_pairs),
         "incident_pair_count": len(incident_pairs),
         "nonincident_aabb_candidate_count": len(candidate_pairs),
         "resolved_incident_contact_count": resolved_incident_contacts,
