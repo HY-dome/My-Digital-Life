@@ -261,6 +261,25 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
     return {"type": function_type, "evaluator_status": "unsupported_requires_opensim_runtime"}
 
 
+def resolve_transform_axis_function(
+    function_node: ET.Element | None, coordinates_raw: str | None
+) -> tuple[dict[str, Any] | None, str]:
+    """Mirror OpenSim SpatialTransform::connectToJoint default function rules."""
+    if function_node is not None:
+        return parse_function_definition(function_node), "explicit"
+    references = [token for token in (coordinates_raw or "").replace(",", " ").split() if token]
+    if len(references) == 1:
+        return {
+            "type": "LinearFunction",
+            "coefficients": [1.0, 0.0],
+            "coefficient_order": ["slope", "intercept"],
+            "evaluator_status": "supported",
+        }, "opensim_implicit_linear_default"
+    if len(references) == 0:
+        return {"type": "Constant", "value": 0.0, "evaluator_status": "supported"}, "opensim_implicit_constant_default"
+    return None, "missing_function_with_multiple_coordinates"
+
+
 def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, float]) -> dict[str, Any]:
     """Evaluate one supported TransformAxis scalar function; does not compose a Joint transform."""
     definition = axis.get("function_definition")
@@ -370,7 +389,10 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "translational" if (axis_name or "").startswith("translation") else
                 "unclassified"
             )
-            function_definition = parse_function_definition(function_node)
+            coordinates_raw = optional_text(axis, "coordinates")
+            function_definition, function_origin = resolve_transform_axis_function(
+                function_node, coordinates_raw
+            )
             spatial_transform_axes.append({
                 "name": axis_name,
                 "axis_kind": axis_kind,
@@ -378,10 +400,11 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                     "radian" if axis_kind == "rotational" else
                     "meter" if axis_kind == "translational" else None
                 ),
-                "coordinates_raw": optional_text(axis, "coordinates"),
+                "coordinates_raw": coordinates_raw,
                 "axis_raw": optional_text(axis, "axis"),
                 "function_type": local_name(function_node.tag) if function_node is not None else None,
                 "function_definition": function_definition,
+                "function_origin": function_origin,
                 "function_xml": (
                     ET.tostring(function_node, encoding="unicode")
                     if function_node is not None else None
