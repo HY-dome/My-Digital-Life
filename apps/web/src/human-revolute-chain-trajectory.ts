@@ -61,16 +61,27 @@ export function runRevoluteChainTrajectory(input:{
         execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
     }
     const actuators=input.initial_actuators.map((actuator,index)=>({...actuator,angle_radians:position[index]}));
-    const world=buildRevoluteChainWorldStateFromSkeletonPose({skeleton:input.skeleton,actuators,bodies:input.bodies,generalized_coordinate_order:order});
-    const currentPose=evaluateRevoluteSkeletonForwardKinematics({skeleton:input.skeleton,actuators,end_effector_joint_id:input.end_effector_joint_id,end_effector_local_offset_m:input.end_effector_local_offset_m});
-    const ikInput={
-      joints:world.joints,end_effector_joint_id:input.end_effector_joint_id,
-      end_effector_world_m:currentPose.end_effector_world_m,target_world_m:frame.target_world_m,
-      joint_angles_radians:Object.fromEntries(order.map((id,index)=>[id,position[index]])),
-      joint_limits:limits,maximum_iterations:input.maximum_ik_iterations??40,
-      position_tolerance_m:input.ik_position_tolerance_m??0.005
-    };
-    const control=createRevoluteControlTargetsFromIk({inverse_kinematics:ikInput,control_settings:input.control_settings});
+    let world:ReturnType<typeof buildRevoluteChainWorldStateFromSkeletonPose>;
+    let currentPose:ReturnType<typeof evaluateRevoluteSkeletonForwardKinematics>;
+    let control:ReturnType<typeof createRevoluteControlTargetsFromIk>;
+    try {
+      world=buildRevoluteChainWorldStateFromSkeletonPose({skeleton:input.skeleton,actuators,bodies:input.bodies,generalized_coordinate_order:order});
+      currentPose=evaluateRevoluteSkeletonForwardKinematics({skeleton:input.skeleton,actuators,end_effector_joint_id:input.end_effector_joint_id,end_effector_local_offset_m:input.end_effector_local_offset_m});
+      const ikInput={
+        joints:world.joints,end_effector_joint_id:input.end_effector_joint_id,
+        end_effector_world_m:currentPose.end_effector_world_m,target_world_m:frame.target_world_m,
+        joint_angles_radians:Object.fromEntries(order.map((id,index)=>[id,position[index]])),
+        joint_limits:limits,maximum_iterations:input.maximum_ik_iterations??40,
+        position_tolerance_m:input.ik_position_tolerance_m??0.005
+      };
+      control=createRevoluteControlTargetsFromIk({inverse_kinematics:ikInput,control_settings:input.control_settings});
+    } catch (cause) {
+      return {status:"aborted" as const,failed_frame_index:frameIndex,
+        reason:cause instanceof Error ? cause.message : "骨架世界状态或 IK 求解失败",
+        completed_frames:completed,final_generalized_position_radians:position,
+        final_generalized_velocity_radians_per_second:velocity,
+        execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
+    }
     if(!control.ready){
       return {status:"aborted" as const,failed_frame_index:frameIndex,reason:control.reason,failed_inverse_kinematics:control.inverse_kinematics,
         completed_frames:completed,final_generalized_position_radians:position,final_generalized_velocity_radians_per_second:velocity,
