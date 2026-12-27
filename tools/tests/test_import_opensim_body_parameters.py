@@ -183,6 +183,33 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertIsNone(joint["anatomical_mapping"])
         self.assertIn("pelvis", [body["name"] for body in structure["body_names"]])
 
+        self.assertEqual(structure["structure_audit"]["status"], "passed")
+        self.assertEqual(structure["structure_audit"]["error_count"], 0)
+        self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_structure_audit_reports_unresolved_body_and_transform_coordinate(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><CustomJoint name="hip_r">
+          <socket_parent_frame>/bodyset/pelvis</socket_parent_frame>
+          <socket_child_frame>/bodyset/missing_femur</socket_child_frame>
+          <SpatialTransform><rotation1><TransformAxis name="rotation1">
+            <coordinates>missing_coordinate</coordinates><axis>0 0 1</axis>
+            <function><LinearFunction><coefficients>1 0</coefficients></LinearFunction></function>
+          </TransformAxis></rotation1></SpatialTransform>
+        </CustomJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        audit = structure["structure_audit"]
+        self.assertEqual(audit["status"], "errors")
+        self.assertEqual(audit["error_count"], 2)
+        codes = {issue["code"] for issue in audit["issues"]}
+        self.assertIn("body_socket_unresolved", codes)
+        self.assertIn("transform_coordinate_unresolved", codes)
+        self.assertEqual(structure["review_status"], "candidate")
+
     def test_cli_writes_structure_json_with_real_newline(self):
         xml = """<OpenSimDocument><Model>
         <BodySet><objects><Body name="pelvis"><mass>10</mass>
