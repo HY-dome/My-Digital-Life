@@ -19,7 +19,9 @@ class MujocoRuntimeValidationTests(unittest.TestCase):
               <option timestep="0.002"/><worldbody>
                 <body name="root" pos="0 0 1"><freejoint name="root_free"/>
                   <geom name="body_geom" type="sphere" size="0.1" mass="1"/>
-                </body></worldbody></mujoco>""")
+                </body></worldbody>
+              <keyframe><key name="ready" qpos="0 0 1 1 0 0 0"/></keyframe>
+            </mujoco>""")
             result = validate_mujoco_model(path)
             self.assertTrue(result["compiled"])
             self.assertTrue(result["forward_dynamics_initialized"])
@@ -29,6 +31,8 @@ class MujocoRuntimeValidationTests(unittest.TestCase):
             self.assertEqual(result["dimensions"]["nq"], 7)
             self.assertEqual(result["dimensions"]["nv"], 6)
             self.assertEqual(result["simulation_steps"], 0)
+            self.assertEqual(result["initialization_source"], "keyframe")
+            self.assertEqual(result["keyframe_index"], 0)
 
     def test_runs_requested_steps_and_cli_writes_json_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -38,6 +42,7 @@ class MujocoRuntimeValidationTests(unittest.TestCase):
               </body></worldbody></mujoco>""")
             result = validate_mujoco_model(path, steps=4)
             self.assertEqual(result["simulation_steps"], 4)
+            self.assertEqual(result["initialization_source"], "model_default")
             self.assertAlmostEqual(result["simulation_time_seconds"], 0.004, places=8)
             output = root / "runtime.json"
             self.assertEqual(main([str(path), "--steps", "2", "--output", str(output)]), 0)

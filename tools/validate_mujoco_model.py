@@ -21,6 +21,11 @@ def validate_mujoco_model(model_path: str | Path, steps: int = 0) -> dict[str, A
     try:
         model = mujoco.MjModel.from_xml_path(str(path))
         data = mujoco.MjData(model)
+        keyframe_index = 0 if model.nkey > 0 else None
+        if keyframe_index is not None:
+            mujoco.mj_resetDataKeyframe(model, data, keyframe_index)
+        else:
+            mujoco.mj_resetData(model, data)
         mujoco.mj_forward(model, data)
         for _ in range(steps):
             mujoco.mj_step(model, data)
@@ -36,6 +41,8 @@ def validate_mujoco_model(model_path: str | Path, steps: int = 0) -> dict[str, A
     return {
         "schema_version": 1, "engine": "MuJoCo", "engine_version": str(mujoco.mj_versionString()),
         "model_path": str(path), "compiled": True, "forward_dynamics_initialized": True,
+        "initialization_source": "keyframe" if keyframe_index is not None else "model_default",
+        "keyframe_index": keyframe_index,
         "simulation_steps": steps, "simulation_time_seconds": float(data.time),
         "state_is_finite": finite_state, "dimensions": dimensions, "runtime_validation": "passed",
         "limitations": [
