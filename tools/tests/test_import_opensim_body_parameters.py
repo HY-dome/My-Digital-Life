@@ -20,6 +20,7 @@ from tools.import_opensim_body_parameters import (
     compute_opensim_body_world_transforms,
     build_opensim_joint_body_transforms,
     compose_opensim_native_joint_motion,
+    compose_opensim_ellipsoid_joint_motion,
     compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
@@ -282,7 +283,91 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 {"bad": 0.1},
             )
         with self.assertRaisesRegex(ValueError, "尚未实现"):
-            compose_opensim_native_joint_motion("EllipsoidJoint", [], {})
+            compose_opensim_native_joint_motion("UniversalJoint", [], {})
+
+    def test_native_ellipsoid_joint_matches_simbody_surface_kinematics(self):
+        coordinates = [
+            {"name": "rx", "motion_type_effective": "rotational"},
+            {"name": "ry", "motion_type_effective": "rotational"},
+            {"name": "rz", "motion_type_effective": "rotational"},
+        ]
+        radii = [2.0, 3.0, 4.0]
+        neutral = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": 0.0, "ry": 0.0, "rz": 0.0}, radii
+        )
+        self.assertEqual([neutral["homogeneous_matrix_4x4"][i][3] for i in range(3)],
+                         [0.0, 0.0, 4.0])
+        latitude = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": math.pi / 2, "ry": 0.0, "rz": 0.0}, radii
+        )
+        self.assertAlmostEqual(latitude["homogeneous_matrix_4x4"][1][3], -3.0, places=7)
+        longitude = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": 0.0, "ry": math.pi / 2, "rz": 0.0}, radii
+        )
+        self.assertAlmostEqual(longitude["homogeneous_matrix_4x4"][0][3], 2.0, places=7)
+        spin = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": 0.0, "ry": 0.0, "rz": math.pi / 2}, radii
+        )
+        self.assertEqual([spin["homogeneous_matrix_4x4"][i][3] for i in range(3)],
+                         [0.0, 0.0, 4.0])
+        mirrored = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": 0.0, "ry": 0.0, "rz": 0.0}, radii, "y"
+        )
+        self.assertEqual([mirrored["homogeneous_matrix_4x4"][i][3] for i in range(3)],
+                         [0.0, 0.0, 4.0])
+        self.assertEqual(mirrored["homogeneous_matrix_4x4"][1][1], 1.0)
+        with self.assertRaisesRegex(ValueError, "正的有限半轴长度"):
+            compose_opensim_ellipsoid_joint_motion(coordinates, {"rx": 0, "ry": 0, "rz": 0}, [2, 0, 4])
+        with self.assertRaisesRegex(ValueError, "mirror_axis"):
+            compose_opensim_ellipsoid_joint_motion(coordinates, {"rx": 0, "ry": 0, "rz": 0}, radii, "q")
+
+    def test_native_ellipsoid_joint_runs_through_body_world_fk(self):
+        structure = {
+            "body_names": [{"name": "pelvis"}, {"name": "scapula"}],
+            "body_frames": {},
+            "body_joint_graph": {
+                "status": "passed",
+                "edges": [{"parent": "pelvis", "child": "scapula", "joint": "shoulder"}],
+            },
+            "joints": [{
+                "name": "shoulder",
+                "joint_type": "EllipsoidJoint",
+                "parent_frame_socket": "/bodyset/pelvis",
+                "child_frame_socket": "/bodyset/scapula",
+                "frames": [],
+                "ellipsoid_properties": {"radii_x_y_z": [0.1, 0.2, 0.3], "mirror_axis": "y"},
+                "coordinates": [
+                    {"name": "rx", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                    {"name": "ry", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                    {"name": "rz", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                ],
+            }],
+        }
+        result = compute_opensim_model_world_fk(
+            structure, {"rx": 0.0, "ry": 0.0, "rz": 0.0}
+        )
+        matrix = result["body_world_transforms"]["scapula"]
+        self.assertEqual([matrix[i][3] for i in range(3)], [0.0, 0.0, 0.3])
+        self.assertIn("EllipsoidJoint", result["supported_joint_types"])
+
+    def test_parser_preserves_ellipsoid_joint_radii_and_mirror_axis(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"/><Body name="scapula"/></objects></BodySet>
+        <JointSet><objects><EllipsoidJoint name="shoulder">
+          <socket_parent_frame>/bodyset/pelvis</socket_parent_frame>
+          <socket_child_frame>/bodyset/scapula</socket_child_frame>
+          <radii_x_y_z>0.1 0.2 0.3</radii_x_y_z><mirror_axis>y</mirror_axis>
+          <CoordinateSet><objects>
+            <Coordinate name="rx"><motion_type>rotational</motion_type></Coordinate>
+            <Coordinate name="ry"><motion_type>rotational</motion_type></Coordinate>
+            <Coordinate name="rz"><motion_type>rotational</motion_type></Coordinate>
+          </objects></CoordinateSet>
+        </EllipsoidJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        joint = structure["joints"][0]
+        self.assertEqual(joint["ellipsoid_properties"]["radii_x_y_z"], [0.1, 0.2, 0.3])
+        self.assertEqual(joint["ellipsoid_properties"]["mirror_axis"], "y")
 
     def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
         ball = compose_opensim_native_joint_motion(
