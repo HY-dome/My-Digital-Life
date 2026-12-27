@@ -27,7 +27,7 @@ export function calculateRevoluteJointControlTorques(input:{
     if(typeof id!=="string"||!id.trim()||indices.has(id))throw new Error("控制关节标识不能为空且必须唯一");
     indices.set(id,index);
   });
-  if(!Array.isArray(input.targets)||input.targets.length>n)throw new Error("控制目标数量不得超过关节数量");
+  if(!Array.isArray(input.targets))throw new Error("控制目标必须是数组");
   const seen=new Set<string>();
   const torques=Array(n).fill(0);
   const diagnostics:Array<{joint_id:string;position_error_radians:number;velocity_error_radians_per_second:number;unclamped_torque_newton_meters:number;applied_torque_newton_meters:number;torque_saturated:boolean;at_position_limit:boolean}>=[];
