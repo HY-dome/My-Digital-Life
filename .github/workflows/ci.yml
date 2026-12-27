@@ -82,6 +82,10 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:8080/health
           curl --fail --silent http://127.0.0.1:8080/ >/dev/null
+          unauthenticated_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST http://127.0.0.1:8080/api/v1/life -H "Content-Type: application/json" -d '{}')"
+          test "${unauthenticated_status}" = "401"
+          invalid_token_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST http://127.0.0.1:8080/api/v1/life -H "Content-Type: application/json" -H "Authorization: Bearer invalid-ci-token" -d '{}')"
+          test "${invalid_token_status}" = "401"
           curl --fail --silent -X POST http://127.0.0.1:8080/api/v1/life \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${API_AUTH_TOKEN}" \
