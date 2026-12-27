@@ -124,6 +124,8 @@ jobs:
         run: python tools/verify_mhr_runtime_assets.py --help
       - name: Check MHR retarget reference export CLI
         run: python tools/export_mhr_retarget_reference.py --help
+      - name: Check GLB rig reference export CLI
+        run: python tools/export_glb_rig_reference.py --help
       - name: Run GLB auditor unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 
