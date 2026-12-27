@@ -681,6 +681,58 @@ def audit_opensim_joint_body_graph(
                       else ("warnings" if issues else "passed")}
 
 
+def build_opensim_joint_body_transforms(
+    structure: dict[str, Any],
+    coordinate_values: dict[str, float],
+) -> dict[str, dict[str, Any]]:
+    """Evaluate supported CustomJoint coordinates and assemble Body-to-Body transforms."""
+    body_names = {
+        item["name"] for item in structure.get("body_names", [])
+        if isinstance(item, dict) and item.get("name")
+    }
+    joints = structure.get("joints")
+    body_frames = structure.get("body_frames", {})
+    graph = structure.get("body_joint_graph", {})
+    if not body_names or not isinstance(joints, list):
+        raise ValueError("OpenSim 结构缺少 Body 或 Joint 数据")
+    if graph.get("status") != "passed":
+        raise ValueError("OpenSim Body 关节图未完全通过审计")
+    results: dict[str, dict[str, Any]] = {}
+    for joint in joints:
+        name = joint.get("name")
+        if joint.get("joint_type") != "CustomJoint":
+            raise ValueError(
+                f"Joint {name} 类型 {joint.get('joint_type')} 尚未接入独立求解器；请使用 OpenSim 运行时"
+            )
+        parent_socket = joint.get("parent_frame_socket")
+        child_socket = joint.get("child_frame_socket")
+        if not parent_socket or not child_socket:
+            raise ValueError(f"Joint {name} 缺少父/子 Frame Socket")
+        parent = resolve_opensim_frame_transform(
+            parent_socket, body_names, joints, body_frames
+        )
+        child = resolve_opensim_frame_transform(
+            child_socket, body_names, joints, body_frames
+        )
+        evaluated = evaluate_spatial_transform_axes(
+            joint.get("spatial_transform_axes", []), coordinate_values
+        )
+        mobilizer = compose_opensim_spatial_transform(evaluated)
+        composed = compose_opensim_joint_frame_transform(
+            parent["body_to_frame"], mobilizer, child["body_to_frame"]
+        )
+        results[name] = {
+            **composed,
+            "parent_body": parent["body"],
+            "child_body": child["body"],
+            "parent_frame_chain": parent["chain"],
+            "child_frame_chain": child["chain"],
+            "coordinate_values": dict(coordinate_values),
+            "execution": "custom_joint_frame_and_spatial_transform_composition",
+        }
+    return results
+
+
 def compute_opensim_body_world_transforms(
     body_names: set[str],
     body_joint_graph: dict[str, Any],
