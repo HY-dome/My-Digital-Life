@@ -1,0 +1,96 @@
+import type { RigJointMapping, RigSkeleton } from "./rig-retargeter";
+import type { SkeletonJointDefinition } from "./human-skeleton-hierarchy";
+import { evaluateSkeletonWorldPoses } from "./human-skeleton-hierarchy";
+import { createMhrSimulationPoseRequest, type MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
+
+const MHR_JOINT_COUNT = 127;
+const IDENTITY_BASIS: [number, number, number, number] = [0, 0, 0, 1];
+
+/**
+ * Builds a simulation skeleton directly from MHR's own neutral local rig.
+ * This is an identity-coordinate bridge, not an anatomical retarget from GLB.
+ * The caller must still supply reviewed actuator axes, limits and body properties.
+ */
+export function createMhrNativeSimulationSkeleton(rig: RigSkeleton): {
+  skeleton: SkeletonJointDefinition[];
+  rigJointNames: Record<string, string>;
+} {
+  if (!rig || !Array.isArray(rig.joints) || rig.joints.length !== MHR_JOINT_COUNT) {
+    throw new Error("MHR-native simulation requires the actual 127-joint MHR rig");
+  }
+  const names = new Set<string>();
+  const rigJointNames: Record<string, string> = {};
+  const skeleton = rig.joints.map((joint, index) => {
+    if (!joint || typeof joint.name !== "string" || !joint.name.trim() || names.has(joint.name)) {
+      throw new Error(`MHR rig has an invalid or duplicate joint name at index ${index}`);
+    }
+    names.add(joint.name);
+    if (!Number.isInteger(joint.parentIndex) || joint.parentIndex < -1 ||
+        joint.parentIndex >= MHR_JOINT_COUNT || joint.parentIndex === index) {
+      throw new Error(`MHR rig has an invalid parent index at joint ${joint.name}`);
+    }
+    if (!Array.isArray(joint.position) || joint.position.length !== 3 ||
+        !joint.position.every(Number.isFinite) ||
+        !Array.isArray(joint.quaternion) || joint.quaternion.length !== 4 ||
+        !joint.quaternion.every(Number.isFinite) || Math.hypot(...joint.quaternion) < 1e-8 ||
+        !Array.isArray(joint.scale) || joint.scale.length !== 3 ||
+        !joint.scale.every(Number.isFinite) ||
+        joint.scale.some(value => Math.abs(value - 1) > 1e-5)) {
+      throw new Error(`MHR rig transform is invalid or non-unit-scaled at joint ${joint.name}`);
+    }
+    const jointId = `mhr:${joint.name}`;
+    rigJointNames[jointId] = joint.name;
+    return {
+      joint_id: jointId,
+      parent_joint_id: joint.parentIndex === -1 ? null : `mhr:${rig.joints[joint.parentIndex].name}`,
+      local_position_m: { x: joint.position[0], y: joint.position[1], z: joint.position[2] },
+      local_orientation: {
+        x: joint.quaternion[0], y: joint.quaternion[1],
+        z: joint.quaternion[2], w: joint.quaternion[3]
+      }
+    };
+  });
+  evaluateSkeletonWorldPoses(skeleton);
+  return { skeleton, rigJointNames };
+}
+
+/** Creates a full identity mapping only when source and target are the same MHR rig. */
+export function createMhrNativeIdentityMappings(rig: RigSkeleton): RigJointMapping[] {
+  if (!rig || !Array.isArray(rig.joints) || rig.joints.length !== MHR_JOINT_COUNT) {
+    throw new Error("MHR identity mapping requires the actual 127-joint MHR rig");
+  }
+  const names = new Set<string>();
+  return rig.joints.map((joint, index) => {
+    if (!joint || typeof joint.name !== "string" || !joint.name.trim() || names.has(joint.name) ||
+        !Number.isInteger(joint.parentIndex) || joint.parentIndex < -1 ||
+        joint.parentIndex >= MHR_JOINT_COUNT || joint.parentIndex === index) {
+      throw new Error(`MHR identity mapping has an invalid joint at index ${index}`);
+    }
+    names.add(joint.name);
+    return {
+      source: joint.name,
+      target: joint.name,
+      translationScale: 1,
+      allowTranslation: false
+    };
+  });
+}
+
+/**
+ * Converts a simulation frame already expressed in the MHR native rig basis into
+ * the existing viewport request contract. No GLB or cross-model mapping is used.
+ */
+export function createMhrNativeSimulationPoseRequest(input: {
+  requestId: string;
+  targetRest: RigSkeleton;
+  targetCurrent: RigSkeleton;
+}): MhrSimulationPoseRequest {
+  return createMhrSimulationPoseRequest({
+    requestId: input.requestId,
+    sourceRest: input.targetRest,
+    sourceCurrent: input.targetCurrent,
+    targetRest: input.targetRest,
+    sourceToTargetBasis: IDENTITY_BASIS,
+    mappings: createMhrNativeIdentityMappings(input.targetRest)
+  });
+}
