@@ -270,12 +270,83 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
 
     if not bodies:
         raise ValueError("OpenSim BodySet 中没有 Body")
+
+    # 结构审计只验证可明确解析的本地引用；未知 socket 形式保留为 warning，
+    # 不擅自把外部 Frame 或组件路径解释成刚体映射。
+    issues: list[dict[str, str]] = []
+    body_set = set(body_names)
+    coordinate_names: set[str] = set()
+    duplicate_coordinates: set[str] = set()
+    for joint in joints:
+        for coordinate in joint["coordinates"]:
+            coordinate_name = coordinate.get("name")
+            if not coordinate_name:
+                issues.append({"severity": "error", "code": "coordinate_name_missing",
+                               "joint": joint["name"], "detail": "Coordinate 缺少 name"})
+                continue
+            if coordinate_name in coordinate_names:
+                duplicate_coordinates.add(coordinate_name)
+            coordinate_names.add(coordinate_name)
+
+    for name in sorted(duplicate_coordinates):
+        issues.append({"severity": "warning", "code": "coordinate_name_duplicate",
+                       "joint": "*", "detail": f"模型中存在重复 Coordinate 名称：{name}"})
+
+    def check_socket(socket: str | None, joint_name: str, field: str) -> None:
+        if not socket:
+            issues.append({"severity": "warning", "code": "socket_missing",
+                           "joint": joint_name, "detail": f"{field} 未提供"})
+            return
+        value = socket.strip()
+        if value in ("/ground", "ground"):
+            return
+        parts = [part for part in value.split("/") if part]
+        if len(parts) >= 2 and parts[0] == "bodyset":
+            if parts[1] not in body_set:
+                issues.append({"severity": "error", "code": "body_socket_unresolved",
+                               "joint": joint_name, "detail": f"{field} 引用了不存在的 Body：{value}"})
+            return
+        if len(parts) >= 2 and parts[0] == "jointset":
+            if parts[1] not in joint_names:
+                issues.append({"severity": "error", "code": "joint_socket_unresolved",
+                               "joint": joint_name, "detail": f"{field} 引用了不存在的 Joint：{value}"})
+            return
+        issues.append({"severity": "warning", "code": "socket_path_unclassified",
+                       "joint": joint_name, "detail": f"{field} 使用未分类的组件路径：{value}"})
+
+    known_coordinates = coordinate_names
+    for joint in joints:
+        check_socket(joint["parent_frame_socket"], joint["name"], "socket_parent_frame")
+        check_socket(joint["child_frame_socket"], joint["name"], "socket_child_frame")
+        for axis in joint["spatial_transform_axes"]:
+            raw_references = axis.get("coordinates_raw") or ""
+            references = [token for token in raw_references.replace(",", " ").split() if token]
+            for reference in references:
+                if reference not in known_coordinates:
+                    issues.append({"severity": "error", "code": "transform_coordinate_unresolved",
+                                   "joint": joint["name"],
+                                   "detail": f"TransformAxis {axis.get('name')} 引用了未定义坐标：{reference}"})
+
+    error_count = sum(issue["severity"] == "error" for issue in issues)
+    warning_count = sum(issue["severity"] == "warning" for issue in issues)
     return {
         "schema_version": 1,
         "model_file": model_path.name,
         "body_names": bodies,
         "joint_count": len(joints),
         "joints": joints,
+        "structure_audit": {
+            "status": "errors" if error_count else ("warnings" if warning_count else "passed"),
+            "error_count": error_count,
+            "warning_count": warning_count,
+            "issues": issues,
+            "checks": [
+                "BodySet / JointSet 名称唯一性",
+                "父子 Body / Joint socket 可解析性（已识别路径）",
+                "TransformAxis Coordinate 引用存在性",
+                "Coordinate 名称缺失与重复检查",
+            ],
+        },
         "review_status": "candidate",
         "mapping_policy": "保留 OpenSim 原始 socket 与坐标定义；不推断 MHR 或解剖学关节映射",
     }
