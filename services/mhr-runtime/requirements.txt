@@ -4,3 +4,4 @@ pydantic==2.10.4
 numpy==2.2.2
 torch==2.13.0
 mhr==1.2.2
+pymomentum-core==0.1.117.post0
