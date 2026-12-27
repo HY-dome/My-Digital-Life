@@ -230,6 +230,14 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             world_fk["body_world_transforms"]["femur_r"][1][3], 0.1, places=7
         )
         self.assertEqual(world_fk["unsupported_joint_types"], [])
+        with self.assertRaisesRegex(ValueError, "超出 clamped range"):
+            compute_opensim_model_world_fk(
+                structure, {"hip_flexion_r": 2.0}
+            )
+        with self.assertRaisesRegex(ValueError, "未声明的 Coordinate"):
+            compute_opensim_model_world_fk(
+                structure, {"hip_flexion_typo": 0.25}
+            )
 
     def test_resolves_joint_owned_frame_socket_recursively_to_body(self):
         bodies = {"pelvis", "femur"}
