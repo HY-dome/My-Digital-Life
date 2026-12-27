@@ -113,3 +113,15 @@ python tools\export_glb_rig_reference.py --input apps\web\public\assets\human\hu
 脚本读取 GLB 2.0 JSON chunk 和指定 skin 的 joint 节点，计算节点世界变换，将非骨骼中间节点折叠到最近的 skin joint 层级，并输出符合现有 `RigSkeleton` 字段结构的 `source-rest-rig.json` 与 `source-rig-report.json`。它拒绝多根、循环、重复父节点、剪切、镜像缩放和不可逆变换，不会以近似 TRS 静默丢失数据。
 
 坐标单位、向上轴和朝向轴是调用者根据模型来源文档提供的声明，不是脚本自动测量值；必须核验资产文档后再使用。该工具只导出 GLB skin 静止姿态，不自动生成 MHR 解剖映射，也不代表医学解剖验证。若本机不存在该 GLB，或项目当前没有真实动力学源骨架，则应如实记录缺失，不得以测试夹具代替真实人体骨架。
+
+
+## 当前产品接线状态审计（2026-12-27）
+
+对当前主界面调用链复查后，必须区分“桥接模块已实现”和“产品主流程已接通”：
+
+- `App.tsx` 当前挂载的是 `MhrNativeViewport`，并传入动作请求、骨架帧同步等属性。
+- `App.tsx` 当前没有传入 `simulationPoseRequest`，也没有调用 `createMhrSimulationPoseRequest` 或 `runRevoluteChainTrajectory`。
+- `HumanViewport` 虽然实现了 GLB 加载和骨骼适配，但当前主界面没有挂载它。
+- `apps/web/public/assets/human/human.glb` 在仓库中只有放置说明，没有随仓库分发真实 GLB 模型。
+
+因此 MHR 模拟姿态桥接目前属于经过单元测试的可调用能力，不是已经贯通主界面的真实人体动作链。下一步必须先从本机实际 GLB skin 或实际动力学源骨架导出 source rest rig，再完成映射审查、坐标基校准和主界面调用接线。不得用测试夹具、MHR 自身骨架或关节名称猜测来伪造源骨架。
