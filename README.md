@@ -178,3 +178,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 主模型实际有 80 个物理 body、85 个 hinge/slide 坐标和 700 个肌肉执行器。一个 body 可能关联多个 DOF（例如 pelvis 关联 6 个坐标、右侧 tibia 关联 6 个坐标），所以不能把 85 个源坐标逐项当作 85 根骨骼映射到 MHR 127 关节。
 
 轨迹导出器现已提供 body 父子层级、body 局部/世界姿态、关节关联 body、局部轴、锚点和限位。下一阶段采用 body-pose 映射，必须以真实 MHR 127 关节 Rig、静息姿态和显式坐标基为依据。详见[MS-Human-700 到 MHR 映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。当前没有经过审核的真实映射。
+
+
+## MHR body-pose 映射审核器
+
+已新增显式 body-pose 映射审核器：检查源 body 层级、每个 body 的多 DOF 关联、目标 MHR 127 关节父级、坐标基四元数、平移策略、来源证据和独立验证状态；每个源 body 必须有明确映射或未映射原因。当前只有合成测试，没有真实 MS-Human-700 → MHR 映射，也尚未实现最终 body-pose retarget 执行器。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。
