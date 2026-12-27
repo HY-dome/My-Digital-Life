@@ -18,5 +18,7 @@ describe("轨迹到时间戳Rig播放帧适配",()=>{
   expect(()=>createTimestampedRigFramesFromTrajectory({...base,trajectory_status:"aborted",trajectory_frames:[{generalized_position_radians:[0]}],elapsed_seconds_per_frame:[0.01]})).toThrow(/完整完成/);
   expect(()=>createTimestampedRigFramesFromTrajectory({...base,trajectory_frames:[{generalized_position_radians:[]}],elapsed_seconds_per_frame:[0.01]})).toThrow(/维度/);
   expect(()=>createTimestampedRigFramesFromTrajectory({...base,trajectory_frames:[{generalized_position_radians:[0]}],elapsed_seconds_per_frame:[0.5]})).toThrow(/时间步/);
+  expect(()=>createTimestampedRigFramesFromTrajectory({...base,trajectory_frames:[{generalized_position_radians:[0]}],elapsed_seconds_per_frame:[0.03]})).toThrow(/0.0001到0.02秒/);
+  expect(()=>createTimestampedRigFramesFromTrajectory({...base,trajectory_frames:[{generalized_position_radians:[0]}],elapsed_seconds_per_frame:[0.00005]})).toThrow(/0.0001到0.02秒/);
  });
 });
