@@ -33,7 +33,7 @@ MHR v1.2.2 官方发行记录：[GitHub Release](https://github.com/facebookrese
 在仓库根目录打开 PowerShell，确保已安装 Python 3.12（推荐同时安装 Python Launcher），执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\\tools\\准备MHR人体资产.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\准备MHR人体资产.ps1
 ```
 
 脚本会创建隔离环境 `.venv-mhr`、安装 `services/mhr-runtime/requirements.txt` 中固定版本的依赖、调用 MHR 官方下载器获取 `v1.2.2` LOD 1 资产，并运行本项目的中性姿态推理和 SHA-256 预检。下载内容保存在 `runtime-assets/mhr/`，预检报告保存在 `runtime-assets/mhr-preflight.json`；这两个路径均被 Git 忽略，不会自动提交模型权重或资产许可文件。首次安装需要下载较大的 PyTorch/MHR 依赖和模型资产，请保持网络连接并预留足够磁盘空间。
