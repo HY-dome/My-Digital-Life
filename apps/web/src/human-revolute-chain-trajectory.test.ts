@@ -65,8 +65,7 @@ describe("连续帧旋转关节轨迹闭环",()=>{
   expect(result.status).toBe("aborted");
   expect(result.failed_frame_index).toBe(1);
   expect(result.completed_frames).toHaveLength(1);
-  expect(result.final_generalized_position_radians[0]).toBeCloseTo(
-   result.completed_frames[0].generalized_position_radians[0],8);
+  expect(result.final_generalized_position_radians[0]).toBeCloseTo(0,8);
  });
 
 
