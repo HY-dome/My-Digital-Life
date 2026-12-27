@@ -251,7 +251,7 @@ export default function MhrNativeViewport({
         setPoseCoefficients(solve.model_parameters);
         setPoseValue(solve.model_parameters[selectedPoseIndex] ?? 0);
         setError("");
-        setStatus(`模拟姿态已应用到 MHR · 参数逆解 RMS ${solve.residual_rms.toFixed(5)} · 推理回读位置 RMS ${roundTrip.position_rms_m.toFixed(5)} m`);
+        setStatus(`模拟姿态已应用到 MHR · 参数逆解 RMS ${solve.residual_rms.toFixed(5)} · 回读位置 RMS ${roundTrip.position_rms_m.toFixed(5)} m · 旋转最大误差 ${roundTrip.rotation_max_degrees.toFixed(2)}°`);
         publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip });
       } catch (cause) {
         if (controller.signal.aborted) return;
