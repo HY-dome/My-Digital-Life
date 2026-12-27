@@ -23,6 +23,7 @@ from tools.import_opensim_body_parameters import (
     compose_opensim_ellipsoid_joint_motion,
     compute_opensim_native_joint_velocity_jacobian,
     compute_opensim_custom_joint_velocity_jacobian,
+    compute_opensim_custom_joint_acceleration_kinematics,
     compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
