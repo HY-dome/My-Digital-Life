@@ -882,7 +882,10 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("TransformAxis axis 必须是单位向量；拒绝自动归一化")
     return {
         "axis_name": axis.get("name"),
-        "coordinate_name": references[0] if len(references) == 1 else None,\n        "coordinate_names": references,\n        "derivatives_wrt_coordinates": derivatives,\n        "second_derivatives_wrt_coordinates": second_derivatives,
+        "coordinate_name": references[0] if len(references) == 1 else None,
+        "coordinate_names": references,
+        "derivatives_wrt_coordinates": derivatives,
+        "second_derivatives_wrt_coordinates": second_derivatives,
         "scalar_value": value,
         "derivative_wrt_coordinate": derivative,
         "second_derivative_wrt_coordinate": second_derivative,
