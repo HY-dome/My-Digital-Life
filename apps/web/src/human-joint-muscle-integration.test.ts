@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceJointFromMuscleTorque } from "./human-joint-muscle-integration";
+import { advanceJointFromMuscleTorque, advanceJointsFromMuscleTorques } from "./human-joint-muscle-integration";
 import type { JointMuscleTorqueResult } from "./human-joint-muscle-torque";
 
 const muscleTorque: JointMuscleTorqueResult = { joint_id: "elbow", net_torque_newton_meters: 4,
@@ -32,6 +32,13 @@ describe("muscle torque to joint dynamics integration", () => {
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[input,input])).toThrow(/不能为空或重复/);
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque,muscleTorque],[input,input])).toThrow(/不能为空或重复/);
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[])).toThrow(/数量一致/);
+  });
+
+  it("rejects joint batches with different simulation time steps",()=>{
+    const parameters={moment_of_inertia_kg_m2:2,rotational_damping_newton_meter_seconds_per_radian:0,minimum_angle_radians:-1,maximum_angle_radians:1};
+    const second:JointMuscleTorqueResult={...muscleTorque,joint_id:"shoulder"};
+    const input=(joint_id:string,elapsed_seconds:number)=>({joint_id,parameters,state:{angle_radians:0,angular_velocity_radians_per_second:0},input:{elapsed_seconds}});
+    expect(()=>advanceJointsFromMuscleTorques([muscleTorque,second],[input("elbow",0.01),input("shoulder",0.02)])).toThrow(/完全一致/);
   });
 
   it("feeds the net muscle torque into the rotational joint solver", () => {

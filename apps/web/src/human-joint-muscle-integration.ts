@@ -36,6 +36,10 @@ export function advanceJointsFromMuscleTorques(
   if(!Array.isArray(muscleTorques)||!Array.isArray(jointInputs)||muscleTorques.length===0||muscleTorques.length!==jointInputs.length){
     throw new Error("肌肉关节力矩与动力学输入必须是非空且数量一致的集合");
   }
+  const synchronizedStep=jointInputs[0]?.input?.elapsed_seconds;
+  if(!Number.isFinite(synchronizedStep)||jointInputs.some(item=>item.input?.elapsed_seconds!==synchronizedStep)){
+    throw new Error("同一批次的所有关节必须使用完全一致且有效的模拟时间步长");
+  }
   const torqueByJoint=new Map<string,JointMuscleTorqueResult>();
   for(const torque of muscleTorques){
     if(!torque.joint_id?.trim()||torqueByJoint.has(torque.joint_id)) throw new Error("肌肉关节力矩标识不能为空或重复");
