@@ -41,7 +41,8 @@ export function createHumanSwingFootTrajectory(input:SwingFootTrajectoryInput){
   const obstacles=input.obstacles??[];
   const clearance=input.foot_clearance_radius_m??0.08;
   if(!Number.isFinite(clearance)||clearance<0||clearance>0.25)throw new Error("足部碰撞检测半径必须在0到0.25米之间");
-  if(obstacles.length>256)throw new Error("障碍物数量不能超过256个");\n  for(const obstacle of obstacles){
+  if(obstacles.length>256)throw new Error("障碍物数量不能超过256个");
+  for(const obstacle of obstacles){
     if(!obstacle.obstacle_id||obstacle.obstacle_id.length>128)throw new Error("障碍物标识不能为空且不能超过128字符");
     for(const [axis,min,max] of [["x",obstacle.min_world_m.x,obstacle.max_world_m.x],["y",obstacle.min_world_m.y,obstacle.max_world_m.y],["z",obstacle.min_world_m.z,obstacle.max_world_m.z]] as const){if(!Number.isFinite(min)||!Number.isFinite(max)||Math.abs(min)>1e5||Math.abs(max)>1e5||min>=max)throw new Error("障碍物包围盒边界无效："+axis);}
   }
