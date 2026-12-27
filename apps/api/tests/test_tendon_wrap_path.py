@@ -248,6 +248,21 @@ def test_relative_contact_motion_removes_rigid_bone_translation():
     assert report["normal_relative_displacement_m"] == pytest.approx(0)
 
 
+
+def test_relative_contact_motion_is_invariant_to_rigid_bone_rotation():
+    from app.ai.tendon_wrap_path import compute_tendon_bone_relative_contact_motion
+    reference = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    current = [[0, 0, 0], [0, 1, 0], [-1, 0, 0]]
+    report = compute_tendon_bone_relative_contact_motion(
+        reference, current, [0.2, 0.3, 0.5],
+        [0.1, 0.2, 0.03], [-0.2, 0.1, 0.03],
+    )
+    assert report["coordinate_frame"] == "bone_triangle_corotational_material_frame"
+    assert report["relative_displacement_m"] == pytest.approx([0, 0, 0], abs=1e-12)
+    assert report["tangential_relative_displacement_length_m"] == pytest.approx(0, abs=1e-12)
+    assert report["normal_relative_displacement_m"] == pytest.approx(0, abs=1e-12)
+
+
 def test_relative_contact_motion_separates_tangent_and_normal_components():
     from app.ai.tendon_wrap_path import compute_tendon_bone_relative_contact_motion
     triangle = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]

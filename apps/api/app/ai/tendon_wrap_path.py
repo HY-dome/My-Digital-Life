@@ -528,67 +528,97 @@ def compute_tendon_bone_relative_contact_motion(
     reference_tendon_contact_m, current_tendon_contact_m, *,
     degeneracy_tolerance_m=1e-12,
 ):
-    """计算肌腱接触点相对骨面材料点的运动，并分解切向/法向分量。
+    """在随骨面旋转的局部材料坐标系中计算肌腱相对运动。
 
-    这只是运动学差值。它不判断接触是否真实成立，也不计算摩擦力或接触压力。
+    使用三角面第一条边定义局部切向轴、面法向定义第三轴。
+    这样骨面刚体旋转时，不会把共同旋转误判为相对滑移。
+    结果仍只是运动学差值，不求解接触力或摩擦。
     """
+    try:
+        reference_vertices = tuple(_vec3(point, "reference_bone_triangle_vertex") for point in reference_bone_triangle_m)
+        current_vertices = tuple(_vec3(point, "current_bone_triangle_vertex") for point in current_bone_triangle_m)
+        tendon_reference = _vec3(reference_tendon_contact_m, "reference_tendon_contact_m")
+        tendon_current = _vec3(current_tendon_contact_m, "current_tendon_contact_m")
+    except (SurfaceGeometryError, TypeError) as exc:
+        raise TendonWrapPathError(str(exc)) from exc
+    if len(reference_vertices) != 3 or len(current_vertices) != 3:
+        raise TendonWrapPathError("参考和当前骨面三角形必须各包含三个顶点")
+
     bone_track = track_tendon_surface_material_point(
-        reference_bone_triangle_m, current_bone_triangle_m,
+        reference_vertices, current_vertices,
         bone_material_barycentric_coordinates,
         degeneracy_tolerance_m=degeneracy_tolerance_m,
     )
-    try:
-        tendon_reference = _vec3(reference_tendon_contact_m, "reference_tendon_contact_m")
-        tendon_current = _vec3(current_tendon_contact_m, "current_tendon_contact_m")
-    except SurfaceGeometryError as exc:
-        raise TendonWrapPathError(str(exc)) from exc
 
-    reference_vertices = tuple(_vec3(point, "reference_bone_triangle_vertex") for point in reference_bone_triangle_m)
-    current_vertices = tuple(_vec3(point, "current_bone_triangle_vertex") for point in current_bone_triangle_m)
-    def unit_normal(vertices):
-        u = tuple(vertices[1][i] - vertices[0][i] for i in range(3))
-        v = tuple(vertices[2][i] - vertices[0][i] for i in range(3))
-        cross = (
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
+    def dot(left, right):
+        return sum(left[i] * right[i] for i in range(3))
+
+    def subtract(left, right):
+        return tuple(left[i] - right[i] for i in range(3))
+
+    def cross(left, right):
+        return (
+            left[1] * right[2] - left[2] * right[1],
+            left[2] * right[0] - left[0] * right[2],
+            left[0] * right[1] - left[1] * right[0],
         )
-        magnitude = math.sqrt(sum(value * value for value in cross))
+
+    def normalize(vector, label):
+        magnitude = math.sqrt(dot(vector, vector))
         if magnitude <= float(degeneracy_tolerance_m):
-            raise TendonWrapPathError("骨面三角形退化，不能建立接触法向")
-        return tuple(value / magnitude for value in cross)
-    reference_normal = unit_normal(reference_vertices)
-    current_normal = unit_normal(current_vertices)
-    reference_relative = tuple(tendon_reference[i] - bone_track["reference_point_m"][i] for i in range(3))
-    current_relative = tuple(tendon_current[i] - bone_track["current_point_m"][i] for i in range(3))
-    relative_change = tuple(current_relative[i] - reference_relative[i] for i in range(3))
-    normal_component = sum(relative_change[i] * current_normal[i] for i in range(3))
-    tangential = tuple(relative_change[i] - normal_component * current_normal[i] for i in range(3))
-    reference_gap = sum(reference_relative[i] * reference_normal[i] for i in range(3))
-    current_gap = sum(current_relative[i] * current_normal[i] for i in range(3))
+            raise TendonWrapPathError(f"{label}退化，不能建立接触局部坐标系")
+        return tuple(value / magnitude for value in vector)
+
+    def local_frame(vertices, label):
+        tangent_x = normalize(subtract(vertices[1], vertices[0]), f"{label}第一边")
+        normal = normalize(cross(
+            subtract(vertices[1], vertices[0]),
+            subtract(vertices[2], vertices[0]),
+        ), f"{label}三角面")
+        tangent_y = normalize(cross(normal, tangent_x), f"{label}第二切向轴")
+        return tangent_x, tangent_y, normal
+
+    reference_frame = local_frame(reference_vertices, "参考骨面")
+    current_frame = local_frame(current_vertices, "当前骨面")
+    reference_relative = subtract(tendon_reference, tuple(bone_track["reference_point_m"]))
+    current_relative = subtract(tendon_current, tuple(bone_track["current_point_m"]))
+
+    def project(vector, frame):
+        return tuple(dot(vector, axis) for axis in frame)
+
+    reference_local = project(reference_relative, reference_frame)
+    current_local = project(current_relative, current_frame)
+    relative_change_local = tuple(current_local[i] - reference_local[i] for i in range(3))
+    normal_component = relative_change_local[2]
+    tangential = (relative_change_local[0], relative_change_local[1], 0.0)
+    reference_gap = reference_local[2]
+    current_gap = current_local[2]
     return {
         "status": "relative_contact_kinematics_candidate",
+        "coordinate_frame": "bone_triangle_corotational_material_frame",
         "bone_material_point": bone_track,
         "reference_relative_separation_m": list(reference_relative),
         "current_relative_separation_m": list(current_relative),
-        "relative_displacement_m": list(relative_change),
-        "relative_displacement_length_m": math.sqrt(sum(value * value for value in relative_change)),
+        "reference_local_separation_m": list(reference_local),
+        "current_local_separation_m": list(current_local),
+        "relative_displacement_m": list(relative_change_local),
+        "relative_displacement_length_m": math.sqrt(dot(relative_change_local, relative_change_local)),
         "tangential_relative_displacement_m": list(tangential),
-        "tangential_relative_displacement_length_m": math.sqrt(sum(value * value for value in tangential)),
+        "tangential_relative_displacement_length_m": math.sqrt(dot(tangential, tangential)),
         "normal_relative_displacement_m": normal_component,
         "reference_signed_normal_gap_m": reference_gap,
         "current_signed_normal_gap_m": current_gap,
-        "current_surface_normal": list(current_normal),
+        "current_surface_normal": list(current_frame[2]),
+        "current_tangent_basis": [list(current_frame[0]), list(current_frame[1])],
         "limitations": [
-            "假设参考和当前三角面顶点身份及顺序一致，且重心坐标追踪同一骨面材料点。",
-            "法向由当前离散三角面计算；网格法向噪声和三角面翻转会影响分解结果。",
-            "相对切向位移只是滑移运动学候选，不证明接触成立或发生了真实摩擦滑动。",
-            "法向间隙是有符号点间距，不包含肌腱半径、软组织厚度、穿透检测或接触压力。",
+            "假设参考和当前三角面顶点身份、顺序及拓扑对应关系一致，重心坐标追踪同一骨面材料点。",
+            "相对位移以三角面随体局部材料坐标分量表示；三角形第一边定义切向基准，网格边方向会影响切向分量方向。",
+            "对纯刚体旋转采用随体坐标比较，可消除共同旋转；非刚性变形仍受离散三角面局部基底近似影响。",
+            "相对切向位移只是滑移运动学候选，不证明接触成立或发生真实摩擦滑动。",
+            "法向间隙是点间有符号距离，不包含肌腱半径、软组织厚度、实体穿透检测或接触压力。",
             "未求解摩擦、张力平衡、接触互补条件或组织变形。",
         ],
     }
-
-
 
 
 def classify_tendon_contact_kinematic_state(
