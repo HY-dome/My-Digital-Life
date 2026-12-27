@@ -220,6 +220,19 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(result["body"], "femur")
         self.assertEqual(len(result["chain"]), 3)
 
+    def test_resolves_body_owned_offset_frame_socket(self):
+        body_frames = {
+            "femur": [
+                {"name": "femur_offset", "socket_parent": "/bodyset/femur"}
+            ]
+        }
+        result = resolve_opensim_frame_socket(
+            "/bodyset/femur/femur_offset", {"femur"}, [], body_frames
+        )
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["body"], "femur")
+        self.assertEqual(len(result["chain"]), 2)
+
     def test_frame_socket_resolution_reports_missing_and_unclassified_paths(self):
         self.assertEqual(
             resolve_opensim_frame_socket("/bodyset/ghost", {"pelvis"}, [])["reason"],
