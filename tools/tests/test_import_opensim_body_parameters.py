@@ -14,6 +14,8 @@ from tools.import_opensim_body_parameters import (
     compose_opensim_spatial_transform,
     compose_opensim_joint_frame_transform,
     resolve_opensim_frame_socket,
+    opensim_offset_frame_transform,
+    resolve_opensim_frame_transform,
     audit_opensim_joint_body_graph,
     compute_opensim_body_world_transforms,
     main,
@@ -220,6 +222,55 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(result["status"], "resolved")
         self.assertEqual(result["body"], "femur")
         self.assertEqual(len(result["chain"]), 3)
+
+    def test_physical_offset_frame_builds_intrinsic_xyz_transform(self):
+        result = opensim_offset_frame_transform("1 2 3", "0 0 1.5707963267948966")
+        matrix = result["homogeneous_matrix_4x4"]
+        self.assertAlmostEqual(matrix[0][0], 0.0, places=7)
+        self.assertAlmostEqual(matrix[1][0], 1.0, places=7)
+        self.assertEqual([matrix[i][3] for i in range(3)], [1.0, 2.0, 3.0])
+        self.assertEqual(result["rotation_sequence"], "intrinsic_frame_fixed_XYZ")
+
+    def test_physical_offset_frame_rejects_invalid_vectors(self):
+        with self.assertRaisesRegex(ValueError, "三个有限数值"):
+            opensim_offset_frame_transform("0 1", "0 0 0")
+        with self.assertRaisesRegex(ValueError, "非数值"):
+            opensim_offset_frame_transform("0 0 0", "x 0 0")
+
+    def test_resolves_and_accumulates_nested_physical_offset_frames(self):
+        body_frames = {
+            "femur": [
+                {"name": "offset_a", "type": "PhysicalOffsetFrame",
+                 "socket_parent": "/bodyset/femur",
+                 "offset_transform": opensim_offset_frame_transform("1 0 0", "0 0 0")},
+                {"name": "offset_b", "type": "PhysicalOffsetFrame",
+                 "socket_parent": "/bodyset/femur/offset_a",
+                 "offset_transform": opensim_offset_frame_transform("0 2 0", "0 0 0")},
+            ]
+        }
+        result = resolve_opensim_frame_transform(
+            "/bodyset/femur/offset_b", {"femur"}, [], body_frames
+        )
+        self.assertEqual(result["body"], "femur")
+        self.assertEqual([result["body_to_frame"][i][3] for i in range(3)],
+                         [1.0, 2.0, 0.0])
+        self.assertEqual(len(result["chain"]), 3)
+
+    def test_frame_transform_resolution_rejects_unsupported_frame_and_cycles(self):
+        unsupported = {"femur": [{"name": "custom", "type": "CustomFrame",
+                                   "socket_parent": "/bodyset/femur"}]}
+        with self.assertRaisesRegex(ValueError, "暂不支持非 PhysicalOffsetFrame"):
+            resolve_opensim_frame_transform(
+                "/bodyset/femur/custom", {"femur"}, [], unsupported
+            )
+        cyclic = {"femur": [{"name": "a", "type": "PhysicalOffsetFrame",
+                             "socket_parent": "/bodyset/femur/b"},
+                            {"name": "b", "type": "PhysicalOffsetFrame",
+                             "socket_parent": "/bodyset/femur/a"}]}
+        with self.assertRaisesRegex(ValueError, "循环引用"):
+            resolve_opensim_frame_transform(
+                "/bodyset/femur/a", {"femur"}, [], cyclic
+            )
 
     def test_resolves_body_owned_offset_frame_socket(self):
         body_frames = {
