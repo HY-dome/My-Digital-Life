@@ -26,6 +26,7 @@ from tools.import_opensim_body_parameters import (
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
+    parse_function_definition,
     resolve_transform_axis_function,
     validate_coordinate_state,
     validate_spatial_transform_layout,
@@ -1394,6 +1395,46 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         validate_inertia([1e-8, 1e-8, 1e-8, 0, 0, 0], "finger")
         with self.assertRaisesRegex(ValueError, "正定"):
             validate_inertia([1e-8, 1e-8, 1e-8, 2e-8, 0, 0], "bad")
+
+    def test_polynomial_function_evaluates_value_and_first_derivative(self):
+        function = ET.fromstring(
+            "<PolynomialFunction><coefficients>2 3 4</coefficients></PolynomialFunction>"
+        )
+        definition = parse_function_definition(function)
+        self.assertEqual(definition["coefficient_order"], "descending_power")
+        axis = {
+            "name": "translation1",
+            "function_definition": definition,
+            "coordinates_raw": "knee_angle",
+            "axis_raw": "1 0 0",
+            "output_unit": "meter",
+        }
+        result = evaluate_transform_axis(axis, {"knee_angle": 2.0})
+        self.assertAlmostEqual(result["scalar_value"], 18.0)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 11.0)
+
+    def test_polynomial_function_rejects_missing_empty_and_non_finite_coefficients(self):
+        for xml in (
+            "<PolynomialFunction />",
+            "<PolynomialFunction><coefficients> </coefficients></PolynomialFunction>",
+            "<PolynomialFunction><coefficients>1 nan 2</coefficients></PolynomialFunction>",
+        ):
+            with self.subTest(xml=xml):
+                with self.assertRaises(ValueError):
+                    parse_function_definition(ET.fromstring(xml))
+
+    def test_polynomial_function_requires_exactly_one_coordinate(self):
+        function = ET.fromstring(
+            "<PolynomialFunction><coefficients>1 0</coefficients></PolynomialFunction>"
+        )
+        axis = {
+            "name": "rotation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q1 q2",
+            "axis_raw": "0 0 1",
+        }
+        with self.assertRaisesRegex(ValueError, "只能引用一个 Coordinate"):
+            evaluate_transform_axis(axis, {"q1": 1.0, "q2": 2.0})
 
 
 if __name__ == "__main__":
