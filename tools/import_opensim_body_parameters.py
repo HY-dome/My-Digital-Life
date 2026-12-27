@@ -583,6 +583,7 @@ def compose_opensim_joint_frame_transform(
 
 def resolve_opensim_frame_socket(
     socket: str, bodies: set[str], joints: list[dict[str, Any]],
+    body_frames: dict[str, list[dict[str, Any]]] | None = None,
     visited: set[str] | None = None,
 ) -> dict[str, Any]:
     """Resolve Body and Joint-owned Frame sockets without anatomical inference."""
@@ -598,6 +599,19 @@ def resolve_opensim_frame_socket(
         if parts[1] not in bodies:
             return {"status": "unresolved", "reason": "body_not_found", "chain": [value]}
         return {"status": "resolved", "body": parts[1], "chain": [value]}
+    if len(parts) == 3 and parts[0] == "bodyset":
+        if parts[1] not in bodies:
+            return {"status": "unresolved", "reason": "body_not_found", "chain": [value]}
+        frame = next((item for item in (body_frames or {}).get(parts[1], [])
+                      if item.get("name") == parts[2]), None)
+        if frame is None:
+            return {"status": "unresolved", "reason": "frame_not_found", "chain": [value]}
+        parent_socket = frame.get("socket_parent")
+        if not parent_socket:
+            return {"status": "unresolved", "reason": "frame_parent_socket_missing", "chain": [value]}
+        parent = resolve_opensim_frame_socket(parent_socket, bodies, joints, body_frames, visited)
+        return {"status": parent["status"], "body": parent.get("body"),
+                "reason": parent.get("reason"), "chain": [value, *parent.get("chain", [])]}
     if len(parts) == 3 and parts[0] == "jointset":
         joint = next((item for item in joints if item.get("name") == parts[1]), None)
         if joint is None:
@@ -608,19 +622,22 @@ def resolve_opensim_frame_socket(
         parent_socket = frame.get("socket_parent")
         if not parent_socket:
             return {"status": "unresolved", "reason": "frame_parent_socket_missing", "chain": [value]}
-        parent = resolve_opensim_frame_socket(parent_socket, bodies, joints, visited)
+        parent = resolve_opensim_frame_socket(parent_socket, bodies, joints, body_frames, visited)
         return {"status": parent["status"], "body": parent.get("body"),
                 "reason": parent.get("reason"), "chain": [value, *parent.get("chain", [])]}
     return {"status": "unclassified", "reason": "unsupported_socket_path", "chain": [value]}
 
 
-def audit_opensim_joint_body_graph(bodies: set[str], joints: list[dict[str, Any]]) -> dict[str, Any]:
+def audit_opensim_joint_body_graph(
+    bodies: set[str], joints: list[dict[str, Any]],
+    body_frames: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     """Build a directed Body graph from Joint sockets and detect ambiguous parents/cycles."""
     edges = []
     issues = []
     for joint in joints:
-        parent = resolve_opensim_frame_socket(joint.get("parent_frame_socket") or "", bodies, joints)
-        child = resolve_opensim_frame_socket(joint.get("child_frame_socket") or "", bodies, joints)
+        parent = resolve_opensim_frame_socket(joint.get("parent_frame_socket") or "", bodies, joints, body_frames)
+        child = resolve_opensim_frame_socket(joint.get("child_frame_socket") or "", bodies, joints, body_frames)
         if parent["status"] == "resolved" and child["status"] == "resolved":
             if child["body"] != "ground":
                 edges.append({"joint": joint["name"], "parent": parent["body"], "child": child["body"]})
@@ -675,6 +692,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
         raise ValueError("OpenSim BodySet 或 JointSet 缺少 objects 容器")
 
     bodies = []
+    body_frames: dict[str, list[dict[str, Any]]] = {}
     body_names: set[str] = set()
     for body in list(body_objects):
         if local_name(body.tag) != "Body":
@@ -684,6 +702,14 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             raise ValueError("OpenSim Body 名称为空或重复")
         body_names.add(name)
         bodies.append({"name": name, "source_type": local_name(body.tag)})
+        body_frames[name] = [{
+            "name": frame.attrib.get("name"),
+            "type": local_name(frame.tag),
+            "socket_parent": optional_text(frame, "socket_parent"),
+            "translation_raw": optional_text(frame, "translation"),
+            "orientation_raw": optional_text(frame, "orientation"),
+        } for frame in body.iter()
+            if frame is not body and local_name(frame.tag).endswith("Frame")]
 
     joints = []
     joint_names: set[str] = set()
@@ -907,7 +933,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                                    "joint": joint["name"],
                                    "detail": f"TransformAxis {axis.get('name')} 引用了未定义坐标：{reference}"})
 
-    body_joint_graph = audit_opensim_joint_body_graph(body_set, joints)
+    body_joint_graph = audit_opensim_joint_body_graph(body_set, joints, body_frames)
     issues.extend(body_joint_graph["issues"])
     error_count = sum(issue["severity"] == "error" for issue in issues)
     warning_count = sum(issue["severity"] == "warning" for issue in issues)
@@ -917,6 +943,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
         "body_names": bodies,
         "joint_count": len(joints),
         "joints": joints,
+        "body_frames": body_frames,
         "body_joint_graph": body_joint_graph,
         "structure_audit": {
             "status": "errors" if error_count else ("warnings" if warning_count else "passed"),
