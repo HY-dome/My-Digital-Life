@@ -330,6 +330,34 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "SimmSpline":
+        raw_x = optional_text(function_node, "x")
+        raw_y = optional_text(function_node, "y")
+        if raw_x is None or raw_y is None:
+            raise ValueError("SimmSpline 缺少 x 或 y 节点")
+        try:
+            x_values = [float(token) for token in raw_x.split()]
+            y_values = [float(token) for token in raw_y.split()]
+        except ValueError as exc:
+            raise ValueError("SimmSpline x/y 包含非数值") from exc
+        if len(x_values) < 2:
+            raise ValueError("SimmSpline 至少需要两个数据节点")
+        if len(x_values) != len(y_values):
+            raise ValueError("SimmSpline x/y 节点数量必须相等")
+        if not all(math.isfinite(value) for value in x_values + y_values):
+            raise ValueError("SimmSpline x/y 必须全部是有限数值")
+        if any(right <= left for left, right in zip(x_values, x_values[1:])):
+            raise ValueError("SimmSpline x 节点必须严格递增")
+        coefficients = _calculate_simm_spline_coefficients(x_values, y_values)
+        return {
+            "type": function_type,
+            "x": x_values,
+            "y": y_values,
+            "spline_coefficients": coefficients,
+            "interpolation": "opensim_simm_cubic",
+            "extrapolation": "linear_endpoint_slope",
+            "evaluator_status": "supported",
+        }
     if function_type == "MultiplierFunction":
         raw_scale = optional_text(function_node, "scale")
         try:
@@ -380,6 +408,103 @@ def resolve_transform_axis_function(
     return None, "missing_function_with_multiple_coordinates"
 
 
+def _calculate_simm_spline_coefficients(
+    x_values: list[float], y_values: list[float]
+) -> dict[str, list[float]]:
+    """按 OpenSim SimmSpline.cpp 的三对角系数求解流程生成分段三次系数。"""
+    n = len(x_values)
+    b = [0.0] * n
+    c = [0.0] * n
+    d = [0.0] * n
+    intervals = [x_values[index + 1] - x_values[index] for index in range(n - 1)]
+    if n == 2:
+        slope = (y_values[1] - y_values[0]) / intervals[0]
+        b[0] = b[1] = slope
+        return {"b": b, "c": c, "d": d}
+
+    d[0] = intervals[0]
+    c[1] = (y_values[1] - y_values[0]) / d[0]
+    for i in range(1, n - 1):
+        d[i] = intervals[i]
+        b[i] = 2.0 * (d[i - 1] + d[i])
+        c[i + 1] = (y_values[i + 1] - y_values[i]) / d[i]
+        c[i] = c[i + 1] - c[i]
+
+    b[0] = -d[0]
+    b[n - 1] = -d[n - 2]
+    c[0] = 0.0
+    c[n - 1] = 0.0
+    if n > 3:
+        d31 = x_values[3] - x_values[1]
+        d20 = x_values[2] - x_values[0]
+        d1 = x_values[n - 1] - x_values[n - 3]
+        d2 = x_values[n - 2] - x_values[n - 4]
+        d30 = x_values[3] - x_values[0]
+        d3 = x_values[n - 1] - x_values[n - 4]
+        c[0] = (c[2] / d31 - c[1] / d20) * d[0] * d[0] / d30
+        c[n - 1] = -(c[n - 2] / d1 - c[n - 3] / d2) * d[n - 2] * d[n - 2] / d3
+
+    for i in range(1, n):
+        factor = d[i - 1] / b[i - 1]
+        b[i] -= factor * d[i - 1]
+        c[i] -= factor * c[i - 1]
+
+    c[n - 1] /= b[n - 1]
+    for j in range(n - 1):
+        i = n - 2 - j - 1
+        if i >= 0:
+            c[i] = (c[i] - d[i] * c[i + 1]) / b[i]
+
+    b[n - 1] = (
+        (y_values[n - 1] - y_values[n - 2]) / d[n - 2]
+        + d[n - 2] * (c[n - 2] + 2.0 * c[n - 1])
+    )
+    for i in range(n - 1):
+        b[i] = (
+            (y_values[i + 1] - y_values[i]) / d[i]
+            - d[i] * (c[i + 1] + 2.0 * c[i])
+        )
+        d[i] = (c[i + 1] - c[i]) / d[i]
+        c[i] *= 3.0
+    c[n - 1] *= 3.0
+    d[n - 1] = d[n - 2]
+    return {"b": b, "c": c, "d": d}
+
+
+def _evaluate_simm_spline(
+    definition: dict[str, Any], coordinate_value: float
+) -> tuple[float, float]:
+    """求值 OpenSim SIMM 分段三次样条；范围外按端点斜率线性外推。"""
+    xs = definition["x"]
+    ys = definition["y"]
+    coefficients = definition["spline_coefficients"]
+    b, c, d = coefficients["b"], coefficients["c"], coefficients["d"]
+    n = len(xs)
+    x = coordinate_value
+    if x < xs[0]:
+        return ys[0] + (x - xs[0]) * b[0], b[0]
+    if x > xs[-1]:
+        return ys[-1] + (x - xs[-1]) * b[-1], b[-1]
+    if x == xs[0]:
+        return ys[0], b[0]
+    if x == xs[-1]:
+        return ys[-1], b[-1]
+
+    low, high = 0, n
+    while True:
+        index = (low + high) // 2
+        if x < xs[index]:
+            high = index
+        elif x > xs[index + 1]:
+            low = index
+        else:
+            break
+    dx = x - xs[index]
+    value = ys[index] + dx * (b[index] + dx * (c[index] + dx * d[index]))
+    derivative = b[index] + dx * (2.0 * c[index] + 3.0 * dx * d[index])
+    return value, derivative
+
+
 def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: float) -> tuple[float, float]:
     """Evaluate supported scalar functions and their first derivative."""
     function_type = definition.get("type")
@@ -388,6 +513,8 @@ def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: floa
     if function_type == "LinearFunction":
         slope, intercept = definition["coefficients"]
         return slope * coordinate_value + intercept, slope
+    if function_type == "SimmSpline":
+        return _evaluate_simm_spline(definition, coordinate_value)
     if function_type == "PolynomialFunction":
         coefficients = definition["coefficients"]
         value = 0.0
@@ -408,7 +535,7 @@ def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: floa
 
 def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
     function_type = definition.get("type")
-    if function_type in ("LinearFunction", "PolynomialFunction"):
+    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline"):
         return True
     if function_type == "MultiplierFunction":
         nested = definition.get("function_definition")
