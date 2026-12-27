@@ -13,6 +13,8 @@ from tools.import_opensim_body_parameters import (
     evaluate_spatial_transform_axes,
     compose_opensim_spatial_transform,
     compose_opensim_joint_frame_transform,
+    resolve_opensim_frame_socket,
+    audit_opensim_joint_body_graph,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -200,6 +202,48 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_resolves_joint_owned_frame_socket_recursively_to_body(self):
+        bodies = {"pelvis", "femur"}
+        joints = [
+            {"name": "hip", "frames": [
+                {"name": "child_frame", "socket_parent": "/bodyset/femur"}
+            ]},
+            {"name": "knee", "frames": [
+                {"name": "parent_frame", "socket_parent": "/jointset/hip/child_frame"}
+            ]},
+        ]
+        result = resolve_opensim_frame_socket(
+            "/jointset/knee/parent_frame", bodies, joints
+        )
+        self.assertEqual(result["status"], "resolved")
+        self.assertEqual(result["body"], "femur")
+        self.assertEqual(len(result["chain"]), 3)
+
+    def test_frame_socket_resolution_reports_missing_and_unclassified_paths(self):
+        self.assertEqual(
+            resolve_opensim_frame_socket("/bodyset/ghost", {"pelvis"}, [])["reason"],
+            "body_not_found",
+        )
+        self.assertEqual(
+            resolve_opensim_frame_socket("/components/custom/path", {"pelvis"}, [])["status"],
+            "unclassified",
+        )
+
+    def test_joint_body_graph_detects_multiple_parents_and_cycles(self):
+        bodies = {"a", "b", "c"}
+        joints = [
+            {"name": "ab", "parent_frame_socket": "/bodyset/a",
+             "child_frame_socket": "/bodyset/b", "frames": []},
+            {"name": "cb", "parent_frame_socket": "/bodyset/c",
+             "child_frame_socket": "/bodyset/b", "frames": []},
+            {"name": "ba", "parent_frame_socket": "/bodyset/b",
+             "child_frame_socket": "/bodyset/a", "frames": []},
+        ]
+        result = audit_opensim_joint_body_graph(bodies, joints)
+        codes = {issue["code"] for issue in result["issues"]}
+        self.assertIn("body_multiple_joint_parents", codes)
+        self.assertIn("body_joint_graph_cycle", codes)
 
     def test_composes_parent_joint_and_child_frame_offsets(self):
         identity = [[1.0, 0.0, 0.0, 0.0],
