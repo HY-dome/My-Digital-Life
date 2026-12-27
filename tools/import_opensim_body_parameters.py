@@ -406,6 +406,16 @@ def _evaluate_scalar_function(definition: dict[str, Any], coordinate_value: floa
     raise ValueError(f"尚不支持的标量函数：{function_type}")
 
 
+def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
+    function_type = definition.get("type")
+    if function_type in ("LinearFunction", "PolynomialFunction"):
+        return True
+    if function_type == "MultiplierFunction":
+        nested = definition.get("function_definition")
+        return isinstance(nested, dict) and _scalar_function_requires_coordinate(nested)
+    return False
+
+
 def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, float]) -> dict[str, Any]:
     """Evaluate one supported TransformAxis scalar function; does not compose a Joint transform."""
     definition = axis.get("function_definition")
@@ -413,9 +423,7 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("该 TransformAxis 函数尚不支持独立求值，必须交由 OpenSim 运行时")
     raw_refs = axis.get("coordinates_raw") or ""
     references = [token for token in raw_refs.replace(",", " ").split() if token]
-    coordinate_dependent = definition["type"] in (
-        "LinearFunction", "PolynomialFunction", "MultiplierFunction"
-    )
+    coordinate_dependent = _scalar_function_requires_coordinate(definition)
     if coordinate_dependent:
         if len(references) != 1:
             raise ValueError(f"{definition['type']} TransformAxis 必须且只能引用一个 Coordinate")
