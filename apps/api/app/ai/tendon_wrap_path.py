@@ -244,6 +244,85 @@ def build_tendon_surface_corridor_candidate(
 
 
 
+
+def generate_tendon_surface_corridors(
+    bone_bvh, start_face_indices, end_face_indices, *,
+    maximum_corridors=16, maximum_face_transitions=64, maximum_expansions=100000,
+):
+    """在三角面邻接图上生成有界的简单面走廊候选。
+
+    采用确定性广度优先枚举；返回的是拓扑候选，不是几何最短路径排序。
+    """
+    from collections import deque
+    from app.ai.surface_bvh import TriangleMeshBVH
+    if not isinstance(bone_bvh, TriangleMeshBVH):
+        raise TendonWrapPathError("bone_bvh 必须是经过校验的 TriangleMeshBVH")
+    def indices(values, label):
+        if not isinstance(values, (list, tuple)) or not values:
+            raise TendonWrapPathError(f"{label} 必须是非空面索引列表")
+        result = []
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TendonWrapPathError(f"{label} 只能包含整数")
+            if value < 0 or value >= len(bone_bvh.surface.triangles):
+                raise TendonWrapPathError(f"{label} 包含越界面索引")
+            if value not in result:
+                result.append(value)
+        return sorted(result)
+    starts = indices(start_face_indices, "start_face_indices")
+    ends = set(indices(end_face_indices, "end_face_indices"))
+    for value, label, low, high in (
+        (maximum_corridors, "maximum_corridors", 1, 256),
+        (maximum_face_transitions, "maximum_face_transitions", 1, 512),
+        (maximum_expansions, "maximum_expansions", 1, 1000000),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise TendonWrapPathError(f"{label} 必须在 {low} 到 {high} 之间")
+    edge_faces = {}
+    for face_index, face in enumerate(bone_bvh.surface.triangles):
+        for a, b in ((face[0], face[1]), (face[1], face[2]), (face[2], face[0])):
+            edge_faces.setdefault((min(a, b), max(a, b)), []).append(face_index)
+    adjacency = [set() for _ in bone_bvh.surface.triangles]
+    for owners in edge_faces.values():
+        if len(owners) == 2:
+            left, right = owners
+            adjacency[left].add(right)
+            adjacency[right].add(left)
+    queue = deque((start, (start,)) for start in starts)
+    corridors, expansions, truncated = [], 0, False
+    while queue and len(corridors) < maximum_corridors:
+        face, path = queue.popleft()
+        if face in ends:
+            corridors.append(list(path))
+            continue
+        if len(path) - 1 >= maximum_face_transitions:
+            continue
+        for neighbor in sorted(adjacency[face]):
+            if neighbor in path:
+                continue
+            if expansions >= maximum_expansions:
+                truncated = True
+                queue.clear()
+                break
+            expansions += 1
+            queue.append((neighbor, path + (neighbor,)))
+    if queue:
+        truncated = True
+    return {
+        "status": "bounded_face_corridor_candidates",
+        "face_corridors": corridors,
+        "candidate_count": len(corridors),
+        "expansions": expansions,
+        "truncated": truncated,
+        "limitations": [
+            "仅在共享恰好两面的边构成的面邻接图上枚举简单路径；非流形边不会作为通道。",
+            "广度优先优先返回面转换次数较少的走廊，不代表三维几何长度最短。",
+            "结果受候选数、最大面转换数和扩展预算限制；未返回不代表不存在路径。",
+            "生成的走廊仍需端点面内校验和连续路径几何优化。",
+        ],
+    }
+
+
 def search_tendon_surface_corridors(
     start_point_m, end_point_m, bone_bvh, face_corridors, *,
     maximum_corridors=64, maximum_sweeps=32, optimization_tolerance_m=1e-10,

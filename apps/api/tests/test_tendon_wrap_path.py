@@ -83,6 +83,36 @@ def test_continuous_face_corridor_rejects_non_adjacent_faces_and_outside_endpoin
 
 
 
+
+def test_generates_bounded_face_corridors_from_mesh_adjacency():
+    from app.ai.tendon_wrap_path import generate_tendon_surface_corridors
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0, 1, 2], [0, 1, 3], [0, 2, 3]],
+    )
+    report = generate_tendon_surface_corridors(
+        build_triangle_mesh_bvh(surface), [0], [1, 2], maximum_corridors=4
+    )
+    assert report["status"] == "bounded_face_corridor_candidates"
+    assert report["face_corridors"][0] == [0, 1]
+    assert [0, 2] in report["face_corridors"]
+    assert report["candidate_count"] == 2
+    assert report["truncated"] is False
+
+
+def test_face_corridor_generation_respects_expansion_budget_and_indices():
+    from app.ai.tendon_wrap_path import generate_tendon_surface_corridors
+    bvh = triangle_bvh()
+    with pytest.raises(TendonWrapPathError, match="start_face_indices"):
+        generate_tendon_surface_corridors(bvh, [], [0])
+    with pytest.raises(TendonWrapPathError, match="越界"):
+        generate_tendon_surface_corridors(bvh, [0], [1])
+    with pytest.raises(TendonWrapPathError, match="maximum_expansions"):
+        generate_tendon_surface_corridors(
+            bvh, [0], [0], maximum_expansions=0
+        )
+
+
 def test_searches_multiple_supplied_corridors_and_selects_shortest_candidate():
     surface = build_triangle_mesh_surface(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
