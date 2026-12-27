@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { RigSkeleton } from "./rig-retargeter";
 import type { MhrPoseParameter } from "./mhr-pose-influence";
+import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 export const MHR_RIG_TRANSFORM_CHANNELS = [
   "translation_x", "translation_y", "translation_z",
@@ -228,5 +229,60 @@ export function solveMhrPoseParametersFromRigPose(input: {
     execution: "not_executed",
     model_status: "linear_influence_estimate",
     verification: "requires_mhr_deform_round_trip"
+  };
+}
+
+
+export type MhrPoseRoundTripMetrics = {
+  joint_count: number;
+  position_rms_m: number;
+  position_max_m: number;
+  rotation_max_degrees: number;
+  scale_max_abs: number;
+  verification: "measured_from_mhr_deform_response";
+};
+
+/** Compare an actual MHR inference skeleton with the requested retargeted local rig pose. */
+export function measureMhrPoseRoundTrip(
+  target: RigSkeleton,
+  actualGlobalSkeleton: MhrGlobalSkeleton
+): MhrPoseRoundTripMetrics {
+  validateRigPair(target, target);
+  const actual = mhrGlobalSkeletonToLocal(actualGlobalSkeleton);
+  if (actual.length !== target.joints.length) {
+    throw new Error("MHR deform response joint count does not match the requested target rig");
+  }
+  let squaredPositionError = 0;
+  let maxPositionError = 0;
+  let maxRotationError = 0;
+  let maxScaleError = 0;
+  for (let index = 0; index < target.joints.length; index += 1) {
+    const expected = target.joints[index];
+    const observed = actual[index];
+    if (observed.name !== expected.name || observed.parent_index !== expected.parentIndex) {
+      throw new Error(`MHR deform response rig identity or hierarchy differs at joint ${index}`);
+    }
+    const positionError = new THREE.Vector3(...observed.local_position_m)
+      .distanceTo(new THREE.Vector3(...expected.position));
+    squaredPositionError += positionError * positionError;
+    maxPositionError = Math.max(maxPositionError, positionError);
+    const expectedRotation = new THREE.Quaternion(...expected.quaternion).normalize();
+    const observedRotation = new THREE.Quaternion(...observed.local_rotation_xyzw).normalize();
+    maxRotationError = Math.max(maxRotationError,
+      expectedRotation.angleTo(observedRotation) * 180 / Math.PI);
+    maxScaleError = Math.max(maxScaleError,
+      Math.abs(observed.local_scale - expected.scale[0]));
+    const scaleTolerance = 1e-5 * Math.max(1, ...expected.scale);
+    if (Math.max(...expected.scale) - Math.min(...expected.scale) > scaleTolerance) {
+      throw new Error(`Requested target pose contains non-uniform scale at joint ${expected.name}`);
+    }
+  }
+  return {
+    joint_count: actual.length,
+    position_rms_m: Math.sqrt(squaredPositionError / actual.length),
+    position_max_m: maxPositionError,
+    rotation_max_degrees: maxRotationError,
+    scale_max_abs: maxScaleError,
+    verification: "measured_from_mhr_deform_response"
   };
 }
