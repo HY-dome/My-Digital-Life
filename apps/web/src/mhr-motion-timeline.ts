@@ -197,7 +197,11 @@ export class MhrMotionPlaybackController {
 
   play(): boolean {
     if (this.currentState === "playing") return false;
-    if (this.elapsedBeforeStart >= this.clip.durationMs) this.elapsedBeforeStart = 0;
+    if (this.elapsedBeforeStart >= this.clip.durationMs) {
+      this.elapsedBeforeStart = 0;
+      // A completed run must not throttle the first frame of the next run.
+      this.lastDispatchAt = -Infinity;
+    }
     const startTimestamp = this.scheduler.now();
     if (!Number.isFinite(startTimestamp)) {
       this.stop();
