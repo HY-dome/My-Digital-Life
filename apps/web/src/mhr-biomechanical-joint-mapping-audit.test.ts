@@ -40,6 +40,15 @@ function mapping(overrides: Partial<MhrBiomechanicalJointMapping> = {}): MhrBiom
 }
 
 describe("MHR biomechanical joint mapping audit", () => {
+  it("does not treat an empty manifest as an approved mapping set", () => {
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: []
+    });
+    expect(result.status).toBe("incomplete");
+    expect(result.verifiedMappingCount).toBe(0);
+    expect(result.issues.map(issue => issue.code)).toContain("MAPPINGS_EMPTY");
+  });
+
   it("accepts a fully documented, independently validated explicit mapping", () => {
     const result = auditMhrBiomechanicalJointMappings({
       sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: [mapping()]

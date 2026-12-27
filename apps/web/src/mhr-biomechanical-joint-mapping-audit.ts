@@ -95,9 +95,11 @@ export function auditMhrBiomechanicalJointMappings(input: {
   const sourceUsed = new Set<string>();
   const targetUsed = new Set<string>();
   const mappings = Array.isArray(input?.mappings) ? input.mappings : [];
+  if (mappings.length === 0) add("MAPPINGS_EMPTY", "尚未提供任何经过审核的显式映射记录");
   let verifiedMappingCount = 0;
 
   for (const [index, mapping] of mappings.entries()) {
+    const issueCountBeforeMapping = issues.length;
     if (!isRecord(mapping)) {
       add("MAPPING_ENTRY_INVALID", "映射条目必须是对象", index);
       continue;
@@ -151,7 +153,8 @@ export function auditMhrBiomechanicalJointMappings(input: {
     if (mapping.validationStatus !== "passed") {
       add("VALIDATION_NOT_PASSED", "映射必须通过独立数值/解剖验证后才能用于驱动", index);
     }
-    if (evidenceComplete && evidence?.status === "verified" && mapping.validationStatus === "passed") {
+    if (issues.length === issueCountBeforeMapping &&
+        evidenceComplete && evidence?.status === "verified" && mapping.validationStatus === "passed") {
       verifiedMappingCount++;
     }
   }
@@ -161,7 +164,7 @@ export function auditMhrBiomechanicalJointMappings(input: {
       "TARGET_JOINT_INVALID", "SOURCE_JOINT_NOT_FOUND", "SOURCE_JOINT_DUPLICATED",
       "TARGET_JOINT_NOT_FOUND", "TARGET_JOINT_DUPLICATED", "AXIS_INVALID",
       "ANGLE_LIMITS_INVALID", "COORDINATE_FRAME_UNSUPPORTED"].includes(issue.code));
-  const status = hasStructuralError ? "invalid" : issues.length > 0 ? "incomplete" : "ready";
+  const status = hasStructuralError ? "invalid" : issues.length > 0 || verifiedMappingCount === 0 ? "incomplete" : "ready";
 
   return {
     status,
