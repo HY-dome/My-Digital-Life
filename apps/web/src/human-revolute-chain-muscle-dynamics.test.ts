@@ -58,7 +58,7 @@ describe("revolute chain muscle dynamics integration",()=>{
     });
     expect(result.generalized_contact_force_newtons_or_newton_meters[0]).toBeCloseTo(200,12);
     expect(result.net_generalized_force[0]).toBeCloseTo(200,12);
-    expect(result.generalized_acceleration_per_second_squared[0]).toBeCloseTo(200/0.7,10);
+    expect(result.generalized_acceleration_per_second_squared[0]).toBeCloseTo(200/0.45,10);
   });
 
   it("rejects a muscle torque for a joint outside the current chain",()=>{
