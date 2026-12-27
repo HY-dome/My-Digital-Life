@@ -20,6 +20,6 @@ describe("resolveMhrApiBase", () => {
     expect(() => resolveMhrApiBase("//mhr.example.test")).toThrow(/protocol-relative/);
     expect(() => resolveMhrApiBase("ftp://mhr.example.test")).toThrow(/HTTP\(S\)/);
     expect(() => resolveMhrApiBase("https://user:pass@mhr.example.test")).toThrow(/credentials/);
-    expect(() => resolveMhrApiBase("mhr.example.test:8892")).toThrow(/HTTP\\(S\\)/);
+    expect(() => resolveMhrApiBase("mhr.example.test:8892")).toThrow(/HTTP\(S\)/);
   });
 });
