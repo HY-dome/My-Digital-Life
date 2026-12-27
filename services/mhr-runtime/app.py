@@ -13,17 +13,16 @@ from schemas import DeformRequest, PoseSensitivityRequest
 
 def _extract_pose_parameter_bounds(
     character: object,
-) -> tuple[list[tuple[float, float]], list[str]]:
-    """Read MHR viewer ranges and asset overrides for the 204 pose parameters."""
+) -> tuple[list[tuple[float, float] | None], list[str | None]]:
+    """Read only the explicit min/max records supplied by the MHR asset."""
     transform = getattr(character, "parameter_transform", None)
     names = list(getattr(transform, "parameter_names", []))
     if len(names) < 204 or len(set(names[:204])) != 204:
         raise RuntimeError("MHR assets must expose 204 unique pose parameter names")
 
-    # Match the official MHR viewer: unconstrained pose parameters use [-10, 10].
-    # This is an interaction range, not a physiological or safety limit.
-    bounds: list[tuple[float, float]] = [(-10.0, 10.0) for _ in range(204)]
-    sources = ["mhr_viewer_default"] * 204
+    # Do not invent limits for parameters absent from the asset's min/max table.
+    bounds: list[tuple[float, float] | None] = [None] * 204
+    sources: list[str | None] = [None] * 204
     limits = getattr(character, "parameter_limits", None)
     if limits is None:
         return bounds, sources
@@ -43,8 +42,8 @@ def _extract_pose_parameter_bounds(
     if np.any(minimum > maximum):
         raise RuntimeError("MHR pose parameter limits are invalid")
 
-    # Follow the upstream viewer's indexed assignment semantics. If an asset
-    # contains repeated indices, the last declared pair is the displayed range.
+    # Match the upstream viewer's indexed assignment semantics for repeated
+    # parameter indices: the last declared min/max pair takes precedence.
     for index, lower, upper in zip(raw_indices.astype(np.int64, copy=False), minimum, maximum):
         if index >= 204:
             continue
@@ -124,12 +123,14 @@ class MHRInference:
         """Compare one bounded pose-parameter perturbation against a baseline inference."""
         self._validate_deform_request(request.baseline)
         parameter_bounds = self.pose_parameter_bounds[request.parameter_index]
+        if parameter_bounds is None:
+            raise ValueError("Pose sensitivity experiments require an asset-declared parameter range")
         parameter = runtime_metadata(self)["pose_parameters"][request.parameter_index]
         lower, upper = parameter_bounds
         baseline_value = float(request.baseline.model_parameters[request.parameter_index])
         perturbed_value = baseline_value + float(request.delta)
         if perturbed_value < lower or perturbed_value > upper:
-            raise ValueError("Perturbed pose parameter would exceed the supported MHR viewer range")
+            raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
         if abs(float(request.delta)) < 1e-8:
             raise ValueError("Pose sensitivity delta must be non-zero and have magnitude at least 1e-8 for numerical stability")
 
@@ -245,9 +246,9 @@ class MHRInference:
                     f"model_parameters[{index}] cannot be represented as a finite float32 value"
                 )
             bounds = self.pose_parameter_bounds[index]
-            if not bounds[0] <= value <= bounds[1]:
+            if bounds is not None and not bounds[0] <= value <= bounds[1]:
                 raise ValueError(
-                    f"model_parameters[{index}] is outside the supported MHR viewer range "
+                    f"model_parameters[{index}] is outside the asset-declared limits "
                     f"[{bounds[0]}, {bounds[1]}]"
                 )
 
@@ -457,7 +458,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
             "min": float(pose_limits[index, 0]) if bounded[index] else None,
             "max": float(pose_limits[index, 1]) if bounded[index] else None,
             "bounded": bool(bounded[index]),
-            "limit_source": engine.pose_parameter_limit_sources[index],
+            "limit_source": engine.pose_parameter_limit_sources[index] or "unbounded",
             "value": 0.0,
             "joints": joints,
             "joint_influences": joint_influences,

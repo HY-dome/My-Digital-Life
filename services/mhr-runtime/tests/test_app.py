@@ -186,10 +186,10 @@ class MHRInferenceTests(unittest.TestCase):
             "channels": [{"channel": "translation_x", "coefficient": -2.0}],
         }])
         self.assertEqual(metadata["pose_parameters"][2]["joints"], [])
-        self.assertTrue(metadata["pose_parameters"][2]["bounded"])
-        self.assertEqual(metadata["pose_parameters"][2]["min"], -10.0)
-        self.assertEqual(metadata["pose_parameters"][2]["max"], 10.0)
-        self.assertEqual(metadata["pose_parameters"][2]["limit_source"], "mhr_viewer_default")
+        self.assertFalse(metadata["pose_parameters"][2]["bounded"])
+        self.assertIsNone(metadata["pose_parameters"][2]["min"])
+        self.assertIsNone(metadata["pose_parameters"][2]["max"])
+        self.assertEqual(metadata["pose_parameters"][2]["limit_source"], "unbounded")
 
     def test_pose_sensitivity_compares_one_parameter_against_baseline(self):
         from schemas import PoseSensitivityRequest
@@ -211,29 +211,25 @@ class MHRInferenceTests(unittest.TestCase):
         self.assertAlmostEqual(result["response"]["vertex_displacement_max_m"], 0.025)
         self.assertAlmostEqual(result["response"]["vertex_displacement_max_m_per_parameter_unit"], 0.05)
 
-    def test_pose_sensitivity_uses_default_viewer_range_for_unconstrained_parameters(self):
+    def test_pose_sensitivity_rejects_unbounded_or_out_of_range_parameters(self):
         from schemas import PoseSensitivityRequest
-        result = self.engine.pose_sensitivity(PoseSensitivityRequest(
-            baseline=self.request, parameter_index=2, delta=0.1
-        ))
-        self.assertEqual(result["parameter"]["limit_source"], "mhr_viewer_default")
-        self.assertEqual(result["parameter"]["supported_min"], -10.0)
-        self.assertEqual(result["parameter"]["supported_max"], 10.0)
-
-        invalid_pose = [0.0] * 204
-        invalid_pose[2] = 10.1
-        invalid_baseline = self.request.model_copy(update={"model_parameters": invalid_pose})
-        with self.assertRaisesRegex(ValueError, "supported MHR viewer range"):
+        with self.assertRaisesRegex(ValueError, "asset-declared parameter range"):
             self.engine.pose_sensitivity(PoseSensitivityRequest(
-                baseline=invalid_baseline, parameter_index=2, delta=0.1
+                baseline=self.request, parameter_index=2, delta=0.1
             ))
+        with self.assertRaisesRegex(ValueError, "asset-declared limits"):
+            self.engine.pose_sensitivity(PoseSensitivityRequest(
+                baseline=self.request, parameter_index=0, delta=0.5
+            ).model_copy(update={"baseline": self.request.model_copy(update={
+                "model_parameters": [2.0] + [0.0] * 203
+            })}))
 
     def test_pose_sensitivity_rejects_other_bounded_baseline_values_outside_limits(self):
         from schemas import PoseSensitivityRequest
         invalid_pose = [0.0] * 204
         invalid_pose[1] = 0.6  # Fake asset limit for parameter 1 is [-0.5, 0.5].
         invalid_request = self.request.model_copy(update={"model_parameters": invalid_pose})
-        with self.assertRaisesRegex(ValueError, "model_parameters\\[1\\].*supported MHR viewer range"):
+        with self.assertRaisesRegex(ValueError, "model_parameters\\[1\\].*asset-declared limits"):
             self.engine.pose_sensitivity(PoseSensitivityRequest(
                 baseline=invalid_request, parameter_index=0, delta=0.1
             ))
