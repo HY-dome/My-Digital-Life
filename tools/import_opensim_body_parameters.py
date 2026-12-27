@@ -534,6 +534,8 @@ def _calculate_simm_spline_coefficients(
 
 # Reimplemented from OpenSim PiecewiseLinearFunction.cpp; adapted for Python validation.
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
+# Reimplemented from OpenSim PiecewiseConstantFunction.cpp; adapted for Python validation.
+# Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
 def _evaluate_piecewise_constant(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
