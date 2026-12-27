@@ -18,6 +18,7 @@ from tools.import_opensim_body_parameters import (
     resolve_opensim_frame_transform,
     audit_opensim_joint_body_graph,
     compute_opensim_body_world_transforms,
+    build_opensim_joint_body_transforms,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -156,7 +157,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         </objects></BodySet>
         <JointSet><objects>
           <CustomJoint name="hip_r">
-            <socket_parent_frame>/bodyset/pelvis</socket_parent_frame>
+            <socket_parent_frame>/jointset/hip_r/hip_offset</socket_parent_frame>
             <socket_child_frame>/bodyset/femur_r</socket_child_frame>
             <coordinates>
               <Coordinate name="hip_flexion_r">
@@ -205,6 +206,19 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+        joint_transforms = build_opensim_joint_body_transforms(
+            structure, {"hip_flexion_r": 0.25}
+        )
+        hip_transform = joint_transforms["hip_r"]
+        self.assertEqual(hip_transform["parent_body"], "pelvis")
+        self.assertEqual(hip_transform["child_body"], "femur_r")
+        self.assertAlmostEqual(
+            hip_transform["body_transform_parent_to_child"][1][3], 0.1, places=7
+        )
+        self.assertEqual(
+            hip_transform["execution"],
+            "custom_joint_frame_and_spatial_transform_composition",
+        )
 
     def test_resolves_joint_owned_frame_socket_recursively_to_body(self):
         bodies = {"pelvis", "femur"}
