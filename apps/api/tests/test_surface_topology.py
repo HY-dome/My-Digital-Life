@@ -165,3 +165,38 @@ def test_invalid_screen_budgets_are_rejected():
     )
     with pytest.raises(SurfaceGeometryError, match="max_pair_checks"):
         screen_nonincident_triangle_aabb_overlaps(surface, max_pair_checks=True)
+
+
+
+def test_candidate_report_truncation_only_true_when_an_extra_pair_exists():
+    surface = build_triangle_mesh_surface(
+        [
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+        ],
+        [[0, 1, 2], [3, 4, 5], [6, 7, 8]],
+    )
+    exactly_three = screen_nonincident_triangle_aabb_overlaps(
+        surface, max_reported_pairs=3
+    )
+    capped = screen_nonincident_triangle_aabb_overlaps(
+        surface, max_reported_pairs=1
+    )
+    assert exactly_three["candidate_pair_count_reported"] == 3
+    assert exactly_three["candidate_pairs_truncated"] is False
+    assert capped["candidate_pair_count_reported"] == 1
+    assert capped["candidate_pairs_truncated"] is True
+
+
+def test_aabb_touching_boundary_is_retained_as_a_candidate():
+    surface = build_triangle_mesh_surface(
+        [
+            [0, 0, 0], [1, 0, 0], [0, 1, 0],
+            [1, 0, 0], [2, 0, 0], [1, 1, 0],
+        ],
+        [[0, 1, 2], [3, 4, 5]],
+    )
+    report = screen_nonincident_triangle_aabb_overlaps(surface)
+    assert report["candidate_pair_count_reported"] == 1
+    assert report["candidate_pairs"][0]["classification"] == "aabb_overlap_candidate_only"

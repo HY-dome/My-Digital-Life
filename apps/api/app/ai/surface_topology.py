@@ -203,6 +203,7 @@ def screen_nonincident_triangle_aabb_overlaps(
     active = []
     candidate_pairs = []
     incident_pairs_skipped = 0
+    candidate_pairs_truncated = False
     pair_checks = 0
     budget_exhausted = False
 
@@ -229,6 +230,8 @@ def screen_nonincident_triangle_aabb_overlaps(
                         "face_indices": sorted((other_index, current_index)),
                         "classification": "aabb_overlap_candidate_only",
                     })
+                else:
+                    candidate_pairs_truncated = True
         if budget_exhausted:
             break
         active.append(current)
@@ -246,10 +249,7 @@ def screen_nonincident_triangle_aabb_overlaps(
         "max_pair_checks": max_pair_checks,
         "incident_face_pairs_skipped": incident_pairs_skipped,
         "candidate_pair_count_reported": len(candidate_pairs),
-        "candidate_pairs_truncated": (
-            not budget_exhausted
-            and len(candidate_pairs) == max_reported_pairs
-        ),
+        "candidate_pairs_truncated": candidate_pairs_truncated,
         "candidate_pairs": candidate_pairs,
         "self_intersection_status": "not_proven_by_aabb_screen",
         "solid_classification_status": "not_eligible_full_self_intersection_test_missing",
