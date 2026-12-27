@@ -284,6 +284,84 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "尚未实现"):
             compose_opensim_native_joint_motion("BallJoint", [], {})
 
+    def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
+        ball = compose_opensim_native_joint_motion(
+            "BallJoint",
+            [
+                {"name": "rx", "motion_type_effective": "rotational"},
+                {"name": "ry", "motion_type_effective": "rotational"},
+                {"name": "rz", "motion_type_effective": "rotational"},
+            ],
+            {"rx": math.pi / 2, "ry": 0.0, "rz": 0.0},
+        )
+        matrix = ball["homogeneous_matrix_4x4"]
+        self.assertAlmostEqual(matrix[1][1], 0.0, places=7)
+        self.assertAlmostEqual(matrix[2][1], 1.0, places=7)
+        self.assertEqual(ball["rotation_sequence"], "body_fixed_XYZ")
+        with self.assertRaisesRegex(ValueError, "必须为 rotational"):
+            compose_opensim_native_joint_motion(
+                "BallJoint",
+                [
+                    {"name": "rx", "motion_type_effective": "translational"},
+                    {"name": "ry", "motion_type_effective": "rotational"},
+                    {"name": "rz", "motion_type_effective": "rotational"},
+                ],
+                {"rx": 0.0, "ry": 0.0, "rz": 0.0},
+            )
+
+    def test_native_free_joint_composes_xyz_rotation_then_parent_translation(self):
+        free = compose_opensim_native_joint_motion(
+            "FreeJoint",
+            [
+                {"name": "rx", "motion_type_effective": "rotational"},
+                {"name": "ry", "motion_type_effective": "rotational"},
+                {"name": "rz", "motion_type_effective": "rotational"},
+                {"name": "tx", "motion_type_effective": "translational"},
+                {"name": "ty", "motion_type_effective": "translational"},
+                {"name": "tz", "motion_type_effective": "translational"},
+            ],
+            {
+                "rx": 0.0, "ry": 0.0, "rz": math.pi / 2,
+                "tx": 1.0, "ty": 2.0, "tz": 3.0,
+            },
+        )
+        matrix = free["homogeneous_matrix_4x4"]
+        self.assertAlmostEqual(matrix[0][0], 0.0, places=7)
+        self.assertAlmostEqual(matrix[1][0], 1.0, places=7)
+        self.assertEqual([matrix[i][3] for i in range(3)], [1.0, 2.0, 3.0])
+        self.assertTrue(all(len(row) == 4 for row in matrix))
+        with self.assertRaisesRegex(ValueError, "需要 6 个 Coordinate"):
+            compose_opensim_native_joint_motion("FreeJoint", [], {})
+
+    def test_native_ball_joint_runs_through_body_world_fk(self):
+        structure = {
+            "body_names": [{"name": "pelvis"}, {"name": "trunk"}],
+            "body_frames": {},
+            "body_joint_graph": {
+                "status": "passed",
+                "edges": [{"parent": "pelvis", "child": "trunk", "joint": "spine"}],
+            },
+            "joints": [{
+                "name": "spine",
+                "joint_type": "BallJoint",
+                "parent_frame_socket": "/bodyset/pelvis",
+                "child_frame_socket": "/bodyset/trunk",
+                "frames": [],
+                "coordinates": [
+                    {"name": "rx", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                    {"name": "ry", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                    {"name": "rz", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                ],
+            }],
+        }
+        result = compute_opensim_model_world_fk(
+            structure, {"rx": 0.0, "ry": 0.0, "rz": math.pi / 2}
+        )
+        matrix = result["body_world_transforms"]["trunk"]
+        self.assertAlmostEqual(matrix[1][0], 1.0, places=7)
+        self.assertIn("BallJoint", result["supported_joint_types"])
+        self.assertIn("FreeJoint", result["supported_joint_types"])
+
     def test_native_pin_joint_runs_through_body_world_fk(self):
         structure = {
             "body_names": [{"name": "pelvis"}, {"name": "femur"}],
