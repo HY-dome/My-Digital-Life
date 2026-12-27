@@ -43,7 +43,7 @@ export function assembleGeneralizedMassMatrix(bodies:GeneralizedBodyJacobianInpu
     validateJacobian(body.linear_jacobian_world,generalizedDimension,`刚体${body.body_id}的线速度雅可比`);
     validateJacobian(body.angular_jacobian_world,generalizedDimension,`刚体${body.body_id}的角速度雅可比`);
     const inertia=body.inertia_world_kg_m2;
-    const inertiaTimesAngular=body.angular_jacobian_world.map((_,row)=>body.angular_jacobian_world.map((_,column)=>{
+    const inertiaTimesAngular=Array.from({length:generalizedDimension},(_,row)=>Array.from({length:generalizedDimension},(_,column)=>{
       const j=body.angular_jacobian_world;
       const iTimesColumn=[
         inertia.xx*j[0][column]+inertia.xy*j[1][column]+inertia.xz*j[2][column],
