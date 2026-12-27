@@ -871,7 +871,7 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
             rig_id=rig["rig_id"],
         ).order_by(BodyPoseRecord.revision.desc()).first()
         assert current_pose is not None
-        with pytest.raises(JointDynamicsError, match="pose revision is stale"):
+        with pytest.raises(MuscleDynamicsError, match="pose revision is stale"):
             step_body_control(
                 db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
                 rig_id=rig["rig_id"], excitations={"path_flexor": 1.0},
