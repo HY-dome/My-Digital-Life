@@ -478,7 +478,7 @@ def _calculate_simm_spline_coefficients(
     b = [0.0] * n
     c = [0.0] * n
     d = [0.0] * n
-    intervals = [x_values[index + 1] - x_values[index] for index in range(n - 1)]
+    intervals = [max(1e-7, x_values[index + 1] - x_values[index]) for index in range(n - 1)]
     if n == 2:
         slope = (y_values[1] - y_values[0]) / intervals[0]
         b[0] = b[1] = slope
@@ -497,12 +497,12 @@ def _calculate_simm_spline_coefficients(
     c[0] = 0.0
     c[n - 1] = 0.0
     if n > 3:
-        d31 = x_values[3] - x_values[1]
-        d20 = x_values[2] - x_values[0]
-        d1 = x_values[n - 1] - x_values[n - 3]
-        d2 = x_values[n - 2] - x_values[n - 4]
-        d30 = x_values[3] - x_values[0]
-        d3 = x_values[n - 1] - x_values[n - 4]
+        d31 = max(1e-7, x_values[3] - x_values[1])
+        d20 = max(1e-7, x_values[2] - x_values[0])
+        d1 = max(1e-7, x_values[n - 1] - x_values[n - 3])
+        d2 = max(1e-7, x_values[n - 2] - x_values[n - 4])
+        d30 = max(1e-7, x_values[3] - x_values[0])
+        d3 = max(1e-7, x_values[n - 1] - x_values[n - 4])
         c[0] = (c[2] / d31 - c[1] / d20) * d[0] * d[0] / d30
         c[n - 1] = -(c[n - 2] / d1 - c[n - 3] / d2) * d[n - 2] * d[n - 2] / d3
 
