@@ -516,7 +516,13 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "unit_status": unit_status,
             })
 
-        spatial_transform_audit = validate_spatial_transform_layout(spatial_transform_axes)
+        spatial_transform_audit = (
+            validate_spatial_transform_layout(spatial_transform_axes)
+            if joint_type == "CustomJoint" else
+            {"status": "not_applicable", "issues": [],
+             "execution": "static_layout_audit_only",
+             "transform_composition": "not_implemented"}
+        )
         joints.append({
             "name": name,
             "spatial_transform_audit": spatial_transform_audit,
@@ -586,6 +592,14 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
 
     known_coordinates = coordinate_names
     for joint in joints:
+        if joint["joint_type"] == "CustomJoint":
+            for axis_issue in joint["spatial_transform_audit"].get("issues", []):
+                issues.append({
+                    "severity": axis_issue["severity"],
+                    "code": axis_issue["code"],
+                    "joint": joint["name"],
+                    "detail": axis_issue["detail"],
+                })
         check_socket(joint["parent_frame_socket"], joint["name"], "socket_parent_frame")
         check_socket(joint["child_frame_socket"], joint["name"], "socket_child_frame")
         for axis in joint["spatial_transform_axes"]:
