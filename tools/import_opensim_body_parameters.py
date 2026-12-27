@@ -427,6 +427,15 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
         check_socket(joint["parent_frame_socket"], joint["name"], "socket_parent_frame")
         check_socket(joint["child_frame_socket"], joint["name"], "socket_child_frame")
         for axis in joint["spatial_transform_axes"]:
+            definition = axis.get("function_definition")
+            if definition is None:
+                issues.append({"severity": "warning", "code": "transform_function_missing",
+                               "joint": joint["name"],
+                               "detail": f"TransformAxis {axis.get('name')} 缺少可解析 function"})
+            elif definition.get("evaluator_status") != "supported":
+                issues.append({"severity": "warning", "code": "transform_function_unsupported",
+                               "joint": joint["name"],
+                               "detail": f"TransformAxis {axis.get('name')} 的函数 {definition.get('type')} 需由 OpenSim 运行时求值"})
             raw_references = axis.get("coordinates_raw") or ""
             references = [token for token in raw_references.replace(",", " ").split() if token]
             for reference in references:
