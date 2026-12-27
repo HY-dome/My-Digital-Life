@@ -330,6 +330,39 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "PiecewiseLinearFunction":
+        raw_x = optional_text(function_node, "x")
+        raw_y = optional_text(function_node, "y")
+        if raw_x is None or raw_y is None:
+            raise ValueError("PiecewiseLinearFunction 缺少 x 或 y 节点")
+        try:
+            x_values = [float(token) for token in raw_x.split()]
+            y_values = [float(token) for token in raw_y.split()]
+        except ValueError as exc:
+            raise ValueError("PiecewiseLinearFunction x/y 包含非数值") from exc
+        if len(x_values) < 2:
+            raise ValueError("PiecewiseLinearFunction 至少需要两个数据节点")
+        if len(x_values) != len(y_values):
+            raise ValueError("PiecewiseLinearFunction x/y 节点数量必须相等")
+        if not all(math.isfinite(value) for value in x_values + y_values):
+            raise ValueError("PiecewiseLinearFunction x/y 必须全部是有限数值")
+        if any(right < left for left, right in zip(x_values, x_values[1:])):
+            raise ValueError("PiecewiseLinearFunction x 节点必须单调不减")
+        slopes = [
+            (y_values[index + 1] - y_values[index])
+            / max(1e-7, x_values[index + 1] - x_values[index])
+            for index in range(len(x_values) - 1)
+        ]
+        slopes.append(slopes[-1])
+        return {
+            "type": function_type,
+            "x": x_values,
+            "y": y_values,
+            "slopes": slopes,
+            "interpolation": "opensim_piecewise_linear",
+            "extrapolation": "linear_endpoint_slope",
+            "evaluator_status": "supported",
+        }
     if function_type == "SimmSpline":
         raw_x = optional_text(function_node, "x")
         raw_y = optional_text(function_node, "y")
@@ -472,6 +505,26 @@ def _calculate_simm_spline_coefficients(
     return {"b": b, "c": c, "d": d}
 
 
+def _evaluate_piecewise_linear(
+    definition: dict[str, Any], coordinate_value: float
+) -> tuple[float, float, float]:
+    """按 OpenSim PiecewiseLinearFunction 的分段斜率与线性外推规则求值。"""
+    xs, ys, slopes = definition["x"], definition["y"], definition["slopes"]
+    x = coordinate_value
+    if x < xs[0]:
+        return ys[0] + (x - xs[0]) * slopes[0], slopes[0], 0.0
+    if x > xs[-1]:
+        return ys[-1] + (x - xs[-1]) * slopes[-1], slopes[-1], 0.0
+    if x == xs[0]:
+        return ys[0], slopes[0], 0.0
+    if x == xs[-1]:
+        return ys[-1], slopes[-1], 0.0
+    index = bisect.bisect_right(xs, x) - 1
+    index = min(max(index, 0), len(slopes) - 1)
+    value = ys[index] + (x - xs[index]) * slopes[index]
+    return value, slopes[index], 0.0
+
+
 def _evaluate_simm_spline(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
@@ -517,6 +570,8 @@ def _evaluate_scalar_function(
     if function_type == "LinearFunction":
         slope, intercept = definition["coefficients"]
         return slope * coordinate_value + intercept, slope, 0.0
+    if function_type == "PiecewiseLinearFunction":
+        return _evaluate_piecewise_linear(definition, coordinate_value)
     if function_type == "SimmSpline":
         return _evaluate_simm_spline(definition, coordinate_value)
     if function_type == "PolynomialFunction":
@@ -544,7 +599,7 @@ def _evaluate_scalar_function(
 
 def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
     function_type = definition.get("type")
-    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline"):
+    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction"):
         return True
     if function_type == "MultiplierFunction":
         nested = definition.get("function_definition")
