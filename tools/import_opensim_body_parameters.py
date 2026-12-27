@@ -314,6 +314,22 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
         if not math.isfinite(value):
             raise ValueError("Constant value 不是有限数值")
         return {"type": function_type, "value": value, "evaluator_status": "supported"}
+    if function_type == "PolynomialFunction":
+        raw = optional_text(function_node, "coefficients")
+        if raw is None:
+            raise ValueError("PolynomialFunction 缺少 coefficients")
+        try:
+            coefficients = [float(token) for token in raw.split()]
+        except ValueError as exc:
+            raise ValueError("PolynomialFunction coefficients 包含非数值") from exc
+        if not coefficients or not all(math.isfinite(value) for value in coefficients):
+            raise ValueError("PolynomialFunction coefficients 必须是非空有限数值序列")
+        return {
+            "type": function_type,
+            "coefficients": coefficients,
+            "coefficient_order": "descending_power",
+            "evaluator_status": "supported",
+        }
     return {"type": function_type, "evaluator_status": "unsupported_requires_opensim_runtime"}
 
 
@@ -343,21 +359,36 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("该 TransformAxis 函数尚不支持独立求值，必须交由 OpenSim 运行时")
     raw_refs = axis.get("coordinates_raw") or ""
     references = [token for token in raw_refs.replace(",", " ").split() if token]
-    if definition["type"] == "LinearFunction":
+    derivative = 0.0
+    if definition["type"] in ("LinearFunction", "PolynomialFunction"):
         if len(references) != 1:
-            raise ValueError("LinearFunction TransformAxis 必须且只能引用一个 Coordinate")
+            raise ValueError(f"{definition['type']} TransformAxis 必须且只能引用一个 Coordinate")
         coordinate_name = references[0]
         if coordinate_name not in coordinate_values:
             raise ValueError(f"缺少 Coordinate 值：{coordinate_name}")
         coordinate_value = float(coordinate_values[coordinate_name])
         if not math.isfinite(coordinate_value):
             raise ValueError(f"Coordinate {coordinate_name} 不是有限数值")
-        slope, intercept = definition["coefficients"]
-        value = slope * coordinate_value + intercept
+        if definition["type"] == "LinearFunction":
+            slope, intercept = definition["coefficients"]
+            value = slope * coordinate_value + intercept
+            derivative = slope
+        else:
+            coefficients = definition["coefficients"]
+            value = 0.0
+            for coefficient in coefficients:
+                value = value * coordinate_value + coefficient
+            derivative_coefficients = [
+                coefficient * (len(coefficients) - 1 - index)
+                for index, coefficient in enumerate(coefficients[:-1])
+            ]
+            derivative = 0.0
+            for coefficient in derivative_coefficients:
+                derivative = derivative * coordinate_value + coefficient
     else:
         value = definition["value"]
-    if not math.isfinite(value):
-        raise ValueError("TransformAxis 函数求值结果不是有限数值")
+    if not math.isfinite(value) or not math.isfinite(derivative):
+        raise ValueError("TransformAxis 函数求值或导数结果不是有限数值")
     raw_axis = axis.get("axis_raw") or ""
     try:
         vector = [float(token) for token in raw_axis.split()]
@@ -371,6 +402,7 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
     return {
         "axis_name": axis.get("name"),
         "scalar_value": value,
+        "derivative_wrt_coordinate": derivative,
         "axis_vector": vector,
         "vector_component": [component * value for component in vector],
         "output_unit": axis.get("output_unit"),
