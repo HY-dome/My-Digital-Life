@@ -274,7 +274,7 @@ export default function MhrNativeViewport({
         setApplyingPose(false);
       }
     };
-  }, [simulationPoseRequest, surfaceReady, poseParameters, safetyState]);
+  }, [simulationPoseRequest?.requestId, surfaceReady, poseParameters.length, safetyState]);
 
   useEffect(() => {
     const host = hostRef.current;
