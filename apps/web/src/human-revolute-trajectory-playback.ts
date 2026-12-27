@@ -23,7 +23,7 @@ export function createTimestampedRigFramesFromTrajectory(input:{
   const frames:TimestampedRigFrame[]=[];
   for(let index=0;index<input.trajectory_frames.length;index++){
     const elapsed=input.elapsed_seconds_per_frame[index];
-    if(!Number.isFinite(elapsed)||elapsed<=0||elapsed>0.25)throw new Error("轨迹播放时间步必须大于0且不超过0.25秒");
+    if(!Number.isFinite(elapsed)||elapsed<0.0001||elapsed>0.02)throw new Error("轨迹播放时间步必须在0.0001到0.02秒之间");
     const positions=input.trajectory_frames[index].generalized_position_radians;
     if(positions.length!==order.length||positions.some(value=>!Number.isFinite(value)))throw new Error("轨迹关节角维度不匹配或包含非有限数值");
     timestamp+=elapsed*1000;
