@@ -379,6 +379,43 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
     }
 
 
+def evaluate_spatial_transform_axes(
+    axes: list[dict[str, Any]], coordinate_values: dict[str, float]
+) -> dict[str, Any]:
+    """Evaluate six scalar axis functions in OpenSim order; deliberately does not compose a 4x4 transform."""
+    layout = validate_spatial_transform_layout(axes)
+    if layout["status"] == "errors":
+        raise ValueError("SpatialTransform 结构审计失败，拒绝求值")
+    by_name = {axis.get("name"): axis for axis in axes}
+    values: list[dict[str, Any]] = []
+    defaulted = {item["name"]: item for item in layout["defaulted_axes"]}
+    for name in layout["expected_axis_order"]:
+        axis = by_name.get(name)
+        if axis is None:
+            fallback = defaulted[name]
+            values.append({
+                "axis_name": name,
+                "axis_vector": fallback["axis"],
+                "scalar_value": 0.0,
+                "vector_component": [0.0, 0.0, 0.0],
+                "function_origin": fallback["origin"],
+                "execution": "evaluated_default_axis_scalar",
+            })
+            continue
+        evaluated = evaluate_transform_axis(axis, coordinate_values)
+        evaluated["function_origin"] = axis.get("function_origin", "explicit")
+        values.append(evaluated)
+    return {
+        "axes": values,
+        "axis_order": layout["expected_axis_order"],
+        "rotation_components": values[:3],
+        "translation_components": values[3:],
+        "execution": "evaluated_six_axis_scalars_only",
+        "matrix_composition": "not_implemented",
+        "reverse_semantics": "not_applied",
+    }
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
