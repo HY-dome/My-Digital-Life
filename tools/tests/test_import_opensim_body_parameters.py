@@ -1089,6 +1089,53 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(jacobian[5][1], -2.0)
         self.assertEqual(result["speed_convention"], "coordinate_rates")
 
+        def transform_at(q0, q1):
+            evaluated_at = evaluate_spatial_transform_axes(
+                axes, {"q0": q0, "q1": q1}
+            )
+            return compose_opensim_spatial_transform(evaluated_at)
+
+        epsilon = 1e-6
+        current = transform_at(0.2, -0.3)
+        for column, (q0, q1) in enumerate(((0.2 + epsilon, -0.3),
+                                           (0.2, -0.3 + epsilon))):
+            plus = transform_at(q0, q1)
+            q0_minus, q1_minus = (
+                (0.2 - epsilon, -0.3) if column == 0
+                else (0.2, -0.3 - epsilon)
+            )
+            minus = transform_at(q0_minus, q1_minus)
+            rotation_derivative = [
+                [(plus["rotation_matrix_3x3"][row][k]
+                  - minus["rotation_matrix_3x3"][row][k]) / (2 * epsilon)
+                 for k in range(3)]
+                for row in range(3)
+            ]
+            rotation_transpose = [
+                [current["rotation_matrix_3x3"][k][column_index]
+                 for k in range(3)]
+                for column_index in range(3)
+            ]
+            omega_matrix = [
+                [sum(rotation_derivative[row][k] * rotation_transpose[k][column_index]
+                     for k in range(3))
+                 for column_index in range(3)]
+                for row in range(3)
+            ]
+            angular = [
+                (omega_matrix[2][1] - omega_matrix[1][2]) / 2.0,
+                (omega_matrix[0][2] - omega_matrix[2][0]) / 2.0,
+                (omega_matrix[1][0] - omega_matrix[0][1]) / 2.0,
+            ]
+            linear = [
+                (plus["translation_vector"][row]
+                 - minus["translation_vector"][row]) / (2 * epsilon)
+                for row in range(3)
+            ]
+            for row in range(3):
+                self.assertAlmostEqual(jacobian[row][column], angular[row], places=6)
+                self.assertAlmostEqual(jacobian[row + 3][column], linear[row], places=6)
+
     def test_custom_joint_jacobian_rejects_coordinate_outside_joint(self):
         names = ["rotation1", "rotation2", "rotation3",
                  "translation1", "translation2", "translation3"]
