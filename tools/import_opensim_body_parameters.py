@@ -994,7 +994,7 @@ def compute_opensim_native_joint_velocity_jacobian(
                 ]
                 # p = D*n, so p_dot = det(S)*D*(omega x n) after reflection.
                 linear = [
-                    determinant_sign * float(radii[i]) * cross[i]
+                    float(radii[i]) * cross[i]
                     for i in range(3)
                 ]
                 set_column(axis, angular, linear)
