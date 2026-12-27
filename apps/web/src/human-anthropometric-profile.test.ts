@@ -102,6 +102,15 @@ describe("source-backed anthropometric profile", () => {
     expect(() => validateHumanAnthropometricProfile(excessive)).toThrow(/超过参考人体总质量/);
   });
 
+  it("accepts physically valid small-segment inertias without a fixed absolute determinant cutoff", () => {
+    const value = makeProfile();
+    value.segments[0].inertia_tensor_com_local_kg_m2 = {
+      xx: 1e-8, xy: 0, xz: 0, yy: 1e-8, yz: 0, zz: 1e-8
+    };
+    const result = validateHumanAnthropometricProfile(value);
+    expect(result.segments[0].inertia_tensor_com_local_kg_m2.xx).toBe(1e-8);
+  });
+
   it("requires near-complete mass coverage when the profile claims full-body coverage", () => {
     const value = makeProfile();
     value.coverage = "full_body";
