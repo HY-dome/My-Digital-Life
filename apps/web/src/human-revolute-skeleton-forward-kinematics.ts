@@ -42,18 +42,20 @@ export function evaluateRevoluteSkeletonForwardKinematics(input:{
   const skeletonById=new Map(input.skeleton.map(joint=>[joint.joint_id,joint]));
   if(skeletonById.size!==input.skeleton.length)throw new Error("骨骼关节标识必须唯一");
   const actuatorIds=new Set<string>();
+  for(const actuator of input.actuators){
+    if(!skeletonById.has(actuator.joint_id))throw new Error("执行关节未绑定到骨骼："+actuator.joint_id);
+  }
   const actuated=input.skeleton.map(joint=>{
     const actuator=input.actuators.find(item=>item.joint_id===joint.joint_id);
     if(!actuator)return {...joint,local_position_m:{...joint.local_position_m},local_orientation:{...joint.local_orientation}};
     if(actuatorIds.has(actuator.joint_id))throw new Error("旋转执行关节标识必须唯一");
     actuatorIds.add(actuator.joint_id);
     if(!Number.isFinite(actuator.angle_radians)||!Number.isFinite(actuator.minimum_angle_radians)||!Number.isFinite(actuator.maximum_angle_radians)||
-      actuator.minimum_angle_radians>actuator.maximum_angle_radians)throw new Error("关节角度及限位必须是有效数值："+joint.joint_id);
+      actuator.minimum_angle_radians>actuator.maximum_angle_radians||Math.abs(actuator.minimum_angle_radians)>Math.PI*4||Math.abs(actuator.maximum_angle_radians)>Math.PI*4)throw new Error("关节角度及限位必须是有效且在±4π弧度内的数值："+joint.joint_id);
     if(actuator.angle_radians<actuator.minimum_angle_radians-1e-9||actuator.angle_radians>actuator.maximum_angle_radians+1e-9)throw new Error("关节角度超出限位："+joint.joint_id);
     const rotation=axisAngle(actuator.axis_local,actuator.angle_radians);
     return {...joint,local_position_m:{...joint.local_position_m},local_orientation:multiplyQuaternion(joint.local_orientation,rotation)};
   });
-  for(const actuator of input.actuators)if(!skeletonById.has(actuator.joint_id))throw new Error("执行关节未绑定到骨骼："+actuator.joint_id);
   validateVector(input.end_effector_local_offset_m,"末端局部偏移");
   if(input.target_world_m)validateVector(input.target_world_m,"目标世界位置");
   const poses=evaluateSkeletonWorldPoses(actuated);
