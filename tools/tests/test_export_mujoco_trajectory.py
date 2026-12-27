@@ -1,0 +1,75 @@
+import json, tempfile, unittest
+from pathlib import Path
+try:
+    import mujoco
+except ImportError:
+    mujoco = None
+from tools.export_mujoco_trajectory import MujocoTrajectoryExportError, export_mujoco_trajectory, main
+
+@unittest.skipUnless(mujoco is not None, "需要安装固定版本 MuJoCo Python 绑定")
+class MujocoTrajectoryExportTests(unittest.TestCase):
+    def write(self, root: Path, name: str, content: str) -> Path:
+        path = root / name
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_exports_keyframed_body_joint_and_contact_trajectory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.write(root, "model.xml", """<mujoco><option timestep="0.002"/>
+              <worldbody><body name="root" pos="0 0 1"><freejoint name="root_free"/>
+                <geom name="root_geom" type="sphere" size="0.1" mass="1"/>
+              </body></worldbody><keyframe><key name="init" qpos="0 0 1 1 0 0 0"/></keyframe>
+            </mujoco>""")
+            result = export_mujoco_trajectory(model, steps=5, frame_stride=2)
+            self.assertEqual(result["frame_count"], 4)
+            self.assertEqual(result["initialization"]["method"], "first_keyframe")
+            self.assertEqual(result["joint_layout"][0]["name"], "root_free")
+            self.assertEqual(result["frames"][0]["qpos"][2], 1)
+            self.assertEqual(len(result["frames"][0]["body_world_poses"]), 2)
+            self.assertEqual(result["control_source"], "zero_control_default")
+            self.assertEqual(result["mapping_status"], "not_mapped_to_mhr")
+            self.assertEqual(result["frames"][-1]["time_seconds"], 0.01)
+
+    def test_accepts_valid_constant_controls_and_rejects_bad_control_vectors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.write(root, "actuated.xml", """<mujoco><worldbody>
+              <body pos="0 0 1"><joint name="hinge" type="hinge"/>
+                <geom type="sphere" size="0.1" mass="1"/></body></worldbody>
+              <actuator><motor joint="hinge" ctrllimited="true" ctrlrange="-1 1"/></actuator>
+            </mujoco>""")
+            control = root / "control.json"
+            control.write_text(json.dumps({"mode": "constant", "ctrl": [0.5]}), encoding="utf-8")
+            result = export_mujoco_trajectory(model, steps=2, control_file=control)
+            self.assertEqual(result["control_source"], "user_constant_control_file")
+            self.assertEqual(result["frames"][-1]["ctrl"], [0.5])
+            control.write_text(json.dumps({"mode": "constant", "ctrl": [2.0]}), encoding="utf-8")
+            with self.assertRaisesRegex(MujocoTrajectoryExportError, "超出限位"):
+                export_mujoco_trajectory(model, steps=2, control_file=control)
+            control.write_text(json.dumps({"mode": "constant", "ctrl": []}), encoding="utf-8")
+            with self.assertRaisesRegex(MujocoTrajectoryExportError, "维度"):
+                export_mujoco_trajectory(model, steps=2, control_file=control)
+
+    def test_rejects_bad_per_step_control_count_and_invalid_steps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.write(root, "model.xml", "<mujoco><worldbody/></mujoco>")
+            control = root / "control.json"
+            control.write_text(json.dumps({"mode": "per_step", "frames": []}), encoding="utf-8")
+            with self.assertRaisesRegex(MujocoTrajectoryExportError, "数量"):
+                export_mujoco_trajectory(model, steps=2, control_file=control)
+            with self.assertRaisesRegex(MujocoTrajectoryExportError, "仿真步数"):
+                export_mujoco_trajectory(model, steps=0)
+
+    def test_cli_writes_machine_readable_trajectory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.write(root, "model.xml", "<mujoco><worldbody/></mujoco>")
+            output = root / "trajectory.json"
+            self.assertEqual(main([str(model), "--steps", "2", "--frame-stride", "1", "--output", str(output)]), 0)
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(result["frame_count"], 3)
+
+if __name__ == "__main__":
+    unittest.main()
