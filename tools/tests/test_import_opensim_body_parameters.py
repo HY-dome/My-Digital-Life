@@ -302,9 +302,13 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         ]}
         with self.assertRaisesRegex(ValueError, "缺少已验证"):
             compute_opensim_body_world_transforms({"a", "b"}, graph, {})
-        with self.assertRaisesRegex(ValueError, "审计存在错误"):
+        with self.assertRaisesRegex(ValueError, "未完全通过"):
             compute_opensim_body_world_transforms(
                 {"a", "b"}, {"status": "errors", "edges": []}, {}
+            )
+        with self.assertRaisesRegex(ValueError, "未完全通过"):
+            compute_opensim_body_world_transforms(
+                {"a", "b"}, {"status": "warnings", "edges": []}, {}
             )
 
     def test_composes_parent_joint_and_child_frame_offsets(self):
