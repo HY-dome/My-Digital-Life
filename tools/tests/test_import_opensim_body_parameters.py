@@ -541,7 +541,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(transform[0][0], 0.0, places=7)
         self.assertAlmostEqual(transform[1][0], 1.0, places=7)
         self.assertEqual(result["supported_joint_types"],
-                         ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint"])
+                         ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint", "EllipsoidJoint", "UniversalJoint", "GimbalJoint", "PlanarJoint"])
 
     def test_physical_offset_frame_builds_intrinsic_xyz_transform(self):
         result = opensim_offset_frame_transform("1 2 3", "0 0 1.5707963267948966")
