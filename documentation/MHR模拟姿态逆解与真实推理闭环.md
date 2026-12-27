@@ -1,0 +1,81 @@
+# MHR 模拟姿态逆解与真实推理闭环
+
+## 目标
+
+将人体动力学模拟得到的姿态，经显式骨骼重定向后，转换为 MHR v1.2.2 的 204 个姿态参数；再调用本机 MHR 推理服务，让原生网格真正形变，并将推理返回的 127 关节骨架与目标姿态进行误差测量。
+
+本模块把原先“模拟轨迹只生成通用 Rig 播放帧”的边界推进到“目标 Rig 姿态 → MHR 参数估计 → MHR deform → 返回骨架测量”的可执行桥接路径。
+
+## 数据路径
+
+1. 人体模拟器生成关节姿态。模拟输出仍带有 `sandbox_estimate` 标记，不作为真实人体运动学验证。
+2. 调用方必须通过已有 `buildRetargetPose` 和人工审核的 `RigRetargetConfig`，将模拟骨架映射到 MHR 目标 Rig。不能根据关节序号或近似名称猜测解剖对应。
+3. 目标静止姿态与当前姿态都必须是同一顺序、同一层级的 127 关节局部 Rig。
+4. `solveMhrPoseParametersFromRigPose` 使用 MHR 元数据中资产导出的 204×127×7 线性变换影响关系，估计有明确上下限的姿态参数。
+5. `applyMhrSimulationPoseToSurface` 将 45 个身份系数、204 个姿态参数和 72 个表情系数提交给调用方提供的真实 deform 回调。
+6. MHR 返回顶点和全局骨架；桥接器将骨架转换回局部坐标，与目标 Rig 计算位置、旋转和缩放误差。
+7. `MhrNativeViewport` 支持通过 `simulationPoseRequest` 接收一次目标姿态请求，并在安全状态允许时执行上述流程，更新原生网格、骨架回调和界面状态。
+
+## 逆解方法与安全边界
+
+MHR 资产元数据为每个姿态参数提供对关节局部七通道的线性系数：
+
+- 平移 X/Y/Z；
+- 欧拉旋转 X/Y/Z；
+- log₂ 统一缩放。
+
+求解器使用带正则项的有界坐标下降最小二乘，目标是减小目标 Rig 通道与资产线性影响预测之间的残差，并尽量保持参数接近传入基线。
+
+- 仅允许修改元数据明确给出上下限的参数；无范围参数固定在基线值，不参与编辑。
+- 参数输出始终受资产声明的上下限约束。
+- 目标骨架必须有 127 个关节、唯一根节点、无循环且层级一致。
+- 仅支持每个关节的统一缩放；非均匀缩放会被拒绝。
+- 不会推断或生成 MHR/GLTF 骨骼映射，也不会把关节索引当作解剖学身份。
+- `residual_rms` 是线性通道估计残差，不是实际网格误差。
+- `roundTrip` 指标来自 MHR deform 返回的真实骨架，测量目标与实际局部关节平移 RMS/最大误差、最大旋转角误差和缩放误差；它仍不代表解剖正确或动作生物力学正确。
+
+## 视口调用接口
+
+`MhrNativeViewport` 增加以下属性：
+
+- `simulationPoseRequest`：包含唯一 `requestId`、`targetRest` 和 `targetCurrent`。每次新姿态必须使用新的请求 ID。
+- `onSimulationPoseResult`：接收 `applied` 或 `failed`，成功时包含逆解指标与 MHR 骨架回读指标。
+
+示例（调用方需先完成映射与重定向）：
+
+```tsx
+<MhrNativeViewport
+  simulationPoseRequest={{
+    requestId: frameRequestId,
+    targetRest: mhrRetargetConfig.targetRest,
+    targetCurrent: {
+      joints: buildRetargetPose({
+        ...mhrRetargetConfig,
+        sourceCurrent: simulationFrame
+      })
+    }
+  }}
+  onSimulationPoseResult={(result) => {
+    if (result.status === "applied") {
+      console.log(result.solve?.residual_rms, result.roundTrip?.position_rms_m);
+    }
+  }}
+/>
+```
+
+请求会等待视口完成初始化及 204 项姿态元数据加载。表面必须处于 `ready` 安全状态；暂停、停止或推理取消时，不应用迟到的响应。每次请求只处理一帧，不自动创建无界队列。连续轨迹应由上层调度器根据推理耗时节流，并为每帧分配唯一请求 ID。
+
+## 当前局限与后续验证
+
+- 尚未将项目中的某套人体模拟骨架与本机 MHR 127 关节资产建立完整、人工审核的映射配置；本模块提供桥接能力，不虚构这份映射。
+- 欧拉旋转采用 XYZ 分解约定，仍需使用真实 MHR deform 回读对各类姿态逐项校准；大角度与多轴组合可能出现欧拉表示差异。
+- 线性影响矩阵只描述骨架局部变换通道；网格形变、姿态修正和其他模型非线性效果仍由真实 MHR 推理决定。
+- 单帧推理闭环已具备自动化单元测试，但尚未在本地真实资产环境执行模拟轨迹到 MHR 的端到端视觉验收。
+- 当前没有把模拟器的肌肉纤维、肌腱、接触与冲击状态自动映射为 MHR 姿态参数；这条桥接不等于完整人体生物力学。
+- 浏览器按钮、关键帧播放与真实视口截图仍需人工复验。
+
+## 自动化测试
+
+`mhr-pose-inverse-solver.test.ts` 覆盖线性参数估计、无范围参数冻结、参数限幅、骨架拓扑校验、非法影响元数据和 MHR 骨架回读误差。
+
+`mhr-simulation-pose-bridge.test.ts` 覆盖推理回调提交、真实骨架回读测量、表面拒绝请求和预先取消请求。
