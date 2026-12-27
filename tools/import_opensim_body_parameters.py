@@ -614,6 +614,8 @@ def _function_coordinate_dimension(definition: dict[str, Any]) -> int:
     return 1 if _scalar_function_requires_coordinate(definition) else 0
 
 
+# Reimplemented from OpenSim MultivariatePolynomialFunction.h/.cpp; coefficient ordering follows upstream exponent enumeration.
+# Upstream author Antoine Falisse; Copyright (c) 2017-19 Stanford University and the Authors; Apache-2.0.
 def _evaluate_multivariate_polynomial(
     definition: dict[str, Any], coordinate_values: list[float]
 ) -> tuple[float, list[float], list[list[float]]]:
