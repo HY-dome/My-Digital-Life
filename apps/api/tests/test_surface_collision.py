@@ -61,3 +61,43 @@ def test_surface_rejects_invalid_indices_degenerate_faces_and_non_finite_vertice
 def test_segment_query_rejects_zero_length_segment():
     with pytest.raises(SurfaceGeometryError, match="different"):
         segment_surface_intersection(triangle_surface(), [0, 0, 0], [0, 0, 0])
+
+
+def test_segment_coplanar_crossing_detects_overlap():
+    hit = segment_surface_intersection(
+        triangle_surface(), [-0.5, 0.25, 0], [0.75, 0.25, 0]
+    )
+    assert hit is not None
+    assert hit["fraction"] == pytest.approx(0.4)
+    assert hit["point_m"] == pytest.approx([0, 0.25, 0])
+    assert hit["barycentric"] == pytest.approx([0.75, 0, 0.25])
+
+
+def test_segment_coplanar_inside_triangle_is_detected_at_start():
+    hit = segment_surface_intersection(
+        triangle_surface(), [0.1, 0.1, 0], [0.2, 0.1, 0]
+    )
+    assert hit is not None
+    assert hit["fraction"] == pytest.approx(0)
+    assert hit["point_m"] == pytest.approx([0.1, 0.1, 0])
+
+
+def test_segment_coplanar_outside_triangle_remains_clear():
+    assert segment_surface_intersection(
+        triangle_surface(), [1.1, 1.1, 0], [1.5, 1.1, 0]
+    ) is None
+
+
+def test_segment_parallel_above_triangle_does_not_report_intersection():
+    assert segment_surface_intersection(
+        triangle_surface(), [-0.5, 0.25, 1e-5], [0.75, 0.25, 1e-5]
+    ) is None
+
+
+def test_segment_touching_triangle_edge_is_detected():
+    hit = segment_surface_intersection(
+        triangle_surface(), [-0.5, 0, 0], [0.5, 0, 0]
+    )
+    assert hit is not None
+    assert hit["fraction"] == pytest.approx(0.5)
+    assert hit["point_m"] == pytest.approx([0, 0, 0])

@@ -162,37 +162,113 @@ def closest_point_on_surface(surface: TriangleMeshSurface, point_m) -> dict:
     return best
 
 
+def _triangle_barycentric(point, a, b, c):
+    """在非退化三角形平面内计算点的重心坐标。"""
+    v0 = tuple(b[i] - a[i] for i in range(3))
+    v1 = tuple(c[i] - a[i] for i in range(3))
+    v2 = tuple(point[i] - a[i] for i in range(3))
+    d00 = sum(v0[i] * v0[i] for i in range(3))
+    d01 = sum(v0[i] * v1[i] for i in range(3))
+    d11 = sum(v1[i] * v1[i] for i in range(3))
+    d20 = sum(v2[i] * v0[i] for i in range(3))
+    d21 = sum(v2[i] * v1[i] for i in range(3))
+    denominator = d00 * d11 - d01 * d01
+    if denominator <= 0.0:
+        return None
+    second = (d11 * d20 - d01 * d21) / denominator
+    third = (d00 * d21 - d01 * d20) / denominator
+    return 1.0 - second - third, second, third
+
+
+def _coplanar_segment_triangle_hit(start, end, a, b, c, normal):
+    """将共面问题投影到主平面，以半平面裁剪求线段首次接触。"""
+    drop_axis = max(range(3), key=lambda axis: abs(normal[axis]))
+    axes = tuple(axis for axis in range(3) if axis != drop_axis)
+
+    def orient2(left, right, point):
+        return (
+            (right[axes[0]] - left[axes[0]]) * (point[axes[1]] - left[axes[1]])
+            - (right[axes[1]] - left[axes[1]]) * (point[axes[0]] - left[axes[0]])
+        )
+
+    area = orient2(a, b, c)
+    if area == 0.0:
+        return None
+    orientation = 1.0 if area > 0.0 else -1.0
+    scale = max(
+        math.sqrt(sum((end[i] - start[i]) ** 2 for i in range(3))),
+        *(math.sqrt(sum((right[i] - left[i]) ** 2 for i in range(3)))
+          for left, right in ((a, b), (b, c), (c, a))),
+        1e-12,
+    )
+    tolerance = 1e-12 * scale * scale
+    lower, upper = 0.0, 1.0
+    direction = tuple(end[i] - start[i] for i in range(3))
+    for left, right in ((a, b), (b, c), (c, a)):
+        at_start = orientation * orient2(left, right, start)
+        at_end = orientation * orient2(left, right, end)
+        delta = at_end - at_start
+        if abs(delta) <= tolerance:
+            if at_start < -tolerance:
+                return None
+            continue
+        crossing = (-tolerance - at_start) / delta
+        if delta > 0.0:
+            lower = max(lower, crossing)
+        else:
+            upper = min(upper, crossing)
+        if lower > upper:
+            return None
+
+    fraction = min(1.0, max(0.0, lower))
+    point = tuple(start[i] + fraction * direction[i] for i in range(3))
+    barycentric = _triangle_barycentric(point, a, b, c)
+    if barycentric is None or min(barycentric) < -1e-9:
+        return None
+    return fraction, barycentric
+
+
 def _segment_triangle_hit(start, end, a, b, c):
-    """使用 Möller–Trumbore 方法检测线段命中，并返回线段比例和重心权重。"""
+    """检测线段与三角形接触，包含共面线段；返回首次接触比例和重心坐标。"""
     direction = tuple(end[i] - start[i] for i in range(3))
     edge1 = tuple(b[i] - a[i] for i in range(3))
     edge2 = tuple(c[i] - a[i] for i in range(3))
-    pvec = (
-        direction[1] * edge2[2] - direction[2] * edge2[1],
-        direction[2] * edge2[0] - direction[0] * edge2[2],
-        direction[0] * edge2[1] - direction[1] * edge2[0],
+    normal = (
+        edge1[1] * edge2[2] - edge1[2] * edge2[1],
+        edge1[2] * edge2[0] - edge1[0] * edge2[2],
+        edge1[0] * edge2[1] - edge1[1] * edge2[0],
     )
-    determinant = sum(edge1[i] * pvec[i] for i in range(3))
-    if abs(determinant) <= 1e-12:
-        return None
-    inverse = 1.0 / determinant
-    tvec = tuple(start[i] - a[i] for i in range(3))
-    u = sum(tvec[i] * pvec[i] for i in range(3)) * inverse
-    if u < -1e-10 or u > 1.0 + 1e-10:
-        return None
-    qvec = (
-        tvec[1] * edge1[2] - tvec[2] * edge1[1],
-        tvec[2] * edge1[0] - tvec[0] * edge1[2],
-        tvec[0] * edge1[1] - tvec[1] * edge1[0],
+    normal_length = math.sqrt(sum(value * value for value in normal))
+    edge_scale = max(
+        math.sqrt(sum(value * value for value in edge1)),
+        math.sqrt(sum(value * value for value in edge2)),
+        math.sqrt(sum((c[i] - b[i]) ** 2 for i in range(3))),
+        math.sqrt(sum(value * value for value in direction)),
+        1e-12,
     )
-    v = sum(direction[i] * qvec[i] for i in range(3)) * inverse
-    if v < -1e-10 or u + v > 1.0 + 1e-10:
+    plane_tolerance = 1e-12 * normal_length * edge_scale
+    start_distance = sum((start[i] - a[i]) * normal[i] for i in range(3))
+    end_distance = sum((end[i] - a[i]) * normal[i] for i in range(3))
+
+    if abs(start_distance) <= plane_tolerance and abs(end_distance) <= plane_tolerance:
+        return _coplanar_segment_triangle_hit(start, end, a, b, c, normal)
+    if (
+        (start_distance > plane_tolerance and end_distance > plane_tolerance)
+        or (start_distance < -plane_tolerance and end_distance < -plane_tolerance)
+    ):
         return None
-    fraction = sum(edge2[i] * qvec[i] for i in range(3)) * inverse
+    denominator = start_distance - end_distance
+    if denominator == 0.0:
+        return None
+    fraction = start_distance / denominator
     if fraction < -1e-10 or fraction > 1.0 + 1e-10:
         return None
     fraction = min(1.0, max(0.0, fraction))
-    return fraction, (1.0 - u - v, u, v)
+    point = tuple(start[i] + fraction * direction[i] for i in range(3))
+    barycentric = _triangle_barycentric(point, a, b, c)
+    if barycentric is None or min(barycentric) < -1e-10 or max(barycentric) > 1.0 + 1e-10:
+        return None
+    return fraction, barycentric
 
 
 def segment_surface_intersection(surface: TriangleMeshSurface, start_m, end_m) -> dict | None:
