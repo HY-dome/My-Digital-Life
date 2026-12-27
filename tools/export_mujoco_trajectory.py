@@ -11,6 +11,24 @@ class MujocoTrajectoryExportError(RuntimeError):
 def _finite(values: Any) -> bool:
     return all(math.isfinite(float(value)) for value in values)
 
+def _quat_conjugate(q: list[float]) -> list[float]:
+    return [q[0], -q[1], -q[2], -q[3]]
+
+def _quat_multiply(a: list[float], b: list[float]) -> list[float]:
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return [
+        aw * bw - ax * bx - ay * by - az * bz,
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+    ]
+
+def _rotate_vector(q: list[float], vector: list[float]) -> list[float]:
+    pure = [0.0, vector[0], vector[1], vector[2]]
+    rotated = _quat_multiply(_quat_multiply(q, pure), _quat_conjugate(q))
+    return rotated[1:]
+
 def _joint_layout(mujoco: Any, model: Any) -> list[dict[str, Any]]:
     widths = {
         int(mujoco.mjtJoint.mjJNT_FREE): (7, 6, "free"),
@@ -102,10 +120,25 @@ def export_mujoco_trajectory(
         raise MujocoTrajectoryExportError(f"MuJoCo 模型初始化失败：{type(exc).__name__}: {exc}") from exc
 
     joint_layout = _joint_layout(mujoco, model)
-    body_layout = [
-        {"index": index, "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, index) or f"body_{index}"}
-        for index in range(model.nbody)
-    ]
+    body_joint_indices: dict[int, list[int]] = {index: [] for index in range(model.nbody)}
+    for joint_index in range(model.njnt):
+        body_joint_indices[int(model.jnt_bodyid[joint_index])].append(joint_index)
+    body_layout = []
+    for index in range(model.nbody):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, index) or f"body_{index}"
+        parent_index = int(model.body_parentid[index])
+        parent_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, parent_index) or "world"
+        body_layout.append({
+            "index": index,
+            "name": name,
+            "parent_index": parent_index,
+            "parent_name": parent_name,
+            "joint_indices": body_joint_indices[index],
+            "joint_names": [
+                mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_index) or f"joint_{joint_index}"
+                for joint_index in body_joint_indices[index]
+            ],
+        })
     actuator_layout = [
         {"index": index, "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, index) or f"actuator_{index}"}
         for index in range(model.nu)
@@ -121,6 +154,33 @@ def export_mujoco_trajectory(
             }
             for index in range(model.nbody)
         ]
+        body_local_poses = []
+        for index in range(model.nbody):
+            parent_index = int(model.body_parentid[index])
+            if index == 0:
+                local_position = [0.0, 0.0, 0.0]
+                local_orientation = [1.0, 0.0, 0.0, 0.0]
+            else:
+                parent_position = [float(v) for v in data.xpos[parent_index]]
+                parent_orientation = [float(v) for v in data.xquat[parent_index]]
+                inverse_parent_orientation = _quat_conjugate(parent_orientation)
+                displacement = [
+                    float(data.xpos[index][axis]) - parent_position[axis]
+                    for axis in range(3)
+                ]
+                local_position = _rotate_vector(inverse_parent_orientation, displacement)
+                local_orientation = _quat_multiply(
+                    inverse_parent_orientation,
+                    [float(v) for v in data.xquat[index]]
+                )
+            body_local_poses.append({
+                "body_index": index,
+                "name": body_layout[index]["name"],
+                "parent_index": parent_index,
+                "parent_name": body_layout[index]["parent_name"],
+                "position_m": local_position,
+                "orientation_wxyz": local_orientation,
+            })
         contacts = []
         for index in range(data.ncon):
             contact = data.contact[index]
@@ -147,6 +207,7 @@ def export_mujoco_trajectory(
             "ctrl": [float(v) for v in data.ctrl],
             "qacc": [float(v) for v in data.qacc],
             "body_world_poses": body_poses,
+            "body_local_poses": body_local_poses,
             "contacts": contacts,
         }
 
@@ -186,7 +247,8 @@ def export_mujoco_trajectory(
         "limitations": [
             "默认控制为全零；该轨迹用于验证状态导出和坐标数据链路，不代表肌肉驱动步态或自然动作。",
             "用户控制文件仅提供 open-loop actuator control，不包含闭环控制器或生理动作策略。",
-            "body_world_poses 是 MuJoCo 世界坐标中的刚体变换，映射到 MHR 前仍需显式坐标基、静息姿态和关节语义审核。",
+            "body_world_poses 是 MuJoCo 世界坐标中的刚体变换；body_local_poses 是相对父 body 的当前局部变换，不等于未变形的静息姿态。",
+            "body_layout 记录 body 父级及其关联 joint 列表；多个 joint 可关联同一 body，不能将每个 joint 直接当作独立 MHR 骨骼。映射前仍需显式坐标基、静息姿态和关节语义审核。",
             "导出器不执行渲染，不推断解剖映射，也不验证人体参数的生理真实性。"
         ],
     }

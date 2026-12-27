@@ -19,6 +19,7 @@ class MujocoTrajectoryExportTests(unittest.TestCase):
             model = self.write(root, "model.xml", """<mujoco><option timestep="0.002"/>
               <worldbody><body name="root" pos="0 0 1"><freejoint name="root_free"/>
                 <geom name="root_geom" type="sphere" size="0.1" mass="1"/>
+                <body name="child" pos="0.1 0 0"><geom type="sphere" size="0.05" mass="0.1"/></body>
               </body></worldbody><keyframe><key name="init" qpos="0 0 1 1 0 0 0"/></keyframe>
             </mujoco>""")
             result = export_mujoco_trajectory(model, steps=5, frame_stride=2)
@@ -26,7 +27,14 @@ class MujocoTrajectoryExportTests(unittest.TestCase):
             self.assertEqual(result["initialization"]["method"], "first_keyframe")
             self.assertEqual(result["joint_layout"][0]["name"], "root_free")
             self.assertEqual(result["frames"][0]["qpos"][2], 1)
-            self.assertEqual(len(result["frames"][0]["body_world_poses"]), 2)
+            self.assertEqual(len(result["frames"][0]["body_world_poses"]), 3)
+            child_layout = next(body for body in result["body_layout"] if body["name"] == "child")
+            self.assertEqual(child_layout["parent_name"], "root")
+            self.assertEqual(child_layout["joint_names"], [])
+            child_local = next(body for body in result["frames"][0]["body_local_poses"] if body["name"] == "child")
+            self.assertAlmostEqual(child_local["position_m"][0], 0.1, places=7)
+            self.assertAlmostEqual(child_local["position_m"][1], 0.0, places=7)
+            self.assertAlmostEqual(child_local["position_m"][2], 0.0, places=7)
             self.assertEqual(result["control_source"], "zero_control_default")
             self.assertEqual(result["mapping_status"], "not_mapped_to_mhr")
             self.assertEqual(result["frames"][-1]["time_seconds"], 0.01)
