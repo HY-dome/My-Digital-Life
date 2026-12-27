@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import type { MhrPoseParameter } from "./mhr-pose-influence";
 import type { RigSkeleton } from "./rig-retargeter";
-import { solveMhrPoseParametersFromRigPose } from "./mhr-pose-inverse-solver";
+import { measureMhrPoseRoundTrip, solveMhrPoseParametersFromRigPose } from "./mhr-pose-inverse-solver";
 
 function rig(): RigSkeleton {
   return {
@@ -132,5 +132,34 @@ describe("solveMhrPoseParametersFromRigPose", () => {
       parameters: parameters(), targetRest: rest, targetCurrent: current,
       baseline: [2, ...Array(203).fill(0)]
     })).toThrow(/outside its asset-declared range/);
+  });
+
+  it("measures a returned MHR global skeleton against the retargeted local pose", () => {
+    const target = rig();
+    const globalPositions: Array<[number, number, number]> = [];
+    const globalJoints = target.joints.map((joint, index) => {
+      const parentPosition = joint.parentIndex < 0 ? [0, 0, 0] as [number, number, number] : globalPositions[joint.parentIndex];
+      const position = [
+        parentPosition[0] + joint.position[0],
+        parentPosition[1] + joint.position[1],
+        parentPosition[2] + joint.position[2]
+      ] as [number, number, number];
+      globalPositions[index] = position;
+      return {
+        index, name: joint.name, parent_index: joint.parentIndex,
+        global_position_m: position,
+        global_rotation_xyzw: [...joint.quaternion] as [number, number, number, number],
+        global_scale: joint.scale[0]
+      };
+    });
+    const metrics = measureMhrPoseRoundTrip(target, {
+      space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
+      scale_semantics: "uniform_multiplicative", joint_count: 127, joints: globalJoints
+    });
+    expect(metrics.joint_count).toBe(127);
+    expect(metrics.position_rms_m).toBeLessThan(1e-8);
+    expect(metrics.position_max_m).toBeLessThan(1e-8);
+    expect(metrics.rotation_max_degrees).toBeLessThan(1e-6);
+    expect(metrics.verification).toBe("measured_from_mhr_deform_response");
   });
 });
