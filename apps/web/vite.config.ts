@@ -12,7 +12,8 @@ export default defineConfig({
     proxy: {
       "/api": "http://localhost:8000",
       "/health": "http://localhost:8000",
-      "/mhr": {
+      // 只代理 MHR API 路径，避免误匹配 /mhr-preview.html 等本地页面。
+      "/mhr/": {
         target: "http://127.0.0.1:8892",
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/mhr/, "")
