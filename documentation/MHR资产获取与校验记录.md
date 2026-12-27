@@ -96,15 +96,15 @@ MHR 维护者在 2026-06-10 对 Issue #62 的回复明确表示模型资产也�
 
 | 验收项 | 状态 |
 |---|---|
-| 固定 MHR 版本和不可变提交 | <badge color="success">已完成</badge> |
-| 官方 LOD 1 发行制品及 digest 记录 | <badge color="success">已完成</badge> |
-| 上游模型资产许可澄清 | <badge color="success">已核对</badge> |
-| 本地下载与解压 | <badge color="warning">未完成</badge> |
-| 本地三个资产文件 SHA-256 | <badge color="warning">未完成</badge> |
-| 中性姿态真实推理 | <badge color="warning">未完成</badge> |
-| 浏览器真实人体网格显示 | <badge color="warning">未完成</badge> |
-| 官方 Viewer 对照及人工视觉验收 | <badge color="warning">未完成</badge> |
-| 解剖学映射验收 | <badge color="warning">未完成</badge> |
+| 固定 MHR 版本和不可变提交 | 已完成 |
+| 官方 LOD 1 发行制品及 digest 记录 | 已完成 |
+| 上游模型资产许可澄清 | 已核对 |
+| 本地下载与解压 | 未完成 |
+| 本地三个资产文件 SHA-256 | 未完成 |
+| 中性姿态真实推理 | 未完成 |
+| 浏览器真实人体网格显示 | 未完成 |
+| 官方 Viewer 对照及人工视觉验收 | 未完成 |
+| 解剖学映射验收 | 未完成 |
 
 仓库 CI 的临时 MHR 模拟服务只验证 Nginx 同源代理和 Docker 网络转发，不能替代以上任何真实资产验收。
 
