@@ -409,20 +409,7 @@ def screen_nonincident_triangle_aabb_overlaps(
     }
 
 
-def classify_point_against_surface_components(
-    surface: TriangleMeshSurface,
-    point_m,
-    *,
-    boundary_tolerance_m: float = 1e-8,
-    max_pair_checks: int = 2_000_000,
-) -> dict:
-    """在拓扑与自交审计通过后，按连通分量计算点的广义绕数。
-
-    本函数只返回逐分量分类，不推断多个分量的并集、空腔或组织包含关系。
-    对边界附近点、绕数数值不稳定点、审计未通过的网格均拒绝给出内外结论。
-    """
-    from app.ai.surface_collision import closest_point_on_surface
-
+def _validate_point_classifier(surface, boundary_tolerance_m: float) -> None:
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
     if (
@@ -433,31 +420,130 @@ def classify_point_against_surface_components(
     ):
         raise SurfaceGeometryError("boundary_tolerance_m must be finite and between 0 and 1e-2")
 
-    # Eligibility must be established before any point result, including
-    # boundary. Otherwise a point on an open or self-intersecting mesh could
-    # be reported as a valid boundary classification.
+
+def _audit_surface_for_point_classification(surface, max_pair_checks: int):
     topology = audit_closed_oriented_manifold(surface)
     if not topology["passes_closed_oriented_manifold_check"]:
-        return {
-            "status": "ineligible",
-            "classification": "indeterminate",
-            "reason": "closed_oriented_manifold_audit_failed",
-            "topology_audit": topology,
-            "component_results": [],
-        }
-
+        return topology, None, "closed_oriented_manifold_audit_failed"
     intersections = audit_triangle_pair_intersections(
         surface, max_pair_checks=max_pair_checks
     )
     if intersections["status"] != "no_intersections_detected_within_checked_scope":
+        return topology, intersections, "self_intersection_audit_not_passed"
+    return topology, intersections, None
+
+
+def classify_point_against_surface_components(
+    surface: TriangleMeshSurface,
+    point_m,
+    *,
+    boundary_tolerance_m: float = 1e-8,
+    max_pair_checks: int = 2_000_000,
+) -> dict:
+    """在拓扑与自交审计通过后，按连通分量计算点的广义绕数。"""
+    _validate_point_classifier(surface, boundary_tolerance_m)
+    topology, intersections, reason = _audit_surface_for_point_classification(
+        surface, max_pair_checks
+    )
+    if reason == "closed_oriented_manifold_audit_failed":
         return {
             "status": "ineligible",
             "classification": "indeterminate",
-            "reason": "self_intersection_audit_not_passed",
+            "reason": reason,
+            "topology_audit": topology,
+            "component_results": [],
+        }
+    if reason:
+        return {
+            "status": "ineligible",
+            "classification": "indeterminate",
+            "reason": reason,
             "topology_audit": topology,
             "intersection_audit": intersections,
             "component_results": [],
         }
+    return _classify_point_against_surface_components_with_audits(
+        surface,
+        point_m,
+        boundary_tolerance_m=boundary_tolerance_m,
+        topology=topology,
+        intersections=intersections,
+    )
+
+
+def classify_points_against_surface_components(
+    surface: TriangleMeshSurface,
+    points_m,
+    *,
+    boundary_tolerance_m: float = 1e-8,
+    max_pair_checks: int = 2_000_000,
+) -> dict:
+    """对多个点复用一次网格拓扑与自交预审计，逐点计算广义绕数。"""
+    _validate_point_classifier(surface, boundary_tolerance_m)
+    if not isinstance(points_m, (list, tuple)) or not 1 <= len(points_m) <= 34:
+        raise SurfaceGeometryError("points_m must contain 1 to 34 points")
+    topology, intersections, reason = _audit_surface_for_point_classification(
+        surface, max_pair_checks
+    )
+    if reason:
+        ineligible_results = [
+            {
+                "status": "ineligible",
+                "classification": "indeterminate",
+                "reason": reason,
+                "topology_audit": topology,
+                "intersection_audit": intersections,
+                "component_results": [],
+            }
+            for _ in points_m
+        ]
+        return {
+            "status": "ineligible",
+            "reason": reason,
+            "point_results": ineligible_results,
+            "topology_audit": topology,
+            "intersection_audit": intersections,
+            "audit_reused_for_all_points": True,
+        }
+
+    results = [
+        _classify_point_against_surface_components_with_audits(
+            surface,
+            point,
+            boundary_tolerance_m=boundary_tolerance_m,
+            topology=topology,
+            intersections=intersections,
+        )
+        for point in points_m
+    ]
+    return {
+        "status": "classified" if all(
+            item["status"] in ("classified_per_component", "boundary")
+            for item in results
+        ) else "indeterminate",
+        "point_results": results,
+        "topology_audit": {
+            "status": topology["status"],
+            "passes_closed_oriented_manifold_check": True,
+        },
+        "intersection_audit": {
+            "status": intersections["status"],
+            "self_intersection_status": intersections["self_intersection_status"],
+        },
+        "audit_reused_for_all_points": True,
+    }
+
+
+def _classify_point_against_surface_components_with_audits(
+    surface: TriangleMeshSurface,
+    point_m,
+    *,
+    boundary_tolerance_m: float,
+    topology: dict,
+    intersections: dict,
+) -> dict:
+    """使用同一网格预审计结果完成单点绕数分类。"""
+    from app.ai.surface_collision import closest_point_on_surface
 
     nearest = closest_point_on_surface(surface, point_m)
     if nearest["distance_m"] <= boundary_tolerance_m:
