@@ -52,6 +52,17 @@ describe("sandbox whole-body posture stability",()=>{
     expect(result.stability).toBe("insufficient_support_geometry");
     expect(result.stability_margin_m).toBeNull();
   });
+  it("keeps support geometry classification consistent across small and large model scales",()=>{
+    for(const scale of [1e-6,1,1e3]){
+      const scaledFrames=frames.map(frame=>({...frame,position:{x:frame.position.x*scale,y:frame.position.y*scale,z:frame.position.z*scale}}));
+      const scaledMasses=masses.map(item=>({...item,center_of_mass_local_m:{x:item.center_of_mass_local_m.x*scale,y:item.center_of_mass_local_m.y*scale,z:item.center_of_mass_local_m.z*scale}}));
+      const scaledSupports=supports.map(item=>({...item,point_world_m:{x:item.point_world_m.x*scale,y:item.point_world_m.y*scale,z:item.point_world_m.z*scale}}));
+      const result=evaluateHumanPostureStability({...base,segment_frames:scaledFrames,mass_properties:scaledMasses,support_points:scaledSupports,
+        ground_point_world_m:{x:0,y:0,z:0}});
+      expect(result.stability).toBe("inside_support_polygon");
+      expect(result.stability_margin_m).toBeCloseTo(0.2*scale,Math.max(0,Math.floor(-Math.log10(scale))+7));
+    }
+  });
   it("rejects missing mass frames, invalid mass and gravity parallel to the ground",()=>{
     expect(()=>evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],segment_id:"missing"}]})).toThrow(/未知骨骼段/);
     expect(()=>evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],mass_kg:0}]})).toThrow(/质量必须/);
