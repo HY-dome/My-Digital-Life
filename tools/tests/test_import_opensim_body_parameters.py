@@ -222,6 +222,24 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertFalse(result["frame_offsets_applied"])
         self.assertFalse(result["reverse_applied"])
 
+    def test_spatial_transform_rotation_uses_ordered_noncommuting_axis_product(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0],
+                   [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        values = [math.pi / 2.0, math.pi / 2.0, 0.0, 0.0, 0.0, 0.0]
+        result = compose_opensim_spatial_transform({"axes": [
+            {"axis_name": name, "axis_vector": vector, "scalar_value": value}
+            for name, vector, value in zip(names, vectors, values)
+        ]})
+        expected = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+        for row in range(3):
+            for column in range(3):
+                self.assertAlmostEqual(
+                    result["rotation_matrix_3x3"][row][column],
+                    expected[row][column], places=12,
+                )
+
     def test_spatial_transform_composition_rejects_wrong_order_and_invalid_axes(self):
         names = ["rotation1", "rotation2", "rotation3",
                  "translation1", "translation2", "translation3"]
