@@ -144,3 +144,5 @@ python tools\export_glb_rig_reference.py --input apps\web\public\assets\human\hu
 4. 主界面尚未调用该适配器，也没有把连续轨迹控制器接入视口；因此它是新增的可测试桥接基础，不是已完成的产品动作链。
 
 接下来优先使用 MHR 原生 rig 完成模拟骨架适配和单帧 round-trip，不等待外部 GLB；同时并行建立经过来源标注的关节/刚体/肌肉参数配置。若未来需要更换人体模型，再单独走 GLB 源骨架与跨模型映射审核流程。
+
+另外，适配器已补充 `mhrGlobalSkeletonToRigSkeleton` 与 `createMhrNativeSimulationSkeletonFromGlobal`：可直接消费 MHR runtime 的全局骨架响应，调用既有 global→local 变换，再转换成模拟器骨架。这样后续主界面可以从 MHR 视口发布的骨架帧构建同坐标系的本地 rig，不必依赖手工复制本机导出 JSON。该转换仍要求真实 MHR skeleton 满足 127 关节契约，并拒绝动力学骨架当前无法表达的非单位缩放。
