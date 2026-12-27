@@ -48,6 +48,39 @@ def test_rejects_invalid_anchors_and_vertex_budget():
         )
 
 
+
+def test_continuous_face_corridor_optimizes_crossing_inside_shared_edge():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        [[0, 1, 2], [1, 3, 2]],
+    )
+    bvh = build_triangle_mesh_bvh(surface)
+    from app.ai.tendon_wrap_path import build_tendon_surface_corridor_candidate
+    report = build_tendon_surface_corridor_candidate(
+        [0.1, 0.1, 0], [0.9, 0.9, 0], bvh, [0, 1]
+    )
+    assert report["status"] == "continuous_face_corridor_candidate"
+    assert report["face_corridor"] == [0, 1]
+    assert len(report["path_points_m"]) == 3
+    crossing = report["path_points_m"][1]
+    assert crossing[0] + crossing[1] == pytest.approx(1.0)
+    assert report["path_length_m"] == pytest.approx(2 ** 0.5 * 0.8, abs=1e-7)
+    assert any("不保证全局最短测地线" in item for item in report["limitations"])
+
+
+def test_continuous_face_corridor_rejects_non_adjacent_faces_and_outside_endpoint():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 1, 0]],
+        [[0, 1, 2], [1, 3, 2], [3, 4, 2]],
+    )
+    bvh = build_triangle_mesh_bvh(surface)
+    from app.ai.tendon_wrap_path import build_tendon_surface_corridor_candidate
+    with pytest.raises(TendonWrapPathError, match="共享且仅共享"):
+        build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [1.8, 0.8, 0], bvh, [0, 2])
+    with pytest.raises(TendonWrapPathError, match="不在走廊端部"):
+        build_tendon_surface_corridor_candidate([0.9, 0.9, 0], [0.9, 0.9, 0.1], bvh, [0, 1])
+
+
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
     assert classify_tendon_contact_transition(None, None)["status"] == "contact_inactive"
     assert classify_tendon_contact_transition(None, [0, 0, 0])["status"] == "contact_engaged_candidate"

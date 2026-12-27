@@ -2,7 +2,7 @@
 from __future__ import annotations
 import heapq, math
 from app.ai.surface_bvh import closest_point_on_bvh, segment_bvh_intersection
-from app.ai.surface_collision import SurfaceGeometryError, _vec3
+from app.ai.surface_collision import SurfaceGeometryError, _triangle_barycentric, _vec3
 
 
 class TendonWrapPathError(ValueError):
@@ -109,6 +109,133 @@ def build_tendon_wrap_candidate(start_anchor_m, end_anchor_m, bone_bvh, *, proje
             "未求解接触切线、光滑曲率、摩擦、张力平衡、肌腱横截面或组织变形。",
             "最近点投影不代表真实解剖学包裹点；未证明肌腱实体连续无穿透。",
             "网格必须来自独立验证的米制骨骼资产；本函数不判断解剖真实性。",
+        ],
+    }
+
+
+
+def build_tendon_surface_corridor_candidate(
+    start_point_m, end_point_m, bone_bvh, face_corridor, *,
+    maximum_sweeps=32, optimization_tolerance_m=1e-10,
+):
+    """在调用方指定的相邻三角面走廊内优化连续折线路径。
+
+    每个跨面点被限制在相邻三角形的公共边上；每段路径位于对应
+    三角形平面内。该方法只优化给定走廊，不搜索全局最短面序列。
+    """
+    from app.ai.surface_bvh import TriangleMeshBVH
+    if not isinstance(bone_bvh, TriangleMeshBVH):
+        raise TendonWrapPathError("bone_bvh 必须是经过校验的 TriangleMeshBVH")
+    if not isinstance(face_corridor, (list, tuple)) or not 1 <= len(face_corridor) <= 512:
+        raise TendonWrapPathError("face_corridor 必须包含 1 到 512 个三角面索引")
+    if any(isinstance(i, bool) or not isinstance(i, int) for i in face_corridor):
+        raise TendonWrapPathError("face_corridor 只能包含整数面索引")
+    if len(set(face_corridor)) != len(face_corridor):
+        raise TendonWrapPathError("face_corridor 不得重复面索引")
+    faces = bone_bvh.surface.triangles
+    if any(i < 0 or i >= len(faces) for i in face_corridor):
+        raise TendonWrapPathError("face_corridor 包含越界面索引")
+    if isinstance(maximum_sweeps, bool) or not isinstance(maximum_sweeps, int) or not 1 <= maximum_sweeps <= 256:
+        raise TendonWrapPathError("maximum_sweeps 必须在 1 到 256 之间")
+    if isinstance(optimization_tolerance_m, bool) or not isinstance(optimization_tolerance_m, (int, float)):
+        raise TendonWrapPathError("optimization_tolerance_m 必须是有限正数")
+    tol = float(optimization_tolerance_m)
+    if not math.isfinite(tol) or not 1e-12 <= tol <= 1e-5:
+        raise TendonWrapPathError("optimization_tolerance_m 必须在 1e-12 到 1e-5 米之间")
+    try:
+        start = _vec3(start_point_m, "start_point_m")
+        end = _vec3(end_point_m, "end_point_m")
+    except SurfaceGeometryError as exc:
+        raise TendonWrapPathError(str(exc)) from exc
+    if _distance(start, end) <= 1e-12:
+        raise TendonWrapPathError("连续走廊路径两端必须不同")
+
+    surface = bone_bvh.surface
+    for point, face_index, label in (
+        (start, face_corridor[0], "start_point_m"),
+        (end, face_corridor[-1], "end_point_m"),
+    ):
+        face = faces[face_index]
+        a, b, c = (surface.vertices_m[v] for v in face)
+        bary = _triangle_barycentric(point, a, b, c)
+        if bary is None or min(bary) < -1e-8 or max(bary) > 1.0 + 1e-8:
+            raise TendonWrapPathError(f"{label} 不在走廊端部三角面内")
+
+    edges = []
+    for left_index, right_index in zip(face_corridor, face_corridor[1:]):
+        shared = sorted(set(faces[left_index]).intersection(faces[right_index]))
+        if len(shared) != 2:
+            raise TendonWrapPathError("face_corridor 中相邻三角面必须共享且仅共享一条边")
+        a, b = (surface.vertices_m[v] for v in shared)
+        if _distance(a, b) <= 1e-12:
+            raise TendonWrapPathError("走廊公共边长度无效")
+        edges.append((a, b))
+
+    def point_at(edge, parameter):
+        a, b = edge
+        return tuple(a[k] + parameter * (b[k] - a[k]) for k in range(3))
+
+    parameters = [0.5] * len(edges)
+
+    def points_for(values):
+        return [start] + [point_at(edge, value) for edge, value in zip(edges, values)] + [end]
+
+    def length_for(values):
+        points = points_for(values)
+        return sum(_distance(points[i], points[i + 1]) for i in range(len(points) - 1))
+
+    # 坐标下降；每个参数的一维目标为两段欧氏距离之和，使用黄金分割
+    # 在闭区间 [0,1] 上求该坐标的确定性近似最小值。
+    golden = (math.sqrt(5.0) - 1.0) / 2.0
+    for _ in range(maximum_sweeps):
+        previous_length = length_for(parameters)
+        for index in range(len(parameters)):
+            low, high = 0.0, 1.0
+            x1 = high - golden * (high - low)
+            x2 = low + golden * (high - low)
+            candidate = parameters[:]
+            candidate[index] = x1
+            f1 = length_for(candidate)
+            candidate[index] = x2
+            f2 = length_for(candidate)
+            for _iteration in range(64):
+                if f1 <= f2:
+                    high, x2, f2 = x2, x1, f1
+                    x1 = high - golden * (high - low)
+                    candidate[index] = x1
+                    f1 = length_for(candidate)
+                else:
+                    low, x1, f1 = x1, x2, f2
+                    x2 = low + golden * (high - low)
+                    candidate[index] = x2
+                    f2 = length_for(candidate)
+            parameters[index] = (low + high) * 0.5
+        current_length = length_for(parameters)
+        if previous_length - current_length <= tol:
+            break
+
+    path_points = points_for(parameters)
+    # 每段必须位于其对应的凸三角形内；公共边交点由参数化构造保证。
+    for segment_index, face_index in enumerate(face_corridor):
+        face = faces[face_index]
+        a, b, c = (surface.vertices_m[v] for v in face)
+        for point in (path_points[segment_index], path_points[segment_index + 1]):
+            bary = _triangle_barycentric(point, a, b, c)
+            if bary is None or min(bary) < -1e-8 or max(bary) > 1.0 + 1e-8:
+                raise TendonWrapPathError("优化路径离开指定三角面走廊")
+    length = length_for(parameters)
+    return {
+        "status": "continuous_face_corridor_candidate",
+        "path_points_m": [list(point) for point in path_points],
+        "face_corridor": list(face_corridor),
+        "edge_crossing_parameters": list(parameters),
+        "path_length_m": length,
+        "optimization": "fixed_corridor_coordinate_descent_with_golden_section",
+        "limitations": [
+            "路径在指定三角面走廊内连续，并由各面内直线段组成；只得到该走廊内的局部优化候选。",
+            "未搜索其他面走廊，因此不保证全局最短测地线。",
+            "未求解肌腱有限横截面、接触压力、摩擦、张力平衡、材料坐标滑移或组织变形。",
+            "端点和网格必须来自独立验证的米制骨骼资产；本函数不判断解剖真实性。",
         ],
     }
 
