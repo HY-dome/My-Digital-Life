@@ -687,7 +687,10 @@ def compose_opensim_native_joint_motion(
     coordinate_values: dict[str, float],
 ) -> dict[str, Any]:
     """Compose the explicitly supported native OpenSim Weld/Pin/Slider mobilizers."""
-    expected_count = {"WeldJoint": 0, "PinJoint": 1, "SliderJoint": 1}
+    expected_count = {
+        "WeldJoint": 0, "PinJoint": 1, "SliderJoint": 1,
+        "BallJoint": 3, "FreeJoint": 6,
+    }
     if joint_type not in expected_count:
         raise ValueError(f"原生 Joint 类型 {joint_type} 尚未实现独立运动学求解")
     if len(coordinates) != expected_count[joint_type]:
@@ -702,6 +705,59 @@ def compose_opensim_native_joint_motion(
             "transform_convention": "X_FM",
             "execution": "native_weld_joint_identity",
             "coordinate_values": {},
+        }
+
+    if joint_type in ("BallJoint", "FreeJoint"):
+        rotation_count = 3
+        expected_motion = (
+            ["rotational"] * 3
+            if joint_type == "BallJoint"
+            else ["rotational"] * 3 + ["translational"] * 3
+        )
+        values: list[float] = []
+        names: list[str] = []
+        for index, coordinate in enumerate(coordinates):
+            name = coordinate.get("name")
+            if not name or name not in coordinate_values:
+                raise ValueError(
+                    f"{joint_type} 缺少显式 Coordinate 状态：{name or '<unnamed>'}"
+                )
+            if coordinate.get("motion_type_effective") != expected_motion[index]:
+                raise ValueError(
+                    f"{joint_type} Coordinate {name} 必须为 {expected_motion[index]}"
+                )
+            value = float(coordinate_values[name])
+            if not math.isfinite(value):
+                raise ValueError(f"{joint_type} Coordinate {name} 必须是有限数值")
+            names.append(name)
+            values.append(value)
+
+        rotation = [[1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [0.0, 0.0, 1.0]]
+        for axis, angle in zip(
+            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            values[:rotation_count],
+        ):
+            rotation = _multiply_rotation_matrices(
+                rotation, _axis_angle_rotation(list(axis), angle)
+            )
+        translation = (
+            values[3:6] if joint_type == "FreeJoint" else [0.0, 0.0, 0.0]
+        )
+        matrix = [
+            [*rotation[0], translation[0]],
+            [*rotation[1], translation[1]],
+            [*rotation[2], translation[2]],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        return {
+            "homogeneous_matrix_4x4": matrix,
+            "transform_convention": "X_FM",
+            "execution": f"native_{joint_type.lower()}_mobilizer",
+            "coordinate_values": dict(zip(names, values)),
+            "rotation_sequence": "body_fixed_XYZ",
+            "translation_sequence": "parent_frame_XYZ",
         }
 
     coordinate = coordinates[0]
