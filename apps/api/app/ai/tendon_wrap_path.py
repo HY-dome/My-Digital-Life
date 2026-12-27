@@ -521,6 +521,75 @@ def track_tendon_surface_material_point(
 
 
 
+
+def compute_tendon_bone_relative_contact_motion(
+    reference_bone_triangle_m, current_bone_triangle_m,
+    bone_material_barycentric_coordinates,
+    reference_tendon_contact_m, current_tendon_contact_m, *,
+    degeneracy_tolerance_m=1e-12,
+):
+    """计算肌腱接触点相对骨面材料点的运动，并分解切向/法向分量。
+
+    这只是运动学差值。它不判断接触是否真实成立，也不计算摩擦力或接触压力。
+    """
+    bone_track = track_tendon_surface_material_point(
+        reference_bone_triangle_m, current_bone_triangle_m,
+        bone_material_barycentric_coordinates,
+        degeneracy_tolerance_m=degeneracy_tolerance_m,
+    )
+    try:
+        tendon_reference = _vec3(reference_tendon_contact_m, "reference_tendon_contact_m")
+        tendon_current = _vec3(current_tendon_contact_m, "current_tendon_contact_m")
+    except SurfaceGeometryError as exc:
+        raise TendonWrapPathError(str(exc)) from exc
+
+    reference_vertices = tuple(_vec3(point, "reference_bone_triangle_vertex") for point in reference_bone_triangle_m)
+    current_vertices = tuple(_vec3(point, "current_bone_triangle_vertex") for point in current_bone_triangle_m)
+    def unit_normal(vertices):
+        u = tuple(vertices[1][i] - vertices[0][i] for i in range(3))
+        v = tuple(vertices[2][i] - vertices[0][i] for i in range(3))
+        cross = (
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        )
+        magnitude = math.sqrt(sum(value * value for value in cross))
+        if magnitude <= float(degeneracy_tolerance_m):
+            raise TendonWrapPathError("骨面三角形退化，不能建立接触法向")
+        return tuple(value / magnitude for value in cross)
+    reference_normal = unit_normal(reference_vertices)
+    current_normal = unit_normal(current_vertices)
+    reference_relative = tuple(tendon_reference[i] - bone_track["reference_point_m"][i] for i in range(3))
+    current_relative = tuple(tendon_current[i] - bone_track["current_point_m"][i] for i in range(3))
+    relative_change = tuple(current_relative[i] - reference_relative[i] for i in range(3))
+    normal_component = sum(relative_change[i] * current_normal[i] for i in range(3))
+    tangential = tuple(relative_change[i] - normal_component * current_normal[i] for i in range(3))
+    reference_gap = sum(reference_relative[i] * reference_normal[i] for i in range(3))
+    current_gap = sum(current_relative[i] * current_normal[i] for i in range(3))
+    return {
+        "status": "relative_contact_kinematics_candidate",
+        "bone_material_point": bone_track,
+        "reference_relative_separation_m": list(reference_relative),
+        "current_relative_separation_m": list(current_relative),
+        "relative_displacement_m": list(relative_change),
+        "relative_displacement_length_m": math.sqrt(sum(value * value for value in relative_change)),
+        "tangential_relative_displacement_m": list(tangential),
+        "tangential_relative_displacement_length_m": math.sqrt(sum(value * value for value in tangential)),
+        "normal_relative_displacement_m": normal_component,
+        "reference_signed_normal_gap_m": reference_gap,
+        "current_signed_normal_gap_m": current_gap,
+        "current_surface_normal": list(current_normal),
+        "limitations": [
+            "假设参考和当前三角面顶点身份及顺序一致，且重心坐标追踪同一骨面材料点。",
+            "法向由当前离散三角面计算；网格法向噪声和三角面翻转会影响分解结果。",
+            "相对切向位移只是滑移运动学候选，不证明接触成立或发生了真实摩擦滑动。",
+            "法向间隙是有符号点间距，不包含肌腱半径、软组织厚度、穿透检测或接触压力。",
+            "未求解摩擦、张力平衡、接触互补条件或组织变形。",
+        ],
+    }
+
+
+
 def classify_tendon_contact_transition(previous_contact_m, current_contact_m, *, movement_tolerance_m=1e-4):
     """按世界坐标接触点位移给出状态候选，不证明材料滑移。"""
     if isinstance(movement_tolerance_m, bool) or not isinstance(movement_tolerance_m, (int, float)):

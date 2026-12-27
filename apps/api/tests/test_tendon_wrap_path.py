@@ -233,6 +233,45 @@ def test_material_point_tracker_rejects_invalid_barycentric_coordinates_and_dege
         )
 
 
+
+def test_relative_contact_motion_removes_rigid_bone_translation():
+    from app.ai.tendon_wrap_path import compute_tendon_bone_relative_contact_motion
+    report = compute_tendon_bone_relative_contact_motion(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 0, 2], [1, 0, 2], [0, 1, 2]],
+        [0.2, 0.3, 0.5],
+        [0.3, 0.5, 0.1], [0.3, 0.5, 2.1],
+    )
+    assert report["status"] == "relative_contact_kinematics_candidate"
+    assert report["relative_displacement_m"] == pytest.approx([0, 0, 0])
+    assert report["tangential_relative_displacement_length_m"] == pytest.approx(0)
+    assert report["normal_relative_displacement_m"] == pytest.approx(0)
+
+
+def test_relative_contact_motion_separates_tangent_and_normal_components():
+    from app.ai.tendon_wrap_path import compute_tendon_bone_relative_contact_motion
+    triangle = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    report = compute_tendon_bone_relative_contact_motion(
+        triangle, triangle, [0.2, 0.3, 0.5],
+        [0.3, 0.5, 0.1], [0.5, 0.5, 0.3],
+    )
+    assert report["relative_displacement_m"] == pytest.approx([0.2, 0, 0.2])
+    assert report["tangential_relative_displacement_m"] == pytest.approx([0.2, 0, 0])
+    assert report["tangential_relative_displacement_length_m"] == pytest.approx(0.2)
+    assert report["normal_relative_displacement_m"] == pytest.approx(0.2)
+
+
+def test_relative_contact_motion_rejects_degenerate_current_bone_triangle():
+    from app.ai.tendon_wrap_path import compute_tendon_bone_relative_contact_motion
+    reference = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    degenerate = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
+    with pytest.raises(TendonWrapPathError, match="退化"):
+        compute_tendon_bone_relative_contact_motion(
+            reference, degenerate, [0.2, 0.3, 0.5],
+            [0.3, 0.5, 0], [0.3, 0.5, 0],
+        )
+
+
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():
     assert classify_tendon_contact_transition(None, None)["status"] == "contact_inactive"
     assert classify_tendon_contact_transition(None, [0, 0, 0])["status"] == "contact_engaged_candidate"
