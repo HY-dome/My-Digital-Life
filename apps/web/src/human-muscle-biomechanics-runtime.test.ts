@@ -31,8 +31,8 @@ describe("unified sandbox muscle biomechanics runtime",()=>{
   });
 
   it("uses an explicitly supplied discrete wrap candidate length in series elasticity and joint pose conditions",()=>{
-    const result=stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0.33}]});
-    expect(result.effective_musculotendon_lengths).toEqual([{muscle_id:"biceps",length_m:0.33,source:"discrete_mesh_edge_candidate"}]);
+    const result=stepHumanMuscleBiomechanics({...base,tendon_wrap_path_candidates:[{muscle_id:"biceps",status:"discrete_mesh_edge_candidate",path_length_m:0.316}]});
+    expect(result.effective_musculotendon_lengths).toEqual([{muscle_id:"biceps",length_m:0.316,source:"discrete_mesh_edge_candidate"}]);
     expect(result.muscle_system.series_elastic_solutions[0].tendon_length_m+result.muscle_system.series_elastic_solutions[0].fiber_length_m*result.muscle_system.series_elastic_solutions[0].pennation_projection).toBeCloseTo(0.33,8);
   });
   it("rejects unsupported, invalid, duplicate, and unknown wrap candidates",()=>{
