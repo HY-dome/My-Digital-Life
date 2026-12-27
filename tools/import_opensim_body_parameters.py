@@ -221,6 +221,22 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "orientation_raw": optional_text(frame, "orientation"),
             })
 
+        spatial_transform_axes = []
+        for axis in joint.iter():
+            if local_name(axis.tag) != "TransformAxis":
+                continue
+            function = direct_child(axis, "function")
+            spatial_transform_axes.append({
+                "name": axis.attrib.get("name"),
+                "coordinates_raw": optional_text(axis, "coordinates"),
+                "axis_raw": optional_text(axis, "axis"),
+                "function_xml": (
+                    ET.tostring(list(function)[0], encoding="unicode")
+                    if function is not None and len(function) > 0 else None
+                ),
+                "review_status": "candidate",
+            })
+
         coordinates = []
         for coordinate in joint.iter():
             if local_name(coordinate.tag) != "Coordinate":
@@ -228,7 +244,13 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             coordinates.append({
                 "name": coordinate.attrib.get("name"),
                 "default_value_raw": optional_text(coordinate, "default_value"),
+                "default_speed_value_raw": optional_text(coordinate, "default_speed_value"),
                 "range_raw": optional_text(coordinate, "range"),
+                "prescribed_function_xml": (
+                    ET.tostring(list(direct_child(coordinate, "prescribed_function"))[0], encoding="unicode")
+                    if direct_child(coordinate, "prescribed_function") is not None
+                    and len(direct_child(coordinate, "prescribed_function")) > 0 else None
+                ),
                 "clamped_raw": optional_text(coordinate, "clamped"),
                 "locked_raw": optional_text(coordinate, "locked"),
                 "unit_status": "unresolved_model_coordinate_unit",
@@ -241,6 +263,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
             "child_frame_socket": optional_text(joint, "socket_child_frame"),
             "frames": frames,
             "coordinates": coordinates,
+            "spatial_transform_axes": spatial_transform_axes,
             "review_status": "candidate",
             "anatomical_mapping": None,
         })
