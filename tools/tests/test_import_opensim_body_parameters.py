@@ -1922,7 +1922,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             "coordinates_raw": "q1 q2",
             "axis_raw": "0 0 1",
         }
-        with self.assertRaisesRegex(ValueError, "只能引用一个 Coordinate"):
+        with self.assertRaisesRegex(ValueError, "函数维度要求 1 个"):
             evaluate_transform_axis(axis, {"q1": 1.0, "q2": 2.0})
 
 
