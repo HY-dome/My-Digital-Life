@@ -33,6 +33,7 @@ class GlbRigReferenceTests(unittest.TestCase):
 
     def test_rejects_multiple_roots(self):
         document = gltf_document()
+        document["nodes"][2]["children"] = []
         document["skins"][0]["joints"] = [0, 3]
         with self.assertRaisesRegex(RuntimeError, "只有一个根"):
             extract_skin_rig(document)
@@ -51,8 +52,8 @@ class GlbRigReferenceTests(unittest.TestCase):
                 {"name": "root", "matrix": [
                     1, 0, 0, 0,
                     0, 1, 0, 0,
-                    0, 0, 1, 0,
-                    0, 0, 0.1, 1
+                    0, 0, 1, 0.1,
+                    0, 0, 0, 1
                 ]}
             ],
             "skins": [{"joints": [0]}],
