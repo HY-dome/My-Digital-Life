@@ -32,7 +32,7 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function validateResult(value: unknown): MhrPoseSensitivityResponse {
+function validateResult(value: unknown, expected: { parameterIndex: number; baselineValue: number; delta: number }): MhrPoseSensitivityResponse {
   if (!value || typeof value !== "object") {
     throw new Error("MHR pose sensitivity response must be an object");
   }
@@ -51,13 +51,26 @@ function validateResult(value: unknown): MhrPoseSensitivityResponse {
   }
   if (!finite(parameter.index) || !Number.isInteger(parameter.index) || (parameter.index as number) < 0 ||
       (parameter.index as number) > 203 || typeof parameter.name !== "string" ||
-      !parameter.name.trim() || (parameter.asset_min as number) > (parameter.asset_max as number)) {
+      !parameter.name.trim() || (parameter.asset_min as number) > (parameter.asset_max as number) ||
+      (parameter.baseline_value as number) < (parameter.asset_min as number) ||
+      (parameter.baseline_value as number) > (parameter.asset_max as number) ||
+      (parameter.perturbed_value as number) < (parameter.asset_min as number) ||
+      (parameter.perturbed_value as number) > (parameter.asset_max as number)) {
     throw new Error("MHR pose sensitivity parameter metadata is inconsistent");
+  }
+  const tolerance = Math.max(1e-7, Math.abs(expected.baselineValue) * 1e-6);
+  if (parameter.index !== expected.parameterIndex ||
+      Math.abs((parameter.baseline_value as number) - expected.baselineValue) > tolerance ||
+      Math.abs((parameter.delta as number) - expected.delta) > 1e-8 ||
+      Math.abs((parameter.perturbed_value as number) - (expected.baselineValue + expected.delta)) > tolerance) {
+    throw new Error("MHR pose sensitivity response does not match the requested parameter experiment");
   }
   if (!finite(response.changed_joint_count) || !Number.isInteger(response.changed_joint_count) || (response.changed_joint_count as number) < 0 ||
       !finite(response.vertex_count) || !Number.isInteger(response.vertex_count) || (response.vertex_count as number) < 1 ||
       !finite(response.vertex_displacement_rms_m) || (response.vertex_displacement_rms_m as number) < 0 ||
-      !finite(response.vertex_displacement_max_m) || (response.vertex_displacement_max_m as number) < 0) {
+      !finite(response.vertex_displacement_max_m) || (response.vertex_displacement_max_m as number) < 0 ||
+      (response.changed_joint_count as number) > 127 ||
+      (response.vertex_displacement_rms_m as number) > (response.vertex_displacement_max_m as number) + 1e-9) {
     throw new Error("MHR pose sensitivity response metrics are invalid");
   }
   return value as MhrPoseSensitivityResponse;
@@ -119,7 +132,11 @@ export class MhrPoseSensitivityClient {
       }
       const payload = await result.json();
       if (controller.signal.aborted) throw new DOMException("MHR pose sensitivity request aborted", "AbortError");
-      return validateResult(payload);
+      return validateResult(payload, {
+        parameterIndex,
+        baselineValue: baseline.model_parameters[parameterIndex],
+        delta
+      });
     } catch (error) {
       if (timedOut) throw new Error(`MHR pose sensitivity request timed out after ${this.timeoutMs} ms`);
       throw error;
