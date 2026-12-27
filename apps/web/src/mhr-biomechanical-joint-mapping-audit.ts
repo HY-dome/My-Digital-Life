@@ -1,0 +1,176 @@
+import type { RigSkeleton } from "./rig-retargeter";
+import type { SkeletonJointDefinition } from "./human-skeleton-hierarchy";
+
+export type MhrJointMappingEvidence = {
+  sourceName: string;
+  sourceVersion: string;
+  sourceLocator: string;
+  sourceSha256?: string;
+  method: string;
+  reviewedAt: string;
+  reviewer: string;
+  status: "unverified" | "verified";
+};
+
+export type MhrBiomechanicalJointMapping = {
+  sourceJointId: string;
+  targetMhrJointName: string;
+  axisLocal: { x: number; y: number; z: number };
+  minimumAngleRadians: number;
+  maximumAngleRadians: number;
+  coordinateFrame: "source_joint_local";
+  evidence: MhrJointMappingEvidence;
+  validationStatus: "pending" | "passed" | "failed";
+  validationNotes?: string[];
+};
+
+export type MhrJointMappingIssue = {
+  code: string;
+  mappingIndex?: number;
+  message: string;
+};
+
+export type MhrJointMappingAudit = {
+  status: "ready" | "incomplete" | "invalid";
+  sourceJointCount: number;
+  targetJointCount: number;
+  mappingCount: number;
+  verifiedMappingCount: number;
+  mappings: MhrBiomechanicalJointMapping[];
+  issues: MhrJointMappingIssue[];
+  execution: "not_executed";
+};
+
+const finite = (value: number): boolean => Number.isFinite(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * Audit an explicitly authored biomechanical-to-MHR mapping manifest.
+ * No joint correspondence, axis, limit, or coordinate basis is inferred.
+ * A mapping is eligible only when its provenance is verified and its
+ * independent validation status is passed.
+ */
+export function auditMhrBiomechanicalJointMappings(input: {
+  sourceSkeleton: SkeletonJointDefinition[];
+  targetMhrRig: RigSkeleton;
+  mappings: MhrBiomechanicalJointMapping[];
+}): MhrJointMappingAudit {
+  const issues: MhrJointMappingIssue[] = [];
+  const add = (code: string, message: string, mappingIndex?: number) =>
+    issues.push({ code, message, ...(mappingIndex === undefined ? {} : { mappingIndex }) });
+
+  if (!Array.isArray(input?.sourceSkeleton) || input.sourceSkeleton.length === 0) {
+    add("SOURCE_SKELETON_EMPTY", "源生物力学骨架为空或无效");
+  }
+  if (!Array.isArray(input?.targetMhrRig?.joints) || input.targetMhrRig.joints.length !== 127) {
+    add("MHR_RIG_INVALID", "目标必须是经过审核的 127 关节 MHR 原生骨架");
+  }
+  if (!Array.isArray(input?.mappings)) {
+    add("MAPPINGS_INVALID", "映射清单必须是数组");
+  }
+
+  const sourceById = new Map<string, SkeletonJointDefinition>();
+  for (const [index, joint] of (Array.isArray(input?.sourceSkeleton) ? input.sourceSkeleton : []).entries()) {
+    if (!joint || typeof joint.joint_id !== "string" || !joint.joint_id.trim() || sourceById.has(joint.joint_id)) {
+      add("SOURCE_JOINT_ID_INVALID", `源骨架第 ${index} 项关节标识为空或重复`);
+      continue;
+    }
+    sourceById.set(joint.joint_id, joint);
+  }
+
+  const targetNames = new Set<string>();
+  const targetParentByName = new Map<string, string | null>();
+  for (const [index, joint] of (input?.targetMhrRig?.joints ?? []).entries()) {
+    if (!joint || typeof joint.name !== "string" || !joint.name.trim() || targetNames.has(joint.name)) {
+      add("TARGET_JOINT_INVALID", `MHR 目标骨架第 ${index} 项关节名称为空或重复`);
+      continue;
+    }
+    targetNames.add(joint.name);
+    targetParentByName.set(joint.name, joint.parentIndex === -1
+      ? null
+      : input.targetMhrRig.joints[joint.parentIndex]?.name ?? "__invalid_parent__");
+  }
+
+  const sourceUsed = new Set<string>();
+  const targetUsed = new Set<string>();
+  const mappings = Array.isArray(input?.mappings) ? input.mappings : [];
+  let verifiedMappingCount = 0;
+
+  for (const [index, mapping] of mappings.entries()) {
+    if (!isRecord(mapping)) {
+      add("MAPPING_ENTRY_INVALID", "映射条目必须是对象", index);
+      continue;
+    }
+    const sourceId = mapping.sourceJointId;
+    const targetName = mapping.targetMhrJointName;
+    if (typeof sourceId !== "string" || !sourceById.has(sourceId)) {
+      add("SOURCE_JOINT_NOT_FOUND", "源关节不存在于指定的生物力学骨架", index);
+    } else if (sourceUsed.has(sourceId)) {
+      add("SOURCE_JOINT_DUPLICATED", "同一源关节不能被重复映射", index);
+    } else {
+      sourceUsed.add(sourceId);
+    }
+
+    if (typeof targetName !== "string" || !targetNames.has(targetName)) {
+      add("TARGET_JOINT_NOT_FOUND", "目标关节不存在于审核过的 MHR 原生骨架", index);
+    } else if (targetUsed.has(targetName)) {
+      add("TARGET_JOINT_DUPLICATED", "同一 MHR 目标关节不能被多个执行映射占用", index);
+    } else {
+      targetUsed.add(targetName);
+    }
+
+    const axis = mapping.axisLocal as Record<string, unknown> | undefined;
+    const axisValues = axis ? [axis.x, axis.y, axis.z] : [];
+    const axisLength = axisValues.every(value => typeof value === "number" && finite(value))
+      ? Math.hypot(...axisValues as number[])
+      : 0;
+    if (!axis || axisValues.some(value => typeof value !== "number" || !finite(value)) ||
+        axisLength < 1e-8 || Math.abs(axisLength - 1) > 1e-3) {
+      add("AXIS_INVALID", "局部旋转轴必须是有限且已归一化的非零向量", index);
+    }
+    if (typeof mapping.minimumAngleRadians !== "number" ||
+        typeof mapping.maximumAngleRadians !== "number" ||
+        !finite(mapping.minimumAngleRadians) || !finite(mapping.maximumAngleRadians) ||
+        mapping.minimumAngleRadians >= mapping.maximumAngleRadians ||
+        Math.abs(mapping.minimumAngleRadians) > Math.PI * 4 ||
+        Math.abs(mapping.maximumAngleRadians) > Math.PI * 4) {
+      add("ANGLE_LIMITS_INVALID", "关节角度限位必须有限、递增且处于 ±4π 弧度范围内", index);
+    }
+    if (mapping.coordinateFrame !== "source_joint_local") {
+      add("COORDINATE_FRAME_UNSUPPORTED", "必须明确声明旋转轴位于源关节局部坐标系", index);
+    }
+
+    const evidence = mapping.evidence as Record<string, unknown> | undefined;
+    const evidenceFields = ["sourceName", "sourceVersion", "sourceLocator", "method", "reviewedAt", "reviewer"];
+    const evidenceComplete = !!evidence && evidenceFields.every(key =>
+      typeof evidence[key] === "string" && (evidence[key] as string).trim().length > 0);
+    if (!evidenceComplete || evidence?.status !== "verified") {
+      add("PROVENANCE_UNVERIFIED", "缺少完整来源、版本、定位、方法、审核时间或审核人；来源尚未标记为 verified", index);
+    }
+    if (mapping.validationStatus !== "passed") {
+      add("VALIDATION_NOT_PASSED", "映射必须通过独立数值/解剖验证后才能用于驱动", index);
+    }
+    if (evidenceComplete && evidence?.status === "verified" && mapping.validationStatus === "passed") {
+      verifiedMappingCount++;
+    }
+  }
+
+  const hasStructuralError = issues.some(issue =>
+    ["SOURCE_SKELETON_EMPTY", "MHR_RIG_INVALID", "MAPPINGS_INVALID", "SOURCE_JOINT_ID_INVALID",
+      "TARGET_JOINT_INVALID", "SOURCE_JOINT_NOT_FOUND", "SOURCE_JOINT_DUPLICATED",
+      "TARGET_JOINT_NOT_FOUND", "TARGET_JOINT_DUPLICATED", "AXIS_INVALID",
+      "ANGLE_LIMITS_INVALID", "COORDINATE_FRAME_UNSUPPORTED"].includes(issue.code));
+  const status = hasStructuralError ? "invalid" : issues.length > 0 ? "incomplete" : "ready";
+
+  return {
+    status,
+    sourceJointCount: sourceById.size,
+    targetJointCount: targetNames.size,
+    mappingCount: mappings.length,
+    verifiedMappingCount,
+    mappings: mappings as MhrBiomechanicalJointMapping[],
+    issues,
+    execution: "not_executed"
+  };
+}
