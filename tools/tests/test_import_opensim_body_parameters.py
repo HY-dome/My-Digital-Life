@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tools.import_opensim_body_parameters import (
     build_profile,
+    evaluate_transform_axis,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -193,6 +194,55 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_evaluates_linear_and_constant_transform_axis_components(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><CustomJoint name="joint_a">
+          <socket_parent_frame>/ground</socket_parent_frame>
+          <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+          <coordinates><Coordinate name="q"><motion_type>rotational</motion_type></Coordinate></coordinates>
+          <SpatialTransform>
+            <rotation1><TransformAxis name="rotation1"><coordinates>q</coordinates>
+              <axis>0 0 1</axis><function><LinearFunction><coefficients>2 0.5</coefficients></LinearFunction></function>
+            </TransformAxis></rotation1>
+            <rotation2><TransformAxis name="rotation2"><coordinates></coordinates>
+              <axis>0 1 0</axis><function><Constant><value>0.25</value></Constant></function>
+            </TransformAxis></rotation2>
+          </SpatialTransform>
+        </CustomJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        axes = {axis["name"]: axis for axis in structure["joints"][0]["spatial_transform_axes"]}
+        linear = evaluate_transform_axis(axes["rotation1"], {"q": 0.5})
+        self.assertAlmostEqual(linear["scalar_value"], 1.5)
+        self.assertEqual(linear["vector_component"], [0.0, 0.0, 1.5])
+        self.assertEqual(linear["execution"], "evaluated_single_axis_only")
+        constant = evaluate_transform_axis(axes["rotation2"], {})
+        self.assertAlmostEqual(constant["scalar_value"], 0.25)
+        self.assertEqual(constant["vector_component"], [0.0, 0.25, 0.0])
+        self.assertEqual(constant["joint_transform_composition"], "not_implemented")
+
+    def test_transform_axis_evaluation_rejects_missing_coordinate_and_nonunit_axis(self):
+        axis = {
+            "name": "rotation1", "output_unit": "radian", "coordinates_raw": "q",
+            "axis_raw": "0 0 1",
+            "function_definition": {"type": "LinearFunction", "coefficients": [1.0, 0.0],
+                                    "evaluator_status": "supported"},
+        }
+        with self.assertRaisesRegex(ValueError, "缺少 Coordinate"):
+            evaluate_transform_axis(axis, {})
+        axis["axis_raw"] = "0 0 2"
+        with self.assertRaisesRegex(ValueError, "单位向量"):
+            evaluate_transform_axis(axis, {"q": 1.0})
+
+    def test_transform_axis_evaluation_rejects_unsupported_function(self):
+        axis = {"function_definition": {"type": "NaturalCubicSpline",
+                                        "evaluator_status": "unsupported_requires_opensim_runtime"}}
+        with self.assertRaisesRegex(ValueError, "OpenSim 运行时"):
+            evaluate_transform_axis(axis, {})
 
     def test_coordinate_units_follow_motion_type_and_documented_default(self):
         xml = """<OpenSimDocument><Model>
