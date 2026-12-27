@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 import type { RigJointMapping, RigSkeleton } from "./rig-retargeter";
-import { createMhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
+import { createMhrSimulationPoseRequest, createMhrSimulationPoseRequestFromRigFrame } from "./mhr-simulation-retarget-request";
 
 function rig(prefix: string): RigSkeleton {
   return {
@@ -67,5 +67,50 @@ describe("createMhrSimulationPoseRequest", () => {
       targetRest: { joints: targetRest.joints.slice(1) },
       sourceToTargetBasis: [0, 0, 0, 1], mappings: mappings()
     })).toThrow(/127-joint/);
+  });
+});
+
+
+describe("createMhrSimulationPoseRequestFromRigFrame", () => {
+  it("converts one timestamped trajectory frame using an explicit reviewed mapping", () => {
+    const sourceRest = rig("source");
+    const sourceCurrent = rig("source");
+    sourceCurrent.joints[20].quaternion = new THREE.Quaternion()
+      .setFromEuler(new THREE.Euler(-0.15, 0.25, 0.05, "XYZ"))
+      .toArray() as [number, number, number, number];
+    const request = createMhrSimulationPoseRequestFromRigFrame({
+      requestId: "trajectory-frame-0020",
+      frame: { timestampMs: 1020, skeleton: sourceCurrent },
+      sourceRest,
+      targetRest: rig("mhr"),
+      sourceToTargetBasis: [0, 0, 0, 1],
+      mappings: mappings()
+    });
+    expect(request.requestId).toBe("trajectory-frame-0020");
+    expect(request.targetCurrent.joints).toHaveLength(127);
+    expect(request.targetCurrent.joints[20].name).toBe("mhr_20");
+    expect(request.targetCurrent.joints[20].quaternion[3]).toBeCloseTo(
+      sourceCurrent.joints[20].quaternion[3], 6
+    );
+  });
+
+  it("rejects missing frames and non-finite frame timestamps", () => {
+    const sourceRest = rig("source");
+    const targetRest = rig("mhr");
+    const base = {
+      requestId: "trajectory-frame-invalid",
+      sourceRest,
+      targetRest,
+      sourceToTargetBasis: [0, 0, 0, 1] as [number, number, number, number],
+      mappings: mappings()
+    };
+    expect(() => createMhrSimulationPoseRequestFromRigFrame({
+      ...base,
+      frame: null as never
+    })).toThrow(/finite timestamp/);
+    expect(() => createMhrSimulationPoseRequestFromRigFrame({
+      ...base,
+      frame: { timestampMs: Number.NaN, skeleton: sourceRest }
+    })).toThrow(/finite timestamp/);
   });
 });
