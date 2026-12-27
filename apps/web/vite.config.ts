@@ -3,6 +3,10 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // MHR preview is a local development utility and is intentionally excluded from production output.
+    rollupOptions: { input: "index.html" }
+  },
   server: {
     host: "127.0.0.1",
     proxy: {

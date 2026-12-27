@@ -1,0 +1,65 @@
+# MHR 本地浏览器预览启动
+
+## 用途
+
+此入口用于在本机浏览器直接检查真实 MHR LOD 1 人体模型，不需要先登录数字生命账户，也不需要启动主 API、PostgreSQL 或 Docker。
+
+预览内容包括：
+- MHR 原生三角网格与实时视角控制；
+- 127 关节 rig 层级检查；
+- 身份/体型参数与有资产边界的姿态参数；
+- 72 项面部表情参数；
+- 已采集动作关键帧的编辑与播放工具。
+
+此页面只用于 MHR 模型与参数链路验收，不代表完整人体动作、生物力学、医学解剖或自主行为已通过验收。
+
+## 前置条件
+
+- 已按《MHR资产获取与校验记录》准备好 Python 3.12 虚拟环境和 MHR v1.2.2 LOD 1 资产。
+- 已安装 Node.js 20 或兼容的较新 LTS 版本。
+- 模型资产必须位于仓库根目录的 `runtime-assets/mhr/assets`，不要将资产或虚拟环境提交到 Git。
+
+## 第一个终端：启动 MHR 推理服务
+
+在 PowerShell 中执行：
+
+```powershell
+Set-Location C:\Users\32288\mdl\My-Digital-Life
+$env:MHR_MODEL_DIR = Join-Path (Get-Location) "runtime-assets\mhr\assets"
+$env:MHR_MAX_VERTEX_COUNT = "1000000"
+Set-Location .\services\mhr-runtime
+..\..\.venv-mhr\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8892 --log-level info
+```
+
+等待日志出现服务就绪信息。另开浏览器访问 `http://127.0.0.1:8892/health`，应返回 `status=ready`、127 个关节及模型顶点/三角面数量。
+
+## 第二个终端：启动 Web 开发服务器
+
+```powershell
+Set-Location C:\Users\32288\mdl\My-Digital-Life\apps\web
+npm install
+npm run dev
+```
+
+Vite 默认监听 `127.0.0.1:5173`。以终端实际输出的本地地址为准，在地址后追加：
+
+```text
+/mhr-preview.html
+```
+
+例如：`http://127.0.0.1:5173/mhr-preview.html`。
+
+Vite 开发代理会把浏览器的 `/mhr/` 请求转发到本机的 `127.0.0.1:8892`。预览入口不需要 API 令牌或数据库。
+
+## 常见问题
+
+- **模型服务连接失败：** 检查第一个终端是否仍在运行，并访问 `http://127.0.0.1:8892/health`。
+- **服务提示缺少资产：** 检查 `MHR_MODEL_DIR` 是否指向 `runtime-assets\mhr\assets`，并确认其中有 `rig.npz`、`lod1.npz`、`LICENSE.txt`。
+- **页面空白或开发服务器端口变化：** 使用 Vite 终端实际输出的地址；若 5173 已被占用，Vite 可能自动改用下一个端口。
+- **Windows 路径错误：** 保持仓库位于较短路径，例如 `C:\Users\32288\mdl\My-Digital-Life`，避免重新触发 PyTorch 深层依赖路径限制。
+
+## 安全与发布边界
+
+- MHR 服务和 Vite 开发服务器均绑定本机回环地址，不要为了预览而改为监听公网网卡。
+- `mhr-preview.html` 是开发预览入口；生产构建明确只打包 `index.html`，不会把该独立预览页面发布到正式站点。
+- 模型资产继续留在本地忽略目录。资产许可证仍需单独审核；本地能够运行不等于自动获得再分发批准。

@@ -279,3 +279,23 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mhr-joint-inspector .mhr-motion-keyframe span{color:#b8d9e1;font-size:8px}
 .mhr-joint-inspector .mhr-motion-keyframe button{padding:4px 6px;border:1px solid #326879;border-radius:3px;background:#0c2838;color:#8ce8df;text-align:center}
 .mhr-joint-inspector .mhr-motion-keyframe button:hover:not(:disabled){background:#12394a}
+
+/* 本地开发专用 MHR 预览页；不改变主控制台布局。 */
+.mhr-preview-shell{max-width:1680px;min-height:100vh;margin:0 auto;padding:28px 34px;color:#d9e8f7}
+.mhr-preview-header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:10px 0 24px}
+.mhr-preview-header h1{font-size:clamp(30px,4vw,48px);letter-spacing:-1.8px;margin:14px 0 8px}
+.mhr-preview-header h1 em{font-style:normal;color:#5fe1dd}
+.mhr-preview-header p{max-width:850px;color:#8298b4;font-size:12px;line-height:1.8}
+.mhr-preview-back{flex:0 0 auto;padding:10px 14px;border:1px solid #31556d;border-radius:5px;color:#8ce8df;text-decoration:none;font:10px 'IBM Plex Mono',monospace}
+.mhr-preview-back:hover{background:#102b3b;border-color:#5bded7}
+.mhr-preview-panel{overflow:hidden}
+.mhr-preview-panel .human-viewport{height:min(78vh,900px);min-height:600px}
+.mhr-preview-panel .mhr-controls{width:min(330px,40%);max-height:calc(100% - 88px)}
+.mhr-preview-footer{display:flex;justify-content:space-between;gap:18px;padding:18px 4px;color:#7185a7;font:9px 'IBM Plex Mono',monospace;letter-spacing:.04em}
+@media(max-width:760px){
+  .mhr-preview-shell{padding:18px 12px}
+  .mhr-preview-header{align-items:flex-start;flex-direction:column;gap:8px}
+  .mhr-preview-panel .human-viewport{height:78vh;min-height:560px}
+  .mhr-preview-panel .mhr-controls{width:min(270px,68%)}
+  .mhr-preview-footer{flex-direction:column}
+}
