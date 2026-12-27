@@ -1440,6 +1440,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(
             first["derivative_wrt_coordinate"], 0.791666666666667, places=10
         )
+        self.assertAlmostEqual(first["second_derivative_wrt_coordinate"], -4.5, places=10)
         self.assertAlmostEqual(last["scalar_value"], 1.12, places=10)
         self.assertAlmostEqual(
             last["derivative_wrt_coordinate"], 3.666666666666666, places=10
@@ -1466,6 +1467,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(at_last["scalar_value"], 0.0)
         self.assertAlmostEqual(inside["scalar_value"], 0.75)
         self.assertAlmostEqual(inside["derivative_wrt_coordinate"], 1.0)
+        self.assertAlmostEqual(inside["second_derivative_wrt_coordinate"], -2.0)
 
     def test_simm_spline_extrapolates_linearly_with_endpoint_slope(self):
         function = ET.fromstring(
@@ -1513,6 +1515,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         result = evaluate_transform_axis(axis, {"q": 0.5})
         self.assertAlmostEqual(result["scalar_value"], 4.5)
         self.assertAlmostEqual(result["derivative_wrt_coordinate"], 3.0)
+        self.assertAlmostEqual(result["second_derivative_wrt_coordinate"], 0.0)
 
     def test_multiplier_function_scales_nested_polynomial_value_and_derivative(self):
         function = ET.fromstring(
