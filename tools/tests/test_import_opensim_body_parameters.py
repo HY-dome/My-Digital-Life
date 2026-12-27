@@ -1460,6 +1460,22 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(result["scalar_value"], 7.0)
         self.assertAlmostEqual(result["derivative_wrt_coordinate"], 3.0)
 
+    def test_multiplier_function_supports_nested_constant_without_coordinate(self):
+        function = ET.fromstring(
+            "<MultiplierFunction><scale>4</scale><function>"
+            "<Constant><value>1.25</value></Constant></function></MultiplierFunction>"
+        )
+        definition = parse_function_definition(function)
+        axis = {
+            "name": "translation3",
+            "function_definition": definition,
+            "coordinates_raw": "",
+            "axis_raw": "0 0 1",
+        }
+        result = evaluate_transform_axis(axis, {})
+        self.assertAlmostEqual(result["scalar_value"], 5.0)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 0.0)
+
     def test_multiplier_function_rejects_invalid_scale_or_nested_function_count(self):
         for xml in (
             "<MultiplierFunction><scale>nan</scale><function><Constant><value>1</value>"
