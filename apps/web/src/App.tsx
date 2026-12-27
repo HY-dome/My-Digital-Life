@@ -338,6 +338,10 @@ export default function App() {
   function startTrajectoryPlayback() {
     const rest = mhrRestSkeletonRef.current;
     const frames = trajectoryFramesRef.current;
+    if (simulationPoseRequest) {
+      setSimulationPoseStatus("当前仍有 MHR 姿态请求在途，请等待完成后再启动连续播放");
+      return;
+    }
     if (!rest || !skeletonAudit || skeletonAudit.jointCount !== 127 || frames.length < 2) {
       setSimulationPoseStatus("连续播放至少需要有效的 127 关节基准和两帧已录制轨迹");
       return;
@@ -389,6 +393,11 @@ export default function App() {
   }
 
   function requestMhrPoseRoundTrip() {
+    const playbackState = trajectoryControllerRef.current?.state;
+    if (simulationPoseRequest || playbackState === "playing" || playbackState === "paused") {
+      setSimulationPoseStatus("当前 MHR 姿态请求或连续播放尚未结束，请稍后再进行单次回读");
+      return;
+    }
     const rest = mhrRestSkeletonRef.current;
     const current = mhrLatestSkeletonRef.current;
     if (!rest || !current) {
@@ -763,7 +772,7 @@ export default function App() {
           </Suspense>
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
-          <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy}>验证当前姿态回读</button></div>
+          <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>验证当前姿态回读</button></div>
           <div className="skeleton-audit-foot">
             <span>轨迹采集：{trajectoryFrames.length} 帧 · {trajectoryRecording ? "录制中" : trajectoryPlaybackState === "playing" ? "播放中" : trajectoryPlaybackState === "paused" ? "已暂停" : trajectoryPlaybackState === "completed" ? "已完成" : "待机"}</span>
             {!trajectoryRecording
