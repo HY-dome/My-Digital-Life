@@ -39,3 +39,30 @@ export function createMhrSimulationPoseRequest(input: {
     targetCurrent: { joints: targetCurrent }
   };
 }
+
+
+/**
+ * Builds one MHR request from a timestamped simulation-rig frame.
+ * The caller must supply a reviewed source rest pose, target rest rig, basis and
+ * one-to-one joint profile; timestamp transport and playback remain caller-owned.
+ */
+export function createMhrSimulationPoseRequestFromRigFrame(input: {
+  requestId: string;
+  frame: import("./timestamped-rig-pose-buffer").TimestampedRigFrame;
+  sourceRest: RigSkeleton;
+  targetRest: RigSkeleton;
+  sourceToTargetBasis: [number, number, number, number];
+  mappings: RigJointMapping[];
+}): MhrSimulationPoseRequest {
+  if (!input.frame || !Number.isFinite(input.frame.timestampMs)) {
+    throw new Error("MHR simulation rig frame requires a finite timestamp");
+  }
+  return createMhrSimulationPoseRequest({
+    requestId: input.requestId,
+    sourceRest: input.sourceRest,
+    sourceCurrent: input.frame.skeleton,
+    targetRest: input.targetRest,
+    sourceToTargetBasis: input.sourceToTargetBasis,
+    mappings: input.mappings
+  });
+}
