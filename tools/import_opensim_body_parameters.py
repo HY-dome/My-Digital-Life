@@ -681,6 +681,71 @@ def audit_opensim_joint_body_graph(
                       else ("warnings" if issues else "passed")}
 
 
+def compute_opensim_body_world_transforms(
+    body_names: set[str],
+    body_joint_graph: dict[str, Any],
+    joint_transforms: dict[str, dict[str, Any]],
+    root_world_transforms: dict[str, list[list[float]]] | None = None,
+) -> dict[str, Any]:
+    """Compute world Body transforms from an audited graph and explicit parent-to-child joint transforms."""
+    edges = body_joint_graph.get("edges")
+    if not isinstance(edges, list):
+        raise ValueError("Body 关节图缺少 edges")
+    if body_joint_graph.get("status") == "errors":
+        raise ValueError("Body 关节图审计存在错误，拒绝执行世界 FK")
+    parents_by_child: dict[str, set[str]] = {}
+    for edge in edges:
+        parent, child = edge.get("parent"), edge.get("child")
+        joint = edge.get("joint")
+        if not parent or child not in body_names or not joint:
+            raise ValueError("Body 关节图包含未知 Body 或 Joint")
+        parents_by_child.setdefault(child, set()).add(parent)
+    if any(len(parents) != 1 for parents in parents_by_child.values()):
+        raise ValueError("Body 存在多个父节点，拒绝执行世界 FK")
+    identity = [[1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0]]
+    world = {
+        name: _validate_rigid_homogeneous_transform(matrix, f"root_world_transforms[{name}]")
+        for name, matrix in (root_world_transforms or {}).items()
+    }
+    if any(name not in body_names for name in world):
+        raise ValueError("根 Body 世界变换包含未知 Body")
+    for body in body_names:
+        if body not in parents_by_child:
+            world.setdefault(body, [row[:] for row in identity])
+    world["ground"] = [row[:] for row in identity]
+    pending = list(edges)
+    while pending:
+        progressed = False
+        remaining = []
+        for edge in pending:
+            parent, child, joint = edge["parent"], edge["child"], edge["joint"]
+            if parent not in world:
+                remaining.append(edge)
+                continue
+            transform = joint_transforms.get(joint)
+            if transform is None:
+                raise ValueError(f"Joint {joint} 缺少已验证的父子刚体变换")
+            x_pc = _validate_rigid_homogeneous_transform(
+                transform.get("body_transform_parent_to_child"),
+                f"joint_transforms[{joint}]",
+            )
+            world[child] = _multiply_homogeneous_transforms(world[parent], x_pc)
+            progressed = True
+        if not progressed:
+            raise ValueError("Body 关节图无法从根节点遍历，可能存在循环或断开的父链")
+        pending = remaining
+    return {
+        "body_world_transforms": {name: world[name] for name in sorted(body_names) if name in world},
+        "ground_world_transform": world["ground"],
+        "execution": "world_forward_kinematics_from_explicit_joint_transforms",
+        "joint_transform_source": "caller_supplied_parent_to_child_rigid_transforms",
+        "frame_offsets_source": "already_included_in_joint_transforms",
+    }
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
