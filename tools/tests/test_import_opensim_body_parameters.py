@@ -1569,6 +1569,47 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(result["derivative_wrt_coordinate"], 10.0)
         self.assertAlmostEqual(result["second_derivative_wrt_coordinate"], 8.0)
 
+    def test_multivariate_polynomial_matches_opensim_coefficient_order_and_gradient(self):
+        function = ET.fromstring(
+            "<MultivariatePolynomialFunction><coefficients>1 2 3 4 5 6</coefficients>"
+            "<dimension>2</dimension><order>2</order></MultivariatePolynomialFunction>"
+        )
+        axis = {
+            "name": "rotation1", "axis_raw": "0 0 1",
+            "coordinates_raw": "x y",
+            "function_definition": parse_function_definition(function),
+        }
+        result = evaluate_transform_axis(axis, {"x": 2.0, "y": 3.0})
+        self.assertAlmostEqual(result["scalar_value"], 96.0)
+        self.assertEqual(result["derivatives_wrt_coordinates"], {"x": 43.0, "y": 30.0})
+        self.assertAlmostEqual(result["second_derivatives_wrt_coordinates"]["x"]["x"], 12.0)
+        self.assertAlmostEqual(result["second_derivatives_wrt_coordinates"]["x"]["y"], 5.0)
+        self.assertAlmostEqual(result["second_derivatives_wrt_coordinates"]["y"]["y"], 6.0)
+
+    def test_multivariate_polynomial_gradient_drives_custom_joint_jacobian(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        multi = parse_function_definition(ET.fromstring(
+            "<MultivariatePolynomialFunction><coefficients>0 2 3</coefficients>"
+            "<dimension>2</dimension><order>1</order></MultivariatePolynomialFunction>"
+        ))
+        axes = [{
+            "name": name, "axis_raw": vector,
+            "coordinates_raw": "q0 q1" if index == 0 else "",
+            "function_definition": multi if index == 0 else {
+                "type": "Constant", "value": 0.0, "evaluator_status": "supported"
+            },
+        } for index, (name, vector) in enumerate(zip(names, vectors))]
+        evaluated = evaluate_spatial_transform_axes(axes, {"q0": 0.1, "q1": 0.2})
+        result = compute_opensim_custom_joint_velocity_jacobian(
+            evaluated, [{"name": "q0"}, {"name": "q1"}]
+        )
+        jacobian = result["spatial_velocity_jacobian_6xn"]
+        self.assertAlmostEqual(jacobian[2][0], 3.0)
+        self.assertAlmostEqual(jacobian[2][1], 2.0)
+
     def test_step_function_matches_simtk_quintic_rising_and_derivatives(self):
         function = ET.fromstring(
             "<StepFunction><transition_start_time>1</transition_start_time>"
