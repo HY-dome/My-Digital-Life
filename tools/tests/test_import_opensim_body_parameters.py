@@ -10,6 +10,7 @@ from pathlib import Path
 from tools.import_opensim_body_parameters import (
     build_profile,
     evaluate_transform_axis,
+    evaluate_spatial_transform_axes,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -197,6 +198,36 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_evaluates_six_spatial_transform_axis_scalars_in_fixed_order(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        axes = [{
+            "name": name,
+            "axis_raw": vector,
+            "coordinates_raw": "q",
+            "function_definition": {
+                "type": "LinearFunction", "coefficients": [2.0, 0.1],
+                "evaluator_status": "supported",
+            },
+            "function_origin": "explicit",
+        } for name, vector in zip(names, vectors)]
+        result = evaluate_spatial_transform_axes(axes, {"q": 0.2})
+        self.assertEqual(result["axis_order"], names)
+        self.assertEqual([item["scalar_value"] for item in result["axes"]],
+                         [0.5] * 6)
+        self.assertEqual(result["execution"], "evaluated_six_axis_scalars_only")
+        self.assertEqual(result["matrix_composition"], "not_implemented")
+
+    def test_evaluates_implicit_constructor_axes_as_zero_components(self):
+        result = evaluate_spatial_transform_axes([], {})
+        self.assertEqual(len(result["axes"]), 6)
+        self.assertEqual([item["scalar_value"] for item in result["axes"]],
+                         [0.0] * 6)
+        self.assertEqual(result["axes"][0]["axis_vector"], [1.0, 0.0, 0.0])
+        self.assertEqual(result["axes"][5]["axis_vector"], [0.0, 0.0, 1.0])
 
     def test_spatial_transform_layout_requires_six_unique_named_axes(self):
         names = ["rotation1", "rotation2", "rotation3",
