@@ -44,6 +44,22 @@ class GlbRigReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "多个父节点"):
             extract_skin_rig(document)
 
+
+    def test_rejects_non_affine_node_matrix(self):
+        document = {
+            "nodes": [
+                {"name": "root", "matrix": [
+                    1, 0, 0, 0,
+                    0, 1, 0, 0,
+                    0, 0, 1, 0,
+                    0, 0, 0.1, 1
+                ]}
+            ],
+            "skins": [{"joints": [0]}],
+        }
+        with self.assertRaisesRegex(RuntimeError, "仿射"):
+            extract_skin_rig(document)
+
     def test_rejects_shear_in_joint_relative_transform(self):
         document = {
             "nodes": [
