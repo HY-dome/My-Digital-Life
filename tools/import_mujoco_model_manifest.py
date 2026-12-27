@@ -15,14 +15,14 @@ class MjcfManifestError(ValueError):
     """MJCF 文件或 include 图不满足安全解析要求。"""
 
 
-def _resolve_include(root_dir: Path, current_file: Path, include_ref: str) -> Path:
+def _resolve_include(root_dir: Path, include_ref: str) -> Path:
     if not isinstance(include_ref, str) or not include_ref.strip():
         raise MjcfManifestError("MJCF include 路径不能为空")
     reference = Path(include_ref)
     if reference.is_absolute() or ".." in reference.parts:
         raise MjcfManifestError(f"拒绝绝对路径或目录穿越 include：{include_ref}")
     root = root_dir.resolve()
-    candidate = (current_file.parent / reference).resolve()
+    candidate = (root / reference).resolve()
     try:
         candidate.relative_to(root)
     except ValueError as exc:
@@ -143,7 +143,7 @@ def build_mjcf_manifest(model_path: str | Path) -> dict[str, Any]:
             }
             includes = [element.attrib.get("file", "") for element in root.iter("include")]
             for include_ref in includes:
-                included = _resolve_include(root_dir, current, include_ref)
+                included = _resolve_include(root_dir, include_ref)
                 visit(included)
         finally:
             active.pop()

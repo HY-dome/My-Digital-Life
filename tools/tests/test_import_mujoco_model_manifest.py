@@ -68,6 +68,20 @@ class MujocoModelManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(MjcfManifestError, "不存在"):
                 build_mjcf_manifest(model)
 
+    def test_nested_includes_resolve_from_the_top_level_model_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = self.write(root, "model.xml", '<mujoco><include file="nested/parts.xml"/></mujoco>')
+            self.write(root, "nested/parts.xml", '<mujoco><include file="shared.xml"/></mujoco>')
+            self.write(root, "shared.xml", '<mujoco><body name="root_relative_part"/></mujoco>')
+            result = build_mjcf_manifest(model)
+            self.assertEqual(result["include_file_count"], 2)
+            self.assertEqual(result["totals"]["bodies"], 1)
+            self.assertEqual(
+                {entry["path"] for entry in result["files"]},
+                {"model.xml", "nested/parts.xml", "shared.xml"}
+            )
+
     def test_deduplicates_repeated_include_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

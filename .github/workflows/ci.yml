@@ -158,6 +158,8 @@ jobs:
         run: python tools/export_glb_rig_reference.py --help
       - name: Check OpenSim body parameter importer CLI
         run: python tools/import_opensim_body_parameters.py --help
+      - name: Check MuJoCo runtime validator CLI
+        run: python tools/validate_mujoco_model.py --help
       - name: Run human asset tooling unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 
