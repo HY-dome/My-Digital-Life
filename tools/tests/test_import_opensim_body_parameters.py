@@ -143,7 +143,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
           <inertia>0.5 0.8 1 0 0 0</inertia></Body>
         </objects></BodySet>
         <JointSet><objects>
-          <PinJoint name="hip_r">
+          <CustomJoint name="hip_r">
             <socket_parent_frame>/bodyset/pelvis</socket_parent_frame>
             <socket_child_frame>/bodyset/femur_r</socket_child_frame>
             <coordinates>
@@ -152,24 +152,32 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 <clamped>true</clamped><locked>false</locked>
               </Coordinate>
             </coordinates>
+            <SpatialTransform><rotation1><TransformAxis name="rotation1">
+              <coordinates>hip_flexion_r</coordinates><axis>0 0 1</axis>
+              <function><LinearFunction><coefficients>1 0</coefficients></LinearFunction></function>
+            </TransformAxis></rotation1></SpatialTransform>
             <frames><PhysicalOffsetFrame name="hip_offset">
               <socket_parent>/bodyset/pelvis</socket_parent>
               <translation>0.0 0.1 0.0</translation>
               <orientation>0 0 0</orientation>
             </PhysicalOffsetFrame></frames>
-          </PinJoint>
+          </CustomJoint>
         </objects></JointSet></Model></OpenSimDocument>"""
         with tempfile.TemporaryDirectory() as directory:
             structure = parse_opensim_structure(write_model(xml, directory))
         self.assertEqual(structure["joint_count"], 1)
         joint = structure["joints"][0]
         self.assertEqual(joint["name"], "hip_r")
-        self.assertEqual(joint["joint_type"], "PinJoint")
+        self.assertEqual(joint["joint_type"], "CustomJoint")
         self.assertEqual(joint["parent_frame_socket"], "/bodyset/pelvis")
         self.assertEqual(joint["child_frame_socket"], "/bodyset/femur_r")
         self.assertEqual(joint["coordinates"][0]["name"], "hip_flexion_r")
         self.assertEqual(joint["coordinates"][0]["range_raw"], "-1.5 1.5")
         self.assertEqual(joint["coordinates"][0]["unit_status"], "unresolved_model_coordinate_unit")
+        self.assertEqual(joint["spatial_transform_axes"][0]["name"], "rotation1")
+        self.assertEqual(joint["spatial_transform_axes"][0]["coordinates_raw"], "hip_flexion_r")
+        self.assertEqual(joint["spatial_transform_axes"][0]["axis_raw"], "0 0 1")
+        self.assertIn("LinearFunction", joint["spatial_transform_axes"][0]["function_xml"])
         self.assertEqual(joint["frames"][0]["translation_raw"], "0.0 0.1 0.0")
         self.assertEqual(joint["review_status"], "candidate")
         self.assertIsNone(joint["anatomical_mapping"])
