@@ -184,7 +184,7 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             raise ValueError("LinearFunction coefficients 必须是两个有限数值（斜率、截距）")
         return {"type": function_type, "coefficients": coefficients,
                 "coefficient_order": ["slope", "intercept"], "evaluator_status": "supported"}
-    if function_type == "Constant:
+    if function_type == "Constant":
         raw = optional_text(function_node, "value")
         if raw is None:
             raise ValueError("Constant 缺少 value")
