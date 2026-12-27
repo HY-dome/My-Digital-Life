@@ -581,9 +581,16 @@ def compose_opensim_joint_frame_transform(
     }
 
 
-def resolve_opensim_frame_socket(socket: str, bodies: set[str], joints: list[dict[str, Any]]) -> dict[str, Any]:
+def resolve_opensim_frame_socket(
+    socket: str, bodies: set[str], joints: list[dict[str, Any]],
+    visited: set[str] | None = None,
+) -> dict[str, Any]:
     """Resolve Body and Joint-owned Frame sockets without anatomical inference."""
+    visited = set() if visited is None else visited
     value = socket.strip()
+    if value in visited:
+        return {"status": "unresolved", "reason": "frame_socket_cycle", "chain": [value]}
+    visited.add(value)
     if value in ("/ground", "ground"):
         return {"status": "resolved", "body": "ground", "chain": [value]}
     parts = [part for part in value.split("/") if part]
@@ -601,7 +608,7 @@ def resolve_opensim_frame_socket(socket: str, bodies: set[str], joints: list[dic
         parent_socket = frame.get("socket_parent")
         if not parent_socket:
             return {"status": "unresolved", "reason": "frame_parent_socket_missing", "chain": [value]}
-        parent = resolve_opensim_frame_socket(parent_socket, bodies, joints)
+        parent = resolve_opensim_frame_socket(parent_socket, bodies, joints, visited)
         return {"status": parent["status"], "body": parent.get("body"),
                 "reason": parent.get("reason"), "chain": [value, *parent.get("chain", [])]}
     return {"status": "unclassified", "reason": "unsupported_socket_path", "chain": [value]}
