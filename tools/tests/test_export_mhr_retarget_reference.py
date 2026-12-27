@@ -1,7 +1,7 @@
 import math
 import unittest
 
-from tools.export_mhr_retarget_reference import validate_and_localize
+from tools.export_mhr_retarget_reference import validate_and_localize, validate_metadata_hierarchy
 
 
 def make_skeleton():
@@ -56,6 +56,32 @@ class MhrRetargetReferenceExportTests(unittest.TestCase):
         skeleton["joints"][1]["name"] = skeleton["joints"][0]["name"]
         with self.assertRaisesRegex(RuntimeError, "重复"):
             validate_and_localize(skeleton)
+
+
+    def test_metadata_hierarchy_must_match_neutral_deform(self):
+        skeleton = make_skeleton()
+        metadata = {
+            "rig_skeleton_available": True,
+            "rig_joint_count": 127,
+            "rig_joints": [
+                {
+                    "index": index,
+                    "name": joint["name"],
+                    "parent_index": joint["parent_index"],
+                    "parent_name": None if index == 0 else f"joint_{index - 1}",
+                    "child_indices": [],
+                    "depth": index,
+                    "subtree_joint_count": 127 - index,
+                }
+                for index, joint in enumerate(skeleton["joints"])
+            ],
+        }
+        hierarchy = validate_metadata_hierarchy(metadata, skeleton)
+        self.assertEqual(len(hierarchy), 127)
+        self.assertEqual(hierarchy[1]["parent_name"], "joint_0")
+        metadata["rig_joints"][1]["parent_index"] = 9
+        with self.assertRaisesRegex(RuntimeError, "hierarchy mismatch"):
+            validate_metadata_hierarchy(metadata, skeleton)
 
     def test_rejects_hierarchy_cycle(self):
         skeleton = make_skeleton()
