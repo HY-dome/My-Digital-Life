@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import * as THREE from "three";
+import type { MhrPoseParameter } from "./mhr-pose-influence";
+import type { RigSkeleton } from "./rig-retargeter";
+import { solveMhrPoseParametersFromRigPose } from "./mhr-pose-inverse-solver";
+
+function rig(): RigSkeleton {
+  return {
+    joints: Array.from({ length: 127 }, (_, index) => ({
+      name: `joint_${index}`,
+      parentIndex: index === 0 ? -1 : index - 1,
+      position: [0, index * 0.01, 0] as [number, number, number],
+      quaternion: [0, 0, 0, 1] as [number, number, number, number],
+      scale: [1, 1, 1] as [number, number, number]
+    }))
+  };
+}
+
+function parameters(): MhrPoseParameter[] {
+  return Array.from({ length: 204 }, (_, index) => ({
+    index,
+    name: `pose_${index}`,
+    label: `姿态参数 ${index}`,
+    category: "test",
+    min: index < 2 ? -1 : null,
+    max: index < 2 ? 1 : null,
+    bounded: index < 2,
+    value: 0,
+    joints: index === 0 ? ["joint_1"] : index === 1 ? ["joint_2"] : [],
+    joint_influences: index === 0
+      ? [{ joint: "joint_1", channels: [{ channel: "translation_x", coefficient: 2 }] }]
+      : index === 1
+        ? [{ joint: "joint_2", channels: [{ channel: "rotation_euler_y", coefficient: 0.5 }] }]
+        : []
+  }));
+}
+
+describe("solveMhrPoseParametersFromRigPose", () => {
+  it("solves explicit local translation and Euler rotation influences", () => {
+    const rest = rig();
+    const current = rig();
+    current.joints[1].position[0] = 0.4;
+    current.joints[2].quaternion = new THREE.Quaternion().setFromEuler(
+      new THREE.Euler(0, 0.3, 0, "XYZ")
+    ).toArray() as [number, number, number, number];
+
+    const result = solveMhrPoseParametersFromRigPose({
+      parameters: parameters(),
+      targetRest: rest,
+      targetCurrent: current,
+      options: { regularization: 1e-9, tolerance: 1e-10 }
+    });
+
+    expect(result.model_parameters[0]).toBeCloseTo(0.2, 5);
+    expect(result.model_parameters[1]).toBeCloseTo(0.6, 5);
+    expect(result.residual_rms).toBeLessThan(1e-5);
+    expect(result.model_status).toBe("linear_influence_estimate");
+    expect(result.verification).toBe("requires_mhr_deform_round_trip");
+  });
+
+  it("keeps unbounded parameters fixed and reports their unexplained target residual", () => {
+    const rest = rig();
+    const current = rig();
+    current.joints[1].position[0] = 0.25;
+    const metadata = parameters();
+    metadata[2] = {
+      ...metadata[2],
+      joints: ["joint_1"],
+      joint_influences: [{ joint: "joint_1", channels: [{ channel: "translation_x", coefficient: 1 }] }]
+    };
+    const result = solveMhrPoseParametersFromRigPose({
+      parameters: metadata,
+      targetRest: rest,
+      targetCurrent: current
+    });
+    expect(result.model_parameters[2]).toBe(0);
+    expect(result.residual_max).toBeCloseTo(0.25, 6);
+  });
+
+  it("clamps bounded parameters to asset-declared limits", () => {
+    const rest = rig();
+    const current = rig();
+    current.joints[1].position[0] = 2;
+    const metadata = parameters();
+    metadata[0] = {
+      ...metadata[0],
+      min: -0.5,
+      max: 0.5,
+      joint_influences: [{ joint: "joint_1", channels: [{ channel: "translation_x", coefficient: 1 }] }]
+    };
+    const result = solveMhrPoseParametersFromRigPose({
+      parameters: metadata,
+      targetRest: rest,
+      targetCurrent: current
+    });
+    expect(result.model_parameters[0]).toBeCloseTo(0.5, 6);
+    expect(result.residual_max).toBeCloseTo(1.5, 6);
+  });
+
+  it("rejects incomplete rigs, mismatched topology and non-uniform scale", () => {
+    const rest = rig();
+    const current = rig();
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: parameters(), targetRest: { joints: rest.joints.slice(1) }, targetCurrent: current
+    })).toThrow(/127-joint/);
+
+    current.joints[1].parentIndex = -1;
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: parameters(), targetRest: rest, targetCurrent: current
+    })).toThrow(/does not match rest topology/);
+
+    current.joints[1].parentIndex = 0;
+    current.joints[1].scale = [1, 1.1, 1];
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: parameters(), targetRest: rest, targetCurrent: current
+    })).toThrow(/uniform joint scale/);
+  });
+
+  it("rejects invalid influence metadata and out-of-range baselines", () => {
+    const rest = rig();
+    const current = rig();
+    const metadata = parameters();
+    metadata[0] = {
+      ...metadata[0],
+      joint_influences: [{ joint: "missing_joint", channels: [{ channel: "translation_x", coefficient: 1 }] }]
+    };
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: metadata, targetRest: rest, targetCurrent: current
+    })).toThrow(/invalid joint influence/);
+
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: parameters(), targetRest: rest, targetCurrent: current,
+      baseline: [2, ...Array(203).fill(0)]
+    })).toThrow(/outside its asset-declared range/);
+  });
+});
