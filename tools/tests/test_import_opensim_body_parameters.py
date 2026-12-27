@@ -436,6 +436,79 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         )
         self.assertIn("PlanarJoint", result["supported_joint_types"])
 
+    def test_native_mobilizer_mixed_angle_reference_matrices(self):
+        x, y, z = 0.31, -0.47, 0.82
+        expected_xyz = [
+            [0.6082467939519683, -0.6518664358307620, -0.4528862853790683],
+            [0.6020411696548933, 0.7507149790972706, -0.2719806062930821],
+            [0.5172835467011488, -0.1072248571753943, 0.8490704106939522],
+        ]
+        expected_xy = [
+            [0.8915682881953290, 0.0, -0.4528862853790683],
+            [-0.1381568726816748, 0.9523335698857134, -0.2719806062930821],
+            [0.4312988129073281, 0.3050586364434435, 0.8490704106939522],
+        ]
+        def assert_rotation(actual, expected):
+            matrix = actual["homogeneous_matrix_4x4"]
+            for row in range(3):
+                for column in range(3):
+                    self.assertAlmostEqual(matrix[row][column], expected[row][column], places=10)
+
+        universal = compose_opensim_native_joint_motion(
+            "UniversalJoint",
+            [
+                {"name": "ux", "motion_type_effective": "rotational"},
+                {"name": "uy", "motion_type_effective": "rotational"},
+            ],
+            {"ux": x, "uy": y},
+        )
+        assert_rotation(universal, expected_xy)
+        gimbal = compose_opensim_native_joint_motion(
+            "GimbalJoint",
+            [{"name": n, "motion_type_effective": "rotational"} for n in ("gx", "gy", "gz")],
+            {"gx": x, "gy": y, "gz": z},
+        )
+        assert_rotation(gimbal, expected_xyz)
+        free = compose_opensim_native_joint_motion(
+            "FreeJoint",
+            [
+                {"name": n, "motion_type_effective": kind}
+                for n, kind in (
+                    ("rx", "rotational"), ("ry", "rotational"), ("rz", "rotational"),
+                    ("tx", "translational"), ("ty", "translational"), ("tz", "translational"),
+                )
+            ],
+            {"rx": x, "ry": y, "rz": z, "tx": 0.4, "ty": -0.2, "tz": 0.7},
+        )
+        assert_rotation(free, expected_xyz)
+        self.assertEqual(
+            [free["homogeneous_matrix_4x4"][i][3] for i in range(3)],
+            [0.4, -0.2, 0.7],
+        )
+
+    def test_ellipsoid_joint_mixed_pose_remains_on_configured_surface(self):
+        coordinates = [
+            {"name": name, "motion_type_effective": "rotational"}
+            for name in ("rx", "ry", "rz")
+        ]
+        radii = [2.0, 3.0, 4.0]
+        result = compose_opensim_ellipsoid_joint_motion(
+            coordinates, {"rx": 0.31, "ry": -0.47, "rz": 0.82}, radii
+        )
+        matrix = result["homogeneous_matrix_4x4"]
+        expected_translation = [-0.9057725707581366, -0.8159418188792464, 3.3962816427758087]
+        for axis in range(3):
+            self.assertAlmostEqual(matrix[axis][3], expected_translation[axis], places=10)
+        surface_value = sum(
+            (matrix[axis][3] / radii[axis]) ** 2 for axis in range(3)
+        )
+        self.assertAlmostEqual(surface_value, 1.0, places=12)
+        rotation = [[matrix[row][column] for column in range(3)] for row in range(3)]
+        for row in range(3):
+            for column in range(3):
+                dot = sum(rotation[k][row] * rotation[k][column] for k in range(3))
+                self.assertAlmostEqual(dot, 1.0 if row == column else 0.0, places=12)
+
     def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
         ball = compose_opensim_native_joint_motion(
             "BallJoint",
