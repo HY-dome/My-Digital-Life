@@ -105,6 +105,30 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "质量必须大于 0"):
                     parse_opensim_bodies(write_model(xml, directory))
 
+    def test_rejects_invalid_source_url_and_retrieval_date(self):
+        xml = """<OpenSimDocument><Model><BodySet><objects>
+        <Body name="pelvis"><mass>10</mass><mass_center>0 0 0</mass_center>
+        <inertia>1 2 2.5 0 0 0</inertia></Body>
+        </objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            model = write_model(xml, directory)
+            args = type("Args", (), {
+                "model": str(model), "retrieved_at": "not-a-date",
+                "source_title": "Dataset", "source_author": "Author",
+                "source_version": "1", "source_url": "https://example.org/data",
+                "license": "CC BY 4.0", "sample_description": "Test sample",
+                "profile_id": "subject", "profile_label": "Test profile",
+                "reference_population": "Unknown population",
+                "reference_body_mass_kg": None, "reference_stature_m": None,
+                "coverage": "partial_body"
+            })()
+            with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+                build_profile(args)
+            args.retrieved_at = "2026-12-27"
+            args.source_url = "file:///tmp/dataset"
+            with self.assertRaisesRegex(ValueError, "HTTP"):
+                build_profile(args)
+
     def test_accepts_small_but_physical_inertia_scale(self):
         validate_inertia([1e-8, 1e-8, 1e-8, 0, 0, 0], "finger")
         with self.assertRaisesRegex(ValueError, "正定"):
