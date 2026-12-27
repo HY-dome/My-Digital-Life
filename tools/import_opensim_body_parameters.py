@@ -428,6 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         profile = build_profile(args)
+        structure_audit_failed = False
         if args.structure_output:
             structure = parse_opensim_structure(Path(args.model).resolve())
             structure_output = Path(args.structure_output)
@@ -435,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
             structure_output.write_text(json.dumps(structure, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8")
             audit = structure["structure_audit"]
+            structure_audit_failed = audit["error_count"] > 0
             print(f"已导出 {structure['joint_count']} 个待审核关节结构：{structure_output}")
             print(f"结构引用审计：{audit['status']}；错误 {audit['error_count']} 项；警告 {audit['warning_count']} 项")
             for issue in audit["issues"]:
@@ -445,6 +447,9 @@ def main(argv: list[str] | None = None) -> int:
                           encoding="utf-8")
         print(f"已导出 {len(profile['segments'])} 个候选刚体分段：{output}")
         print("注意：输出仍为 candidate，必须审核群体适用性、关节映射和坐标系后才能用于动力学。")
+        if structure_audit_failed:
+            print("结构引用审计存在错误：已保留诊断 JSON，但命令以退出码 3 结束，禁止将该结构视为可用输入。", file=sys.stderr)
+            return 3
         return 0
     except (OSError, ValueError) as exc:
         print(f"导入失败：{exc}", file=sys.stderr)
