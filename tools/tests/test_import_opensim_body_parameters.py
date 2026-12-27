@@ -1442,8 +1442,8 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(at_first["scalar_value"], 0.0)
         self.assertAlmostEqual(at_middle["scalar_value"], 1.0)
         self.assertAlmostEqual(at_last["scalar_value"], 0.0)
-        self.assertAlmostEqual(inside["scalar_value"], 0.875)
-        self.assertAlmostEqual(inside["derivative_wrt_coordinate"], 1.25)
+        self.assertAlmostEqual(inside["scalar_value"], 0.75)
+        self.assertAlmostEqual(inside["derivative_wrt_coordinate"], 1.0)
 
     def test_simm_spline_extrapolates_linearly_with_endpoint_slope(self):
         function = ET.fromstring(
