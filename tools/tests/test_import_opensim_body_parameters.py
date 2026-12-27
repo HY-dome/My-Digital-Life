@@ -13,6 +13,7 @@ from tools.import_opensim_body_parameters import (
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
+    validate_coordinate_state,
     validate_inertia,
 )
 
@@ -244,6 +245,26 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "OpenSim 运行时"):
             evaluate_transform_axis(axis, {})
 
+    def test_unclamped_coordinate_can_exceed_declared_range_without_silent_clamping(self):
+        coordinate = {"clamped": False, "locked": False, "range": [-1.0, 1.0]}
+        result = validate_coordinate_state(coordinate, 1.5)
+        self.assertEqual(result["value"], 1.5)
+        self.assertFalse(result["range_enforced"])
+        self.assertEqual(result["execution"], "validated_without_clamping")
+
+    def test_clamped_coordinate_rejects_out_of_range_value(self):
+        coordinate = {"clamped": True, "locked": False, "range": [-1.0, 1.0]}
+        with self.assertRaisesRegex(ValueError, "超出 clamped range"):
+            validate_coordinate_state(coordinate, 1.5)
+
+    def test_locked_coordinate_requires_its_default_value(self):
+        coordinate = {"clamped": False, "locked": True, "default_value": 0.25}
+        self.assertTrue(validate_coordinate_state(coordinate, 0.25)["locked"])
+        with self.assertRaisesRegex(ValueError, "锁定 Coordinate"):
+            validate_coordinate_state(coordinate, 0.5)
+        with self.assertRaisesRegex(ValueError, "缺少可验证的 default_value"):
+            validate_coordinate_state({"locked": True}, 0.0)
+
     def test_coordinate_defaults_ranges_and_control_flags_are_parsed(self):
         xml = """<OpenSimDocument><Model>
         <BodySet><objects><Body name="pelvis"><mass>10</mass>
@@ -278,7 +299,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
           <socket_parent_frame>/ground</socket_parent_frame>
           <socket_child_frame>/bodyset/pelvis</socket_child_frame>
           <coordinates><Coordinate name="q">
-            <default_value>1.5</default_value><range>-1 1</range>
+            <default_value>1.5</default_value><range>-1 1</range><clamped>true</clamped>
           </Coordinate></coordinates>
         </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
         with tempfile.TemporaryDirectory() as directory:
