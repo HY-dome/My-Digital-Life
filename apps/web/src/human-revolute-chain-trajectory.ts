@@ -116,8 +116,25 @@ export function runRevoluteChainTrajectory(input:{
         execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
     }
     const nextActuators=input.initial_actuators.map((actuator,index)=>({...actuator,angle_radians:nextPosition[index]}));
-    const nextWorld=buildRevoluteChainWorldStateFromSkeletonPose({skeleton:input.skeleton,actuators:nextActuators,bodies:input.bodies,generalized_coordinate_order:order});
-    const nextPose=evaluateRevoluteSkeletonForwardKinematics({skeleton:input.skeleton,actuators:nextActuators,end_effector_joint_id:input.end_effector_joint_id,end_effector_local_offset_m:input.end_effector_local_offset_m});
+    let nextWorld:ReturnType<typeof buildRevoluteChainWorldStateFromSkeletonPose>;
+    let nextPose:ReturnType<typeof evaluateRevoluteSkeletonForwardKinematics>;
+    try {
+      nextWorld=buildRevoluteChainWorldStateFromSkeletonPose({skeleton:input.skeleton,actuators:nextActuators,bodies:input.bodies,generalized_coordinate_order:order});
+      nextPose=evaluateRevoluteSkeletonForwardKinematics({skeleton:input.skeleton,actuators:nextActuators,end_effector_joint_id:input.end_effector_joint_id,end_effector_local_offset_m:input.end_effector_local_offset_m});
+    } catch (cause) {
+      return {status:"aborted" as const,failed_frame_index:frameIndex,
+        reason:cause instanceof Error ? cause.message : "积分后骨架 FK 重建失败",
+        completed_frames:completed,final_generalized_position_radians:position,
+        final_generalized_velocity_radians_per_second:velocity,
+        execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
+    }
+    if (![nextPose.end_effector_world_m.x,nextPose.end_effector_world_m.y,nextPose.end_effector_world_m.z].every(Number.isFinite)) {
+      return {status:"aborted" as const,failed_frame_index:frameIndex,
+        reason:"积分后 FK 产生非有限末端执行器位置",
+        completed_frames:completed,final_generalized_position_radians:position,
+        final_generalized_velocity_radians_per_second:velocity,
+        execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
+    }
     const frameResult={
       frame_index:frameIndex,target_world_m:frame.target_world_m,
       inverse_kinematics:control.inverse_kinematics,
