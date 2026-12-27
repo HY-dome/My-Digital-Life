@@ -143,6 +143,39 @@ def validate_and_localize(global_skeleton: dict[str, Any]) -> dict[str, Any]:
     return {"joints": local_joints}
 
 
+def validate_metadata_hierarchy(metadata: dict[str, Any], skeleton: dict[str, Any]) -> list[dict[str, Any]]:
+    rig = metadata.get("rig_joints")
+    if metadata.get("rig_skeleton_available") is not True or metadata.get("rig_joint_count") != 127:
+        raise RuntimeError("MHR metadata does not expose the expected 127-joint rig hierarchy")
+    if not isinstance(rig, list) or len(rig) != 127:
+        raise RuntimeError("MHR metadata rig_joints must contain 127 entries")
+    joints = skeleton.get("joints")
+    if not isinstance(joints, list) or len(joints) != 127:
+        raise RuntimeError("MHR deform skeleton must contain 127 entries")
+    normalized = []
+    for index, (metadata_joint, deform_joint) in enumerate(zip(rig, joints)):
+        if not isinstance(metadata_joint, dict):
+            raise RuntimeError(f"MHR metadata joint {index} is invalid")
+        expected = {
+            "index": index,
+            "name": deform_joint.get("name"),
+            "parent_index": deform_joint.get("parent_index"),
+        }
+        for key, value in expected.items():
+            if metadata_joint.get(key) != value:
+                raise RuntimeError(f"MHR metadata/deform hierarchy mismatch at joint {index}: {key}")
+        normalized.append({
+            "index": index,
+            "name": metadata_joint["name"],
+            "parent_index": metadata_joint["parent_index"],
+            "parent_name": metadata_joint.get("parent_name"),
+            "child_indices": metadata_joint.get("child_indices", []),
+            "depth": metadata_joint.get("depth"),
+            "subtree_joint_count": metadata_joint.get("subtree_joint_count"),
+        })
+    return normalized
+
+
 def write_json(path: Path, value: Any) -> str:
     data = (json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n").encode("utf-8")
     path.write_bytes(data)
@@ -168,6 +201,7 @@ def main() -> int:
     if not isinstance(skeleton, dict):
         raise RuntimeError("MHR neutral deform 响应缺少 skeleton")
     local_rig = validate_and_localize(skeleton)
+    hierarchy = validate_metadata_hierarchy(metadata, skeleton)
     health = request_json(base + "/health")
     timestamp = datetime.now(timezone.utc).isoformat()
 
@@ -175,6 +209,7 @@ def main() -> int:
         "metadata.json": write_json(output / "metadata.json", metadata),
         "neutral-deform.json": write_json(output / "neutral-deform.json", neutral),
         "mhr-rest-rig.json": write_json(output / "mhr-rest-rig.json", local_rig),
+        "mhr-joint-hierarchy.json": write_json(output / "mhr-joint-hierarchy.json", {"joints": hierarchy}),
     }
     report = {
         "exported_at_utc": timestamp,
