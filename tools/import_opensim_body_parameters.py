@@ -905,6 +905,106 @@ def compose_opensim_native_joint_motion(
     }
 
 
+def compute_opensim_native_joint_velocity_jacobian(
+    joint_type: str,
+    coordinates: list[dict[str, Any]],
+    coordinate_values: dict[str, float],
+    joint_properties: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """计算 Simbody 原生 mobilizer 的 H_FM（父 Frame 中表达的空间速度雅可比）。"""
+    motion = compose_opensim_native_joint_motion(
+        joint_type, coordinates, coordinate_values, joint_properties
+    )
+    transform = motion["homogeneous_matrix_4x4"]
+    column_count = len(coordinates)
+    jacobian = [[0.0 for _ in range(column_count)] for _ in range(6)]
+
+    def set_column(index: int, angular: list[float], linear: list[float]) -> None:
+        for axis in range(3):
+            jacobian[axis][index] = float(angular[axis])
+            jacobian[axis + 3][index] = float(linear[axis])
+
+    zero = [0.0, 0.0, 0.0]
+    if joint_type == "WeldJoint":
+        speed_convention = "no_generalized_speeds"
+    elif joint_type == "PinJoint":
+        set_column(0, [0.0, 0.0, 1.0], zero)
+        speed_convention = "coordinate_rates"
+    elif joint_type == "SliderJoint":
+        set_column(0, zero, [1.0, 0.0, 0.0])
+        speed_convention = "coordinate_rates"
+    elif joint_type == "PlanarJoint":
+        set_column(0, [0.0, 0.0, 1.0], zero)
+        set_column(1, zero, [1.0, 0.0, 0.0])
+        set_column(2, zero, [0.0, 1.0, 0.0])
+        speed_convention = "coordinate_rates"
+    elif joint_type == "UniversalJoint":
+        set_column(0, [1.0, 0.0, 0.0], zero)
+        set_column(1, [transform[row][1] for row in range(3)], zero)
+        speed_convention = "coordinate_rates"
+    elif joint_type == "GimbalJoint":
+        names = [item["name"] for item in coordinates]
+        q0, q1 = (float(coordinate_values[name]) for name in names[:2])
+        set_column(0, [1.0, 0.0, 0.0], zero)
+        set_column(1, [0.0, math.cos(q0), math.sin(q0)], zero)
+        set_column(2, [
+            math.sin(q1), -math.sin(q0) * math.cos(q1),
+            math.cos(q0) * math.cos(q1),
+        ], zero)
+        speed_convention = "coordinate_rates"
+    elif joint_type in ("BallJoint", "FreeJoint"):
+        for axis in range(3):
+            angular = [0.0, 0.0, 0.0]
+            angular[axis] = 1.0
+            linear = [0.0, 0.0, 0.0]
+            if joint_type == "FreeJoint":
+                linear[axis] = 1.0
+            set_column(axis, angular, zero)
+            if joint_type == "FreeJoint":
+                set_column(axis + 3, zero, linear)
+        speed_convention = "spatial_velocity_in_parent_frame"
+    elif joint_type == "EllipsoidJoint":
+        properties = joint_properties or {}
+        radii = properties.get("radii_x_y_z")
+        mirror_axis = properties.get("mirror_axis")
+        signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
+        mirrored_z_sign = -1.0 if mirror_axis == "z" else 1.0
+        normal = [transform[row][2] for row in range(3)]
+        for axis in range(3):
+            angular = [0.0, 0.0, 0.0]
+            angular[axis] = -signs[axis] if mirror_axis else 1.0
+            basis = [0.0, 0.0, 0.0]
+            basis[axis] = 1.0
+            omega = [-signs[i] * basis[i] for i in range(3)] if mirror_axis else basis
+            cross = [
+                omega[1] * normal[2] - omega[2] * normal[1],
+                omega[2] * normal[0] - omega[0] * normal[2],
+                omega[0] * normal[1] - omega[1] * normal[0],
+            ]
+            linear = [
+                mirrored_z_sign * float(radii[i]) * cross[i]
+                for i in range(3)
+            ]
+            set_column(axis, angular, linear)
+        speed_convention = "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling"
+    else:
+        raise ValueError(f"原生 Joint 类型 {joint_type} 尚无速度雅可比实现")
+
+    return {
+        "spatial_velocity_jacobian_6xn": jacobian,
+        "row_order": ["angular_x", "angular_y", "angular_z", "linear_x", "linear_y", "linear_z"],
+        "column_order": [item.get("name") for item in coordinates],
+        "speed_convention": speed_convention,
+        "coordinate_rate_mapping": (
+            "identity" if speed_convention in ("coordinate_rates", "no_generalized_speeds")
+            else "requires_nontrivial_N_q_mapping"
+        ),
+        "jacobian_time_derivative": "not_implemented",
+        "transform_source": motion["execution"],
+        "execution": "native_opensim_mobilizer_spatial_velocity_jacobian",
+    }
+
+
 def build_opensim_joint_body_transforms(
     structure: dict[str, Any],
     coordinate_values: dict[str, float],
