@@ -221,6 +221,7 @@ def step_body_control(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     excitations: dict[str, float], delta_seconds: float,
     expected_pose_revision: int | None = None, commit: bool = True,
+    tendon_path_overrides: dict[str, dict] | None = None,
 ) -> dict:
     """推进一个有界沙盒步进；可选择在调用方管理的数据库事务中执行。"""
     dt = _finite_float(delta_seconds, "delta_seconds")
@@ -278,6 +279,7 @@ def step_body_control(
             db, entity_id=entity_id, simulation_id=simulation_id,
             rig_id=rig_id, excitations=excitations,
             delta_seconds=dt, commit=False,
+            tendon_path_overrides=tendon_path_overrides,
         )
         # SessionLocal 禁用了自动 flush。关节动力学读取力矩映射前，
         # 必须先在当前事务中写入并刷新本次肌肉激活帧。

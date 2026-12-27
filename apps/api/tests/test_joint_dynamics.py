@@ -830,3 +830,55 @@ def test_body_rig_rejects_boolean_joint_index():
                 "local_rotation_xyzw": [0, 0, 0, 1],
             },
         ])
+
+
+
+def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_joint_step():
+    from app.ai.surface_collision import build_triangle_mesh_surface
+    from app.ai.surface_bvh import build_triangle_mesh_bvh
+    from app.ai.tendon_wrap_path import build_tendon_path_chain_candidate
+
+    entity_id = create_life()
+    simulation, rig = make_rig(entity_id)
+    with SessionLocal() as db:
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="path_flexor",
+            origin_joint="root", insertion_joint="upper_arm",
+            target_joint="upper_arm", max_isometric_force_n=100,
+            optimal_fiber_length_m=1, tendon_slack_length_m=0,
+            pennation_angle_rad=0, moment_arm_m=0.05,
+            torque_axis_xyz=[0, 0, 1],
+            origin_offset_m=[0.2, 0.2, 1],
+            insertion_offset_m=[0.4, -0.8, 1],
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="upper_arm",
+            inertia_kg_m2=[1, 1, 1], damping_nm_s_rad=[0, 0, 0],
+            max_torque_nm=[10, 10, 10], max_speed_rad_s=[10, 10, 10],
+        )
+        surface = build_triangle_mesh_surface(
+            [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            [[0, 1, 2]],
+        )
+        candidate = build_tendon_path_chain_candidate(
+            [0.2, 0.2, 1], [0.6, 0.2, 1],
+            build_triangle_mesh_bvh(surface),
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"path_flexor": 1.0},
+            delta_seconds=0.05,
+            tendon_path_overrides={"path_flexor": candidate},
+        )
+
+    muscle = result["muscle_state"]["muscles"][0]
+    joint = result["joint_state"]["joint_states"][0]
+    assert muscle["tendon_path_source"] == "external_validated_candidate"
+    assert muscle["tendon_path_report_status"] == "generated_tendon_path_chain_candidate"
+    assert muscle["tendon_path_candidate_status"] == "continuous_surface_with_free_segments_candidate"
+    assert muscle["tendon_path_search_complete"] is True
+    assert muscle["musculotendon_length_m"] == pytest.approx(2.4, abs=1e-7)
+    assert joint["applied_torque_nm"][2] == pytest.approx(muscle["torque_nm"])
+    assert result["control_status"] == "sandbox_only"
