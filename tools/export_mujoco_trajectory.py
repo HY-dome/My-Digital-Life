@@ -42,10 +42,19 @@ def _joint_layout(mujoco: Any, model: Any) -> list[dict[str, Any]]:
         if joint_type not in widths:
             raise MujocoTrajectoryExportError(f"不支持的 MuJoCo joint type：{joint_type}")
         qpos_width, dof_width, type_name = widths[joint_type]
+        body_index = int(model.jnt_bodyid[index])
+        limited = bool(model.jnt_limited[index])
         result.append({
             "index": index,
             "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, index) or f"joint_{index}",
             "type": type_name,
+            "body_index": body_index,
+            "body_name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, body_index) or f"body_{body_index}",
+            "axis_local": [float(v) for v in model.jnt_axis[index]],
+            "anchor_position_local_m": [float(v) for v in model.jnt_pos[index]],
+            "limited": limited,
+            "range": [float(v) for v in model.jnt_range[index]] if limited else None,
+            "range_units": "radians" if type_name == "hinge" else ("meters" if type_name == "slide" else None),
             "qpos_address": int(model.jnt_qposadr[index]),
             "qpos_width": qpos_width,
             "dof_address": int(model.jnt_dofadr[index]),
