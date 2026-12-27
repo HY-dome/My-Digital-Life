@@ -70,6 +70,7 @@ export default function App() {
   const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
   const [trajectoryRecording, setTrajectoryRecording] = useState(false);
   const [trajectoryPlaybackState, setTrajectoryPlaybackState] = useState<MhrTrajectoryPlaybackState>("idle");
+  const [trajectoryPumpRevision, setTrajectoryPumpRevision] = useState(0);
   const trajectoryFramesRef = useRef<TimestampedRigFrame[]>([]);
   const trajectoryRecordingRef = useRef(false);
   const trajectoryControllerRef = useRef<MhrNativeSimulationTrajectoryController | null>(null);
@@ -106,7 +107,7 @@ export default function App() {
         return;
       }
       controller.pump(performance.now());
-      if (controller.state === "playing") {
+      if (controller.state === "playing" && !controller.pendingRequest) {
         animationFrame = window.requestAnimationFrame(tick);
       } else {
         setTrajectoryPlaybackState(controller.state);
@@ -114,7 +115,7 @@ export default function App() {
     };
     animationFrame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(animationFrame);
-  }, [trajectoryPlaybackState]);
+  }, [trajectoryPlaybackState, trajectoryPumpRevision]);
 
   function updateActivePlanExecution(value: ActivePlanExecution | null) {
     activePlanExecutionRef.current = value;
@@ -417,6 +418,7 @@ export default function App() {
       detail: result.detail
     }) ?? false;
     if (acknowledged) {
+      setTrajectoryPumpRevision(revision => revision + 1);
       const controller = trajectoryControllerRef.current;
       if (controller) setTrajectoryPlaybackState(controller.state);
       const metrics = controller?.metrics;
