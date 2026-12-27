@@ -76,3 +76,57 @@ export function solveSeriesElasticMuscle(input:SeriesElasticMuscleInput){
       "纤维力使用现有Hill型近似，归一化速度按每秒最适纤维长度变化量输入。",
       "未模拟肌腱滞回、粘弹性、腱膜、肌束异质性、横向体积变化或个体校准；仅用于数值沙盒。"]};
 }
+
+export type TendonPathCandidate =
+  | {status:"discrete_mesh_edge_candidate"|"continuous_face_corridor_candidate";path_points_m:readonly (readonly number[])[]}
+  | {status:"generated_corridor_path_candidate";search_complete?:boolean;selected_candidate:{status:"continuous_face_corridor_candidate";path_points_m:readonly (readonly number[])[]}};
+
+/** 将已生成的肌腱路径折线长度接入串联弹性肌肉模型。
+ * 只接受明确成功的几何候选；不把失败报告或缺失路径转换成默认长度。
+ */
+export function solveSeriesElasticMuscleFromTendonPath(
+  input:Omit<SeriesElasticMuscleInput,"musculotendon_length_m">,
+  candidate:TendonPathCandidate,
+){
+  let geometry:{status:string;path_points_m:readonly (readonly number[])[]};
+  let searchComplete:boolean|null=null;
+  if(candidate.status==="generated_corridor_path_candidate"){
+    geometry=candidate.selected_candidate;
+    searchComplete=candidate.search_complete===true;
+  }else if(candidate.status==="discrete_mesh_edge_candidate"||candidate.status==="continuous_face_corridor_candidate"){
+    geometry=candidate;
+  }else{
+    throw new Error("肌腱路径候选状态不受支持");
+  }
+  if(!Array.isArray(geometry.path_points_m)||geometry.path_points_m.length<2||geometry.path_points_m.length>512){
+    throw new Error("肌腱路径必须包含 2 到 512 个三维点");
+  }
+  const points=geometry.path_points_m.map((point,index)=>{
+    if(!Array.isArray(point)||point.length!==3||point.some(value=>typeof value!=="number"||!Number.isFinite(value))){
+      throw new Error(`肌腱路径第 ${index+1} 个点必须包含三个有限数值`);
+    }
+    return point;
+  });
+  let pathLength=0;
+  for(let index=1;index<points.length;index++){
+    const dx=points[index][0]-points[index-1][0];
+    const dy=points[index][1]-points[index-1][1];
+    const dz=points[index][2]-points[index-1][2];
+    pathLength+=Math.hypot(dx,dy,dz);
+  }
+  finiteRange(pathLength,0.001,10,"肌腱路径总长度");
+  const equilibrium=solveSeriesElasticMuscle({...input,musculotendon_length_m:pathLength});
+  return {
+    ...equilibrium,
+    musculotendon_path_length_m:pathLength,
+    tendon_path_geometry_status:geometry.status,
+    tendon_path_search_complete:searchComplete,
+    coupling_status:"geometry_length_to_series_elastic_equilibrium_candidate" as const,
+    coupling_limitations:[
+      "路径长度来自输入的离散或走廊内连续折线候选；若走廊搜索未穷尽，路径可能不是最短可行路径。",
+      "该接口只传递肌腱-肌肉单元总路径长度，不传递骨面接触力、摩擦、张力分布或肌肉附着点解剖真实性。",
+      "串联弹性求解仍是现有沙盒近似模型，不是经过个体校准的人体生理模型。",
+    ],
+  };
+}
+

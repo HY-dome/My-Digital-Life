@@ -24,6 +24,33 @@ describe("series-elastic tendon and fiber equilibrium",()=>{
     expect(high.fiber_length_m).not.toBeCloseTo(low.fiber_length_m,5);
   });
 
+
+
+  it("feeds a valid tendon path polyline length into the series-elastic solver",()=>{
+    const result=solveSeriesElasticMuscleFromTendonPath(
+      {parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds},
+      {status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.15,0,0],[0.31,0,0]]},
+    );
+    expect(result.musculotendon_path_length_m).toBeCloseTo(0.31,12);
+    expect(result.tendon_path_geometry_status).toBe("continuous_face_corridor_candidate");
+    expect(result.tendon_force_newtons).toBeCloseTo(result.projected_fiber_force_newtons,3);
+  });
+
+  it("accepts the unified corridor result and preserves incomplete-search metadata",()=>{
+    const result=solveSeriesElasticMuscleFromTendonPath(
+      {parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds},
+      {status:"generated_corridor_path_candidate",search_complete:false,selected_candidate:{status:"continuous_face_corridor_candidate",path_points_m:[[0,0,0],[0.31,0,0]]}},
+    );
+    expect(result.musculotendon_path_length_m).toBeCloseTo(0.31,12);
+    expect(result.tendon_path_search_complete).toBe(false);
+  });
+
+  it("rejects failed or malformed tendon path candidates",()=>{
+    const input={parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds};
+    expect(()=>solveSeriesElasticMuscleFromTendonPath(input,{status:"no_corridor_candidate"} as never)).toThrow(/状态不受支持/);
+    expect(()=>solveSeriesElasticMuscleFromTendonPath(input,{status:"discrete_mesh_edge_candidate",path_points_m:[[0,0,0],[Number.NaN,0,0]]})).toThrow(/有限数值/);
+  });
+
   it("rejects invalid inputs and impossible equilibrium instead of fabricating a state",()=>{
     expect(()=>solveSeriesElasticMuscle({...base,activation:1.1})).toThrow(/激活比例/);
     expect(()=>solveSeriesElasticMuscle({...base,elapsed_seconds:0})).toThrow(/时间步长/);
