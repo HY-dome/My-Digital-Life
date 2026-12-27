@@ -43,6 +43,23 @@ python tools/verify_mhr_runtime_assets.py \
 
 预检会固定校验 Python 包版本，要求 `rig.npz`、`lod1.npz` 和上游随资产包提供的 `LICENSE.txt` 同时存在；随后加载模型并执行中性姿态推理，检查 127 关节和顶点数量，并记录三个文件的 SHA-256。下载器本身还会按发行清单校验下载资产包的 SHA-256。请保留 `LICENSE.txt` 原文并逐项审查其中的资产条款。预检报告只证明本机文件身份和推理冒烟测试，不授予模型资产再分发许可，也不替代浏览器视觉与解剖质量验收。
 
+## 固定发行资产与校验值（MHR v1.2.2）
+
+已核对 Meta 官方 GitHub Release API 中的 `v1.2.2` 发行记录。发行标签指向不可变源码提交 `137525d1f27011afe65e475b9b3071518d43f954`，发布时间为 2026-11-26。LOD 1 的转换资产不是单独一个完整 `assets.zip`：固定下载命令会读取 `mhr-assets-v1.json`，再下载公共资产包和 LOD 1 资产包，并按发行清单中的 SHA-256 校验每个 ZIP。
+
+| 官方发行文件 | 大小（字节） | GitHub Release SHA-256 |
+|---|---:|---|
+| `mhr-assets-v1.json` | 2,943 | `b937a5e5b5b0ba3775fd82b844b06fe317bdd9e8238a29b6cab05bd35cdfa22a` |
+| `mhr-assets-v1-common.zip` | 241,332 | `e8fa874ccdaa12a87ee830d5aac84581c68bde6dceb919836d75c39671c05724` |
+| `mhr-assets-v1-lod1.zip` | 24,270,756 | `2ce8cb91de90873ec80813a0c587344738496819ba3f09fefbc5393c40dc6e2e` |
+
+官方发行页：[MHR v1.2.2](https://github.com/facebookresearch/MHR/releases/tag/v1.2.2)。上述为上游发行制品的校验值，不是本地已下载文件的校验结果。下载器 `mhr-download-assets --lod 1 --release v1.2.2` 会校验发行清单与两个 ZIP；随后本项目预检会记录解压后的 `rig.npz`、`lod1.npz`、`LICENSE.txt` 文件哈希。
+
+上游维护者在 [Issue #62 的 2026-06-10 回复](https://github.com/facebookresearch/MHR/issues/62#issuecomment-4669907228)明确说明模型资产也按 Apache License 发布，并已将 `LICENSE` 文件加入资产包。v1.2.2 下载器还会检查公共包和 LOD 包内的 `LICENSE.txt` 内容一致。必须保留实际下载的许可文件原文；资产包许可声明与文件存在性仍不能代替项目发布前对适用版权声明、NOTICE、修改说明及分发方式的逐项合规审查。
+
+**当前状态：** 仓库未包含上述 ZIP 或解压模型文件；尚未在目标环境完成下载、哈希复核、中性姿态推理或浏览器视觉验收。不得把上游 Release 的 digest 写成本地资产已验证。
+
+
 ## 构建与启动可选 Worker
 
 ```bash
