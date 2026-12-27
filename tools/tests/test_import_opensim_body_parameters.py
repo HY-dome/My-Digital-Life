@@ -11,6 +11,7 @@ from tools.import_opensim_body_parameters import (
     build_profile,
     evaluate_transform_axis,
     evaluate_spatial_transform_axes,
+    compose_opensim_spatial_transform,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -198,6 +199,43 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_composes_opensim_spatial_transform_rotation_and_translation(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0],
+                   [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        values = [0.0, 0.0, math.pi / 2.0, 0.25, -0.5, 1.25]
+        evaluated = {"axes": [
+            {"axis_name": name, "axis_vector": vector, "scalar_value": value}
+            for name, vector, value in zip(names, vectors, values)
+        ]}
+        result = compose_opensim_spatial_transform(evaluated)
+        rotation = result["rotation_matrix_3x3"]
+        self.assertAlmostEqual(rotation[0][0], 0.0, places=12)
+        self.assertAlmostEqual(rotation[0][1], -1.0, places=12)
+        self.assertAlmostEqual(rotation[1][0], 1.0, places=12)
+        self.assertAlmostEqual(rotation[1][1], 0.0, places=12)
+        self.assertEqual(result["translation_vector"], [0.25, -0.5, 1.25])
+        self.assertEqual(result["homogeneous_matrix_4x4"][3], [0.0, 0.0, 0.0, 1.0])
+        self.assertEqual(result["rotation_composition"], "R1 * R2 * R3")
+        self.assertFalse(result["frame_offsets_applied"])
+        self.assertFalse(result["reverse_applied"])
+
+    def test_spatial_transform_composition_rejects_wrong_order_and_invalid_axes(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        evaluated = {"axes": [
+            {"axis_name": name, "axis_vector": [1.0, 0.0, 0.0], "scalar_value": 0.0}
+            for name in names
+        ]}
+        evaluated["axes"][0]["axis_vector"] = [2.0, 0.0, 0.0]
+        with self.assertRaisesRegex(ValueError, "单位向量"):
+            compose_opensim_spatial_transform(evaluated)
+        evaluated["axes"][0]["axis_vector"] = [1.0, 0.0, 0.0]
+        evaluated["axes"][0]["axis_name"] = "rotation2"
+        with self.assertRaisesRegex(ValueError, "顺序"):
+            compose_opensim_spatial_transform(evaluated)
 
     def test_evaluates_six_spatial_transform_axis_scalars_in_fixed_order(self):
         names = ["rotation1", "rotation2", "rotation3",
