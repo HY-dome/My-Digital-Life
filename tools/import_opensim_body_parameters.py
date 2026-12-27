@@ -720,7 +720,7 @@ def compose_opensim_native_joint_motion(
     else:
         if motion_type != "translational":
             raise ValueError("SliderJoint Coordinate 必须为 translational")
-        rotation = _identity_homogeneous_transform()[:3]
+        rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         translation = [value, 0.0, 0.0]
     matrix = [
         [*rotation[0], translation[0]],
