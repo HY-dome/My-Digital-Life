@@ -148,6 +148,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             <socket_child_frame>/bodyset/femur_r</socket_child_frame>
             <coordinates>
               <Coordinate name="hip_flexion_r">
+                <motion_type>rotational</motion_type>
                 <default_value>0.1</default_value><range>-1.5 1.5</range>
                 <clamped>true</clamped><locked>false</locked>
               </Coordinate>
@@ -173,8 +174,14 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(joint["child_frame_socket"], "/bodyset/femur_r")
         self.assertEqual(joint["coordinates"][0]["name"], "hip_flexion_r")
         self.assertEqual(joint["coordinates"][0]["range_raw"], "-1.5 1.5")
-        self.assertEqual(joint["coordinates"][0]["unit_status"], "unresolved_model_coordinate_unit")
+        self.assertEqual(joint["coordinates"][0]["motion_type_effective"], "rotational")
+        self.assertFalse(joint["coordinates"][0]["motion_type_defaulted"])
+        self.assertEqual(joint["coordinates"][0]["unit_status"], "radian")
+        self.assertEqual(joint["coordinates"][0]["speed_unit"], "radian_per_second")
         self.assertEqual(joint["spatial_transform_axes"][0]["name"], "rotation1")
+        self.assertEqual(joint["spatial_transform_axes"][0]["axis_kind"], "rotational")
+        self.assertEqual(joint["spatial_transform_axes"][0]["output_unit"], "radian")
+        self.assertEqual(joint["spatial_transform_axes"][0]["function_type"], "LinearFunction")
         self.assertEqual(joint["spatial_transform_axes"][0]["coordinates_raw"], "hip_flexion_r")
         self.assertEqual(joint["spatial_transform_axes"][0]["axis_raw"], "0 0 1")
         self.assertIn("LinearFunction", joint["spatial_transform_axes"][0]["function_xml"])
@@ -186,6 +193,42 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_coordinate_units_follow_motion_type_and_documented_default(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><CustomJoint name="joint_a">
+          <socket_parent_frame>/ground</socket_parent_frame>
+          <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+          <coordinates>
+            <Coordinate name="rotation_q"><motion_type>rotational</motion_type></Coordinate>
+            <Coordinate name="translation_q"><motion_type>translational</motion_type></Coordinate>
+            <Coordinate name="legacy_q"></Coordinate>
+          </coordinates>
+          <SpatialTransform>
+            <rotation1><TransformAxis name="rotation1"><coordinates>rotation_q</coordinates>
+              <axis>0 0 1</axis><function><LinearFunction><coefficients>1 0</coefficients></LinearFunction></function>
+            </TransformAxis></rotation1>
+            <translation1><TransformAxis name="translation1"><coordinates>translation_q</coordinates>
+              <axis>1 0 0</axis><function><LinearFunction><coefficients>1 0</coefficients></LinearFunction></function>
+            </TransformAxis></translation1>
+          </SpatialTransform>
+        </CustomJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        coordinates = {item["name"]: item for item in structure["joints"][0]["coordinates"]}
+        self.assertEqual(coordinates["rotation_q"]["value_unit"], "radian")
+        self.assertEqual(coordinates["rotation_q"]["speed_unit"], "radian_per_second")
+        self.assertEqual(coordinates["translation_q"]["value_unit"], "meter")
+        self.assertEqual(coordinates["translation_q"]["speed_unit"], "meter_per_second")
+        self.assertEqual(coordinates["legacy_q"]["value_unit"], "radian")
+        self.assertTrue(coordinates["legacy_q"]["motion_type_defaulted"])
+        axes = {item["name"]: item for item in structure["joints"][0]["spatial_transform_axes"]}
+        self.assertEqual(axes["rotation1"]["output_unit"], "radian")
+        self.assertEqual(axes["translation1"]["output_unit"], "meter")
+        self.assertEqual(structure["structure_audit"]["status"], "passed")
 
     def test_structure_audit_reports_unresolved_body_and_transform_coordinate(self):
         xml = """<OpenSimDocument><Model>
