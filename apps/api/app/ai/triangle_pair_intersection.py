@@ -79,7 +79,7 @@ def classify_triangle_pair(
     tolerance = float(absolute_tolerance_m) + float(relative_tolerance) * scale
     # 面积量纲为 m²；相对阈值用于拦截近共线、数值条件很差的面。
     # 这不是把近退化面判为无效，而是拒绝对其作肯定几何结论。
-    degeneracy_threshold = max(1e-30, scale * scale * 1e-12)
+    degeneracy_threshold = max(1e-30, scale * scale * 1e-6)
     first_area_twice = _length(normal_first)
     second_area_twice = _length(normal_second)
     if (
