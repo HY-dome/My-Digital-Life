@@ -25,6 +25,7 @@ function mapping(overrides: Partial<MhrBiomechanicalJointMapping> = {}): MhrBiom
     minimumAngleRadians: -1,
     maximumAngleRadians: 1,
     coordinateFrame: "source_joint_local",
+    sourceToTargetBasis: [0, 0, 0, 1],
     evidence: {
       sourceName: "Synthetic test fixture",
       sourceVersion: "test-1",
@@ -112,6 +113,16 @@ describe("MHR biomechanical joint mapping audit", () => {
     });
     expect(duplicate.status).toBe("invalid");
     expect(duplicate.issues.map(issue => issue.code)).toContain("TARGET_JOINT_DUPLICATED");
+  });
+
+  it("rejects a missing or non-normalized source-to-target coordinate basis", () => {
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(),
+      targetMhrRig: makeMhr(),
+      mappings: validMappings().map(item => ({ ...item, sourceToTargetBasis: [0, 0, 0, 2] as [number, number, number, number] }))
+    });
+    expect(result.status).toBe("invalid");
+    expect(result.issues.map(issue => issue.code)).toContain("BASIS_TRANSFORM_INVALID");
   });
 
   it("rejects mappings that do not preserve the source parent hierarchy", () => {
