@@ -184,7 +184,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         joint = structure["joints"][0]
         self.assertEqual(joint["name"], "hip_r")
         self.assertEqual(joint["joint_type"], "CustomJoint")
-        self.assertEqual(joint["parent_frame_socket"], "/bodyset/pelvis")
+        self.assertEqual(joint["parent_frame_socket"], "/jointset/hip_r/hip_offset")
         self.assertEqual(joint["child_frame_socket"], "/bodyset/femur_r")
         self.assertEqual(joint["coordinates"][0]["name"], "hip_flexion_r")
         self.assertEqual(joint["coordinates"][0]["range_raw"], "-1.5 1.5")
