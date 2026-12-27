@@ -136,7 +136,7 @@ export function runRevoluteChainTrajectory(input:{
         execution:"not_executed" as const,model_status:"sandbox_estimate" as const};
     }
     const frameResult={
-      frame_index:frameIndex,target_world_m:frame.target_world_m,
+      frame_index:frameIndex,elapsed_seconds:frame.elapsed_seconds,target_world_m:frame.target_world_m,
       inverse_kinematics:control.inverse_kinematics,
       control_targets:control.control_targets,
       generalized_acceleration_radians_per_second_squared:dynamics.generalized_acceleration_per_second_squared,

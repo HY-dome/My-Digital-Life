@@ -14,6 +14,7 @@ describe("连续帧旋转关节轨迹闭环",()=>{
     {target_world_m:{x:1,y:0,z:0},elapsed_seconds:0.01,joint_muscle_torques:[torque]}]});
   expect(result.status).toBe("completed");
   expect(result.completed_frames).toHaveLength(2);
+  expect(result.completed_frames.map(frame => frame.elapsed_seconds)).toEqual([0.01, 0.01]);
   expect(result.final_generalized_position_radians[0]).toBeCloseTo(0,8);
   expect(result.execution).toBe("not_executed");
  });

@@ -80,3 +80,37 @@ export function createMhrNativeFramesFromBiomechanicalTrajectory(input: {
     ]
   };
 }
+
+
+/** 直接适配 runRevoluteChainTrajectory 的完整输出，保留每步实际积分时长。 */
+export function createMhrNativeFramesFromCompletedRevoluteTrajectory(input: {
+  trajectory: {
+    status: "completed" | "aborted";
+    completed_frames: Array<{
+      generalized_position_radians: number[];
+      elapsed_seconds: number;
+    }>;
+  };
+  startTimestampMs: number;
+  sourceSkeleton: SkeletonJointDefinition[];
+  targetMhrRig: RigSkeleton;
+  mappings: MhrBiomechanicalJointMapping[];
+  trajectoryCoordinateOrder: string[];
+}) {
+  if (!input.trajectory || input.trajectory.status !== "completed") {
+    throw new Error("只有完整完成的旋转关节动力学轨迹才能转换为 MHR 帧");
+  }
+  if (!Array.isArray(input.trajectory.completed_frames) || input.trajectory.completed_frames.length === 0) {
+    throw new Error("已完成的旋转关节轨迹没有可转换的积分帧");
+  }
+  return createMhrNativeFramesFromBiomechanicalTrajectory({
+    trajectoryStatus: "completed",
+    startTimestampMs: input.startTimestampMs,
+    sourceSkeleton: input.sourceSkeleton,
+    targetMhrRig: input.targetMhrRig,
+    mappings: input.mappings,
+    trajectoryCoordinateOrder: input.trajectoryCoordinateOrder,
+    trajectoryFrames: input.trajectory.completed_frames,
+    elapsedSecondsPerFrame: input.trajectory.completed_frames.map(frame => frame.elapsed_seconds)
+  });
+}

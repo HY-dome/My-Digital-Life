@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createMhrNativeFramesFromBiomechanicalTrajectory } from "./mhr-biomechanical-trajectory-adapter";
+import { createMhrNativeFramesFromBiomechanicalTrajectory, createMhrNativeFramesFromCompletedRevoluteTrajectory } from "./mhr-biomechanical-trajectory-adapter";
 import type { MhrBiomechanicalJointMapping } from "./mhr-biomechanical-joint-mapping-audit";
 import type { RigSkeleton } from "./rig-retargeter";
 import type { SkeletonJointDefinition } from "./human-skeleton-hierarchy";
@@ -80,5 +80,35 @@ describe("MHR biomechanical trajectory adapter", () => {
       trajectoryFrames: [{ generalized_position_radians: [0, 2] }],
       elapsedSecondsPerFrame: [0.01]
     })).toThrow(/超出审核限位/);
+  });
+
+  it("directly adapts completed revolute-chain integration output using each recorded step duration", () => {
+    const result = createMhrNativeFramesFromCompletedRevoluteTrajectory({
+      trajectory: {
+        status: "completed",
+        completed_frames: [
+          { generalized_position_radians: [0, 0.1], elapsed_seconds: 0.01 },
+          { generalized_position_radians: [0, 0.2], elapsed_seconds: 0.02 }
+        ]
+      },
+      startTimestampMs: 1000, sourceSkeleton, targetMhrRig, mappings,
+      trajectoryCoordinateOrder: ["pelvis", "hip_l"]
+    });
+    expect(result.frames).toHaveLength(2);
+    expect(result.first_timestamp_ms).toBe(1010);
+    expect(result.last_timestamp_ms).toBe(1040);
+  });
+
+  it("refuses to convert an aborted or empty dynamics result", () => {
+    expect(() => createMhrNativeFramesFromCompletedRevoluteTrajectory({
+      trajectory: { status: "aborted", completed_frames: [] },
+      startTimestampMs: 1000, sourceSkeleton, targetMhrRig, mappings,
+      trajectoryCoordinateOrder: ["pelvis", "hip_l"]
+    })).toThrow(/完整完成/);
+    expect(() => createMhrNativeFramesFromCompletedRevoluteTrajectory({
+      trajectory: { status: "completed", completed_frames: [] },
+      startTimestampMs: 1000, sourceSkeleton, targetMhrRig, mappings,
+      trajectoryCoordinateOrder: ["pelvis", "hip_l"]
+    })).toThrow(/没有可转换/);
   });
 });
