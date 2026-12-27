@@ -82,7 +82,10 @@ def node_matrix(node: dict[str, Any]) -> list[list[float]]:
             raise RuntimeError("GLB 节点 matrix 必须包含 16 个数值")
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in values):
             raise RuntimeError("GLB 节点 matrix 包含非有限数值")
-        return [[float(values[c*4+r]) for c in range(4)] for r in range(4)]
+        matrix = [[float(values[c*4+r]) for c in range(4)] for r in range(4)]
+        if any(abs(matrix[3][axis]) > 1e-8 for axis in range(3)) or abs(matrix[3][3] - 1.0) > 1e-8:
+            raise RuntimeError("GLB 节点 matrix 不是有效仿射变换")
+        return matrix
     translation = node.get("translation", [0.0, 0.0, 0.0])
     rotation = node.get("rotation", [0.0, 0.0, 0.0, 1.0])
     scale = node.get("scale", [1.0, 1.0, 1.0])
