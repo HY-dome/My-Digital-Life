@@ -952,41 +952,47 @@ def compute_opensim_native_joint_velocity_jacobian(
             math.cos(q0) * math.cos(q1),
         ], zero)
         speed_convention = "coordinate_rates"
-    elif joint_type in ("BallJoint", "FreeJoint"):
-        for axis in range(3):
-            angular = [0.0, 0.0, 0.0]
-            angular[axis] = 1.0
-            linear = [0.0, 0.0, 0.0]
+    elif joint_type in ("BallJoint", "FreeJoint", "EllipsoidJoint"):
+        names = [item["name"] for item in coordinates]
+        q0, q1 = (float(coordinate_values[name]) for name in names[:2])
+        # body-fixed XYZ rates expressed as spatial angular velocity in F:
+        # e_x, Rx(q0)e_y, Rx(q0)Ry(q1)e_z.
+        angular_axes = [
+            [1.0, 0.0, 0.0],
+            [0.0, math.cos(q0), math.sin(q0)],
+            [math.sin(q1), -math.sin(q0) * math.cos(q1),
+             math.cos(q0) * math.cos(q1)],
+        ]
+        if joint_type in ("BallJoint", "FreeJoint"):
+            for axis, angular in enumerate(angular_axes):
+                set_column(axis, angular, zero)
             if joint_type == "FreeJoint":
-                linear[axis] = 1.0
-            set_column(axis, angular, zero)
-            if joint_type == "FreeJoint":
-                set_column(axis + 3, zero, linear)
-        speed_convention = "spatial_velocity_in_parent_frame"
-    elif joint_type == "EllipsoidJoint":
-        properties = joint_properties or {}
-        radii = properties.get("radii_x_y_z")
-        mirror_axis = properties.get("mirror_axis")
-        signs = [-1.0 if mirror_axis == axis else 1.0 for axis in ("x", "y", "z")]
-        mirrored_z_sign = -1.0 if mirror_axis == "z" else 1.0
-        normal = [transform[row][2] for row in range(3)]
-        for axis in range(3):
-            angular = [0.0, 0.0, 0.0]
-            angular[axis] = -signs[axis] if mirror_axis else 1.0
-            basis = [0.0, 0.0, 0.0]
-            basis[axis] = 1.0
-            omega = [-signs[i] * basis[i] for i in range(3)] if mirror_axis else basis
-            cross = [
-                omega[1] * normal[2] - omega[2] * normal[1],
-                omega[2] * normal[0] - omega[0] * normal[2],
-                omega[0] * normal[1] - omega[1] * normal[0],
-            ]
-            linear = [
-                mirrored_z_sign * float(radii[i]) * cross[i]
-                for i in range(3)
-            ]
-            set_column(axis, angular, linear)
-        speed_convention = "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling"
+                for axis in range(3):
+                    linear = [0.0, 0.0, 0.0]
+                    linear[axis] = 1.0
+                    set_column(axis + 3, zero, linear)
+            speed_convention = "spatial_velocity_in_parent_frame"
+        else:
+            properties = joint_properties or {}
+            radii = properties.get("radii_x_y_z")
+            mirror_axis = properties.get("mirror_axis")
+            signs = [-1.0 if mirror_axis == axis else 1.0
+                     for axis in ("x", "y", "z")]
+            determinant_sign = -1.0 if mirror_axis else 1.0
+            position = [transform[row][3] for row in range(3)]
+            for axis, angular in enumerate(angular_axes):
+                if mirror_axis:
+                    angular = [
+                        determinant_sign * signs[i] * angular[i]
+                        for i in range(3)
+                    ]
+                cross = [
+                    angular[1] * position[2] - angular[2] * position[1],
+                    angular[2] * position[0] - angular[0] * position[2],
+                    angular[0] * position[1] - angular[1] * position[0],
+                ]
+                set_column(axis, angular, cross)
+            speed_convention = "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling"
     else:
         raise ValueError(f"原生 Joint 类型 {joint_type} 尚无速度雅可比实现")
 
