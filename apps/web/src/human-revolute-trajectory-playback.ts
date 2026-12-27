@@ -5,6 +5,7 @@ import type { TimestampedRigFrame } from "./timestamped-rig-pose-buffer";
 
 /** 将已完成的沙盒轨迹帧转换为现有时间戳 Rig 缓冲区可接收的姿态帧。 */
 export function createTimestampedRigFramesFromTrajectory(input:{
+  trajectory_status:"completed"|"aborted";
   start_timestamp_ms:number;
   skeleton:SkeletonJointDefinition[];
   actuators:RevoluteSkeletonActuator[];
@@ -12,6 +13,7 @@ export function createTimestampedRigFramesFromTrajectory(input:{
   trajectory_frames:Array<{generalized_position_radians:number[]}>;
   elapsed_seconds_per_frame:number[];
 }) {
+  if(input.trajectory_status!=="completed")throw new Error("只有完整完成的轨迹可以转换为播放帧");
   if(!Number.isFinite(input.start_timestamp_ms))throw new Error("轨迹起始时间戳必须是有限数值");
   if(!Array.isArray(input.trajectory_frames)||input.trajectory_frames.length===0||input.trajectory_frames.length>1000||
     input.elapsed_seconds_per_frame.length!==input.trajectory_frames.length)throw new Error("轨迹姿态帧与时间步数组必须具有相同的有效长度");
