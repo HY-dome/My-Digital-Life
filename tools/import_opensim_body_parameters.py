@@ -331,6 +331,48 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "MultivariatePolynomialFunction":
+        raw_coefficients = optional_text(function_node, "coefficients")
+        raw_dimension = optional_text(function_node, "dimension")
+        raw_order = optional_text(function_node, "order")
+        if raw_coefficients is None or raw_dimension is None or raw_order is None:
+            raise ValueError("MultivariatePolynomialFunction 缺少 coefficients、dimension 或 order")
+        try:
+            coefficients = [float(token) for token in raw_coefficients.split()]
+            dimension = int(raw_dimension)
+            order = int(raw_order)
+        except ValueError as exc:
+            raise ValueError("MultivariatePolynomialFunction 参数包含非法数值") from exc
+        if dimension < 1 or order < 0:
+            raise ValueError("MultivariatePolynomialFunction dimension 必须为正数，order 不能为负数")
+        if not coefficients or not all(math.isfinite(value) for value in coefficients):
+            raise ValueError("MultivariatePolynomialFunction coefficients 必须是非空有限数值")
+        expected_count = math.comb(dimension + order, order)
+        if len(coefficients) != expected_count:
+            raise ValueError(
+                f"MultivariatePolynomialFunction 系数数量错误：需要 {expected_count}，实际 {len(coefficients)}"
+            )
+        exponent_vectors: list[list[int]] = []
+
+        def generate_exponents(prefix: list[int], remaining_dimension: int) -> None:
+            if remaining_dimension == 0:
+                exponent_vectors.append(prefix[:])
+                return
+            for exponent in range(order + 1 - sum(prefix)):
+                prefix.append(exponent)
+                generate_exponents(prefix, remaining_dimension - 1)
+                prefix.pop()
+
+        generate_exponents([], dimension)
+        return {
+            "type": function_type,
+            "coefficients": coefficients,
+            "dimension": dimension,
+            "order": order,
+            "exponents": exponent_vectors,
+            "coefficient_order": "ascending_powers_from_last_independent_component",
+            "evaluator_status": "supported",
+        }
     if function_type == "StepFunction":
         fields = {
             "transition_start_time": 0.99,
@@ -562,6 +604,83 @@ def _calculate_simm_spline_coefficients(
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
 # Reimplemented from OpenSim StepFunction.cpp and SimTK Function::Step quintic interpolation.
 # OpenSim author Ajay Seth; Simbody authors Peter Eastman and Michael Sherman; Apache-2.0.
+def _function_coordinate_dimension(definition: dict[str, Any]) -> int:
+    function_type = definition.get("type")
+    if function_type == "MultivariatePolynomialFunction":
+        return int(definition["dimension"])
+    if function_type == "MultiplierFunction":
+        nested = definition.get("function_definition")
+        return _function_coordinate_dimension(nested) if isinstance(nested, dict) else 0
+    return 1 if _scalar_function_requires_coordinate(definition) else 0
+
+
+def _evaluate_multivariate_polynomial(
+    definition: dict[str, Any], coordinate_values: list[float]
+) -> tuple[float, list[float], list[list[float]]]:
+    """按 OpenSim 系数顺序求多元多项式值、梯度与数学 Hessian。"""
+    if len(coordinate_values) != definition["dimension"]:
+        raise ValueError("MultivariatePolynomialFunction 输入维度与定义不一致")
+    value = 0.0
+    gradient = [0.0] * len(coordinate_values)
+    hessian = [[0.0 for _ in coordinate_values] for _ in coordinate_values]
+    for coefficient, exponents in zip(definition["coefficients"], definition["exponents"]):
+        term = float(coefficient)
+        for coordinate, exponent in zip(coordinate_values, exponents):
+            term *= coordinate ** exponent
+        value += term
+        for i, exponent_i in enumerate(exponents):
+            if exponent_i == 0:
+                continue
+            derivative_term = float(coefficient) * exponent_i
+            for k, (coordinate, exponent) in enumerate(zip(coordinate_values, exponents)):
+                derivative_term *= coordinate ** (exponent - 1 if k == i else exponent)
+            gradient[i] += derivative_term
+            for j, exponent_j in enumerate(exponents):
+                if i == j:
+                    if exponent_i < 2:
+                        continue
+                    second_term = float(coefficient) * exponent_i * (exponent_i - 1)
+                    for k, (coordinate, exponent) in enumerate(zip(coordinate_values, exponents)):
+                        second_term *= coordinate ** (exponent - 2 if k == i else exponent)
+                else:
+                    if exponent_j == 0:
+                        continue
+                    second_term = float(coefficient) * exponent_i * exponent_j
+                    for k, (coordinate, exponent) in enumerate(zip(coordinate_values, exponents)):
+                        reduction = (1 if k == i or k == j else 0)
+                        second_term *= coordinate ** (exponent - reduction)
+                hessian[i][j] += second_term
+    if not all(math.isfinite(value) for value in [value, *gradient, *(v for row in hessian for v in row)]):
+        raise ValueError("MultivariatePolynomialFunction 求值或导数出现非有限数值")
+    return value, gradient, hessian
+
+
+def _evaluate_coordinate_function(
+    definition: dict[str, Any], coordinate_values: list[float]
+) -> tuple[float, list[float], list[list[float]]]:
+    function_type = definition.get("type")
+    if function_type == "MultivariatePolynomialFunction":
+        return _evaluate_multivariate_polynomial(definition, coordinate_values)
+    if function_type == "MultiplierFunction":
+        nested = definition.get("function_definition")
+        if not isinstance(nested, dict):
+            raise ValueError("MultiplierFunction 缺少有效嵌套函数")
+        value, gradient, hessian = _evaluate_coordinate_function(nested, coordinate_values)
+        scale = float(definition["scale"])
+        return (
+            scale * value,
+            [scale * item for item in gradient],
+            [[scale * item for item in row] for row in hessian],
+        )
+    if len(coordinate_values) > 1:
+        raise ValueError(f"{function_type} 仅支持单 Coordinate 输入")
+    scalar_input = coordinate_values[0] if coordinate_values else 0.0
+    value, derivative, second_derivative = _evaluate_scalar_function(definition, scalar_input)
+    if coordinate_values:
+        return value, [derivative], [[second_derivative]]
+    return value, [], []
+
+
 def _evaluate_step_function(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
@@ -704,7 +823,7 @@ def _evaluate_scalar_function(
 
 def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
     function_type = definition.get("type")
-    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction", "PiecewiseConstantFunction", "StepFunction"):
+    if function_type in ("LinearFunction", "PolynomialFunction", "MultivariatePolynomialFunction", "SimmSpline", "PiecewiseLinearFunction", "PiecewiseConstantFunction", "StepFunction"):
         return True
     if function_type == "MultiplierFunction":
         nested = definition.get("function_definition")
@@ -719,21 +838,36 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("该 TransformAxis 函数尚不支持独立求值，必须交由 OpenSim 运行时")
     raw_refs = axis.get("coordinates_raw") or ""
     references = [token for token in raw_refs.replace(",", " ").split() if token]
-    coordinate_dependent = _scalar_function_requires_coordinate(definition)
-    if coordinate_dependent:
-        if len(references) != 1:
-            raise ValueError(f"{definition['type']} TransformAxis 必须且只能引用一个 Coordinate")
-        coordinate_name = references[0]
+    coordinate_dimension = _function_coordinate_dimension(definition)
+    if len(references) != coordinate_dimension:
+        raise ValueError(
+            f"{definition['type']} TransformAxis 引用 {len(references)} 个 Coordinate，"
+            f"但函数维度要求 {coordinate_dimension} 个"
+        )
+    values: list[float] = []
+    for coordinate_name in references:
         if coordinate_name not in coordinate_values:
             raise ValueError(f"缺少 Coordinate 值：{coordinate_name}")
         coordinate_value = float(coordinate_values[coordinate_name])
         if not math.isfinite(coordinate_value):
             raise ValueError(f"Coordinate {coordinate_name} 不是有限数值")
-    else:
-        coordinate_value = 0.0
-    value, derivative, second_derivative = _evaluate_scalar_function(definition, coordinate_value)
-    if not all(math.isfinite(item) for item in (value, derivative, second_derivative)):
-        raise ValueError("TransformAxis 函数求值或导数结果不是有限数值")
+        values.append(coordinate_value)
+    value, gradient, hessian = _evaluate_coordinate_function(definition, values)
+    if not math.isfinite(value):
+        raise ValueError("TransformAxis 函数求值结果不是有限数值")
+    if not all(math.isfinite(item) for item in gradient):
+        raise ValueError("TransformAxis 一阶导数结果不是有限数值")
+    if not all(math.isfinite(item) for row in hessian for item in row):
+        raise ValueError("TransformAxis 二阶导数结果不是有限数值")
+    derivatives = dict(zip(references, gradient))
+    second_derivatives = {
+        name: dict(zip(references, hessian[index]))
+        for index, name in enumerate(references)
+    }
+    derivative = gradient[0] if len(gradient) == 1 else (0.0 if not gradient else None)
+    second_derivative = (
+        hessian[0][0] if len(hessian) == 1 else (0.0 if not hessian else None)
+    )
     raw_axis = axis.get("axis_raw") or ""
     try:
         vector = [float(token) for token in raw_axis.split()]
@@ -746,7 +880,7 @@ def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, f
         raise ValueError("TransformAxis axis 必须是单位向量；拒绝自动归一化")
     return {
         "axis_name": axis.get("name"),
-        "coordinate_name": references[0] if coordinate_dependent else None,
+        "coordinate_name": references[0] if len(references) == 1 else None,\n        "coordinate_names": references,\n        "derivatives_wrt_coordinates": derivatives,\n        "second_derivatives_wrt_coordinates": second_derivatives,
         "scalar_value": value,
         "derivative_wrt_coordinate": derivative,
         "second_derivative_wrt_coordinate": second_derivative,
@@ -966,12 +1100,14 @@ def compute_opensim_custom_joint_velocity_jacobian(
         axis = axes[index]
         vector = axis.get("axis_vector")
         angle = axis.get("scalar_value")
-        derivative = axis.get("derivative_wrt_coordinate", 0.0)
-        name = axis.get("coordinate_name")
+        derivatives = axis.get("derivatives_wrt_coordinates") or {}
+        if not derivatives and axis.get("coordinate_name") is not None:
+            derivatives = {axis["coordinate_name"]: axis.get("derivative_wrt_coordinate", 0.0)}
         if (not isinstance(vector, list) or len(vector) != 3
                 or not all(math.isfinite(float(value)) for value in vector)
                 or not math.isfinite(float(angle))
-                or not math.isfinite(float(derivative))):
+                or not isinstance(derivatives, dict)
+                or not all(math.isfinite(float(value)) for value in derivatives.values())):
             raise ValueError(f"{expected[index]} 轴数据或导数非法")
         axis_vector = [float(value) for value in vector]
         norm = math.sqrt(sum(value * value for value in axis_vector))
@@ -981,7 +1117,9 @@ def compute_opensim_custom_joint_velocity_jacobian(
             sum(rotation[row][k] * axis_vector[k] for k in range(3))
             for row in range(3)
         ]
-        add_column(name, [derivative * value for value in axis_in_parent], [0.0, 0.0, 0.0])
+        for name, derivative in derivatives.items():
+            add_column(name, [float(derivative) * value for value in axis_in_parent],
+                       [0.0, 0.0, 0.0])
         rotation = _multiply_rotation_matrices(
             rotation, _axis_angle_rotation(axis_vector, float(angle))
         )
@@ -989,18 +1127,21 @@ def compute_opensim_custom_joint_velocity_jacobian(
     for index in range(3, 6):
         axis = axes[index]
         vector = axis.get("axis_vector")
-        derivative = axis.get("derivative_wrt_coordinate", 0.0)
-        name = axis.get("coordinate_name")
+        derivatives = axis.get("derivatives_wrt_coordinates") or {}
+        if not derivatives and axis.get("coordinate_name") is not None:
+            derivatives = {axis["coordinate_name"]: axis.get("derivative_wrt_coordinate", 0.0)}
         if (not isinstance(vector, list) or len(vector) != 3
                 or not all(math.isfinite(float(value)) for value in vector)
-                or not math.isfinite(float(derivative))):
+                or not isinstance(derivatives, dict)
+                or not all(math.isfinite(float(value)) for value in derivatives.values())):
             raise ValueError(f"{expected[index]} 轴数据或导数非法")
         axis_vector = [float(value) for value in vector]
         norm = math.sqrt(sum(value * value for value in axis_vector))
         if abs(norm - 1.0) > 1e-6:
             raise ValueError(f"{expected[index]} 轴向必须为单位向量")
-        add_column(name, [0.0, 0.0, 0.0],
-                   [float(derivative) * value for value in axis_vector])
+        for name, derivative in derivatives.items():
+            add_column(name, [0.0, 0.0, 0.0],
+                       [float(derivative) * value for value in axis_vector])
 
     if not all(math.isfinite(value) for row in jacobian for value in row):
         raise ValueError("CustomJoint 空间速度雅可比包含非有限数值")
