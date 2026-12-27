@@ -125,6 +125,27 @@ jobs:
       - name: Run GLB auditor unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 
+  windows-mhr-setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Windows MHR setup script syntax
+        shell: pwsh
+        run: |
+          $scriptPath = Join-Path $env:GITHUB_WORKSPACE "tools/准备MHR人体资产.ps1"
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath,
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Host "Windows MHR setup script syntax is valid."
+
   mhr-contract:
     runs-on: ubuntu-latest
     steps:
