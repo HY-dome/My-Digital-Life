@@ -64,13 +64,14 @@ def test_gap_inside_tolerance_band_is_indeterminate():
     assert result["reason"] == "gap_within_tolerance_band"
 
 
-def test_shared_topological_edge_is_explicitly_unresolved():
+def test_shared_topological_edge_is_resolved_when_only_edge_contact_exists():
     vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, -1, 0]]
     surface = build_triangle_mesh_surface(vertices, [[0, 1, 2], [1, 0, 3]])
     result = classify_triangle_pair(surface, 0, 1)
     assert result["status"] == "intersecting"
     assert result["shared_vertex_count"] == 2
-    assert result["shared_feature_resolution"] == "requires_additional_overlap_analysis"
+    assert result["shared_feature_resolution"] == "resolved_shared_edge_only"
+    assert result["shared_feature_extra_overlap"] is False
 
 
 def test_coplanar_shared_edge_on_opposite_sides_resolves_to_edge_contact():
