@@ -51,9 +51,36 @@ def test_path_outside_clearance_passes_sampled_checks():
     assert report["intersection_count"] == 0
     assert report["below_clearance_sample_count"] == 0
     assert report["passes_sampled_checks"] is True
+    assert report["continuous_clearance_status"] == "indeterminate"
+    assert report["passes_continuous_clearance_check"] is False
     assert report["status"] == "sandbox_geometric_audit"
-    assert any("连续最小距离" in item for item in report["limitations"])
+    assert any("连续间隙下界" in item for item in report["limitations"])
 
+
+
+def test_dense_sampling_proves_conservative_continuous_clearance_lower_bound():
+    report = audit_muscle_path_against_bone_surface(
+        [[0.1, 0.1, 0.1], [0.8, 0.1, 0.1]],
+        bone_bvh(),
+        minimum_clearance_m=0.05,
+        sample_spacing_m=0.05,
+    )
+    assert report["minimum_sampled_distance_m"] == pytest.approx(0.1)
+    assert report["continuous_clearance_lower_bound_m"] == pytest.approx(0.075)
+    assert report["continuous_clearance_status"] == "proven_clearance"
+    assert report["passes_continuous_clearance_check"] is True
+
+
+def test_intersection_forces_continuous_clearance_failure():
+    report = audit_muscle_path_against_bone_surface(
+        [[0.2, 0.2, 1], [0.2, 0.2, -1]],
+        bone_bvh(),
+        minimum_clearance_m=0.01,
+        sample_spacing_m=0.25,
+    )
+    assert report["continuous_clearance_status"] == "intersection_detected"
+    assert report["continuous_clearance_lower_bound_m"] == 0
+    assert report["passes_continuous_clearance_check"] is False
 
 def test_path_sampling_respects_spacing_and_deduplicates_shared_vertices():
     report = audit_muscle_path_against_bone_surface(
