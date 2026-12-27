@@ -20,6 +20,12 @@ describe("sandbox whole-body posture stability",()=>{
     expect(result.stability).toBe("outside_support_polygon");
     expect(result.stability_margin_m).toBeLessThan(0);
   });
+  it("rejects support points outside the ground plane and duplicate contact identifiers",()=>{
+    const elevated=supports.map((point,index)=>index===0?{...point,point_world_m:{...point.point_world_m,y:0.001}}:point);
+    expect(()=>evaluateHumanPostureStability({...base,support_points:elevated})).toThrow(/同一地面平面/);
+    const duplicate=supports.map((point,index)=>index===0?point:{...point,contact_id:"heel-left"});
+    expect(()=>evaluateHumanPostureStability({...base,support_points:duplicate})).toThrow(/不能为空或重复/);
+  });
   it("does not infer stability from fewer than three non-collinear support points",()=>{
     const result=evaluateHumanPostureStability({...base,support_points:supports.slice(0,2)});
     expect(result.stability).toBe("insufficient_support_geometry");
