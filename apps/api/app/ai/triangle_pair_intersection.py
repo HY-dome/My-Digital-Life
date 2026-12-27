@@ -1,8 +1,8 @@
 """稳健三角形对分离轴筛查。
 
 该模块判断两个非退化三角形的几何集合是否分离或接触。
-容差带内的微小间隙返回 indeterminate；共享边在可证明时解析，
-共享单顶点仍保守返回 indeterminate，重复面明确报告额外重叠。
+容差带内的微小间隙返回 indeterminate；共享边与共享单顶点在局部楔形可解析时区分预期接触和额外交叉，
+重复面明确报告额外重叠。
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def _length(vector):
 
 
 def _resolve_shared_feature(first, second, shared_indices, tolerance, shared_points):
-    """对共享边给出保守解析；共享点/重复面不作未经证明的通过结论。"""
+    """解析共享边/顶点的局部接触；数值不稳定时保守返回不确定。"""
     count = len(shared_indices)
     if count == 0:
         return {"status": "not_applicable", "extra_overlap": None}
@@ -361,7 +361,7 @@ def classify_triangle_pair(
         "shared_feature_extra_overlap": shared_resolution.get("extra_overlap"),
         "limitations": [
             "intersecting 包含边界接触，不等于存在正面积穿透。",
-            "共享边只在平面关系可可靠判定时解析；共享顶点与重复面仍保守返回不确定。",
+            "共享边和共享顶点仅在局部几何关系可可靠解析时确认接触；重复面报告额外交叠，数值不稳定情形保持不确定。",
             "容差带内的微小间隙返回 indeterminate，不得视为分离或通过。",
             "单对三角形结果不构成整网格无自交证明。",
         ],

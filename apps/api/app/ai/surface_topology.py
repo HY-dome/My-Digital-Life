@@ -180,8 +180,8 @@ def audit_triangle_pair_intersections(
     """结合 AABB 候选筛查与三角形对窄相位，保守审计网格自交。
 
     非邻接面仅在 AABB 重叠时进入精确 SAT；共享顶点/边的邻接面
-    进入公共特征解析。共享单顶点及重复面当前保持 indeterminate。
-    预算耗尽或候选截断绝不报告通过。
+    进入公共特征解析。可解析的单顶点接触会被确认，额外交叉会被检出；
+    退化或数值不稳定的公共特征仍返回 indeterminate。预算耗尽或候选截断绝不报告通过。
     """
     if not isinstance(surface, TriangleMeshSurface):
         raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
@@ -311,7 +311,7 @@ def audit_triangle_pair_intersections(
         ),
         "limitations": [
             "该审计只覆盖 AABB 候选及共享顶点邻接面组合；结果不替代封闭流形拓扑审计。",
-            "共享单顶点和重复面当前保守返回不确定，不能作为通过。",
+            "可解析的共享单顶点接触会计为已解决；重复面额外重叠会被检出，退化或数值不稳定情形仍为不确定。",
             "只有本函数与封闭定向流形审计均通过，才可继续研究实体内外分类；本函数本身不执行内外分类。",
         ],
     }

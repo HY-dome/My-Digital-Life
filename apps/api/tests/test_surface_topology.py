@@ -226,15 +226,16 @@ def test_triangle_pair_audit_detects_nonincident_crossing_faces():
     assert report["self_intersection_status"] == "detected"
 
 
-def test_triangle_pair_audit_keeps_shared_vertex_pair_indeterminate():
+def test_triangle_pair_audit_resolves_disjoint_shared_vertex_contact():
     surface = build_triangle_mesh_surface(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
         [[0, 1, 2], [0, 3, 4]],
     )
     report = audit_triangle_pair_intersections(surface)
-    assert report["status"] == "indeterminate"
-    assert report["unresolved_pair_count"] == 1
-    assert report["self_intersection_status"] == "indeterminate"
+    assert report["status"] == "no_intersections_detected_within_checked_scope"
+    assert report["resolved_incident_contact_count"] == 1
+    assert report["unresolved_pair_count"] == 0
+    assert report["self_intersection_status"] == "not_detected_within_checked_scope"
 
 
 def test_triangle_pair_audit_combines_broad_and_narrow_phase_budget():
