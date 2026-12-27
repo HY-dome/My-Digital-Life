@@ -450,7 +450,7 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             raise ValueError("MultiplierFunction scale 不是数值") from exc
         if not math.isfinite(scale):
             raise ValueError("MultiplierFunction scale 必须是有限数值")
-        function_container = function_node.find("function")
+        function_container = direct_child(function_node, "function")
         nested_nodes = list(function_container) if function_container is not None else []
         if len(nested_nodes) != 1:
             raise ValueError("MultiplierFunction 必须且只能包含一个嵌套 function")
