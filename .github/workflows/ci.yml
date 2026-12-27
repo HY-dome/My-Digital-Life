@@ -82,6 +82,10 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:8080/health
           curl --fail --silent http://127.0.0.1:8080/ >/dev/null
+          curl --fail --silent -X POST http://127.0.0.1:8080/api/v1/life \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${API_AUTH_TOKEN}" \
+            -d '{}' | grep -q '"autonomy_enabled":false'
       - name: Start isolated MHR proxy mock
         run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile ci-mhr-proxy up -d mhr-proxy-mock
       - name: Verify Nginx same-origin MHR proxy
@@ -95,10 +99,7 @@ jobs:
           echo "Nginx could not proxy /mhr/health to the isolated mock runtime"
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml logs --no-color web mhr-proxy-mock
           exit 1
-          curl --fail --silent -X POST http://127.0.0.1:8080/api/v1/life \
-            -H "Content-Type: application/json" \
-            -H "Authorization: Bearer ${API_AUTH_TOKEN}" \
-            -d '{}' | grep -q '"autonomy_enabled":false'
+
       - name: Show service status on failure
         if: failure()
         run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml ps && docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml logs --no-color
