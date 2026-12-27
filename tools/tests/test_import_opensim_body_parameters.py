@@ -349,6 +349,16 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         )
         matrix = result["body_world_transforms"]["scapula"]
         self.assertEqual([matrix[i][3] for i in range(3)], [0.0, 0.0, 0.3])
+        joint_result = result["joint_body_transforms"]["shoulder"]
+        self.assertEqual(
+            joint_result["spatial_velocity_jacobian_status"],
+            "available_native_mobilizer",
+        )
+        self.assertEqual(
+            joint_result["generalized_speed_convention"],
+            "angular_velocity_in_parent_frame_with_ellipsoid_surface_coupling",
+        )
+        self.assertEqual(len(joint_result["spatial_velocity_jacobian_6xn"]), 6)
         self.assertIn("EllipsoidJoint", result["supported_joint_types"])
 
     def test_parser_preserves_ellipsoid_joint_radii_and_mirror_axis(self):
@@ -435,6 +445,13 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             [result["body_world_transforms"]["platform"][i][3] for i in range(3)],
             [0.3, 0.6, 0.0],
         )
+        joint_result = result["joint_body_transforms"]["planar"]
+        self.assertEqual(
+            joint_result["spatial_velocity_jacobian_6xn"],
+            [[0, 0, 0], [0, 0, 0], [1, 0, 0],
+             [0, 1, 0], [0, 0, 1], [0, 0, 0]],
+        )
+        self.assertEqual(joint_result["spatial_velocity_jacobian_status"], "available_native_mobilizer")
         self.assertIn("PlanarJoint", result["supported_joint_types"])
 
     def test_native_mobilizer_mixed_angle_reference_matrices(self):
