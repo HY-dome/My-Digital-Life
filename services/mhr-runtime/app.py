@@ -11,16 +11,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from asset_validation import require_mhr_runtime_assets
 from schemas import DeformRequest, PoseSensitivityRequest
 
-def _extract_pose_parameter_bounds(character: object) -> list[tuple[float, float] | None]:
-    """Read the asset-declared limits for the 204 public pose parameters."""
+def _extract_pose_parameter_bounds(
+    character: object,
+) -> tuple[list[tuple[float, float]], list[str]]:
+    """Read MHR viewer ranges and asset overrides for the 204 pose parameters."""
     transform = getattr(character, "parameter_transform", None)
     names = list(getattr(transform, "parameter_names", []))
     if len(names) < 204 or len(set(names[:204])) != 204:
         raise RuntimeError("MHR assets must expose 204 unique pose parameter names")
+
+    # Match the official MHR viewer: unconstrained pose parameters use [-10, 10].
+    # This is an interaction range, not a physiological or safety limit.
+    bounds: list[tuple[float, float]] = [(-10.0, 10.0) for _ in range(204)]
+    sources = ["mhr_viewer_default"] * 204
     limits = getattr(character, "parameter_limits", None)
-    bounds: list[tuple[float, float] | None] = [None] * 204
-    if not bool(getattr(limits, "has_minmax", False)):
-        return bounds
+    if limits is None:
+        return bounds, sources
     try:
         raw_indices = np.asarray(limits.minmax_parameter_index.detach().cpu().numpy())
         minimum = np.asarray(limits.minmax_min.detach().cpu().numpy(), dtype=np.float64)
@@ -32,25 +38,19 @@ def _extract_pose_parameter_bounds(character: object) -> list[tuple[float, float
         raise RuntimeError("MHR parameter limit arrays have inconsistent dimensions or index types")
     if np.any(raw_indices < 0) or np.any(raw_indices >= len(names)):
         raise RuntimeError("MHR parameter limits reference an invalid model parameter")
-    indices = raw_indices.astype(np.int64, copy=False)
     if not np.isfinite(minimum).all() or not np.isfinite(maximum).all():
         raise RuntimeError("MHR pose parameter limits must be finite")
     if np.any(minimum > maximum):
         raise RuntimeError("MHR pose parameter limits are invalid")
-    for index, lower, upper in zip(indices, minimum, maximum):
+
+    # Follow the upstream viewer's indexed assignment semantics. If an asset
+    # contains repeated indices, the last declared pair is the displayed range.
+    for index, lower, upper in zip(raw_indices.astype(np.int64, copy=False), minimum, maximum):
         if index >= 204:
             continue
-        previous = bounds[int(index)]
-        combined = (float(lower), float(upper)) if previous is None else (
-            max(previous[0], float(lower)),
-            min(previous[1], float(upper)),
-        )
-        if combined[0] > combined[1]:
-            raise RuntimeError(
-                f"MHR parameter {int(index)} has conflicting asset-declared limits"
-            )
-        bounds[int(index)] = combined
-    return bounds
+        bounds[int(index)] = (float(lower), float(upper))
+        sources[int(index)] = "asset"
+    return bounds, sources
 
 
 class MHRInference:
@@ -60,7 +60,7 @@ class MHRInference:
         skeleton = getattr(character, "skeleton", None)
         if skeleton is None:
             raise RuntimeError("MHR model does not expose skeleton metadata")
-        self.pose_parameter_bounds = _extract_pose_parameter_bounds(character)
+        (self.pose_parameter_bounds, self.pose_parameter_limit_sources) = _extract_pose_parameter_bounds(character)
         self.joint_names = [str(name) for name in skeleton.joint_names]
         self.joint_parents = [int(parent) for parent in skeleton.joint_parents]
         if len(self.joint_names) != 127 or len(self.joint_parents) != 127:
@@ -124,14 +124,12 @@ class MHRInference:
         """Compare one bounded pose-parameter perturbation against a baseline inference."""
         self._validate_deform_request(request.baseline)
         parameter_bounds = self.pose_parameter_bounds[request.parameter_index]
-        if parameter_bounds is None:
-            raise ValueError("Pose sensitivity experiments require an asset-bounded parameter")
         parameter = runtime_metadata(self)["pose_parameters"][request.parameter_index]
         lower, upper = parameter_bounds
         baseline_value = float(request.baseline.model_parameters[request.parameter_index])
         perturbed_value = baseline_value + float(request.delta)
         if perturbed_value < lower or perturbed_value > upper:
-            raise ValueError("Perturbed pose parameter would exceed the asset-declared limits")
+            raise ValueError("Perturbed pose parameter would exceed the supported MHR viewer range")
         if abs(float(request.delta)) < 1e-8:
             raise ValueError("Pose sensitivity delta must be non-zero and have magnitude at least 1e-8 for numerical stability")
 
@@ -205,8 +203,11 @@ class MHRInference:
                 "baseline_value": baseline_value,
                 "perturbed_value": perturbed_value,
                 "delta": float(request.delta),
-                "asset_min": parameter["min"],
-                "asset_max": parameter["max"],
+                "asset_min": parameter["min"] if self.pose_parameter_limit_sources[request.parameter_index] == "asset" else None,
+                "asset_max": parameter["max"] if self.pose_parameter_limit_sources[request.parameter_index] == "asset" else None,
+                "supported_min": lower,
+                "supported_max": upper,
+                "limit_source": self.pose_parameter_limit_sources[request.parameter_index],
                 "affected_joint_metadata": parameter["joints"],
                 "linear_transform_channels": parameter["joint_influences"],
             },
@@ -244,9 +245,9 @@ class MHRInference:
                     f"model_parameters[{index}] cannot be represented as a finite float32 value"
                 )
             bounds = self.pose_parameter_bounds[index]
-            if bounds is not None and not bounds[0] <= value <= bounds[1]:
+            if not bounds[0] <= value <= bounds[1]:
                 raise ValueError(
-                    f"model_parameters[{index}] is outside the asset-declared limits "
+                    f"model_parameters[{index}] is outside the supported MHR viewer range "
                     f"[{bounds[0]}, {bounds[1]}]"
                 )
 
@@ -456,6 +457,7 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
             "min": float(pose_limits[index, 0]) if bounded[index] else None,
             "max": float(pose_limits[index, 1]) if bounded[index] else None,
             "bounded": bool(bounded[index]),
+            "limit_source": engine.pose_parameter_limit_sources[index],
             "value": 0.0,
             "joints": joints,
             "joint_influences": joint_influences,
