@@ -93,11 +93,13 @@ def principal_moments(values: list[float]) -> tuple[float, float, float]:
 
 def validate_inertia(values: list[float], label: str) -> None:
     xx, yy, zz, xy, xz, yz = values
+    scale = max(abs(value) for value in values)
+    tolerance = max(scale ** 3 * 1e-12, 1e-300)
     minor2 = xx * yy - xy * xy
     determinant = (xx * (yy * zz - yz * yz) -
                    xy * (xy * zz - xz * yz) +
                    xz * (xy * yz - xz * yy))
-    if xx <= 0 or minor2 <= 1e-12 or determinant <= 1e-12:
+    if xx <= scale * 1e-12 or minor2 <= scale ** 2 * 1e-12 or determinant <= tolerance:
         raise ValueError(f"{label} 的惯性张量不是正定矩阵")
     smallest, middle, largest = principal_moments(values)
     if smallest + middle + 1e-9 < largest:
