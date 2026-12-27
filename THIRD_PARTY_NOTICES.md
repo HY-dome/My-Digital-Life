@@ -132,3 +132,14 @@ OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包
 **许可证：** Apache License, Version 2.0（全文副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`）。
 
 本项目以 Python 重新实现阶梯函数值、端点值钳制以及零阶/一阶/二阶导数行为，并增加输入校验。该实现不是完整 OpenSim 运行时。上游原始版权和许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
+
+
+## OpenSim StepFunction 与 Simbody Function::Step
+
+**OpenSim 源文件：** https://github.com/opensim-org/opensim-core/blob/main/OpenSim/Common/StepFunction.cpp（Blob SHA `9dd85bf1fe31e14a4d5a0a323b87c57511dcb606`）  
+**OpenSim 作者/版权：** Ajay Seth；Copyright (c) 2005-2017 Stanford University and the Authors。  
+**Simbody 源文件：** [Function.h](https://github.com/simbody/simbody/blob/master/SimTKcommon/include/SimTKcommon/internal/Function.h)（Blob SHA `3929d95a4ea2b1b826dbccaf7250a624d0c3eaec`）和 [Scalar.h](https://github.com/simbody/simbody/blob/master/SimTKcommon/Scalar/include/SimTKcommon/Scalar.h)（Blob SHA `812e2b392dd0798565a70cfa4e47b4fbd477d8eb`）。  
+**Simbody 作者/版权：** Peter Eastman；贡献者 Michael Sherman；Portions copyright (c) 2008-15 Stanford University and the Authors；Scalar.h Portions copyright (c) 2005-12 Stanford University and the Authors。  
+**许可证：** Apache License, Version 2.0；Simbody 许可证全文副本见 `third_party_licenses/Simbody-Apache-2.0.txt`；OpenSim 许可证副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`。
+
+OpenSim 的 StepFunction 将计算委托给 SimTK `Function::Step`。本项目以 Python 重新实现五次平滑阶跃、上升/下降过渡、一、二阶导数和端点常值行为，并对参数进行额外校验。该实现不是完整 OpenSim/Simbody 运行时，也不构成上游背书。

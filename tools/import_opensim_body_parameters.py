@@ -560,6 +560,8 @@ def _calculate_simm_spline_coefficients(
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
 # Reimplemented from OpenSim PiecewiseConstantFunction.cpp; adapted for Python validation.
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
+# Reimplemented from OpenSim StepFunction.cpp and SimTK Function::Step quintic interpolation.
+# OpenSim author Ajay Seth; Simbody authors Peter Eastman and Michael Sherman; Apache-2.0.
 def _evaluate_step_function(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
