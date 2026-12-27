@@ -15,6 +15,7 @@ from tools.import_opensim_body_parameters import (
     compose_opensim_joint_frame_transform,
     resolve_opensim_frame_socket,
     audit_opensim_joint_body_graph,
+    compute_opensim_body_world_transforms,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -270,6 +271,41 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         codes = {issue["code"] for issue in result["issues"]}
         self.assertIn("body_multiple_joint_parents", codes)
         self.assertIn("body_joint_graph_cycle", codes)
+
+    def test_computes_body_world_transforms_along_joint_chain(self):
+        identity = [[1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0]]
+        x_ab = [row[:] for row in identity]
+        x_ab[0][3] = 1.0
+        x_bc = [row[:] for row in identity]
+        x_bc[1][3] = 2.0
+        graph = {"status": "passed", "edges": [
+            {"joint": "joint_ab", "parent": "a", "child": "b"},
+            {"joint": "joint_bc", "parent": "b", "child": "c"},
+        ]}
+        result = compute_opensim_body_world_transforms(
+            {"a", "b", "c"}, graph,
+            {"joint_ab": {"body_transform_parent_to_child": x_ab},
+             "joint_bc": {"body_transform_parent_to_child": x_bc}},
+        )
+        world = result["body_world_transforms"]
+        self.assertEqual([world["b"][i][3] for i in range(3)], [1.0, 0.0, 0.0])
+        self.assertEqual([world["c"][i][3] for i in range(3)], [1.0, 2.0, 0.0])
+        self.assertEqual(result["execution"],
+                         "world_forward_kinematics_from_explicit_joint_transforms")
+
+    def test_world_fk_rejects_missing_joint_transform_and_invalid_graph(self):
+        graph = {"status": "passed", "edges": [
+            {"joint": "joint_ab", "parent": "a", "child": "b"}
+        ]}
+        with self.assertRaisesRegex(ValueError, "缺少已验证"):
+            compute_opensim_body_world_transforms({"a", "b"}, graph, {})
+        with self.assertRaisesRegex(ValueError, "审计存在错误"):
+            compute_opensim_body_world_transforms(
+                {"a", "b"}, {"status": "errors", "edges": []}, {}
+            )
 
     def test_composes_parent_joint_and_child_frame_offsets(self):
         identity = [[1.0, 0.0, 0.0, 0.0],
