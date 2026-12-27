@@ -119,14 +119,48 @@ def test_duplicate_triangle_face_is_definite_overlap():
     assert result["shared_feature_extra_overlap"] is True
 
 
-def test_shared_single_vertex_remains_indeterminate():
+def test_coplanar_shared_vertex_with_disjoint_wedges_is_resolved():
     surface = build_triangle_mesh_surface(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
         [[0, 1, 2], [0, 3, 4]],
     )
     result = classify_triangle_pair(surface, 0, 1)
-    assert result["status"] == "indeterminate"
-    assert result["shared_feature_resolution"] == "indeterminate_shared_vertex"
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "resolved_shared_vertex_only"
+    assert result["shared_feature_extra_overlap"] is False
+
+
+def test_coplanar_shared_vertex_with_overlapping_wedges_is_detected():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [2, 0, 0], [0, 2, 0], [1.5, 0.5, 0], [0.5, 1.5, 0]],
+        [[0, 1, 2], [0, 3, 4]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "shared_vertex_extra_overlap"
+    assert result["shared_feature_extra_overlap"] is True
+
+
+def test_non_coplanar_shared_vertex_wedges_cross_along_intersection_ray():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, 1]],
+        [[0, 1, 2], [0, 3, 4]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "shared_vertex_extra_overlap"
+    assert result["shared_feature_extra_overlap"] is True
+
+
+def test_non_coplanar_shared_vertex_wedges_meet_only_at_vertex():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, 0, 1]],
+        [[0, 1, 2], [0, 3, 4]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_feature_resolution"] == "resolved_shared_vertex_only"
+    assert result["shared_feature_extra_overlap"] is False
 
 
 def test_nearly_collinear_triangle_pair_is_indeterminate():
