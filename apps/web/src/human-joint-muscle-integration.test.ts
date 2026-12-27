@@ -31,7 +31,7 @@ describe("muscle torque to joint dynamics integration", () => {
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[{...input,joint_id:"shoulder"}])).toThrow(/集合必须完全一致/);
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[input,input])).toThrow(/不能为空或重复/);
     expect(()=>advanceJointsFromMuscleTorques([muscleTorque,muscleTorque],[input,input])).toThrow(/不能为空或重复/);
-    expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[])).toThrow(/数量一致/);
+    expect(()=>advanceJointsFromMuscleTorques([muscleTorque],[])).toThrow(/非空集合/);
   });
 
   it("rejects joint batches with different simulation time steps",()=>{

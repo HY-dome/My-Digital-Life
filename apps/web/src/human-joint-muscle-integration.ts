@@ -33,8 +33,8 @@ export function advanceJointsFromMuscleTorques(
   muscleTorques:JointMuscleTorqueResult[],
   jointInputs:HumanJointDynamicsBatchInput[],
 ){
-  if(!Array.isArray(muscleTorques)||!Array.isArray(jointInputs)||muscleTorques.length===0||muscleTorques.length!==jointInputs.length){
-    throw new Error("肌肉关节力矩与动力学输入必须是非空且数量一致的集合");
+  if(!Array.isArray(muscleTorques)||!Array.isArray(jointInputs)||muscleTorques.length===0||jointInputs.length===0){
+    throw new Error("肌肉关节力矩与动力学输入必须是非空集合");
   }
   const synchronizedStep=jointInputs[0]?.input?.elapsed_seconds;
   if(!Number.isFinite(synchronizedStep)||jointInputs.some(item=>item.input?.elapsed_seconds!==synchronizedStep)){
@@ -50,6 +50,9 @@ export function advanceJointsFromMuscleTorques(
   for(const item of jointInputs){
     if(!item.joint_id?.trim()||inputByJoint.has(item.joint_id)) throw new Error("关节动力学输入标识不能为空或重复");
     inputByJoint.set(item.joint_id,item);
+  }
+  if(muscleTorques.length!==jointInputs.length){
+    throw new Error("肌肉关节力矩与动力学输入必须数量一致");
   }
   if([...torqueByJoint.keys()].some(id=>!inputByJoint.has(id))||[...inputByJoint.keys()].some(id=>!torqueByJoint.has(id))){
     throw new Error("肌肉力矩与关节动力学输入的关节集合必须完全一致");
