@@ -645,28 +645,37 @@ def audit_opensim_joint_body_graph(
             issues.append({"severity": "warning", "code": "joint_body_edge_unresolved",
                            "joint": joint["name"],
                            "detail": f"父端解析={parent['status']}，子端解析={child['status']}"})
-    parent_by_child = {}
+    parents_by_child: dict[str, set[str]] = {}
+    adjacency: dict[str, set[str]] = {body: set() for body in bodies}
     for edge in edges:
-        if edge["child"] in parent_by_child:
+        parents_by_child.setdefault(edge["child"], set()).add(edge["parent"])
+        adjacency.setdefault(edge["parent"], set()).add(edge["child"])
+    for child, parents in parents_by_child.items():
+        if len(parents) > 1:
             issues.append({"severity": "error", "code": "body_multiple_joint_parents",
-                           "joint": edge["joint"],
-                           "detail": f"Body {edge['child']} 被多个 Joint 连接为子节点"})
-        parent_by_child[edge["child"]] = edge["parent"]
-    cycles = []
-    for start in bodies:
-        seen = set()
-        current = start
-        while current in parent_by_child:
-            if current in seen:
-                cycles.append(current)
-                break
-            seen.add(current)
-            current = parent_by_child[current]
+                           "joint": "*",
+                           "detail": f"Body {child} 被多个父 Body 连接：{sorted(parents)}"})
+    colors: dict[str, int] = {body: 0 for body in bodies}
+    cycle_nodes: set[str] = set()
+    def visit(node: str, stack: list[str]) -> None:
+        colors[node] = 1
+        stack.append(node)
+        for child in adjacency.get(node, set()):
+            if colors.get(child, 0) == 0:
+                visit(child, stack)
+            elif colors.get(child) == 1:
+                cycle_nodes.update(stack[stack.index(child):])
+        stack.pop()
+        colors[node] = 2
+    for body in bodies:
+        if colors.get(body, 0) == 0:
+            visit(body, [])
+    cycles = sorted(cycle_nodes)
     if cycles:
         issues.append({"severity": "error", "code": "body_joint_graph_cycle",
                        "joint": "*", "detail": f"Body 关节图存在循环：{sorted(set(cycles))}"})
     return {"edges": edges,
-            "root_bodies": sorted(body for body in bodies if body not in parent_by_child),
+            "root_bodies": sorted(body for body in bodies if body not in parents_by_child),
             "issues": issues,
             "status": "errors" if any(item["severity"] == "error" for item in issues)
                       else ("warnings" if issues else "passed")}
