@@ -16,7 +16,8 @@
 ## 前置条件
 
 - 已按《MHR资产获取与校验记录》准备好 Python 3.12 虚拟环境和 MHR v1.2.2 LOD 1 资产。
-- 已安装 Node.js 20 或兼容的较新 LTS 版本。
+- MHR Runtime 依赖包括 `pymomentum-core==0.1.117.post0`；安装方式以 `services/mhr-runtime/requirements.txt` 为准。
+- 已安装 Node.js 20 或更新的兼容版本。2026-12-27 的 Windows 11 实测使用 Node.js 26.15.1 与 npm 11.21.3。
 - 模型资产必须位于仓库根目录的 `runtime-assets/mhr/assets`，不要将资产或虚拟环境提交到 Git。
 
 ## 开始前：更新项目代码
@@ -50,6 +51,8 @@ Set-Location .\services\mhr-runtime
 ```powershell
 Set-Location $HOME\mdl\My-Digital-Life\apps\web
 npm install
+# 若 npm 11 环境中 esbuild 的平台二进制未安装，执行一次补齐：
+node node_modules/esbuild/install.js
 npm run dev
 ```
 
@@ -69,6 +72,7 @@ Vite 开发代理会把浏览器的 `/mhr/` 请求转发到本机的 `127.0.0.1:
 - **服务提示缺少资产：** 检查 `MHR_MODEL_DIR` 是否指向 `runtime-assets\mhr\assets`，并确认其中有 `rig.npz`、`lod1.npz`、`LICENSE.txt`。
 - **页面空白或开发服务器端口变化：** 使用 Vite 终端实际输出的地址；若 5173 已被占用，Vite 可能自动改用下一个端口。
 - **Windows 路径错误：** 保持仓库位于较短路径，例如 `$HOME\mdl\My-Digital-Life`，避免重新触发 PyTorch 深层依赖路径限制。
+- **PyMomentum 原生库无法加载：** 检查 `pymomentum-core` 是否按服务依赖安装，并查看 Windows 事件日志与安全策略。不要将关闭 Smart App Control 或其他系统防护作为通用修复步骤；只对已核验来源的组件按设备管理策略处理。
 
 ## 安全与发布边界
 
