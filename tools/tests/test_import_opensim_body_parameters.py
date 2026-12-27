@@ -22,6 +22,7 @@ from tools.import_opensim_body_parameters import (
     compose_opensim_native_joint_motion,
     compose_opensim_ellipsoid_joint_motion,
     compute_opensim_native_joint_velocity_jacobian,
+    compute_opensim_custom_joint_velocity_jacobian,
     compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
@@ -1040,6 +1041,60 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(result["rotation_composition"], "R1 * R2 * R3")
         self.assertFalse(result["frame_offsets_applied"])
         self.assertFalse(result["reverse_applied"])
+
+    def test_custom_joint_spatial_velocity_jacobian_accumulates_axis_derivatives(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        functions = [
+            ({"type": "LinearFunction", "coefficients": [2.0, 0.0],
+              "evaluator_status": "supported"}, "q0"),
+            ({"type": "LinearFunction", "coefficients": [1.0, 0.0],
+              "evaluator_status": "supported"}, "q1"),
+            ({"type": "Constant", "value": 0.0,
+              "evaluator_status": "supported"}, ""),
+            ({"type": "LinearFunction", "coefficients": [3.0, 0.0],
+              "evaluator_status": "supported"}, "q0"),
+            ({"type": "Constant", "value": 0.0,
+              "evaluator_status": "supported"}, ""),
+            ({"type": "LinearFunction", "coefficients": [-2.0, 0.0],
+              "evaluator_status": "supported"}, "q1"),
+        ]
+        axes = [{
+            "name": name, "axis_raw": vector, "coordinates_raw": coordinate,
+            "function_definition": function, "function_origin": "explicit",
+        } for name, vector, (function, coordinate) in zip(names, vectors, functions)]
+        evaluated = evaluate_spatial_transform_axes(axes, {"q0": 0.2, "q1": -0.3})
+        result = compute_opensim_custom_joint_velocity_jacobian(
+            evaluated, [{"name": "q0"}, {"name": "q1"}]
+        )
+        jacobian = result["spatial_velocity_jacobian_6xn"]
+        self.assertEqual(result["column_order"], ["q0", "q1"])
+        self.assertAlmostEqual(jacobian[2][0], 2.0)
+        self.assertAlmostEqual(jacobian[0][1], -math.sin(0.4))
+        self.assertAlmostEqual(jacobian[1][1], math.cos(0.4))
+        self.assertAlmostEqual(jacobian[3][0], 3.0)
+        self.assertAlmostEqual(jacobian[5][1], -2.0)
+        self.assertEqual(result["speed_convention"], "coordinate_rates")
+
+    def test_custom_joint_jacobian_rejects_coordinate_outside_joint(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        axes = [{
+            "name": name, "axis_raw": vector, "coordinates_raw": "external_q",
+            "function_definition": {
+                "type": "LinearFunction", "coefficients": [1.0, 0.0],
+                "evaluator_status": "supported",
+            },
+        } for name, vector in zip(names, vectors)]
+        evaluated = evaluate_spatial_transform_axes(axes, {"external_q": 0.2})
+        with self.assertRaisesRegex(ValueError, "不属于该 CustomJoint"):
+            compute_opensim_custom_joint_velocity_jacobian(
+                evaluated, [{"name": "local_q"}]
+            )
 
     def test_spatial_transform_rotation_uses_ordered_noncommuting_axis_product(self):
         names = ["rotation1", "rotation2", "rotation3",
