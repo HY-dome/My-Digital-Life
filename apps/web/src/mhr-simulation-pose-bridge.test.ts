@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { MhrPoseParameter } from "./mhr-pose-influence";
-import type { MhrDeformResponse } from "./mhr-deform-client";
+import type { MhrDeformRequest, MhrDeformResponse } from "./mhr-deform-client";
 import type { RigSkeleton } from "./rig-retargeter";
 import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
 
@@ -54,7 +54,7 @@ function responseFor(target: RigSkeleton): MhrDeformResponse {
 describe("applyMhrSimulationPoseToSurface", () => {
   it("solves, submits and measures a complete MHR inference round-trip", async () => {
     const target = rig();
-    const deform = vi.fn(async (request) => {
+    const deform = vi.fn(async (request: MhrDeformRequest) => {
       expect(request.identity_coeffs).toHaveLength(45);
       expect(request.model_parameters).toHaveLength(204);
       expect(request.face_expr_coeffs).toHaveLength(72);
