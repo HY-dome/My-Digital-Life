@@ -164,3 +164,10 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 | Manipulation | 130 | 48 | 81 | 740 | 10 |
 
 主模型的 XML include 清单为 22 个依赖文件；步态模型为 15 个；操作模型为 18 个。原始 XML 标签数量与编译后对象数量不是同一统计口径。模型仅在 CI 临时工作区下载，不捆绑在本仓库，也尚未作为产品服务运行。
+
+
+## MuJoCo 仿真源轨迹导出
+
+新增 `tools/export_mujoco_trajectory.py`，可将 MuJoCo 仿真过程导出为版本化 JSON：包含仿真时间、qpos/qvel、肌肉激活 act、控制 ctrl、qacc、关节布局、执行器名称、所有刚体的世界位置/四元数以及接触几何信息。支持固定控制向量或逐步控制向量输入，并校验 actuator 维度、有限数值和 ctrlrange。
+
+CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，成功导出 6 帧；每帧包含 81 个刚体世界姿态、85 维 qpos 和 700 维 act。当前示例使用零控制，接触数为 0，明确标记为 `zero_control_default` 和 `mapping_status=not_mapped_to_mhr`。这证明数据导出链路工作，不是肌肉驱动的自然动作或有效步态。
