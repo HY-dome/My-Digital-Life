@@ -167,6 +167,80 @@ def optional_text(element: ET.Element, name: str) -> str | None:
     return value or None
 
 
+def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any] | None:
+    """Parse a deliberately small, explicit subset of OpenSim scalar functions."""
+    if function_node is None:
+        return None
+    function_type = local_name(function_node.tag)
+    if function_type == "LinearFunction":
+        raw = optional_text(function_node, "coefficients")
+        if raw is None:
+            raise ValueError("LinearFunction 缺少 coefficients")
+        try:
+            coefficients = [float(token) for token in raw.split()]
+        except ValueError as exc:
+            raise ValueError("LinearFunction coefficients 包含非数值") from exc
+        if len(coefficients) != 2 or not all(math.isfinite(value) for value in coefficients):
+            raise ValueError("LinearFunction coefficients 必须是两个有限数值（斜率、截距）")
+        return {"type": function_type, "coefficients": coefficients,
+                "coefficient_order": ["slope", "intercept"], "evaluator_status": "supported"}
+    if function_type == "Constant:
+        raw = optional_text(function_node, "value")
+        if raw is None:
+            raise ValueError("Constant 缺少 value")
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError("Constant value 不是数值") from exc
+        if not math.isfinite(value):
+            raise ValueError("Constant value 不是有限数值")
+        return {"type": function_type, "value": value, "evaluator_status": "supported"}
+    return {"type": function_type, "evaluator_status": "unsupported_requires_opensim_runtime"}
+
+
+def evaluate_transform_axis(axis: dict[str, Any], coordinate_values: dict[str, float]) -> dict[str, Any]:
+    """Evaluate one supported TransformAxis scalar function; does not compose a Joint transform."""
+    definition = axis.get("function_definition")
+    if not isinstance(definition, dict) or definition.get("evaluator_status") != "supported":
+        raise ValueError("该 TransformAxis 函数尚不支持独立求值，必须交由 OpenSim 运行时")
+    raw_refs = axis.get("coordinates_raw") or ""
+    references = [token for token in raw_refs.replace(",", " ").split() if token]
+    if definition["type"] == "LinearFunction":
+        if len(references) != 1:
+            raise ValueError("LinearFunction TransformAxis 必须且只能引用一个 Coordinate")
+        coordinate_name = references[0]
+        if coordinate_name not in coordinate_values:
+            raise ValueError(f"缺少 Coordinate 值：{coordinate_name}")
+        coordinate_value = float(coordinate_values[coordinate_name])
+        if not math.isfinite(coordinate_value):
+            raise ValueError(f"Coordinate {coordinate_name} 不是有限数值")
+        slope, intercept = definition["coefficients"]
+        value = slope * coordinate_value + intercept
+    else:
+        value = definition["value"]
+    if not math.isfinite(value):
+        raise ValueError("TransformAxis 函数求值结果不是有限数值")
+    raw_axis = axis.get("axis_raw") or ""
+    try:
+        vector = [float(token) for token in raw_axis.split()]
+    except ValueError as exc:
+        raise ValueError("TransformAxis axis 包含非数值") from exc
+    if len(vector) != 3 or not all(math.isfinite(component) for component in vector):
+        raise ValueError("TransformAxis axis 必须包含三个有限数值")
+    norm = math.sqrt(sum(component * component for component in vector))
+    if abs(norm - 1.0) > 1e-6:
+        raise ValueError("TransformAxis axis 必须是单位向量；拒绝自动归一化")
+    return {
+        "axis_name": axis.get("name"),
+        "scalar_value": value,
+        "axis_vector": vector,
+        "vector_component": [component * value for component in vector],
+        "output_unit": axis.get("output_unit"),
+        "execution": "evaluated_single_axis_only",
+        "joint_transform_composition": "not_implemented",
+    }
+
+
 def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     """Export raw OpenSim body/joint/frame/coordinate topology without anatomical inference."""
     try:
@@ -233,6 +307,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "translational" if (axis_name or "").startswith("translation") else
                 "unclassified"
             )
+            function_definition = parse_function_definition(function_node)
             spatial_transform_axes.append({
                 "name": axis_name,
                 "axis_kind": axis_kind,
@@ -243,6 +318,7 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "coordinates_raw": optional_text(axis, "coordinates"),
                 "axis_raw": optional_text(axis, "axis"),
                 "function_type": local_name(function_node.tag) if function_node is not None else None,
+                "function_definition": function_definition,
                 "function_xml": (
                     ET.tostring(function_node, encoding="unicode")
                     if function_node is not None else None
