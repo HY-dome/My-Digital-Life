@@ -5,7 +5,8 @@ import SensorCapturePanel from "./SensorCapturePanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
-import type { MhrSimulationPoseRequest, MhrSimulationPoseResult } from "./MhrNativeViewport";
+import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
+import type { MhrSimulationPoseResult } from "./MhrNativeViewport";
 import { auditMhrSkeleton, type MhrSkeletonAudit } from "./mhr-skeleton-audit";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
