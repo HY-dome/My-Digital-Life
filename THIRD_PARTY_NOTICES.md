@@ -120,3 +120,15 @@ OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包
 **许可证：** Apache License, Version 2.0（全文副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`）。
 
 本项目以 Python 重新实现 OpenSim PiecewiseLinearFunction 的斜率系数、分段求值、一阶导数、零二阶导数和端点斜率外推；对重复 X 节点采用上游 `TINY_NUMBER = 0.0000001` 的最小区间长度策略，并加强有限数值与节点顺序校验。此实现不包含完整 OpenSim 运行时。上游原始版权及许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
+
+
+## OpenSim PiecewiseConstantFunction
+
+**上游项目：** OpenSim / opensim-core  
+**参考文件：** https://github.com/opensim-org/opensim-core/blob/main/OpenSim/Common/PiecewiseConstantFunction.cpp  
+**上游文件 Blob SHA：** `89609f9e0e997e78e715f1f41ea6c9d53ad37b67`  
+**原作者：** Peter Loan  
+**原版权声明：** Copyright (c) 2005-2017 Stanford University and the Authors  
+**许可证：** Apache License, Version 2.0（全文副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`）。
+
+本项目以 Python 重新实现阶梯函数值、端点值钳制以及零阶/一阶/二阶导数行为，并增加输入校验。该实现不是完整 OpenSim 运行时。上游原始版权和许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
