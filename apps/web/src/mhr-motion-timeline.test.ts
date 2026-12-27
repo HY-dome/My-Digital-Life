@@ -312,7 +312,6 @@ describe("MHR motion timeline", () => {
     expect((reported as Error).message).toMatch(/finite timestamp/);
   });
 
-});
 
   it("restarts a completed clip from its beginning and completes each run once", async () => {
     let now = 0;
@@ -352,3 +351,4 @@ describe("MHR motion timeline", () => {
     playback.stop();
   });
 
+});
