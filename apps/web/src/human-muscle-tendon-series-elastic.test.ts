@@ -47,7 +47,7 @@ describe("series-elastic tendon and fiber equilibrium",()=>{
   });
 
   it("rejects failed or malformed tendon path candidates",()=>{
-    const input={parameters:base.parameters,activation:base.activation,previous_fiber_length_m:base.previous_fiber_length_m,elapsed_seconds:base.elapsed_seconds};
+    const input={...base};
     expect(()=>solveSeriesElasticMuscleFromTendonPath(input,{status:"no_corridor_candidate"} as never)).toThrow(/状态不受支持/);
     expect(()=>solveSeriesElasticMuscleFromTendonPath(input,{status:"discrete_mesh_edge_candidate",path_points_m:[[0,0,0],[Number.NaN,0,0]]})).toThrow(/有限数值/);
   });
