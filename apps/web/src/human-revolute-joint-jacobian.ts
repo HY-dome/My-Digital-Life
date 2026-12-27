@@ -50,13 +50,11 @@ export function buildRevoluteJointBodyJacobians(
     list.push(joint.joint_id);
     children.set(joint.parent_joint_id,list);
   }
-  const topological:string[]=[];
   const visiting=new Set<string>(),visited=new Set<string>();
   const visit=(id:string):void=>{
     if(visiting.has(id)) throw new Error(`旋转关节层级存在循环依赖：${id}`);
     if(visited.has(id)) return;
     visiting.add(id);
-    topological.push(id);
     for(const child of children.get(id)??[]) visit(child);
     visiting.delete(id);
     visited.add(id);
@@ -70,8 +68,10 @@ export function buildRevoluteJointBodyJacobians(
     const length=Math.hypot(joint.axis_world.x,joint.axis_world.y,joint.axis_world.z);
     normalizedAxis.set(joint.joint_id,{x:joint.axis_world.x/length,y:joint.axis_world.y/length,z:joint.axis_world.z/length});
   }
+  const bodyIds=new Set<string>();
   const result=bodies.map(body=>{
-    if(!body.body_id?.trim()) throw new Error("刚体标识不能为空");
+    if(!body.body_id?.trim()||bodyIds.has(body.body_id)) throw new Error("刚体标识不能为空且必须唯一");
+    bodyIds.add(body.body_id);
     if(!jointById.has(body.attached_joint_id)) throw new Error(`刚体${body.body_id}附着到不存在的关节`);
     validateVector(body.center_of_mass_world_m,`刚体${body.body_id}质心`);
     const ancestors=new Set<string>();
