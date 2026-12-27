@@ -12,6 +12,7 @@ from tools.import_opensim_body_parameters import (
     evaluate_transform_axis,
     evaluate_spatial_transform_axes,
     compose_opensim_spatial_transform,
+    compose_opensim_joint_frame_transform,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -199,6 +200,44 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(structure["structure_audit"]["status"], "passed")
         self.assertEqual(structure["structure_audit"]["error_count"], 0)
         self.assertEqual(structure["structure_audit"]["warning_count"], 0)
+
+    def test_composes_parent_joint_and_child_frame_offsets(self):
+        identity = [[1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0]]
+        x_pf = [row[:] for row in identity]
+        x_pf[0][3] = 1.0
+        x_bm = [row[:] for row in identity]
+        x_bm[2][3] = 3.0
+        x_fm = [row[:] for row in identity]
+        x_fm[1][3] = 2.0
+        result = compose_opensim_joint_frame_transform(
+            x_pf, {"homogeneous_matrix_4x4": x_fm}, x_bm
+        )
+        self.assertEqual(
+            [row[3] for row in result["body_transform_parent_to_child"][:3]],
+            [1.0, 2.0, -3.0],
+        )
+        self.assertEqual(
+            result["composition"], "X_PB = X_PF * X_FM * inverse(X_BM)"
+        )
+
+    def test_joint_frame_composition_rejects_reverse_and_nonrigid_frames(self):
+        identity = [[1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0]]
+        with self.assertRaisesRegex(ValueError, "reverse=true"):
+            compose_opensim_joint_frame_transform(
+                identity, {"homogeneous_matrix_4x4": identity}, identity, reverse=True
+            )
+        invalid = [row[:] for row in identity]
+        invalid[0][0] = 2.0
+        with self.assertRaisesRegex(ValueError, "正交矩阵"):
+            compose_opensim_joint_frame_transform(
+                invalid, {"homogeneous_matrix_4x4": identity}, identity
+            )
 
     def test_composes_opensim_spatial_transform_rotation_and_translation(self):
         names = ["rotation1", "rotation2", "rotation3",
