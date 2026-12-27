@@ -1565,6 +1565,20 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertAlmostEqual(inside["derivative_wrt_coordinate"], 1.0)
         self.assertAlmostEqual(inside["second_derivative_wrt_coordinate"], -2.0)
 
+    def test_simm_spline_uses_opensim_minimum_interval_length(self):
+        function = ET.fromstring(
+            "<SimmSpline><x>0 0.00000001</x><y>0 1</y></SimmSpline>"
+        )
+        axis = {
+            "name": "translation1",
+            "function_definition": parse_function_definition(function),
+            "coordinates_raw": "q",
+            "axis_raw": "1 0 0",
+        }
+        result = evaluate_transform_axis(axis, {"q": 0.000000005})
+        self.assertAlmostEqual(result["scalar_value"], 0.05, places=10)
+        self.assertAlmostEqual(result["derivative_wrt_coordinate"], 1e7, places=5)
+
     def test_simm_spline_extrapolates_linearly_with_endpoint_slope(self):
         function = ET.fromstring(
             "<SimmSpline><x>0 1</x><y>2 4</y></SimmSpline>"
