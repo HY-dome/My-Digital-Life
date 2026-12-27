@@ -434,7 +434,11 @@ def main(argv: list[str] | None = None) -> int:
             structure_output.parent.mkdir(parents=True, exist_ok=True)
             structure_output.write_text(json.dumps(structure, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8")
+            audit = structure["structure_audit"]
             print(f"已导出 {structure['joint_count']} 个待审核关节结构：{structure_output}")
+            print(f"结构引用审计：{audit['status']}；错误 {audit['error_count']} 项；警告 {audit['warning_count']} 项")
+            for issue in audit["issues"]:
+                print(f"[{issue['severity']}] {issue['code']} / {issue['joint']}: {issue['detail']}")
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n",
