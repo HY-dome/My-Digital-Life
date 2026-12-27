@@ -681,6 +681,62 @@ def audit_opensim_joint_body_graph(
                       else ("warnings" if issues else "passed")}
 
 
+def compose_opensim_native_joint_motion(
+    joint_type: str,
+    coordinates: list[dict[str, Any]],
+    coordinate_values: dict[str, float],
+) -> dict[str, Any]:
+    """Compose the explicitly supported native OpenSim Weld/Pin/Slider mobilizers."""
+    expected_count = {"WeldJoint": 0, "PinJoint": 1, "SliderJoint": 1}
+    if joint_type not in expected_count:
+        raise ValueError(f"原生 Joint 类型 {joint_type} 尚未实现独立运动学求解")
+    if len(coordinates) != expected_count[joint_type]:
+        raise ValueError(
+            f"{joint_type} 需要 {expected_count[joint_type]} 个 Coordinate，"
+            f"模型实际提供 {len(coordinates)} 个"
+        )
+    if joint_type == "WeldJoint":
+        matrix = _identity_homogeneous_transform()
+        return {
+            "homogeneous_matrix_4x4": matrix,
+            "transform_convention": "X_FM",
+            "execution": "native_weld_joint_identity",
+            "coordinate_values": {},
+        }
+
+    coordinate = coordinates[0]
+    name = coordinate.get("name")
+    if not name or name not in coordinate_values:
+        raise ValueError(f"{joint_type} 缺少显式 Coordinate 状态：{name or '<unnamed>'}")
+    value = float(coordinate_values[name])
+    if not math.isfinite(value):
+        raise ValueError(f"{joint_type} Coordinate 必须是有限数值")
+    motion_type = coordinate.get("motion_type_effective")
+    if joint_type == "PinJoint":
+        if motion_type != "rotational":
+            raise ValueError("PinJoint Coordinate 必须为 rotational")
+        rotation = _axis_angle_rotation([0.0, 0.0, 1.0], value)
+        translation = [0.0, 0.0, 0.0]
+    else:
+        if motion_type != "translational":
+            raise ValueError("SliderJoint Coordinate 必须为 translational")
+        rotation = _identity_homogeneous_transform()[:3]
+        translation = [value, 0.0, 0.0]
+    matrix = [
+        [*rotation[0], translation[0]],
+        [*rotation[1], translation[1]],
+        [*rotation[2], translation[2]],
+        [0.0, 0.0, 0.0, 1.0],
+    ]
+    return {
+        "homogeneous_matrix_4x4": matrix,
+        "transform_convention": "X_FM",
+        "execution": f"native_{joint_type.lower()}_mobilizer",
+        "coordinate_values": {name: value},
+        "axis": [0.0, 0.0, 1.0] if joint_type == "PinJoint" else [1.0, 0.0, 0.0],
+    }
+
+
 def build_opensim_joint_body_transforms(
     structure: dict[str, Any],
     coordinate_values: dict[str, float],
@@ -720,10 +776,7 @@ def build_opensim_joint_body_transforms(
     results: dict[str, dict[str, Any]] = {}
     for joint in joints:
         name = joint.get("name")
-        if joint.get("joint_type") != "CustomJoint":
-            raise ValueError(
-                f"Joint {name} 类型 {joint.get('joint_type')} 尚未接入独立求解器；请使用 OpenSim 运行时"
-            )
+        joint_type = joint.get("joint_type")
         parent_socket = joint.get("parent_frame_socket")
         child_socket = joint.get("child_frame_socket")
         if not parent_socket or not child_socket:
@@ -734,10 +787,15 @@ def build_opensim_joint_body_transforms(
         child = resolve_opensim_frame_transform(
             child_socket, body_names, joints, body_frames
         )
-        evaluated = evaluate_spatial_transform_axes(
-            joint.get("spatial_transform_axes", []), validated_values
-        )
-        mobilizer = compose_opensim_spatial_transform(evaluated)
+        if joint_type == "CustomJoint":
+            evaluated = evaluate_spatial_transform_axes(
+                joint.get("spatial_transform_axes", []), validated_values
+            )
+            mobilizer = compose_opensim_spatial_transform(evaluated)
+        else:
+            mobilizer = compose_opensim_native_joint_motion(
+                joint_type, joint.get("coordinates", []), validated_values
+            )
         composed = compose_opensim_joint_frame_transform(
             parent["body_to_frame"], mobilizer, child["body_to_frame"]
         )
@@ -748,7 +806,10 @@ def build_opensim_joint_body_transforms(
             "parent_frame_chain": parent["chain"],
             "child_frame_chain": child["chain"],
             "coordinate_values": dict(validated_values),
-            "execution": "custom_joint_frame_and_spatial_transform_composition",
+            "execution": (
+                "custom_joint_frame_and_spatial_transform_composition"
+                if joint_type == "CustomJoint" else mobilizer["execution"]
+            ),
         }
     return results
 
@@ -773,10 +834,10 @@ def compute_opensim_model_world_fk(
         "joint_body_transforms": joint_transforms,
         "coordinate_values": dict(coordinate_values),
         "pipeline": "osim_xml_to_custom_joint_to_body_world_fk",
-        "supported_joint_types": ["CustomJoint"],
+        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint"],
         "unsupported_joint_types": sorted({
             joint.get("joint_type") for joint in structure.get("joints", [])
-            if joint.get("joint_type") != "CustomJoint"
+            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint")
         }),
     }
 
