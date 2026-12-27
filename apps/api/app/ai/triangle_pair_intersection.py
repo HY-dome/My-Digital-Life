@@ -31,6 +31,100 @@ def _length(vector):
     return math.sqrt(_dot(vector, vector))
 
 
+def _resolve_shared_feature(first, second, shared_indices, tolerance):
+    """对共享边给出保守解析；共享点/重复面不作未经证明的通过结论。"""
+    count = len(shared_indices)
+    if count == 0:
+        return {"status": "not_applicable", "extra_overlap": None}
+    if count == 1:
+        return {
+            "status": "indeterminate_shared_vertex",
+            "extra_overlap": None,
+            "reason": "shared_vertex_requires_exact_wedge_intersection",
+        }
+    if count == 3:
+        return {
+            "status": "indeterminate_duplicate_or_reversed_face",
+            "extra_overlap": None,
+            "reason": "duplicate_face_requires_topology_resolution",
+        }
+
+    # 两面共享一条拓扑边。不同平面沿该公共边相交时，交集只能是
+    # 两个三角形各自落在公共边上的部分；近共面情形则需比较第三点侧向。
+    shared = set(shared_indices)
+    first_ids = [i for i in range(3)]
+    del first_ids
+    edge = sorted(shared)
+    # 调用方提供的坐标数组顺序与三角形顶点索引对应；公共边端点由
+    # 坐标值识别，避免依赖三角形绕序。
+    common_points = []
+    for point in first:
+        if any(_length(_sub(point, candidate)) <= tolerance for candidate in second):
+            if not any(_length(_sub(point, old)) <= tolerance for old in common_points):
+                common_points.append(point)
+    if len(common_points) != 2:
+        return {
+            "status": "indeterminate_shared_edge_identity",
+            "extra_overlap": None,
+            "reason": "shared_edge_coordinates_not_resolved",
+        }
+    p, q = common_points
+    first_third = next((v for v in first if all(_length(_sub(v, x)) > tolerance for x in common_points)), None)
+    second_third = next((v for v in second if all(_length(_sub(v, x)) > tolerance for x in common_points)), None)
+    if first_third is None or second_third is None:
+        return {
+            "status": "indeterminate_shared_edge_identity",
+            "extra_overlap": None,
+            "reason": "shared_edge_third_vertex_not_resolved",
+        }
+    edge_vector = _sub(q, p)
+    first_normal = _cross(edge_vector, _sub(first_third, p))
+    second_normal = _cross(edge_vector, _sub(second_third, p))
+    first_length = _length(first_normal)
+    second_length = _length(second_normal)
+    if min(first_length, second_length) <= max(1e-30, tolerance * tolerance):
+        return {
+            "status": "indeterminate_shared_edge_degenerate",
+            "extra_overlap": None,
+            "reason": "shared_edge_triangle_is_ill_conditioned",
+        }
+    sine = _length(_cross(first_normal, second_normal)) / (first_length * second_length)
+    angular_tolerance = 1e-8
+    if sine > angular_tolerance:
+        return {
+            "status": "resolved_shared_edge_only",
+            "extra_overlap": False,
+            "reason": "distinct_triangle_planes_intersect_along_shared_edge",
+        }
+
+    # 近共面时，不用夹角小这一事实推断共面；先验证第三点到对方平面的距离。
+    first_unit = tuple(value / first_length for value in first_normal)
+    second_unit = tuple(value / second_length for value in second_normal)
+    first_plane_gap = abs(_dot(_sub(second_third, p), first_unit))
+    second_plane_gap = abs(_dot(_sub(first_third, p), second_unit))
+    if max(first_plane_gap, second_plane_gap) > tolerance:
+        return {
+            "status": "indeterminate_near_coplanar_shared_edge",
+            "extra_overlap": None,
+            "reason": "near_parallel_planes_not_coplanar_within_tolerance",
+        }
+    side_first = _dot(_cross(edge_vector, _sub(first_third, p)), first_unit)
+    side_second = _dot(_cross(edge_vector, _sub(second_third, p)), first_unit)
+    side_threshold = tolerance * _length(edge_vector)
+    if abs(side_first) <= side_threshold or abs(side_second) <= side_threshold:
+        return {
+            "status": "indeterminate_shared_edge_side",
+            "extra_overlap": None,
+            "reason": "third_vertex_too_close_to_shared_edge",
+        }
+    same_side = side_first * side_second > 0.0
+    return {
+        "status": "shared_edge_extra_overlap" if same_side else "resolved_shared_edge_only",
+        "extra_overlap": same_side,
+        "reason": "coplanar_third_vertices_on_same_side" if same_side else "coplanar_third_vertices_on_opposite_sides",
+    }
+
+
 def classify_triangle_pair(
     surface: TriangleMeshSurface,
     first_face_index: int,
@@ -150,6 +244,13 @@ def classify_triangle_pair(
             surface.triangles[second_face_index]
         )
     )
+    shared_resolution = _resolve_shared_feature(first, second, shared_vertices, tolerance)
+    if shared_resolution["status"].startswith("indeterminate"):
+        status = "indeterminate"
+        reason = shared_resolution["reason"]
+    elif shared_resolution.get("extra_overlap") is True:
+        status = "intersecting"
+        reason = shared_resolution["reason"]
     return {
         "status": status,
         "reason": reason,
@@ -157,12 +258,11 @@ def classify_triangle_pair(
         "tolerance_m": tolerance,
         "shared_vertex_count": len(shared_vertices),
         "shared_vertex_indices": shared_vertices,
-        "shared_feature_resolution": (
-            "requires_additional_overlap_analysis" if shared_vertices else "not_applicable"
-        ),
+        "shared_feature_resolution": shared_resolution["status"],
+        "shared_feature_extra_overlap": shared_resolution.get("extra_overlap"),
         "limitations": [
             "intersecting 包含边界接触，不等于存在正面积穿透。",
-            "共享顶点或边的面即使相交，也尚未区分预期邻接与公共特征之外的额外重叠。",
+            "共享边只在平面关系可可靠判定时解析；共享顶点与重复面仍保守返回不确定。",
             "容差带内的微小间隙返回 indeterminate，不得视为分离或通过。",
             "单对三角形结果不构成整网格无自交证明。",
         ],
