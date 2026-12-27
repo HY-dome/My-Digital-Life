@@ -57,7 +57,8 @@ describe("sandbox ground contact",()=>{
     };
     const stability=(contacts:ReturnType<typeof evaluateHumanGroundContacts>["contacts"],velocityX=0)=>{
       const support_points=contacts.filter(contact=>contact.contact_active).map(contact=>({
-        contact_id:contact.contact_id,point_world_m:contact.point_world_m
+        contact_id:contact.contact_id,
+        point_world_m:{x:contact.point_world_m.x,y:0,z:contact.point_world_m.z}
       }));
       return evaluateHumanPostureStability({
         segment_frames:[{segment_id:"torso",position:{x:0,y:1,z:0},orientation:{x:0,y:0,z:0,w:1}}],
