@@ -23,6 +23,17 @@
 - Lai 等（2017）论文 DOI：10.1007/s10439-017-1920-7
 - Uhlrich 等（2022）论文 DOI：10.1038/s41598-022-13386-9
 
+## 上游模型文件结构抽查
+
+对 OpenSim 官方模型仓库当前 master 分支中的两个 XML 文件进行了只读结构统计（未下载到项目工作区，也未运行 OpenSim 求解）：
+
+| 文件 | Git Blob SHA | 文件大小 | 刚体 Body | Coordinate XML 项 | 肌肉单元 | CoordinateActuator | 关节类型 |
+|---|---|---:|---:|---:|---:|---:|---|
+| Rajagopal2016.osim | f0bbab84ebbd652fece7c36928e916618f0b9fff | 874,820 字节 | 22 | 39 | 80（另含 1 个默认定义） | 17（另含 1 个默认定义） | 10 CustomJoint、10 PinJoint、2 UniversalJoint |
+| RajagopalLaiUhlrich2023.osim | d296dff62a1340a895dfe3a9ae8be03895b2e9f1 | 922,865 字节 | 22 | 39 | 80 | 17 | 10 CustomJoint、10 PinJoint、2 UniversalJoint |
+
+注意：论文描述的 37 DOF 与 XML 中 39 个 Coordinate 元素并不矛盾；模型中存在坐标耦合约束，不能把 XML Coordinate 元素数量直接当成独立自由度。上表只记录 XML 结构统计，不构成 OpenSim 运行时成功加载、模型动力学正确或动作质量验证。
+
 ## 许可证与资产合规
 
 OpenSim 官方说明明确指出，随 OpenSim 分发的模型文件具有各自的定制许可，多数模型使用 CC BY 3.0，但不能据此推断某个模型文件必然采用该许可。当前上游 GitHub 模型目录的 README 给出了来源和论文引用，但没有在该目录明确列出 Rajagopal 模型文件的完整许可证原文。
