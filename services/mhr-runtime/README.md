@@ -1,6 +1,6 @@
 # MHR 推理服务
 
-该隔离服务以 CPU 优先方式，将 Meta 官方仅支持 PyTorch 的 MHR API 适配为 Web 应用使用的 `/api/v1/deform` 契约。
+该隔离服务以 CPU 优先方式，将 Meta 官方 MHR 模型适配为 Web 应用使用的 `/api/v1/deform` 契约。2026-12-27 的 Windows 11 真实资产验收发现，当前固定版本的实际导入路径还需要 `pymomentum-core`；仓库依赖已固定该运行依赖，不能再依据早期上游说明假定所有运行环境均不需要 PyMomentum。
 
 ## 唯一运行入口
 
@@ -12,9 +12,11 @@
 
 ```bash
 python -m venv .venv-mhr
-python -m pip install "mhr==1.2.2"
+python -m pip install "mhr==1.2.2" "pymomentum-core==0.1.117.post0"
 mhr-download-assets --lod 1 --release v1.2.2 --dest runtime-assets/mhr
 ```
+
+真实模型验收环境为 Python 3.12.10，并实际安装 `pymomentum-core==0.1.117.post0`。PyMomentum 含原生二进制组件；Windows 安全策略可能阻止未签名或不受信任的 DLL。不要把关闭系统安全功能作为通用安装步骤；应先核验包来源、哈希和发布者签名，并遵循设备安全策略。Linux 容器的对应 wheel 与原生库加载仍须由 CI/目标镜像验证。
 
 该命令将资产版本固定为 `v1.2.2`，与 `mhr==1.2.2` Python 包及上游不可变提交 `137525d1f27011afe65e475b9b3071518d43f954` 相匹配。下载器将文件解压到 `runtime-assets/mhr/assets/`，运行服务加载前会强制检查 `rig.npz`、`lod1.npz` 和上游资产包附带的 `LICENSE.txt` 三个文件；缺少任何一个文件都会拒绝启动。保留许可文件仅用于确保来源与条款可审查，不代表系统自动认可其再分发权限。对于转换后的 LOD 资产，上游下载器会在解压前使用该版本清单中的 SHA-256 值校验下载包。
 
