@@ -10,11 +10,17 @@ function subtract(a:Vector3,b:Vector3):Vector3{return{x:a.x-b.x,y:a.y-b.y,z:a.z-
 function cross2(o:Point2,a:Point2,b:Point2){return(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);}
 function hull(points:Point2[]):Point2[]{
   const sorted=[...points].sort((a,b)=>a.x-b.x||a.y-b.y);
-  const unique=sorted.filter((p,i)=>i===0||Math.hypot(p.x-sorted[i-1].x,p.y-sorted[i-1].y)>1e-9);
+  if(sorted.length<=1)return sorted;
+  const extentX=sorted[sorted.length-1].x-sorted[0].x;
+  const extentY=Math.max(...sorted.map(point=>point.y))-Math.min(...sorted.map(point=>point.y));
+  const scale=Math.hypot(extentX,extentY);
+  const distanceTolerance=Math.max(scale*1e-9,Number.EPSILON*scale*32);
+  const crossTolerance=Math.max(scale*scale*1e-10,Number.EPSILON*scale*scale*32);
+  const unique=sorted.filter((p,i)=>i===0||Math.hypot(p.x-sorted[i-1].x,p.y-sorted[i-1].y)>distanceTolerance);
   if(unique.length<=2)return unique;
   const lower:Point2[]=[],upper:Point2[]=[];
-  for(const p of unique){while(lower.length>=2&&cross2(lower[lower.length-2],lower[lower.length-1],p)<=1e-10)lower.pop();lower.push(p);}
-  for(const p of [...unique].reverse()){while(upper.length>=2&&cross2(upper[upper.length-2],upper[upper.length-1],p)<=1e-10)upper.pop();upper.push(p);}
+  for(const p of unique){while(lower.length>=2&&cross2(lower[lower.length-2],lower[lower.length-1],p)<=crossTolerance)lower.pop();lower.push(p);}
+  for(const p of [...unique].reverse()){while(upper.length>=2&&cross2(upper[upper.length-2],upper[upper.length-1],p)<=crossTolerance)upper.pop();upper.push(p);}
   lower.pop();upper.pop();return [...lower,...upper];
 }
 function validateVector(v:Vector3,label:string){if([v.x,v.y,v.z].some(x=>!Number.isFinite(x)||Math.abs(x)>1e5))throw new Error(label+"必须是有限且有界的三维向量");}
