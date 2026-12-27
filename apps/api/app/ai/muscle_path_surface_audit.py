@@ -143,7 +143,11 @@ def audit_muscle_path_against_bone_surface(
         "minimum_sampled_distance_m": minimum_sampled_distance,
         "continuous_clearance_lower_bound_m": continuous_clearance_lower_bound,
         "continuous_clearance_status": continuous_clearance_status,
+        "continuous_clearance_scope": "unsigned_distance_to_surface_only",
         "passes_continuous_clearance_check": continuous_clearance_status == "proven_clearance",
+        # 表面间隙不等于实体内外侧判断，不能作为无穿透证明。
+        "surface_side_status": "not_evaluated",
+        "passes_nonpenetration_check": False,
         "intersection_count": len(intersections),
         "intersections": intersections,
         "below_clearance_sample_count": len(violations),
@@ -151,7 +155,8 @@ def audit_muscle_path_against_bone_surface(
         "passes_sampled_checks": not intersections and not violations,
         "limitations": [
             "线段/三角形相交检查针对输入折线段和当前骨骼网格，不代表肌肉具有真实横截面或体积。",
-            "连续间隙下界使用距离函数的 1-Lipschitz 性质及每段实际采样间隔的一半构造；下界不足阈值时只报告不确定，不推断采样点之间发生穿透。",
+            "连续间隙下界使用距离函数的 1-Lipschitz 性质及每段实际采样间隔的一半构造；该证明仅针对到三角表面的无符号距离。",
+            "本模块不判断路径位于封闭骨骼网格的内侧或外侧；passes_continuous_clearance_check 不是无穿透证明，passes_nonpenetration_check 始终为 false，必须由独立的实体内外侧/包含关系检测补足。"
             "未推断骨骼表面内外方向、组织侧别、接触力、滑移或肌腱包裹路径。",
             "输入网格和路径必须处于同一米制模型坐标系，且应来自独立审核的数据来源。",
             "通过本审计仅表示当前折线在指定采样设置下未发现相交或间隙违规，不代表解剖学真实性。",
