@@ -18,11 +18,11 @@ describe("动力学状态到骨骼姿态适配",()=>{
   expect(result.execution).toBe("not_executed");
  });
  it("拒绝动力学关节原点或世界轴与骨骼姿态不一致",()=>{
-  const baseJoint={joint_id:"hip",parent_joint_id:"root",origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}};
+  const baseJoint={joint_id:"hip",parent_joint_id:null,origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}};
   expect(()=>projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{...baseJoint,origin_world_m:{x:1.1,y:0,z:0}}]})).toThrow(/原点/);
   expect(()=>projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{...baseJoint,axis_world:{x:1,y:0,z:0}}]})).toThrow(/旋转轴/);
  });
  it("拒绝动力学和骨骼关节层级不一致",()=>{
-  expect(()=>projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{joint_id:"hip",parent_joint_id:null,origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}}]})).toThrow(/父子层级/);
+  expect(()=>projectRevoluteDynamicsStateToSkeletonPose({...base,dynamics_joints:[{joint_id:"hip",parent_joint_id:"root",origin_world_m:{x:1,y:0,z:0},axis_world:{x:0,y:0,z:1}}]})).toThrow(/父子层级/);
  });
 });
