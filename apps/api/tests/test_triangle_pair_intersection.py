@@ -107,6 +107,18 @@ def test_non_coplanar_shared_edge_resolves_to_edge_only_contact():
     assert result["shared_feature_extra_overlap"] is False
 
 
+def test_duplicate_triangle_face_is_definite_overlap():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        [[0, 1, 2], [2, 1, 0]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "intersecting"
+    assert result["shared_vertex_count"] == 3
+    assert result["shared_feature_resolution"] == "duplicate_face_overlap"
+    assert result["shared_feature_extra_overlap"] is True
+
+
 def test_shared_single_vertex_remains_indeterminate():
     surface = build_triangle_mesh_surface(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [-1, 0, 0], [0, -1, 0]],
