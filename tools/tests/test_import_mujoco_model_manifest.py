@@ -26,6 +26,8 @@ class MujocoModelManifestTests(unittest.TestCase):
               </body></worldbody>
               <include file="muscle/actuators.xml"/>
               <include file="assets/meshes.xml"/>
+              <default class="muscle"><muscle/></default>
+              <equality><joint name="hip_constraint" joint1="root" joint2="root"/></equality>
             </mujoco>""")
             self.write(root, "muscle/actuators.xml", """<mujoco><actuator>
               <general name="hip_flexor" class="muscle"/>
@@ -40,6 +42,7 @@ class MujocoModelManifestTests(unittest.TestCase):
             self.assertEqual(result["totals"]["bodies"], 1)
             self.assertEqual(result["totals"]["joints"], 2)
             self.assertEqual(result["totals"]["muscle_actuators"], 1)
+            self.assertEqual(result["totals"]["equality_constraints"], 1)
             self.assertEqual(result["totals"]["tendon_elements"], 1)
             self.assertEqual(result["totals"]["meshes"], 1)
             self.assertEqual(result["execution"], "not_executed")
