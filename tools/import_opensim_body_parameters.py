@@ -691,8 +691,8 @@ def compute_opensim_body_world_transforms(
     edges = body_joint_graph.get("edges")
     if not isinstance(edges, list):
         raise ValueError("Body 关节图缺少 edges")
-    if body_joint_graph.get("status") == "errors":
-        raise ValueError("Body 关节图审计存在错误，拒绝执行世界 FK")
+    if body_joint_graph.get("status") != "passed":
+        raise ValueError("Body 关节图审计未完全通过（存在错误或未解析警告），拒绝执行世界 FK")
     parents_by_child: dict[str, set[str]] = {}
     for edge in edges:
         parent, child = edge.get("parent"), edge.get("child")
