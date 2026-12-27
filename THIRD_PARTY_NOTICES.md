@@ -14,7 +14,7 @@
 
 ### 修改说明
 
-本项目在 `tools/import_opensim_body_parameters.py` 中以 Python 重新实现 OpenSim SimmSpline 的三次样条系数求解与求值流程，包含一阶导数及端点斜率线性外推；另外增加有限数值、节点数量、X 严格递增校验，并支持嵌套 MultiplierFunction。该实现不是 OpenSim 源码的逐字复制，也不是完整 OpenSim 运行时，不能据此宣称完成官方运行时数值一致性验证。
+本项目在 `tools/import_opensim_body_parameters.py` 中以 Python 重新实现 OpenSim SimmSpline 的三次样条系数求解与求值流程，包含一阶、二阶导数及端点斜率线性外推；另外增加有限数值、节点数量、X 严格递增校验，并支持嵌套 MultiplierFunction。该实现不是 OpenSim 源码的逐字复制，也不是完整 OpenSim 运行时，不能据此宣称完成官方运行时数值一致性验证。
 
 ### 上游原始版权与许可证声明
 
@@ -119,4 +119,4 @@ OpenSim 是由 Stanford University 开发的肌肉骨骼建模与模拟工具包
 **原版权声明：** Copyright (c) 2005-2017 Stanford University and the Authors  
 **许可证：** Apache License, Version 2.0（全文副本见 `third_party_licenses/OpenSim-Apache-2.0.txt`）。
 
-本项目以 Python 重新实现 OpenSim PiecewiseLinearFunction 的斜率系数、分段求值、一阶导数和端点斜率外推；对重复 X 节点采用上游 `TINY_NUMBER = 0.0000001` 的最小区间长度策略，并加强有限数值与节点顺序校验。此实现不包含完整 OpenSim 运行时。上游原始版权及许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
+本项目以 Python 重新实现 OpenSim PiecewiseLinearFunction 的斜率系数、分段求值、一阶导数、零二阶导数和端点斜率外推；对重复 X 节点采用上游 `TINY_NUMBER = 0.0000001` 的最小区间长度策略，并加强有限数值与节点顺序校验。此实现不包含完整 OpenSim 运行时。上游原始版权及许可证声明见本文件前述 OpenSim NOTICE/许可证说明。
