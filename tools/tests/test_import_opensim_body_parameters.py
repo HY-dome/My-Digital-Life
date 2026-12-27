@@ -3,7 +3,7 @@ import json
 import math
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
