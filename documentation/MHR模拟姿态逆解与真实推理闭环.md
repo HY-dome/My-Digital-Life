@@ -100,3 +100,16 @@ python tools/export_mhr_retarget_reference.py --base-url http://127.0.0.1:8892 -
 导出文件只写入用户指定目录，不会进入 Git 索引或上传模型资产。生成的 `mhr-rest-rig.json` 仅是 MHR 自身中性骨架，不包含任何模拟器到 MHR 的解剖映射。候选映射仍须结合实际关节名称、层级、坐标基和人工审查另行建立。
 
 导出脚本还会将 metadata 中的 127 关节层级与 neutral deform 返回的 127 关节逐项交叉核对（索引、名称、父索引），并单独输出 `mhr-joint-hierarchy.json`。任何一处不一致都会终止导出，避免把元数据中的关节顺序与真实推理骨架错配。
+
+
+## GLB 源骨架静止姿态导出
+
+当前仓库的 `apps/web/public/assets/human/human.glb` 是外部放置路径，仓库不自带未经授权的人体模型。因此在本机确实拥有合法取得、带 skin 的 GLB 时，使用：
+
+```powershell
+python tools\export_glb_rig_reference.py --input apps\web\public\assets\human\human.glb --output-dir C:\Users\<用户名>\mdl\mdl-accept\mhr-simulation-retarget\source --units meters --up-axis +Y --forward-axis +Z
+```
+
+脚本读取 GLB 2.0 JSON chunk 和指定 skin 的 joint 节点，计算节点世界变换，将非骨骼中间节点折叠到最近的 skin joint 层级，并输出符合现有 `RigSkeleton` 字段结构的 `source-rest-rig.json` 与 `source-rig-report.json`。它拒绝多根、循环、重复父节点、剪切、镜像缩放和不可逆变换，不会以近似 TRS 静默丢失数据。
+
+坐标单位、向上轴和朝向轴是调用者根据模型来源文档提供的声明，不是脚本自动测量值；必须核验资产文档后再使用。该工具只导出 GLB skin 静止姿态，不自动生成 MHR 解剖映射，也不代表医学解剖验证。若本机不存在该 GLB，或项目当前没有真实动力学源骨架，则应如实记录缺失，不得以测试夹具代替真实人体骨架。
