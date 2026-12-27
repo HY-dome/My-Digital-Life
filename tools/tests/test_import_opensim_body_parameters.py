@@ -283,7 +283,7 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 {"bad": 0.1},
             )
         with self.assertRaisesRegex(ValueError, "尚未实现"):
-            compose_opensim_native_joint_motion("UniversalJoint", [], {})
+            compose_opensim_native_joint_motion("ScotchYokeJoint", [], {})
 
     def test_native_ellipsoid_joint_matches_simbody_surface_kinematics(self):
         coordinates = [
@@ -368,6 +368,73 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         joint = structure["joints"][0]
         self.assertEqual(joint["ellipsoid_properties"]["radii_x_y_z"], [0.1, 0.2, 0.3])
         self.assertEqual(joint["ellipsoid_properties"]["mirror_axis"], "y")
+
+    def test_native_universal_gimbal_and_planar_joint_transforms(self):
+        universal = compose_opensim_native_joint_motion(
+            "UniversalJoint",
+            [
+                {"name": "ux", "motion_type_effective": "rotational"},
+                {"name": "uy", "motion_type_effective": "rotational"},
+            ],
+            {"ux": math.pi / 2, "uy": 0.0},
+        )
+        self.assertEqual(universal["rotation_sequence"], "body_fixed_XY")
+        self.assertAlmostEqual(universal["homogeneous_matrix_4x4"][2][1], 1.0, places=7)
+
+        gimbal = compose_opensim_native_joint_motion(
+            "GimbalJoint",
+            [
+                {"name": "gx", "motion_type_effective": "rotational"},
+                {"name": "gy", "motion_type_effective": "rotational"},
+                {"name": "gz", "motion_type_effective": "rotational"},
+            ],
+            {"gx": 0.0, "gy": 0.0, "gz": math.pi / 2},
+        )
+        self.assertAlmostEqual(gimbal["homogeneous_matrix_4x4"][1][0], 1.0, places=7)
+
+        planar = compose_opensim_native_joint_motion(
+            "PlanarJoint",
+            [
+                {"name": "rz", "motion_type_effective": "rotational"},
+                {"name": "tx", "motion_type_effective": "translational"},
+                {"name": "ty", "motion_type_effective": "translational"},
+            ],
+            {"rz": math.pi / 2, "tx": 0.4, "ty": -0.2},
+        )
+        matrix = planar["homogeneous_matrix_4x4"]
+        self.assertAlmostEqual(matrix[1][0], 1.0, places=7)
+        self.assertEqual([matrix[0][3], matrix[1][3], matrix[2][3]], [0.4, -0.2, 0.0])
+        self.assertEqual(planar["translation_axes"], "parent_frame_xy")
+
+    def test_native_planar_joint_runs_through_body_world_fk(self):
+        structure = {
+            "body_names": [{"name": "ground_body"}, {"name": "platform"}],
+            "body_frames": {},
+            "body_joint_graph": {
+                "status": "passed",
+                "edges": [{"parent": "ground_body", "child": "platform", "joint": "planar"}],
+            },
+            "joints": [{
+                "name": "planar",
+                "joint_type": "PlanarJoint",
+                "parent_frame_socket": "/bodyset/ground_body",
+                "child_frame_socket": "/bodyset/platform",
+                "frames": [],
+                "coordinates": [
+                    {"name": "rz", "motion_type_effective": "rotational", "locked": False, "clamped": False},
+                    {"name": "tx", "motion_type_effective": "translational", "locked": False, "clamped": False},
+                    {"name": "ty", "motion_type_effective": "translational", "locked": False, "clamped": False},
+                ],
+            }],
+        }
+        result = compute_opensim_model_world_fk(
+            structure, {"rz": 0.0, "tx": 0.3, "ty": 0.6}
+        )
+        self.assertEqual(
+            [result["body_world_transforms"]["platform"][i][3] for i in range(3)],
+            [0.3, 0.6, 0.0],
+        )
+        self.assertIn("PlanarJoint", result["supported_joint_types"])
 
     def test_native_ball_joint_composes_body_fixed_xyz_rotations(self):
         ball = compose_opensim_native_joint_motion(
