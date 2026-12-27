@@ -163,3 +163,16 @@ OpenSim 的 StepFunction 将计算委托给 SimTK `Function::Step`。本项目�
 - 本项目修改：按上游维度、阶数、组合系数数量及“从最后一个独立变量开始递增幂次”的系数顺序，以 Python 重新实现多元多项式值、梯度和数学 Hessian；支持多坐标 TransformAxis 及 MultiplierFunction 嵌套。
 - 上游 MultivariatePolynomialFunction 明确实现一阶导数；本项目额外计算 Hessian 属于本地数学扩展，不宣称与 OpenSim 官方二阶导数 API 一致。该实现仍不是完整 OpenSim 运行时或官方二进制差分。
 - 许可证原文副本：`third_party_licenses/OpenSim-Apache-2.0.txt`。
+
+
+## MuJoCo Python 绑定（固定版本工具依赖）
+
+**上游项目：** Google DeepMind MuJoCo  
+**发行版本：** `mujoco==3.16.0`  
+**官方发行页：** https://pypi.org/project/mujoco/3.16.0/  
+**上游仓库：** https://github.com/google-deepmind/mujoco  
+**版权声明：** Copyright 2022 DeepMind Technologies Limited  
+**许可证：** Apache License, Version 2.0  
+**许可证原文副本：** [third_party_licenses/MuJoCo-Apache-2.0.txt](third_party_licenses/MuJoCo-Apache-2.0.txt)
+
+本项目通过官方 Python 绑定调用 MuJoCo 编译 MJCF、初始化前向动力学并执行指定数量的数值步进；没有复制 MuJoCo 源代码或二进制文件。依赖版本固定在 `tools/mujoco-runtime-requirements.txt`，并纳入 Python 依赖安全审计。MuJoCo 仅作为独立工具/验证环境，不加入主 API 运行依赖。

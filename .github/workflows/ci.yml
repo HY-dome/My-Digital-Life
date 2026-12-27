@@ -58,6 +58,36 @@ jobs:
         run: pip-audit -r apps/api/requirements.txt --ignore-vuln CVE-2026-137940
       - name: Audit MHR runtime dependencies
         run: pip-audit -r services/mhr-runtime/requirements.txt
+      - name: Audit MuJoCo runtime dependency
+        run: pip-audit -r tools/mujoco-runtime-requirements.txt
+
+  mujoco-model-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pinned MuJoCo runtime
+        run: python -m pip install -r tools/mujoco-runtime-requirements.txt
+      - name: Test official MuJoCo runtime adapter
+        run: python -m unittest tools.tests.test_validate_mujoco_model -v
+      - name: Fetch pinned MS-Human-700 upstream model
+        run: |
+          git clone --filter=blob:none https://github.com/LNSGroup/ms-human-700.git /tmp/ms-human-700
+          git -C /tmp/ms-human-700 checkout 2d686957aefd5739cf4d2859a6acfd94c8f84400
+      - name: Audit pinned MJCF include graph
+        run: python tools/import_mujoco_model_manifest.py /tmp/ms-human-700/MS-Human-700.xml --output /tmp/ms-human-700-manifest.json
+      - name: Compile and step pinned MS-Human-700 with official runtime
+        run: python tools/validate_mujoco_model.py /tmp/ms-human-700/MS-Human-700.xml --steps 10 --output /tmp/ms-human-700-runtime.json
+      - name: Upload model validation reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: ms-human-700-validation
+          path: |
+            /tmp/ms-human-700-manifest.json
+            /tmp/ms-human-700-runtime.json
+          if-no-files-found: error
 
   containers:
     runs-on: ubuntu-latest
