@@ -1,0 +1,115 @@
+import math
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from tools.import_opensim_body_parameters import (
+    build_profile,
+    parse_opensim_bodies,
+    validate_inertia,
+)
+
+
+def write_model(xml: str, directory: str) -> Path:
+    path = Path(directory) / "subject.osim"
+    path.write_text(xml, encoding="utf-8")
+    return path
+
+
+class OpenSimBodyParameterImportTests(unittest.TestCase):
+    def test_imports_opensim_body_mass_com_and_inertia_components(self):
+        xml = """<OpenSimDocument><Model><BodySet><objects>
+        <Body name="ground"><mass>0</mass><mass_center>0 0 0</mass_center>
+        <inertia_xx>0</inertia_xx><inertia_yy>0</inertia_yy><inertia_zz>0</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz></Body>
+        <Body name="pelvis"><mass>10</mass><mass_center>0.1 0.2 0.3</mass_center>
+        <inertia_xx>1.5</inertia_xx><inertia_yy>2</inertia_yy><inertia_zz>2.5</inertia_zz>
+        <inertia_xy>0</inertia_xy><inertia_xz>0</inertia_xz><inertia_yz>0</inertia_yz></Body>
+        </objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            bodies = parse_opensim_bodies(write_model(xml, directory))
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(bodies[0]["segment_id"], "pelvis")
+        self.assertEqual(bodies[0]["mass_kg"], 10)
+        self.assertEqual(bodies[0]["center_of_mass_local_m"], {"x": 0.1, "y": 0.2, "z": 0.3})
+        self.assertEqual(bodies[0]["inertia_tensor_com_local_kg_m2"]["xy"], 0)
+
+    def test_imports_six_value_opensim_inertia_vector(self):
+        xml = """<OpenSimDocument><Model><BodySet><objects>
+        <Body name="trunk"><mass>20</mass><mass_center>0 0 0</mass_center>
+        <inertia>1 2 2.5 0 0 0</inertia></Body>
+        </objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            bodies = parse_opensim_bodies(write_model(xml, directory))
+        self.assertEqual(bodies[0]["inertia_tensor_com_local_kg_m2"]["zz"], 2.5)
+
+    def test_namespaced_xml_and_candidate_profile_provenance(self):
+        xml = """<o:OpenSimDocument xmlns:o="urn:opensim"><o:Model><o:BodySet><o:objects>
+        <o:Body name="torso"><o:mass>30</o:mass><o:mass_center>0 0 0</o:mass_center>
+        <o:inertia>2 3 3.5 0 0 0</o:inertia></o:Body>
+        </o:objects></o:BodySet></o:Model></o:OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            model = write_model(xml, directory)
+            args = type("Args", (), {
+                "model": str(model), "retrieved_at": "2026-12-27",
+                "source_title": "AddBiomechanics 1.0 Core Dataset",
+                "source_author": "AddBiomechanics contributors",
+                "source_version": "1.0", "source_url": "https://addbiomechanics.org/download_data.html",
+                "license": "CC BY 4.0", "sample_description": "单个受试者经缩放和动力学优化的 OpenSim 模型",
+                "profile_id": "subject-1", "profile_label": "测试模型",
+                "reference_population": "样本群体信息待原始数据核验",
+                "reference_body_mass_kg": 70.0, "reference_stature_m": None,
+                "coverage": "partial_body"
+            })()
+            profile = build_profile(args)
+        self.assertEqual(profile["review_status"], "candidate")
+        self.assertEqual(profile["segments"][0]["review_status"], "candidate")
+        self.assertIsNone(profile["reviewer"])
+        self.assertEqual(profile["segments"][0]["source"]["evidence_kind"], "open_dataset")
+        self.assertIn("Body name=torso", profile["segments"][0]["source"]["locator"])
+
+    def test_rejects_invalid_mass_center_and_inertia(self):
+        invalid_center = """<OpenSimDocument><Model><BodySet><objects><Body name="arm">
+        <mass>2</mass><mass_center>0 0</mass_center><inertia>1 1 1 0 0 0</inertia>
+        </Body></objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "三个有限数值"):
+                parse_opensim_bodies(write_model(invalid_center, directory))
+        invalid_inertia = """<OpenSimDocument><Model><BodySet><objects><Body name="arm">
+        <mass>2</mass><mass_center>0 0 0</mass_center><inertia>1 1 3 0 0 0</inertia>
+        </Body></objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "三角不等式"):
+                parse_opensim_bodies(write_model(invalid_inertia, directory))
+
+    def test_rejects_ambiguous_duplicate_or_missing_body_data(self):
+        duplicate = """<OpenSimDocument><Model><BodySet><objects>
+        <Body name="arm"><mass>1</mass><mass_center>0 0 0</mass_center><inertia>1 1 1 0 0 0</inertia></Body>
+        <Body name="arm"><mass>1</mass><mass_center>0 0 0</mass_center><inertia>1 1 1 0 0 0</inertia></Body>
+        </objects></BodySet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "重复"):
+                parse_opensim_bodies(write_model(duplicate, directory))
+        missing = "<OpenSimDocument><Model><BodySet><objects/></BodySet></Model></OpenSimDocument>"
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "没有 Body"):
+                parse_opensim_bodies(write_model(missing, directory))
+
+    def test_rejects_non_ground_zero_mass_and_negative_mass(self):
+        for mass in ("0", "-1"):
+            xml = f"""<OpenSimDocument><Model><BodySet><objects><Body name="body">
+            <mass>{mass}</mass><mass_center>0 0 0</mass_center><inertia>1 1 1 0 0 0</inertia>
+            </Body></objects></BodySet></Model></OpenSimDocument>"""
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(ValueError, "质量必须大于 0"):
+                    parse_opensim_bodies(write_model(xml, directory))
+
+    def test_accepts_small_but_physical_inertia_scale(self):
+        validate_inertia([1e-8, 1e-8, 1e-8, 0, 0, 0], "finger")
+        with self.assertRaisesRegex(ValueError, "正定"):
+            validate_inertia([1e-8, 1e-8, 1e-8, 2e-8, 0, 0], "bad")
+
+
+if __name__ == "__main__":
+    unittest.main()
