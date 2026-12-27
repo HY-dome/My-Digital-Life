@@ -363,9 +363,18 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                     for name, motion in zip(names, motion_types)
                 ]
                 values = dict(zip(names, values_list))
-                analytic = compute_opensim_native_joint_velocity_jacobian(
+                jacobian_result = compute_opensim_native_joint_velocity_jacobian(
                     joint_type, coordinates, values, properties
-                )["spatial_velocity_jacobian_6xn"]
+                )
+                analytic = jacobian_result["spatial_velocity_jacobian_6xn"]
+                self.assertEqual(
+                    jacobian_result["jacobian_semantics"],
+                    "coordinate_rate_qdot_to_parent_frame_spatial_velocity",
+                )
+                self.assertEqual(
+                    jacobian_result["input_rate_convention"],
+                    "OpenSim Coordinate rates qdot",
+                )
                 numeric = finite_difference_spatial_jacobian(
                     joint_type, coordinates, values, properties
                 )
