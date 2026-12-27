@@ -7,6 +7,7 @@ from pathlib import Path
 from tools.import_opensim_body_parameters import (
     build_profile,
     parse_opensim_bodies,
+    parse_opensim_structure,
     validate_inertia,
 )
 
@@ -128,6 +129,47 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             args.source_url = "file:///tmp/dataset"
             with self.assertRaisesRegex(ValueError, "HTTP"):
                 build_profile(args)
+
+    def test_exports_joint_sockets_frames_and_coordinates_as_unreviewed_candidates(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects>
+          <Body name="pelvis"><mass>10</mass><mass_center>0 0 0</mass_center>
+          <inertia>1 2 2.5 0 0 0</inertia></Body>
+          <Body name="femur_r"><mass>5</mass><mass_center>0 0 0</mass_center>
+          <inertia>0.5 0.8 1 0 0 0</inertia></Body>
+        </objects></BodySet>
+        <JointSet><objects>
+          <PinJoint name="hip_r">
+            <socket_parent_frame>/bodyset/pelvis</socket_parent_frame>
+            <socket_child_frame>/bodyset/femur_r</socket_child_frame>
+            <coordinates>
+              <Coordinate name="hip_flexion_r">
+                <default_value>0.1</default_value><range>-1.5 1.5</range>
+                <clamped>true</clamped><locked>false</locked>
+              </Coordinate>
+            </coordinates>
+            <frames><PhysicalOffsetFrame name="hip_offset">
+              <socket_parent>/bodyset/pelvis</socket_parent>
+              <translation>0.0 0.1 0.0</translation>
+              <orientation>0 0 0</orientation>
+            </PhysicalOffsetFrame></frames>
+          </PinJoint>
+        </objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            structure = parse_opensim_structure(write_model(xml, directory))
+        self.assertEqual(structure["joint_count"], 1)
+        joint = structure["joints"][0]
+        self.assertEqual(joint["name"], "hip_r")
+        self.assertEqual(joint["joint_type"], "PinJoint")
+        self.assertEqual(joint["parent_frame_socket"], "/bodyset/pelvis")
+        self.assertEqual(joint["child_frame_socket"], "/bodyset/femur_r")
+        self.assertEqual(joint["coordinates"][0]["name"], "hip_flexion_r")
+        self.assertEqual(joint["coordinates"][0]["range_raw"], "-1.5 1.5")
+        self.assertEqual(joint["coordinates"][0]["unit_status"], "unresolved_model_coordinate_unit")
+        self.assertEqual(joint["frames"][0]["translation_raw"], "0.0 0.1 0.0")
+        self.assertEqual(joint["review_status"], "candidate")
+        self.assertIsNone(joint["anatomical_mapping"])
+        self.assertIn("pelvis", [body["name"] for body in structure["body_names"]])
 
     def test_accepts_small_but_physical_inertia_scale(self):
         validate_inertia([1e-8, 1e-8, 1e-8, 0, 0, 0], "finger")
