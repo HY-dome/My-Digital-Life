@@ -135,3 +135,10 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 新增[OpenSim 全身生物力学候选模型评估](documentation/OpenSim全身生物力学候选模型评估.md)。当前优先研究 RajagopalLaiUhlrich2023，并以 Rajagopal2016 作基线。只读检查了上游 XML 结构：两个模型均含 22 个刚体、39 个 Coordinate XML 项、80 个肌肉单元和 17 个上肢 CoordinateActuator；论文描述为 37 个独立自由度，XML 中坐标耦合约束会影响独立 DOF 数。该模型适合做全身关节运动学及下肢肌肉驱动的研究起点，但上肢主要由理想力矩执行器驱动，不是全身肌肉级仿真。
 
 模型文件及几何资产没有下载或复制进仓库。OpenSim 模型资产具有各自的许可，当前 Rajagopal 模型目录没有直接提供可确认的许可证原文；需先核实 SimTK 原始项目的模型级许可，再决定是否集成或再分发。
+
+
+## 全身肌肉骨骼物理模型选型更新
+
+全身肌肉驱动模拟的首选研究候选调整为 MuJoCo MJCF 格式的 MS-Human-700；OpenSim RajagopalLaiUhlrich2023 保留为对照模型。MS-Human-700 上游 README 声明主模型具有 700 个肌肉执行器、90 个身体部件（优化为 80）和 206 个关节（为控制稳定性约束为 85）。它比主要由下肢肌肉驱动、上肢理想力矩驱动的 Rajagopal 模型更接近全身肌肉控制目标，但当前尚未下载、加载或运行，也不能代表所有人体动作和全部组织结构。
+
+新增只读 MJCF include 清单审计工具，可递归检查 XML 依赖、路径安全和结构计数；该工具不替代 MuJoCo 官方 runtime，不计算动力学。完整模型和几何资产仍需许可与来源审查后才可获取。
