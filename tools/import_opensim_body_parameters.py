@@ -1060,8 +1060,13 @@ def build_opensim_joint_body_transforms(
                 joint.get("spatial_transform_axes", []), validated_values
             )
             mobilizer = compose_opensim_spatial_transform(evaluated)
+            velocity_jacobian = None
         else:
             mobilizer = compose_opensim_native_joint_motion(
+                joint_type, joint.get("coordinates", []), validated_values,
+                joint.get("ellipsoid_properties")
+            )
+            velocity_jacobian = compute_opensim_native_joint_velocity_jacobian(
                 joint_type, joint.get("coordinates", []), validated_values,
                 joint.get("ellipsoid_properties")
             )
@@ -1075,6 +1080,19 @@ def build_opensim_joint_body_transforms(
             "parent_frame_chain": parent["chain"],
             "child_frame_chain": child["chain"],
             "coordinate_values": dict(validated_values),
+            "spatial_velocity_jacobian_6xn": (
+                velocity_jacobian["spatial_velocity_jacobian_6xn"]
+                if velocity_jacobian is not None else None
+            ),
+            "spatial_velocity_jacobian_status": (
+                "available_native_mobilizer"
+                if velocity_jacobian is not None
+                else "not_implemented_for_custom_joint"
+            ),
+            "generalized_speed_convention": (
+                velocity_jacobian["speed_convention"]
+                if velocity_jacobian is not None else None
+            ),
             "execution": (
                 "custom_joint_frame_and_spatial_transform_composition"
                 if joint_type == "CustomJoint" else mobilizer["execution"]
