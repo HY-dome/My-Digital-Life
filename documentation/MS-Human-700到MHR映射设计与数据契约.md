@@ -1,0 +1,122 @@
+# MS-Human-700 到 MHR 映射设计与数据契约
+
+更新日期：2026-12-28
+
+## 当前状态
+
+本文件定义从 MuJoCo MS-Human-700 肌肉骨骼模型到 MHR 127 关节视觉骨架的映射边界和数据契约。**目前尚未建立任何经过审核的真实映射记录。** 本文件中的结构清单和映射方案不是已经完成的解剖对应表。
+
+固定源模型：
+- 上游：https://github.com/LNSGroup/ms-human-700
+- 提交：`2d686957aefd5739cf4d2859a6acfd94c8f84400`
+- 主文件：`MS-Human-700.xml`
+- MuJoCo：`3.16.0`
+- 最近 CI 运行： [Run 52154273223](https://github.com/HY-dome/My-Digital-Life/actions/runs/52154273223)，`mujoco-model-validation` 作业通过。
+
+## 已验证的源模型结构
+
+主模型官方运行时编译结果：
+
+| 指标 | 实际值 |
+|---|---:|
+| 编译 body（含 world） | 81 |
+| 物理 body（不含 world） | 80 |
+| joint / qpos / dof | 85 / 85 / 85 |
+| muscle actuator / activation | 700 / 700 |
+| tendon | 700 |
+| equality constraint | 42 |
+| mesh | 189 |
+
+85 个关节坐标全部是 hinge 或 slide 类型。主模型没有通过一个 freejoint 表示的单一根节点；骨盆通过多个 slide/hinge 坐标组合控制。身体部件层级与关节坐标层级是两种不同概念，不能将 85 个坐标当成 85 根骨骼。
+
+### 85 个关节坐标分组
+
+以下是上游源文件中的原始标识符，保留大小写和拼写，不代表已经对应到 MHR：
+
+| 区域 | 数量 | 源关节标识符 |
+|---|---:|---|
+| 骨盆 | 6 | `pelvis_tz`, `pelvis_ty`, `pelvis_tx`, `pelvis_tilt`, `pelvis_list`, `pelvis_rotation` |
+| 右下肢 | 15 | `hip_flexion_r`, `hip_adduction_r`, `hip_rotation_r`, `knee_angle_r_translation3`, `knee_angle_r_translation2`, `knee_angle_r_translation1`, `knee_angle_r`, `knee_angle_r_rotation2`, `knee_angle_r_rotation3`, `ankle_angle_r`, `subtalar_angle_r`, `mtp_angle_r`, `knee_angle_r_beta_translation2`, `knee_angle_r_beta_translation1`, `knee_angle_r_beta_rotation1` |
+| 左下肢 | 15 | `hip_flexion_l`, `hip_adduction_l`, `hip_rotation_l`, `knee_angle_l_translation3`, `knee_angle_l_translation2`, `knee_angle_l_translation1`, `knee_angle_l`, `knee_angle_l_rotation2`, `knee_angle_l_rotation3`, `ankle_angle_l`, `subtalar_angle_l`, `mtp_angle_l`, `knee_angle_l_beta_translation2`, `knee_angle_l_beta_translation1`, `knee_angle_l_beta_rotation1` |
+| 躯干与颈部 | 9 | `L5_S1_FE`, `L5_S1_LB`, `L5_S1_AR`, `T12_L1_FE`, `T12_L1_LB`, `T12_L1_AR`, `T1_head_neck_FE`, `T1_head_neck_LB`, `T1_head_neck_AR` |
+| 右上肢 | 20 | `sternoclavicular_r2_r`, `sternoclavicular_r3_r`, `unrotscap_r3_r`, `unrotscap_r2_r`, `acromioclavicular_r2_r`, `acromioclavicular_r3_r`, `acromioclavicular_r1_r`, `unrothum_r1_r`, `unrothum_r3_r`, `unrothum_r2_r`, `elv_angle_r`, `shoulder_elv_r`, `shoulder1_r2_r`, `shoulder_rot_r`, `elbow_flexion_r`, `pro_sup_r`, `deviation_r`, `flexion_r`, `wrist_hand_r1_r`, `wrist_hand_r3_r` |
+| 左上肢 | 20 | `sternoclavicular_r2_l`, `sternoclavicular_r3_l`, `unrotscap_r3_l`, `unrotscap_r2_l`, `acromioclavicular_r2_l`, `acromioclavicular_r3_l`, `acromioclavicular_r1_l`, `unrothum_r1_l`, `unrothum_r3_l`, `unrothum_r2_l`, `elv_angle_l`, `shoulder_elv_l`, `shoulder1_r2_l`, `shoulder_rot_l`, `elbow_flexion_l`, `pro_sup_l`, `deviation_l`, `flexion_l`, `wrist_hand_r1_l`, `wrist_hand_r3_l` |
+| **合计** | **85** | — |
+
+### 多坐标驱动同一 body 的实际例子
+
+- `pelvis` body 关联 6 个坐标（骨盆 3 个平移 + 3 个旋转）。
+- `femur_r` body 关联 3 个髋关节坐标。
+- `tibia_r` body 关联 6 个膝关节坐标（含平移与旋转分量）。
+- `patella_r` body 关联 3 个髌骨相关坐标。
+
+因此，**不能将每个 MuJoCo joint 坐标分别当成一根 MHR 骨骼，也不能把它们按索引一对一映射。** MuJoCo 已经将这些坐标组合成最终刚体姿态；映射到视觉骨架时，优先以 body 层级和 body pose 为基础，再按需要处理特殊关节语义。
+
+## 已实现的源数据导出契约
+
+`tools/export_mujoco_trajectory.py` 当前导出：
+
+### 模型级布局
+
+- `joint_layout`：源关节名称、类型、关联 body、局部轴向、关节锚点、限位、qpos 地址/宽度、dof 地址/宽度。
+- `body_layout`：body 名称、父 body 名称/索引，以及关联的 joint 名称和索引。
+- `actuator_layout`：700 个肌肉执行器的名称与索引。
+
+### 每个时间帧
+
+- `time_seconds`、`qpos`、`qvel`、`act`、`ctrl`、`qacc`；
+- `body_world_poses`：MuJoCo 世界坐标位置与四元数；
+- `body_local_poses`：相对父 body 的当前局部位置与四元数；
+- `contacts`：接触几何体名称、距离和接触位置。
+
+MuJoCo 四元数使用 `wxyz` 顺序；项目浏览器 Rig 的四元数使用 `xyzw` 顺序。未来转换必须显式重排，不能直接复制数组。MuJoCo 的世界坐标轴和 MHR glTF 的坐标轴也必须通过经过验证的旋转基变换统一，不能假设相同。
+
+`body_local_poses` 是当前模拟状态相对父 body 的局部变换；第 0 帧取自模型第一个 keyframe。它是源模型的参考姿态，不应未经检查就称为人体解剖中立姿态。
+
+CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序列化链路工作，不证明产生了肌肉驱动步态；本次接触列表为空。
+
+## 建议的 body-pose 映射记录
+
+后续新增独立的 `MhrBodyPoseMapping` 契约，不复用“一条源 revolute 坐标对应一根目标骨骼”的旧假设。每条映射至少包含：
+
+| 字段 | 要求 |
+|---|---|
+| `sourceBodyName` | 精确的 MuJoCo body 名称 |
+| `sourceParentBodyName` | 精确的源父 body 名称 |
+| `sourceJointNames` | 该 body 关联的所有源关节坐标 |
+| `targetMhrJointName` | 经审核的 MHR 目标关节名称 |
+| `targetParentMhrJointName` | 目标骨架父关节名称 |
+| `sourceRestLocalPose` | 从指定源 keyframe 提取的源局部参考姿态 |
+| `targetRestLocalPose` | 从真实 MHR Rig 提取的目标静息姿态 |
+| `sourceToTargetBasis` | 源局部坐标到目标局部坐标的单位四元数 |
+| `evidence` | 来源、版本、文件/字段定位、方法、审核人和日期 |
+| `mappingStatus` | candidate / pending_review / verified / unmapped |
+
+### 映射校验门槛
+
+1. 源 body 名称、父级及 joint 列表必须与固定版本模型布局一致。
+2. 目标名称必须存在于真实 MHR 127 关节 Rig；目标父级必须一致或提供显式重定向规则。
+3. 源/目标静息姿态、单位、轴向和四元数顺序必须明确。
+4. 坐标基四元数必须有限且归一化；映射结果不得产生非有限姿态。
+5. 未映射的源 body 和 MHR 目标关节必须显式记录，不得静默丢弃或自动补猜。
+6. 一条 body mapping 必须消费该 body 关联的完整当前刚体姿态；多个 DOF 的合成由 MuJoCo 运行时求解，不应再将每个 DOF 独立重复叠加。
+7. 通过合成测试后，仍需使用真实 MHR Rig 做 rest-pose round-trip、静态姿态、单关节扰动和组合动作数值验证。
+
+## 当前明确禁止的做法
+
+- 不按 85 个源关节与 127 个 MHR 关节的数组索引映射。
+- 不以名称相似作为解剖等价的充分证据。
+- 不将一个 body 上的多个 hinge/slide 坐标分别叠加成多个 MHR 骨骼。
+- 不把 700 个肌肉 actuator 直接解释成 700 个骨骼关节。
+- 不把零控制轨迹称为自然动作、步态或肌肉控制成功。
+- 不在没有真实 MHR 127 关节静息 Rig 的情况下生成 verified 映射。
+
+## 下一步工程任务
+
+1. 从导出轨迹第 0 帧生成 80-body 源骨架参考，并对父子局部变换做往返验证。
+2. 从真实 MHR 视口读取 127 关节名称、父索引和静息姿态。
+3. 新增 `MhrBodyPoseMapping` 类型、审计器和测试；先生成空白映射模板，不自动猜测。
+4. 实现基于 body rest/current pose 的显式 retarget adapter，验证坐标基、父级和误差。
+5. 只有逐项映射通过审核后，才将 MuJoCo 时间帧转换成 MHR 原生时间戳轨迹并交给现有单请求回放控制器。
+
+**结论：** 当前已具备固定版本 MS-Human-700 的真实运行时结构、关节/肌肉布局和时间帧数据导出；MHR 端的真实 127 关节数据与经审核的 body-pose 映射仍是下一阶段关键工作。

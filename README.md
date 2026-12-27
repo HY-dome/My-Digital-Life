@@ -171,3 +171,10 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 新增 `tools/export_mujoco_trajectory.py`，可将 MuJoCo 仿真过程导出为版本化 JSON：包含仿真时间、qpos/qvel、肌肉激活 act、控制 ctrl、qacc、关节布局、执行器名称、所有刚体的世界位置/四元数以及接触几何信息。支持固定控制向量或逐步控制向量输入，并校验 actuator 维度、有限数值和 ctrlrange。
 
 CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，成功导出 6 帧；每帧包含 81 个刚体世界姿态、85 维 qpos 和 700 维 act。当前示例使用零控制，接触数为 0，明确标记为 `zero_control_default` 和 `mapping_status=not_mapped_to_mhr`。这证明数据导出链路工作，不是肌肉驱动的自然动作或有效步态。
+
+
+## MS-Human-700 到 MHR 的映射边界
+
+主模型实际有 80 个物理 body、85 个 hinge/slide 坐标和 700 个肌肉执行器。一个 body 可能关联多个 DOF（例如 pelvis 关联 6 个坐标、右侧 tibia 关联 6 个坐标），所以不能把 85 个源坐标逐项当作 85 根骨骼映射到 MHR 127 关节。
+
+轨迹导出器现已提供 body 父子层级、body 局部/世界姿态、关节关联 body、局部轴、锚点和限位。下一阶段采用 body-pose 映射，必须以真实 MHR 127 关节 Rig、静息姿态和显式坐标基为依据。详见[MS-Human-700 到 MHR 映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。当前没有经过审核的真实映射。
