@@ -331,6 +331,32 @@ def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any
             "coefficient_order": "descending_power",
             "evaluator_status": "supported",
         }
+    if function_type == "PiecewiseConstantFunction":
+        raw_x = optional_text(function_node, "x")
+        raw_y = optional_text(function_node, "y")
+        if raw_x is None or raw_y is None:
+            raise ValueError("PiecewiseConstantFunction 缺少 x 或 y 节点")
+        try:
+            x_values = [float(token) for token in raw_x.split()]
+            y_values = [float(token) for token in raw_y.split()]
+        except ValueError as exc:
+            raise ValueError("PiecewiseConstantFunction x/y 包含非数值") from exc
+        if len(x_values) < 2:
+            raise ValueError("PiecewiseConstantFunction 至少需要两个数据节点")
+        if len(x_values) != len(y_values):
+            raise ValueError("PiecewiseConstantFunction x/y 节点数量必须相等")
+        if not all(math.isfinite(value) for value in x_values + y_values):
+            raise ValueError("PiecewiseConstantFunction x/y 必须全部是有限数值")
+        if any(right <= left for left, right in zip(x_values, x_values[1:])):
+            raise ValueError("PiecewiseConstantFunction x 节点必须严格递增")
+        return {
+            "type": function_type,
+            "x": x_values,
+            "y": y_values,
+            "interpolation": "opensim_piecewise_constant",
+            "boundary_behavior": "clamp_endpoint_values",
+            "evaluator_status": "supported",
+        }
     if function_type == "PiecewiseLinearFunction":
         raw_x = optional_text(function_node, "x")
         raw_y = optional_text(function_node, "y")
@@ -508,6 +534,20 @@ def _calculate_simm_spline_coefficients(
 
 # Reimplemented from OpenSim PiecewiseLinearFunction.cpp; adapted for Python validation.
 # Upstream author Peter Loan, Stanford University (2005-2017), Apache-2.0.
+def _evaluate_piecewise_constant(
+    definition: dict[str, Any], coordinate_value: float
+) -> tuple[float, float, float]:
+    """按 OpenSim PiecewiseConstantFunction 的阶梯值与端点钳制规则求值。"""
+    xs, ys = definition["x"], definition["y"]
+    x = coordinate_value
+    if x <= xs[0]:
+        return ys[0], 0.0, 0.0
+    if x >= xs[-1]:
+        return ys[-1], 0.0, 0.0
+    index = bisect.bisect_right(xs, x) - 1
+    return ys[index], 0.0, 0.0
+
+
 def _evaluate_piecewise_linear(
     definition: dict[str, Any], coordinate_value: float
 ) -> tuple[float, float, float]:
@@ -573,6 +613,8 @@ def _evaluate_scalar_function(
     if function_type == "LinearFunction":
         slope, intercept = definition["coefficients"]
         return slope * coordinate_value + intercept, slope, 0.0
+    if function_type == "PiecewiseConstantFunction":
+        return _evaluate_piecewise_constant(definition, coordinate_value)
     if function_type == "PiecewiseLinearFunction":
         return _evaluate_piecewise_linear(definition, coordinate_value)
     if function_type == "SimmSpline":
@@ -602,7 +644,7 @@ def _evaluate_scalar_function(
 
 def _scalar_function_requires_coordinate(definition: dict[str, Any]) -> bool:
     function_type = definition.get("type")
-    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction"):
+    if function_type in ("LinearFunction", "PolynomialFunction", "SimmSpline", "PiecewiseLinearFunction", "PiecewiseConstantFunction"):
         return True
     if function_type == "MultiplierFunction":
         nested = definition.get("function_definition")
