@@ -350,3 +350,22 @@ def test_batch_point_classifier_reuses_one_mesh_eligibility_audit(monkeypatch):
         "outside", "inside", "outside"
     ]
     assert calls == {"topology": 1, "intersections": 1}
+
+
+def test_batch_point_classifier_builds_face_components_once(monkeypatch):
+    import app.ai.surface_topology as topology_module
+
+    surface = tetrahedron()
+    original = topology_module._surface_face_components
+    calls = {"count": 0}
+
+    def counted_components(mesh):
+        calls["count"] += 1
+        return original(mesh)
+
+    monkeypatch.setattr(topology_module, "_surface_face_components", counted_components)
+    report = topology_module.classify_points_against_surface_components(
+        surface, [[2, 2, 2], [0.1, 0.1, 0.1], [3, 2, 2]]
+    )
+    assert report["status"] == "classified"
+    assert calls["count"] == 1
