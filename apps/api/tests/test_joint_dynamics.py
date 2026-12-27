@@ -875,7 +875,7 @@ def test_body_control_passes_current_pose_tendon_path_override_into_muscle_and_j
 
     muscle = result["muscle_state"]["muscles"][0]
     joint = result["joint_state"]["joint_states"][0]
-    assert muscle["tendon_path_source"] == "external_validated_candidate"
+    assert muscle["tendon_path_source"] == "external_tendon_geometry_candidate"
     assert muscle["tendon_path_report_status"] == "generated_tendon_path_chain_candidate"
     assert muscle["tendon_path_candidate_status"] == "continuous_surface_with_free_segments_candidate"
     assert muscle["tendon_path_search_complete"] is True
