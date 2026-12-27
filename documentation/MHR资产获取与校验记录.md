@@ -32,6 +32,8 @@ MHR v1.2.2 官方发行记录：[GitHub Release](https://github.com/facebookrese
 
 在仓库根目录打开 PowerShell，确保已安装 Python 3.12（推荐同时安装 Python Launcher），执行：
 
+脚本会优先尝试 `py -3.12`；如果 Python Launcher 存在但没有配置 3.12，则继续检查 PATH 中的 `python` 命令。两种方式均不可用或版本不符时，脚本会给出明确错误，不会误用其他 Python 版本。
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\准备MHR人体资产.ps1
 ```
