@@ -1163,6 +1163,97 @@ def compute_opensim_custom_joint_velocity_jacobian(
     }
 
 
+
+def compute_opensim_custom_joint_acceleration_kinematics(
+    axes: list[dict[str, Any]],
+    coordinate_values: dict[str, float],
+    coordinate_rates: dict[str, float],
+    coordinate_accelerations: dict[str, float],
+    coordinates: list[dict[str, Any]],
+    finite_difference_step: float = 1e-5,
+) -> dict[str, Any]:
+    """Compute J, directional Jdot, and spatial acceleration bias for CustomJoint.
+
+    Jdot is evaluated by a centered directional finite difference along qdot.
+    This is an explicit numerical approximation, not an analytic derivative.
+    """
+    names = [item.get("name") for item in coordinates]
+    if (any(not isinstance(name, str) or not name for name in names)
+            or len(set(names)) != len(names)):
+        raise ValueError("CustomJoint 加速度映射的 Coordinate 列表非法")
+    if not math.isfinite(finite_difference_step) or finite_difference_step <= 0:
+        raise ValueError("有限差分步长必须为正的有限数值")
+    for label, values in (("Coordinate", coordinate_values),
+                          ("Coordinate 速度", coordinate_rates),
+                          ("Coordinate 加速度", coordinate_accelerations)):
+        if not isinstance(values, dict):
+            raise ValueError(f"{label} 输入必须为映射")
+        if any(not math.isfinite(float(value)) for value in values.values()):
+            raise ValueError(f"{label} 输入包含非有限数值")
+    if set(coordinate_values) != set(names):
+        raise ValueError("Coordinate 当前值必须与关节 Coordinate 列表完全一致")
+    if set(coordinate_rates) != set(names):
+        raise ValueError("Coordinate 速度必须与关节 Coordinate 列表完全一致")
+    if set(coordinate_accelerations) != set(names):
+        raise ValueError("Coordinate 加速度必须与关节 Coordinate 列表完全一致")
+
+    def jacobian_at(values: dict[str, float]) -> list[list[float]]:
+        evaluated = evaluate_spatial_transform_axes(axes, values)
+        return compute_opensim_custom_joint_velocity_jacobian(
+            evaluated, coordinates
+        )["spatial_velocity_jacobian_6xn"]
+
+    current = jacobian_at(coordinate_values)
+    speed = [float(coordinate_rates[name]) for name in names]
+    acceleration = [float(coordinate_accelerations[name]) for name in names]
+    q_plus = {
+        name: float(coordinate_values[name]) + finite_difference_step * speed[index]
+        for index, name in enumerate(names)
+    }
+    q_minus = {
+        name: float(coordinate_values[name]) - finite_difference_step * speed[index]
+        for index, name in enumerate(names)
+    }
+    plus = jacobian_at(q_plus)
+    minus = jacobian_at(q_minus)
+    jacobian_dot = [
+        [(plus[row][column] - minus[row][column]) / (2.0 * finite_difference_step)
+         for column in range(len(names))]
+        for row in range(6)
+    ]
+    bias = [
+        sum(jacobian_dot[row][column] * speed[column] for column in range(len(names)))
+        for row in range(6)
+    ]
+    mapped_acceleration = [
+        sum(current[row][column] * acceleration[column] for column in range(len(names)))
+        + bias[row]
+        for row in range(6)
+    ]
+    if not all(math.isfinite(value)
+               for matrix in (current, jacobian_dot)
+               for row in matrix for value in row):
+        raise ValueError("CustomJoint 加速度映射包含非有限数值")
+    if not all(math.isfinite(value) for value in [*bias, *mapped_acceleration]):
+        raise ValueError("CustomJoint 空间加速度结果包含非有限数值")
+    return {
+        "spatial_velocity_jacobian_6xn": current,
+        "jacobian_time_derivative_6xn": jacobian_dot,
+        "coordinate_rate_vector": speed,
+        "coordinate_acceleration_vector": acceleration,
+        "spatial_acceleration_bias_6": bias,
+        "spatial_acceleration_6": mapped_acceleration,
+        "row_order": ["angular_x", "angular_y", "angular_z",
+                      "linear_x", "linear_y", "linear_z"],
+        "column_order": names,
+        "acceleration_mapping": "spatial_acceleration = J*qddot + Jdot*qdot",
+        "jacobian_time_derivative_method": "centered_directional_finite_difference",
+        "finite_difference_step": finite_difference_step,
+        "precision_note": "numerical approximation; analytic Jdot not implemented",
+        "execution": "custom_joint_numerical_acceleration_kinematics",
+    }
+
+
 def compose_opensim_joint_frame_transform(
     parent_body_to_joint_frame: list[list[float]],
     joint_transform: dict[str, Any],

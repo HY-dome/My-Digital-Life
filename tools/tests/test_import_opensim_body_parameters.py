@@ -1136,6 +1136,73 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
                 self.assertAlmostEqual(jacobian[row][column], angular[row], places=6)
                 self.assertAlmostEqual(jacobian[row + 3][column], linear[row], places=6)
 
+    def test_custom_joint_acceleration_bias_matches_directional_jacobian_derivative(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        functions = [
+            ({"type": "LinearFunction", "coefficients": [1.0, 0.0],
+              "evaluator_status": "supported"}, "q0"),
+            ({"type": "LinearFunction", "coefficients": [1.0, 0.0],
+              "evaluator_status": "supported"}, "q1"),
+            ({"type": "Constant", "value": 0.0,
+              "evaluator_status": "supported"}, ""),
+            ({"type": "LinearFunction", "coefficients": [2.0, 0.0],
+              "evaluator_status": "supported"}, "q0"),
+            ({"type": "Constant", "value": 0.0,
+              "evaluator_status": "supported"}, ""),
+            ({"type": "LinearFunction", "coefficients": [-1.0, 0.0],
+              "evaluator_status": "supported"}, "q1"),
+        ]
+        axes = [{
+            "name": name, "axis_raw": vector, "coordinates_raw": coordinate,
+            "function_definition": function, "function_origin": "explicit",
+        } for name, vector, (function, coordinate) in zip(names, vectors, functions)]
+        q = {"q0": 0.2, "q1": -0.3}
+        qdot = {"q0": 0.7, "q1": -0.4}
+        qddot = {"q0": 0.5, "q1": 0.25}
+        coordinates = [{"name": "q0"}, {"name": "q1"}]
+        result = compute_opensim_custom_joint_acceleration_kinematics(
+            axes, q, qdot, qddot, coordinates, finite_difference_step=1e-5
+        )
+        self.assertEqual(result["acceleration_mapping"],
+                         "spatial_acceleration = J*qddot + Jdot*qdot")
+        self.assertEqual(result["jacobian_time_derivative_method"],
+                         "centered_directional_finite_difference")
+        self.assertTrue(any(abs(value) > 1e-5
+                            for row in result["jacobian_time_derivative_6xn"]
+                            for value in row))
+        jacobian = result["spatial_velocity_jacobian_6xn"]
+        expected = [
+            sum(jacobian[row][i] * [qddot["q0"], qddot["q1"]][i]
+                for i in range(2)) + result["spatial_acceleration_bias_6"][row]
+            for row in range(6)
+        ]
+        for actual, wanted in zip(result["spatial_acceleration_6"], expected):
+            self.assertAlmostEqual(actual, wanted, places=10)
+
+    def test_custom_joint_acceleration_kinematics_rejects_missing_or_invalid_inputs(self):
+        names = ["rotation1", "rotation2", "rotation3",
+                 "translation1", "translation2", "translation3"]
+        vectors = ["0 0 1", "0 1 0", "1 0 0",
+                   "1 0 0", "0 1 0", "0 0 1"]
+        axes = [{
+            "name": name, "axis_raw": vector, "coordinates_raw": "",
+            "function_definition": {"type": "Constant", "value": 0.0,
+                                    "evaluator_status": "supported"},
+        } for name, vector in zip(names, vectors)]
+        coordinates = [{"name": "q0"}]
+        with self.assertRaisesRegex(ValueError, "必须为正"):
+            compute_opensim_custom_joint_acceleration_kinematics(
+                axes, {"q0": 0.0}, {"q0": 0.0}, {"q0": 0.0},
+                coordinates, finite_difference_step=0.0
+            )
+        with self.assertRaisesRegex(ValueError, "完全一致"):
+            compute_opensim_custom_joint_acceleration_kinematics(
+                axes, {"q0": 0.0}, {}, {"q0": 0.0}, coordinates
+            )
+
     def test_custom_joint_jacobian_rejects_coordinate_outside_joint(self):
         names = ["rotation1", "rotation2", "rotation3",
                  "translation1", "translation2", "translation3"]
