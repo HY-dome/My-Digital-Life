@@ -10,7 +10,6 @@ import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
-import type { RigSkeleton } from "./rig-retargeter";
 import type { MhrPoseRoundTripMetrics, MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
 import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
