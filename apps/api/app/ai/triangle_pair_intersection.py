@@ -73,11 +73,9 @@ def classify_triangle_pair(
     normal_first = _cross(edges_first[0], _sub(first[2], first[0]))
     normal_second = _cross(edges_second[0], _sub(second[2], second[0]))
 
-    all_points = first + second
-    scale = max(
-        max(point[axis] for point in all_points) - min(point[axis] for point in all_points)
-        for axis in range(3)
-    )
+    # 容差尺度取三角形自身的边长，不把两面之间的距离计入尺度；
+    # 否则相距很远的两个面会被人为放大容差。
+    scale = max(_length(edge) for edge in edges_first + edges_second)
     tolerance = float(absolute_tolerance_m) + float(relative_tolerance) * scale
     axes = [normal_first, normal_second]
     axes.extend(_cross(edge_a, edge_b) for edge_a in edges_first for edge_b in edges_second)
