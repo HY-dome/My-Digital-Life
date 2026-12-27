@@ -10,7 +10,11 @@ describe("sandbox ground contact",()=>{
     expect(contact.penetration_m).toBeCloseTo(0.02,12);
     expect(contact.normal_force_newtons).toBeCloseTo(200,10);
     expect(contact.friction_force_world_newtons.x).toBeLessThan(0);
-    expect(Math.hypot(contact.friction_force_world_newtons.x,contact.friction_force_world_newtons.z)).toBeLessThanOrEqual(parameters.friction_coefficient*contact.normal_force_newtons+1e-10);
+    expect(contact.tangential_speed_m_s).toBeCloseTo(0.1,10);
+    expect(contact.sliding).toBe(true);
+    expect(contact.friction_limit_newtons).toBeCloseTo(parameters.friction_coefficient*contact.normal_force_newtons,10);
+    expect(contact.friction_utilization_ratio).toBeCloseTo(0.1,10);
+    expect(Math.hypot(contact.friction_force_world_newtons.x,contact.friction_force_world_newtons.z)).toBeLessThanOrEqual(contact.friction_limit_newtons+1e-10);
     expect(result.total_ground_reaction_force_world_newtons.y).toBeCloseTo(200,10);
   });
 
@@ -18,8 +22,18 @@ describe("sandbox ground contact",()=>{
     const above=evaluateHumanGroundContacts(parameters,[{contact_id:"toe",segment_id:"foot",point_world_m:{x:0,y:0.01,z:0}}],0.01);
     expect(above.contacts[0].normal_force_newtons).toBe(0);
     expect(above.contacts[0].force_world_newtons).toEqual({x:0,y:0,z:0});
+    expect(above.contacts[0].sliding).toBe(false);
+    expect(above.contacts[0].tangential_speed_m_s).toBe(0);
     const separating=evaluateHumanGroundContacts(parameters,[{contact_id:"heel",segment_id:"foot",point_world_m:{x:0,y:-0.02,z:0},previous_point_world_m:{x:0,y:-0.05,z:0}}],0.01);
     expect(separating.contacts[0].normal_force_newtons).toBe(0);
+    expect(separating.contacts[0].sliding).toBe(false);
+  });
+
+  it("keeps low-speed tangential motion distinct from observed sliding",()=>{
+    const result=evaluateHumanGroundContacts(parameters,[{contact_id:"heel",segment_id:"foot",point_world_m:{x:0.00005,y:-0.02,z:0},previous_point_world_m:{x:0,y:-0.02,z:0}}],0.01);
+    expect(result.contacts[0].contact_active).toBe(true);
+    expect(result.contacts[0].sliding).toBe(false);
+    expect(result.contacts[0].tangential_speed_m_s).toBeCloseTo(0.005,10);
   });
 
   it("rejects malformed normals, duplicate IDs and unsafe parameters",()=>{
