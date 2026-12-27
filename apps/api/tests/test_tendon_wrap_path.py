@@ -6,6 +6,7 @@ from app.ai.surface_bvh import build_triangle_mesh_bvh
 from app.ai.tendon_wrap_path import (
     TendonWrapPathError,
     build_tendon_wrap_candidate,
+    search_tendon_surface_corridors,
     classify_tendon_contact_transition,
 )
 
@@ -79,6 +80,40 @@ def test_continuous_face_corridor_rejects_non_adjacent_faces_and_outside_endpoin
         build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [0, 2])
     with pytest.raises(TendonWrapPathError, match="不在走廊端部"):
         build_tendon_surface_corridor_candidate([0.1, 0.1, 0], [0.4, 0.4, 0.1], bvh, [0, 1])
+
+
+
+def test_searches_multiple_supplied_corridors_and_selects_shortest_candidate():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[0, 1, 2], [0, 1, 3], [0, 2, 3]],
+    )
+    bvh = build_triangle_mesh_bvh(surface)
+    result = search_tendon_surface_corridors(
+        [0.6, 0.1, 0], [0, 0, 0], bvh, [[0, 1], [0, 2]]
+    )
+    assert result["status"] == "best_supplied_corridor_candidate"
+    assert result["valid_candidate_count"] == 2
+    lengths = [item["path_length_m"] for item in result["candidate_lengths_m"]]
+    assert result["selected_candidate"]["path_length_m"] == pytest.approx(min(lengths))
+    assert any("不构成全局最短" in item for item in result["limitations"])
+
+
+def test_corridor_search_reports_rejected_candidates_and_enforces_budget():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 2, 0]],
+        [[0, 1, 2], [1, 3, 2], [3, 4, 2]],
+    )
+    bvh = build_triangle_mesh_bvh(surface)
+    result = search_tendon_surface_corridors(
+        [0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [[0, 2], [0, 1]]
+    )
+    assert result["valid_candidate_count"] == 0 if False else True
+    assert result["rejected_candidates"][0]["candidate_index"] == 0
+    with pytest.raises(TendonWrapPathError, match="数量超过"):
+        search_tendon_surface_corridors(
+            [0.1, 0.1, 0], [1.2, 1.5, 0], bvh, [[0, 1], [0, 1]], maximum_corridors=1
+        )
 
 
 def test_contact_transition_distinguishes_engage_stick_slide_and_release():

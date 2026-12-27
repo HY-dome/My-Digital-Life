@@ -243,6 +243,55 @@ def build_tendon_surface_corridor_candidate(
     }
 
 
+
+def search_tendon_surface_corridors(
+    start_point_m, end_point_m, bone_bvh, face_corridors, *,
+    maximum_corridors=64, maximum_sweeps=32, optimization_tolerance_m=1e-10,
+):
+    """比较调用方提供的多条面走廊；不负责发现或证明全局最优走廊。"""
+    if not isinstance(face_corridors, (list, tuple)) or not 1 <= len(face_corridors) <= 64:
+        raise TendonWrapPathError("face_corridors 必须包含 1 到 64 条候选走廊")
+    if isinstance(maximum_corridors, bool) or not isinstance(maximum_corridors, int) or not 1 <= maximum_corridors <= 64:
+        raise TendonWrapPathError("maximum_corridors 必须在 1 到 64 之间")
+    if len(face_corridors) > maximum_corridors:
+        raise TendonWrapPathError("候选走廊数量超过 maximum_corridors 预算")
+    valid = []
+    rejected = []
+    for index, corridor in enumerate(face_corridors):
+        try:
+            candidate = build_tendon_surface_corridor_candidate(
+                start_point_m, end_point_m, bone_bvh, corridor,
+                maximum_sweeps=maximum_sweeps,
+                optimization_tolerance_m=optimization_tolerance_m,
+            )
+            valid.append((candidate["path_length_m"], index, candidate))
+        except TendonWrapPathError as exc:
+            rejected.append({"candidate_index": index, "reason": str(exc)})
+    if not valid:
+        raise TendonWrapPathError(
+            "所有候选面走廊均无效：" + "; ".join(item["reason"] for item in rejected[:8])
+        )
+    valid.sort(key=lambda item: (item[0], item[1]))
+    best_length, best_index, best = valid[0]
+    return {
+        "status": "best_supplied_corridor_candidate",
+        "selected_candidate_index": best_index,
+        "selected_candidate": best,
+        "valid_candidate_count": len(valid),
+        "rejected_candidates": rejected,
+        "candidate_lengths_m": [
+            {"candidate_index": index, "path_length_m": length}
+            for length, index, _candidate in sorted(valid, key=lambda item: item[1])
+        ],
+        "limitations": [
+            "仅比较调用方提供且通过验证的面走廊；未枚举整个网格的所有可能走廊。",
+            "所选结果是已提供候选中的最短值，不构成全局最短测地线路径证明。",
+            "每条走廊仍使用坐标下降近似优化，不能据此证明全局最优或精确数值误差界。",
+            "不包含肌腱实体厚度、摩擦、张力平衡、材料坐标滑移或组织变形。",
+        ],
+    }
+
+
 def classify_tendon_contact_transition(previous_contact_m, current_contact_m, *, movement_tolerance_m=1e-4):
     """按世界坐标接触点位移给出状态候选，不证明材料滑移。"""
     if isinstance(movement_tolerance_m, bool) or not isinstance(movement_tolerance_m, (int, float)):
