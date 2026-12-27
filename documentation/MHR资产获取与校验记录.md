@@ -33,7 +33,7 @@ MHR v1.2.2 官方发行记录：[GitHub Release](https://github.com/facebookrese
 ```bash
 python -m venv .venv-mhr
 # Windows PowerShell:
-.venv-mhr\\Scripts\\Activate.ps1
+.venv-mhr\Scripts\Activate.ps1
 # Linux/macOS:
 # source .venv-mhr/bin/activate
 
