@@ -99,9 +99,11 @@ function validateInertia(value:unknown,label:string){
   const keys=["xx","xy","xz","yy","yz","zz"] as const;
   if(keys.some(key=>!finite(value[key])||Math.abs(value[key] as number)>1e8))throw new Error(`${label}包含非有限或越界数值`);
   const i={xx:value.xx as number,xy:value.xy as number,xz:value.xz as number,yy:value.yy as number,yz:value.yz as number,zz:value.zz as number};
+  const scale=Math.max(...keys.map(key=>Math.abs(i[key])));
   const minor2=i.xx*i.yy-i.xy*i.xy;
   const determinant=i.xx*(i.yy*i.zz-i.yz*i.yz)-i.xy*(i.xy*i.zz-i.xz*i.yz)+i.xz*(i.xy*i.yz-i.xz*i.yy);
-  if(i.xx<=0||minor2<=1e-12||determinant<=1e-12)throw new Error(`${label}必须正定`);
+  if(scale<=0||i.xx<=scale*1e-12||minor2<=scale*scale*1e-12||determinant<=scale*scale*scale*1e-12)
+    throw new Error(`${label}必须正定`);
   const off=i.xy*i.xy+i.xz*i.xz+i.yz*i.yz;
   let eigen:[number,number,number];
   if(off<1e-30)eigen=[i.xx,i.yy,i.zz].sort((a,b)=>a-b) as [number,number,number];
