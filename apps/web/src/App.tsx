@@ -314,6 +314,10 @@ export default function App() {
   }
 
   function startTrajectoryRecording() {
+    if (simulationPoseRequest) {
+      setSimulationPoseStatus("当前仍有 MHR 姿态请求在途，请完成后再开始录制");
+      return;
+    }
     if (!skeletonAudit || skeletonAudit.jointCount !== 127 || !mhrRestSkeletonRef.current) {
       setSimulationPoseStatus("需要先通过 127 关节骨架审计，才能录制轨迹");
       return;
@@ -776,7 +780,7 @@ export default function App() {
           <div className="skeleton-audit-foot">
             <span>轨迹采集：{trajectoryFrames.length} 帧 · {trajectoryRecording ? "录制中" : trajectoryPlaybackState === "playing" ? "播放中" : trajectoryPlaybackState === "paused" ? "已暂停" : trajectoryPlaybackState === "completed" ? "已完成" : "待机"}</span>
             {!trajectoryRecording
-              ? <button className="secondary" onClick={startTrajectoryRecording} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>开始录制轨迹</button>
+              ? <button className="secondary" onClick={startTrajectoryRecording} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>开始录制轨迹</button>
               : <button className="secondary" onClick={stopTrajectoryRecording}>停止录制</button>}
           </div>
           <div className="skeleton-audit-foot">
@@ -785,7 +789,7 @@ export default function App() {
             {trajectoryPlaybackState === "paused" && <button className="secondary" onClick={resumeTrajectoryPlayback}>恢复播放</button>}
             {["playing", "paused"].includes(trajectoryPlaybackState)
               ? <button className="secondary" onClick={stopTrajectoryPlayback}>停止播放</button>
-              : <button className="secondary" onClick={startTrajectoryPlayback} disabled={trajectoryRecording || trajectoryFrames.length < 2 || !skeletonAudit || skeletonAudit.jointCount !== 127}>播放轨迹</button>}
+              : <button className="secondary" onClick={startTrajectoryPlayback} disabled={trajectoryRecording || trajectoryFrames.length < 2 || !skeletonAudit || skeletonAudit.jointCount !== 127 || !!simulationPoseRequest}>播放轨迹</button>}
           </div>
         </div>
 
