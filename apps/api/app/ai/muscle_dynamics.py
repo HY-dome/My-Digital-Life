@@ -475,8 +475,8 @@ def step_muscle_activation(
 ) -> dict:
     """推进肌肉激活动力学；可选消费与当前附着端点吻合的外部路径候选。
 
-    外部路径只替换本步几何长度输入，不改变已保存的肌肉配置，也不代表
-    已验证的真实肌腱解剖或接触力学。
+    外部路径必须携带生成时的身体姿态版本；只有与本步最新姿态版本一致
+    才会被消费。路径只替换本步几何长度输入，不代表真实肌腱解剖或接触力学。
     """
     dt = _bounded_number(delta_seconds, "delta_seconds", 0.001, 0.25)
     endpoint_tolerance = _bounded_number(
@@ -552,13 +552,34 @@ def step_muscle_activation(
             "candidate_status": None,
             "search_complete": None,
             "endpoint_tolerance_m": None,
+            "body_pose_revision": latest_pose.revision,
         }
         if profile.name in tendon_path_overrides:
+            bound_override = tendon_path_overrides[profile.name]
+            if not isinstance(bound_override, dict):
+                raise MuscleDynamicsError(
+                    "Tendon path override must include body_pose_revision and report"
+                )
+            bound_revision = bound_override.get("body_pose_revision")
+            if (
+                isinstance(bound_revision, bool)
+                or not isinstance(bound_revision, int)
+                or bound_revision < 0
+            ):
+                raise MuscleDynamicsError(
+                    "Tendon path override body_pose_revision must be a non-negative integer"
+                )
+            if bound_revision != latest_pose.revision:
+                raise MuscleDynamicsError(
+                    "Tendon path override pose revision is stale: "
+                    f"candidate {bound_revision}, current {latest_pose.revision}"
+                )
             path_points, tendon_path_metadata = _resolve_tendon_path_override(
-                tendon_path_overrides[profile.name],
+                bound_override.get("report"),
                 path_points[0], path_points[-1],
                 endpoint_tolerance_m=endpoint_tolerance,
             )
+            tendon_path_metadata["body_pose_revision"] = bound_revision
         mt_length = _polyline_length(path_points)
         fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
         normalized_length = fiber_length / profile.optimal_fiber_length_m
@@ -624,6 +645,7 @@ def step_muscle_activation(
             "tendon_path_report_status": tendon_path_metadata["report_status"],
             "tendon_path_candidate_status": tendon_path_metadata["candidate_status"],
             "tendon_path_search_complete": tendon_path_metadata["search_complete"],
+            "tendon_path_body_pose_revision": tendon_path_metadata["body_pose_revision"],
             "normalized_fiber_length": normalized_length,
             "fiber_velocity_m_s": fiber_velocity,
             "force_length_factor": force_length,
