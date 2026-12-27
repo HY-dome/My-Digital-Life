@@ -120,3 +120,34 @@ export function createMhrNativeSimulationPoseRequest(input: {
     mappings: createMhrNativeIdentityMappings(input.targetRest)
   });
 }
+
+
+/**
+ * Converts one timestamped simulation frame already expressed in the exact MHR
+ * native rig topology into a viewport request. No cross-rig mapping is inferred.
+ */
+export function createMhrNativeSimulationPoseRequestFromRigFrame(input: {
+  requestId: string;
+  frame: import("./timestamped-rig-pose-buffer").TimestampedRigFrame;
+  targetRest: RigSkeleton;
+}): MhrSimulationPoseRequest {
+  if (!input.frame || !Number.isFinite(input.frame.timestampMs)) {
+    throw new Error("MHR native simulation frame requires a finite timestamp");
+  }
+  if (!input.targetRest || input.targetRest.joints.length !== MHR_JOINT_COUNT ||
+      !input.frame.skeleton || input.frame.skeleton.joints.length !== MHR_JOINT_COUNT) {
+    throw new Error("MHR native simulation frame and rest rig must both contain 127 joints");
+  }
+  for (let index = 0; index < MHR_JOINT_COUNT; index++) {
+    const rest = input.targetRest.joints[index];
+    const current = input.frame.skeleton.joints[index];
+    if (current.name !== rest.name || current.parentIndex !== rest.parentIndex) {
+      throw new Error("MHR native simulation frame topology must exactly match the reviewed rest rig");
+    }
+  }
+  return createMhrNativeSimulationPoseRequest({
+    requestId: input.requestId,
+    targetRest: input.targetRest,
+    targetCurrent: input.frame.skeleton
+  });
+}
