@@ -5,6 +5,8 @@ import SensorCapturePanel from "./SensorCapturePanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
+import { MhrNativeSimulationTrajectoryController, type MhrTrajectoryPlaybackState } from "./mhr-native-simulation-trajectory-controller";
+import type { TimestampedRigFrame } from "./timestamped-rig-pose-buffer";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import type { MhrSimulationPoseResult } from "./MhrNativeViewport";
 import { auditMhrSkeleton, type MhrSkeletonAudit } from "./mhr-skeleton-audit";
@@ -65,6 +67,12 @@ export default function App() {
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
+  const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
+  const [trajectoryRecording, setTrajectoryRecording] = useState(false);
+  const [trajectoryPlaybackState, setTrajectoryPlaybackState] = useState<MhrTrajectoryPlaybackState>("idle");
+  const trajectoryFramesRef = useRef<TimestampedRigFrame[]>([]);
+  const trajectoryRecordingRef = useRef(false);
+  const trajectoryControllerRef = useRef<MhrNativeSimulationTrajectoryController | null>(null);
   const mhrRestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
   const mhrLatestSkeletonRef = useRef<MhrGlobalSkeleton | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,6 +96,26 @@ export default function App() {
   const mhrSyncTimerRef = useRef<number | null>(null);
   const mhrLastPersistedAtRef = useRef(0);
 
+  useEffect(() => {
+    if (trajectoryPlaybackState !== "playing") return;
+    let animationFrame = 0;
+    const tick = () => {
+      const controller = trajectoryControllerRef.current;
+      if (!controller) {
+        setTrajectoryPlaybackState("stopped");
+        return;
+      }
+      controller.pump(performance.now());
+      if (controller.state === "playing") {
+        animationFrame = window.requestAnimationFrame(tick);
+      } else {
+        setTrajectoryPlaybackState(controller.state);
+      }
+    };
+    animationFrame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(animationFrame);
+  }, [trajectoryPlaybackState]);
+
   function updateActivePlanExecution(value: ActivePlanExecution | null) {
     activePlanExecutionRef.current = value;
     setActivePlanExecution(value);
@@ -103,6 +131,20 @@ export default function App() {
       setLife(null);
       setSkeletonSyncKey(null);
       setSkeletonAudit(null);
+      trajectoryControllerRef.current?.stop();
+      trajectoryControllerRef.current = null;
+      trajectoryRecordingRef.current = false;
+      trajectoryFramesRef.current = [];
+      setTrajectoryRecording(false);
+      setTrajectoryFrames([]);
+      setTrajectoryPlaybackState("stopped");
+      trajectoryControllerRef.current?.stop();
+      trajectoryControllerRef.current = null;
+      trajectoryRecordingRef.current = false;
+      trajectoryFramesRef.current = [];
+      setTrajectoryRecording(false);
+      setTrajectoryFrames([]);
+      setTrajectoryPlaybackState("stopped");
       setSimulationPoseRequest(null);
       mhrRestSkeletonRef.current = null;
       mhrLatestSkeletonRef.current = null;
@@ -205,6 +247,26 @@ export default function App() {
       return;
     }
     mhrLatestSkeletonRef.current = skeleton;
+    const activePlayback = trajectoryControllerRef.current?.state;
+    if (trajectoryRecordingRef.current && activePlayback !== "playing" && activePlayback !== "paused") {
+      try {
+        const rig = mhrGlobalSkeletonToRigSkeleton(skeleton);
+        const previous = trajectoryFramesRef.current;
+        const timestampMs = Math.max(performance.now(), (previous[previous.length - 1]?.timestampMs ?? -Infinity) + 0.01);
+        const next = [...previous, { timestampMs, skeleton: rig }].slice(-600);
+        trajectoryFramesRef.current = next;
+        setTrajectoryFrames(next);
+        if (next.length >= 600) {
+          trajectoryRecordingRef.current = false;
+          setTrajectoryRecording(false);
+          setSimulationPoseStatus("轨迹已达到 600 帧安全上限，录制自动停止");
+        }
+      } catch (error) {
+        trajectoryRecordingRef.current = false;
+        setTrajectoryRecording(false);
+        setSimulationPoseStatus(error instanceof Error ? `轨迹录制停止：${error.message}` : "轨迹录制停止");
+      }
+    }
     if (!mhrRestSkeletonRef.current) mhrRestSkeletonRef.current = skeleton;
     if (!context || !context.enabled) return;
     mhrPendingSkeletonRef.current = skeleton;
@@ -257,6 +319,81 @@ export default function App() {
     }, delay);
   }
 
+  function startTrajectoryRecording() {
+    if (!skeletonAudit || skeletonAudit.jointCount !== 127 || !mhrRestSkeletonRef.current) {
+      setSimulationPoseStatus("需要先通过 127 关节骨架审计，才能录制轨迹");
+      return;
+    }
+    if (trajectoryControllerRef.current && ["playing", "paused"].includes(trajectoryControllerRef.current.state)) {
+      setSimulationPoseStatus("请先停止当前轨迹播放");
+      return;
+    }
+    trajectoryFramesRef.current = [];
+    setTrajectoryFrames([]);
+    trajectoryRecordingRef.current = true;
+    setTrajectoryRecording(true);
+    setSimulationPoseStatus("正在录制 MHR 原生骨架轨迹");
+  }
+
+  function stopTrajectoryRecording() {
+    trajectoryRecordingRef.current = false;
+    setTrajectoryRecording(false);
+    setSimulationPoseStatus(`轨迹录制结束 · 共采集 ${trajectoryFramesRef.current.length} 帧`);
+  }
+
+  function startTrajectoryPlayback() {
+    const rest = mhrRestSkeletonRef.current;
+    const frames = trajectoryFramesRef.current;
+    if (!rest || !skeletonAudit || skeletonAudit.jointCount !== 127 || frames.length < 2) {
+      setSimulationPoseStatus("连续播放至少需要有效的 127 关节基准和两帧已录制轨迹");
+      return;
+    }
+    try {
+      const controller = new MhrNativeSimulationTrajectoryController({
+        frames,
+        targetRest: mhrGlobalSkeletonToRigSkeleton(rest),
+        options: {
+          requestIdPrefix: `mhr-playback-${crypto.randomUUID()}`,
+          onRequest: (request, frameIndex) => {
+            setSimulationPoseRequest(request);
+            setSimulationPoseStatus(`连续播放中 · 正在应用第 ${frameIndex + 1}/${frames.length} 帧`);
+          },
+          onCancelRequest: requestId => {
+            if (requestId) {
+              setSimulationPoseRequest(current => current?.requestId === requestId ? null : current);
+            }
+          },
+          onError: error => setSimulationPoseStatus(`连续播放失败：${error.message}`)
+        }
+      });
+      trajectoryControllerRef.current = controller;
+      controller.start(performance.now());
+      setTrajectoryPlaybackState("playing");
+      setSimulationPoseStatus(`开始连续播放 · 共 ${frames.length} 帧`);
+    } catch (error) {
+      setTrajectoryPlaybackState("error");
+      setSimulationPoseStatus(error instanceof Error ? `轨迹校验失败：${error.message}` : "轨迹校验失败");
+    }
+  }
+
+  function pauseTrajectoryPlayback() {
+    trajectoryControllerRef.current?.pause(performance.now());
+    setTrajectoryPlaybackState(trajectoryControllerRef.current?.state ?? "paused");
+  }
+
+  function resumeTrajectoryPlayback() {
+    trajectoryControllerRef.current?.resume(performance.now());
+    setTrajectoryPlaybackState(trajectoryControllerRef.current?.state ?? "playing");
+  }
+
+  function stopTrajectoryPlayback() {
+    trajectoryControllerRef.current?.stop();
+    trajectoryControllerRef.current = null;
+    setSimulationPoseRequest(null);
+    setTrajectoryPlaybackState("stopped");
+    setSimulationPoseStatus("连续轨迹播放已停止");
+  }
+
   function requestMhrPoseRoundTrip() {
     const rest = mhrRestSkeletonRef.current;
     const current = mhrLatestSkeletonRef.current;
@@ -278,6 +415,27 @@ export default function App() {
   }
 
   function handleSimulationPoseResult(result: MhrSimulationPoseResult) {
+    const acknowledged = trajectoryControllerRef.current?.acknowledge({
+      requestId: result.requestId,
+      status: result.status,
+      solveResidualRms: result.solve?.residual_rms,
+      roundTripPositionRmsM: result.roundTrip?.position_rms_m,
+      rotationMaxDegrees: result.roundTrip?.rotation_max_degrees,
+      detail: result.detail
+    }) ?? false;
+    if (acknowledged) {
+      const controller = trajectoryControllerRef.current;
+      if (controller) setTrajectoryPlaybackState(controller.state);
+      const metrics = controller?.metrics;
+      if (result.status === "failed") {
+        setSimulationPoseStatus(`连续播放失败：${result.detail ?? "MHR 姿态应用失败"}`);
+      } else if (controller?.state === "completed") {
+        setSimulationPoseStatus(`连续播放完成 · ${metrics?.appliedFrames ?? 0} 帧 · 位置 RMS ${(metrics?.lastRoundTripPositionRmsM ?? 0).toFixed(5)} m · 旋转最大误差 ${(metrics?.lastRotationMaxDegrees ?? 0).toFixed(2)}°`);
+      } else {
+        setSimulationPoseStatus(`连续播放进度 · ${metrics?.appliedFrames ?? 0}/${controller?.totalFrames ?? 0} 帧 · 最近位置 RMS ${(metrics?.lastRoundTripPositionRmsM ?? 0).toFixed(5)} m`);
+      }
+      return;
+    }
     if (result.status === "failed") {
       setSimulationPoseStatus(`回读失败：${result.detail ?? "未知错误"}`);
       return;
@@ -604,6 +762,20 @@ export default function App() {
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
           <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy}>验证当前姿态回读</button></div>
+          <div className="skeleton-audit-foot">
+            <span>轨迹采集：{trajectoryFrames.length} 帧 · {trajectoryRecording ? "录制中" : trajectoryPlaybackState === "playing" ? "播放中" : trajectoryPlaybackState === "paused" ? "已暂停" : trajectoryPlaybackState === "completed" ? "已完成" : "待机"}</span>
+            {!trajectoryRecording
+              ? <button className="secondary" onClick={startTrajectoryRecording} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>开始录制轨迹</button>
+              : <button className="secondary" onClick={stopTrajectoryRecording}>停止录制</button>}
+          </div>
+          <div className="skeleton-audit-foot">
+            <span>连续播放只回放录制到的 MHR 原生骨架帧</span>
+            {trajectoryPlaybackState === "playing" && <button className="secondary" onClick={pauseTrajectoryPlayback}>暂停播放</button>}
+            {trajectoryPlaybackState === "paused" && <button className="secondary" onClick={resumeTrajectoryPlayback}>恢复播放</button>}
+            {["playing", "paused"].includes(trajectoryPlaybackState)
+              ? <button className="secondary" onClick={stopTrajectoryPlayback}>停止播放</button>
+              : <button className="secondary" onClick={startTrajectoryPlayback} disabled={trajectoryRecording || trajectoryFrames.length < 2 || !skeletonAudit || skeletonAudit.jointCount !== 127}>播放轨迹</button>}
+          </div>
         </div>
 
         <aside className="side-stack">
