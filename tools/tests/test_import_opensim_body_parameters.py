@@ -1,11 +1,15 @@
+import io
+import json
 import math
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from tools.import_opensim_body_parameters import (
     build_profile,
+    main,
     parse_opensim_bodies,
     parse_opensim_structure,
     validate_inertia,
@@ -170,6 +174,34 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         self.assertEqual(joint["review_status"], "candidate")
         self.assertIsNone(joint["anatomical_mapping"])
         self.assertIn("pelvis", [body["name"] for body in structure["body_names"]])
+
+    def test_cli_writes_structure_json_with_real_newline(self):
+        xml = """<OpenSimDocument><Model>
+        <BodySet><objects><Body name="pelvis"><mass>10</mass>
+        <mass_center>0 0 0</mass_center><inertia>1 2 2.5 0 0 0</inertia>
+        </Body></objects></BodySet>
+        <JointSet><objects><PinJoint name="root_joint">
+        <socket_parent_frame>/ground</socket_parent_frame>
+        <socket_child_frame>/bodyset/pelvis</socket_child_frame>
+        </PinJoint></objects></JointSet></Model></OpenSimDocument>"""
+        with tempfile.TemporaryDirectory() as directory:
+            model = write_model(xml, directory)
+            profile_path = Path(directory) / "profile.json"
+            structure_path = Path(directory) / "structure.json"
+            args = [
+                "--model", str(model), "--output", str(profile_path),
+                "--structure-output", str(structure_path),
+                "--reference-population", "待核验",
+                "--source-title", "Test dataset", "--source-author", "Test author",
+                "--source-version", "1", "--source-url", "https://example.org/data",
+                "--license", "Test license", "--sample-description", "Test sample",
+            ]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(args), 0)
+            raw = structure_path.read_bytes()
+            self.assertTrue(raw.endswith(b"\\n"))
+            self.assertFalse(raw.endswith(b"\\\\n"))
+            self.assertEqual(json.loads(raw)["joint_count"], 1)
 
     def test_accepts_small_but_physical_inertia_scale(self):
         validate_inertia([1e-8, 1e-8, 1e-8, 0, 0, 0], "finger")
