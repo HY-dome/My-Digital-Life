@@ -95,7 +95,7 @@ export class MhrDeformClient {
     this.endpoint = options.endpoint ?? "http://127.0.0.1:8892/api/v1/deform";
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.maxVertexCount = options.maxVertexCount ?? 1_000_000;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     if (!Number.isFinite(this.timeoutMs) || this.timeoutMs <= 0) {
       throw new Error("MHR request timeout must be a positive finite number");
     }
