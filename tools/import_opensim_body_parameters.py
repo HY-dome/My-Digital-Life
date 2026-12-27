@@ -890,10 +890,10 @@ def compute_opensim_model_world_fk(
         "joint_body_transforms": joint_transforms,
         "coordinate_values": dict(coordinate_values),
         "pipeline": "osim_xml_to_custom_joint_to_body_world_fk",
-        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint"],
+        "supported_joint_types": ["CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint"],
         "unsupported_joint_types": sorted({
             joint.get("joint_type") for joint in structure.get("joints", [])
-            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint")
+            if joint.get("joint_type") not in ("CustomJoint", "WeldJoint", "PinJoint", "SliderJoint", "BallJoint", "FreeJoint")
         }),
     }
 
