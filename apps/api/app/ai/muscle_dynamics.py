@@ -74,6 +74,62 @@ def _polyline_length(points: list[list[float]]) -> float:
     )
 
 
+def _resolve_tendon_path_override(
+    report: dict, expected_start_m: list[float], expected_end_m: list[float],
+    *, endpoint_tolerance_m: float = 1e-4,
+) -> tuple[list[list[float]], dict]:
+    """验证外部肌腱路径候选，并确保其端点与当前肌肉附着点一致。
+
+    该接口只消费几何候选，不证明解剖正确、实体无穿透或接触力学成立。
+    """
+    tolerance = _bounded_number(
+        endpoint_tolerance_m, "tendon_path_endpoint_tolerance_m", 1e-8, 0.01,
+    )
+    if not isinstance(report, dict):
+        raise MuscleDynamicsError("Tendon path override must be a candidate report")
+    report_status = report.get("status")
+    if report_status not in {
+        "discrete_mesh_edge_candidate",
+        "continuous_face_corridor_candidate",
+        "generated_corridor_path_candidate",
+        "best_supplied_corridor_candidate",
+    }:
+        raise MuscleDynamicsError("Tendon path override has an unsupported candidate status")
+    candidate = report
+    if report_status in {"generated_corridor_path_candidate", "best_supplied_corridor_candidate"}:
+        candidate = report.get("selected_candidate")
+        if not isinstance(candidate, dict):
+            raise MuscleDynamicsError("Tendon path report is missing its selected candidate")
+        if candidate.get("status") != "continuous_face_corridor_candidate":
+            raise MuscleDynamicsError("Selected tendon path is not a continuous face-corridor candidate")
+    raw_points = candidate.get("path_points_m")
+    if not isinstance(raw_points, list) or not 2 <= len(raw_points) <= 512:
+        raise MuscleDynamicsError("Tendon path candidate must contain 2 to 512 path points")
+    points = [_vector(point, f"tendon_path_points_m[{index}]", maximum=100000.0)
+              for index, point in enumerate(raw_points)]
+    if any(
+        math.sqrt(sum((points[index + 1][axis] - points[index][axis]) ** 2 for axis in range(3))) <= 1e-12
+        for index in range(len(points) - 1)
+    ):
+        raise MuscleDynamicsError("Tendon path candidate contains duplicate consecutive points")
+    def distance(left, right):
+        return math.sqrt(sum((left[axis] - right[axis]) ** 2 for axis in range(3)))
+    if distance(points[0], expected_start_m) > tolerance:
+        raise MuscleDynamicsError("Tendon path start does not match the current muscle origin")
+    if distance(points[-1], expected_end_m) > tolerance:
+        raise MuscleDynamicsError("Tendon path end does not match the current muscle insertion")
+    search_complete = report.get("search_complete") if report_status == "generated_corridor_path_candidate" else None
+    if search_complete is not None and not isinstance(search_complete, bool):
+        raise MuscleDynamicsError("Tendon path search_complete must be a boolean")
+    return points, {
+        "source": "external_tendon_geometry_candidate",
+        "report_status": report_status,
+        "candidate_status": candidate.get("status"),
+        "search_complete": search_complete,
+        "endpoint_tolerance_m": tolerance,
+    }
+
+
 
 def _rotate_about_axis(point: list[float], pivot: list[float], axis: list[float], angle: float) -> list[float]:
     """围绕已归一化的世界空间轴旋转一个世界空间点。"""
@@ -405,8 +461,24 @@ def configure_muscle_profile(
 def step_muscle_activation(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     excitations: dict[str, float], delta_seconds: float, commit: bool = True,
+    tendon_path_overrides: dict[str, dict] | None = None,
+    tendon_path_endpoint_tolerance_m: float = 1e-4,
 ) -> dict:
+    """推进肌肉激活动力学；可选消费与当前附着端点吻合的外部路径候选。
+
+    外部路径只替换本步几何长度输入，不改变已保存的肌肉配置，也不代表
+    已验证的真实肌腱解剖或接触力学。
+    """
     dt = _bounded_number(delta_seconds, "delta_seconds", 0.001, 0.25)
+    endpoint_tolerance = _bounded_number(
+        tendon_path_endpoint_tolerance_m, "tendon_path_endpoint_tolerance_m", 1e-8, 0.01,
+    )
+    if tendon_path_overrides is None:
+        tendon_path_overrides = {}
+    if not isinstance(tendon_path_overrides, dict) or len(tendon_path_overrides) > 256:
+        raise MuscleDynamicsError("tendon_path_overrides must be a bounded map of muscle names to path reports")
+    if any(not isinstance(name, str) or not name or len(name) > 120 for name in tendon_path_overrides):
+        raise MuscleDynamicsError("Tendon path override keys must be non-empty muscle names")
     if not isinstance(excitations, dict) or len(excitations) > 256:
         raise MuscleDynamicsError("excitations must be a bounded map of muscle names to values")
     if any(not isinstance(name, str) or len(name) > 120 for name in excitations):
@@ -440,6 +512,8 @@ def step_muscle_activation(
     known_names = {profile.name for profile in profiles}
     if set(excitations) - known_names:
         raise MuscleDynamicsError("Excitation contains an unknown muscle name")
+    if set(tendon_path_overrides) - known_names:
+        raise MuscleDynamicsError("Tendon path override contains an unknown muscle name")
     transforms = {item["name"]: item for item in latest_pose.global_transforms}
     torque_by_joint = {}
     muscle_results = []
@@ -463,6 +537,19 @@ def step_muscle_activation(
         path_points.append(_attachment(
             transforms[profile.insertion_joint], profile.insertion_offset_m,
         ))
+        tendon_path_metadata = {
+            "source": "rig_joint_attachments_and_via_points",
+            "report_status": None,
+            "candidate_status": None,
+            "search_complete": None,
+            "endpoint_tolerance_m": None,
+        }
+        if profile.name in tendon_path_overrides:
+            path_points, tendon_path_metadata = _resolve_tendon_path_override(
+                tendon_path_overrides[profile.name],
+                path_points[0], path_points[-1],
+                endpoint_tolerance_m=endpoint_tolerance,
+            )
         mt_length = _polyline_length(path_points)
         fiber_length = max(0.001, mt_length - profile.tendon_slack_length_m) / max(0.01, math.cos(profile.pennation_angle_rad))
         normalized_length = fiber_length / profile.optimal_fiber_length_m
@@ -524,6 +611,10 @@ def step_muscle_activation(
             "muscle_id": profile.muscle_id, "name": profile.name,
             "excitation": excitation, "activation": activation,
             "musculotendon_length_m": mt_length,
+            "tendon_path_source": tendon_path_metadata["source"],
+            "tendon_path_report_status": tendon_path_metadata["report_status"],
+            "tendon_path_candidate_status": tendon_path_metadata["candidate_status"],
+            "tendon_path_search_complete": tendon_path_metadata["search_complete"],
             "normalized_fiber_length": normalized_length,
             "fiber_velocity_m_s": fiber_velocity,
             "force_length_factor": force_length,
