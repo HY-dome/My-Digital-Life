@@ -46,5 +46,16 @@ describe("连续帧旋转关节轨迹闭环",()=>{
   expect(result.reason ?? "").not.toBe("");
   expect(result.final_generalized_position_radians[0]).toBe(0);
  });
+ it("逐帧骨架或 IK 配置异常时返回结构化中止结果",()=>{
+  const result=runRevoluteChainTrajectory({skeleton,initial_actuators:actuators,bodies,end_effector_joint_id:"missing",
+   end_effector_local_offset_m:{x:1,y:0,z:0},control_settings,
+   frames:[{target_world_m:{x:1,y:0,z:0},elapsed_seconds:0.01,joint_muscle_torques:[torque]}]});
+  expect(result.status).toBe("aborted");
+  expect(result.failed_frame_index).toBe(0);
+  expect(result.reason ?? "").not.toBe("");
+  expect(result.completed_frames).toHaveLength(0);
+  expect(result.final_generalized_position_radians[0]).toBe(0);
+ });
+
 
 });
