@@ -1,8 +1,8 @@
 """稳健三角形对分离轴筛查。
 
 该模块判断两个非退化三角形的几何集合是否分离或接触。
-容差带内的微小间隙返回 indeterminate；共享拓扑特征的额外重叠
-归属问题不在本模块范围内，调用方不得直接据此通过整网格自交审计。
+容差带内的微小间隙返回 indeterminate；共享边在可证明时解析，
+共享单顶点仍保守返回 indeterminate，重复面明确报告额外重叠。
 """
 from __future__ import annotations
 
@@ -44,9 +44,9 @@ def _resolve_shared_feature(first, second, shared_indices, tolerance, shared_poi
         }
     if count == 3:
         return {
-            "status": "indeterminate_duplicate_or_reversed_face",
-            "extra_overlap": None,
-            "reason": "duplicate_face_requires_topology_resolution",
+            "status": "duplicate_face_overlap",
+            "extra_overlap": True,
+            "reason": "duplicate_or_reversed_triangle_face",
         }
 
     # 两面共享一条拓扑边。不同平面沿该公共边相交时，交集只能是
