@@ -168,3 +168,95 @@ def audit_closed_oriented_manifold(surface: TriangleMeshSurface) -> dict:
             "多个封闭连通分量分别报告；分量之间的相交关系尚未检查。",
         ],
     }
+
+
+
+def screen_nonincident_triangle_aabb_overlaps(
+    surface: TriangleMeshSurface,
+    *,
+    max_pair_checks: int = 2_000_000,
+    max_reported_pairs: int = 256,
+) -> dict:
+    """保守筛查不共享顶点的三角面对是否存在 AABB 重叠。
+
+    AABB 重叠只表示可能相交，不表示三角形实际相交。共享顶点的面
+    对作为局部拓扑邻接跳过，因此本筛查不能证明完整网格无自交。
+    即使筛查未发现候选，也不得据此进行实体内外分类。
+    """
+    if not isinstance(surface, TriangleMeshSurface):
+        raise SurfaceGeometryError("surface must be a validated TriangleMeshSurface")
+    for name, value, minimum, maximum in (
+        ("max_pair_checks", max_pair_checks, 1, 20_000_000),
+        ("max_reported_pairs", max_reported_pairs, 1, 10_000),
+    ):
+        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+            raise SurfaceGeometryError(f"{name} must be an integer from {minimum} to {maximum}")
+
+    face_bounds = []
+    for face_index, face in enumerate(surface.triangles):
+        points = [surface.vertices_m[index] for index in face]
+        minimum = tuple(min(point[axis] for point in points) for axis in range(3))
+        maximum = tuple(max(point[axis] for point in points) for axis in range(3))
+        face_bounds.append((minimum, maximum, face_index, frozenset(face)))
+
+    ordered = sorted(face_bounds, key=lambda item: (item[0][0], item[2]))
+    active = []
+    candidate_pairs = []
+    incident_pairs_skipped = 0
+    pair_checks = 0
+    budget_exhausted = False
+
+    for current in ordered:
+        current_min, current_max, current_index, current_vertices = current
+        active = [item for item in active if item[1][0] >= current_min[0]]
+        for other in active:
+            if pair_checks >= max_pair_checks:
+                budget_exhausted = True
+                break
+            pair_checks += 1
+            other_min, other_max, other_index, other_vertices = other
+            if len(current_vertices.intersection(other_vertices)) > 0:
+                incident_pairs_skipped += 1
+                continue
+            overlaps = all(
+                current_min[axis] <= other_max[axis]
+                and other_min[axis] <= current_max[axis]
+                for axis in (1, 2)
+            )
+            if overlaps:
+                if len(candidate_pairs) < max_reported_pairs:
+                    candidate_pairs.append({
+                        "face_indices": sorted((other_index, current_index)),
+                        "classification": "aabb_overlap_candidate_only",
+                    })
+        if budget_exhausted:
+            break
+        active.append(current)
+
+    if budget_exhausted:
+        status = "indeterminate_pair_check_budget_exhausted"
+    elif candidate_pairs:
+        status = "potential_nonincident_overlap"
+    else:
+        status = "no_nonincident_aabb_overlap"
+
+    return {
+        "status": status,
+        "pair_checks": pair_checks,
+        "max_pair_checks": max_pair_checks,
+        "incident_face_pairs_skipped": incident_pairs_skipped,
+        "candidate_pair_count_reported": len(candidate_pairs),
+        "candidate_pairs_truncated": (
+            not budget_exhausted
+            and len(candidate_pairs) == max_reported_pairs
+        ),
+        "candidate_pairs": candidate_pairs,
+        "self_intersection_status": "not_proven_by_aabb_screen",
+        "solid_classification_status": "not_eligible_full_self_intersection_test_missing",
+        "limitations": [
+            "AABB 重叠仅表示可能相交，必须进一步执行三角形精确相交测试。",
+            "共享至少一个顶点的三角面对被跳过；其局部几何重叠尚未检查。",
+            "未发现候选不等于网格无自交；该筛查不能授权实体内外分类或无穿透结论。",
+            "达到比较预算时结果为不确定，不得将未完成筛查解释为通过。",
+        ],
+    }
