@@ -15,6 +15,7 @@ import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
+import { auditMhrPoseRotationCoordinates } from "./mhr-pose-rotation-coordinate-audit";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
 import {
   MhrMotionPlaybackController,
@@ -1136,6 +1137,10 @@ export default function MhrNativeViewport({
   };
 
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
+  const poseCoordinateAudit = poseParameters.length === 204
+    ? auditMhrPoseRotationCoordinates(poseParameters)
+    : [];
+  const selectedPoseCoordinateAudit = poseCoordinateAudit[selectedPoseIndex] ?? null;
 
   return (
     <div className="human-viewport">
@@ -1188,6 +1193,7 @@ export default function MhrNativeViewport({
               `${influence.joint} · ${MHR_TRANSFORM_CHANNEL_LABELS[channel.channel]} ${channel.coefficient >= 0 ? "+" : ""}${channel.coefficient.toFixed(3)}`
             )
           ).join("；") || "未检测到直接变换通道影响"}</small>
+          {selectedPoseCoordinateAudit && <small>旋转坐标审计：{selectedPoseCoordinateAudit.classification === "direct_single_joint_rotation_channel" ? `单关节单通道模型坐标候选（${selectedPoseCoordinateAudit.rotation_channel}）` : selectedPoseCoordinateAudit.classification === "coupled_multiple_joints" ? "多关节耦合参数" : selectedPoseCoordinateAudit.classification === "mixed_or_multiple_transform_channels" ? "多变换通道混合参数" : selectedPoseCoordinateAudit.classification === "translation_or_scale_only" ? "仅平移或比例参数" : "无直接骨架影响"} · 不可直接作为生物力学执行器</small>}
           <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity || runningPoseSensitivity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
           <button className="mhr-retry" onClick={() => void runPoseSensitivity()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity || runningPoseSensitivity}>{runningPoseSensitivity ? "正在进行双次推理实验..." : "测量该参数的模型影响"}</button>
           {poseSensitivityResult && poseSensitivityResult.parameter.index === selectedPoseIndex && <div className="mhr-motion-keyframe" role="status" aria-live="polite">
