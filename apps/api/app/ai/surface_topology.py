@@ -433,20 +433,9 @@ def classify_point_against_surface_components(
     ):
         raise SurfaceGeometryError("boundary_tolerance_m must be finite and between 0 and 1e-2")
 
-    nearest = closest_point_on_surface(surface, point_m)
-    if nearest["distance_m"] <= boundary_tolerance_m:
-        return {
-            "status": "boundary",
-            "classification": "boundary",
-            "boundary_distance_m": nearest["distance_m"],
-            "nearest_face_index": nearest["face_index"],
-            "component_results": [],
-            "limitations": [
-                "边界容差内的点不分类为内部或外部。",
-                "实体分类按连通分量分别输出，不推断分量并集或空腔语义。",
-            ],
-        }
-
+    # Eligibility must be established before any point result, including
+    # boundary. Otherwise a point on an open or self-intersecting mesh could
+    # be reported as a valid boundary classification.
     topology = audit_closed_oriented_manifold(surface)
     if not topology["passes_closed_oriented_manifold_check"]:
         return {
@@ -468,6 +457,29 @@ def classify_point_against_surface_components(
             "topology_audit": topology,
             "intersection_audit": intersections,
             "component_results": [],
+        }
+
+    nearest = closest_point_on_surface(surface, point_m)
+    if nearest["distance_m"] <= boundary_tolerance_m:
+        return {
+            "status": "boundary",
+            "classification": "boundary",
+            "boundary_distance_m": nearest["distance_m"],
+            "nearest_face_index": nearest["face_index"],
+            "component_results": [],
+            "topology_audit": {
+                "status": topology["status"],
+                "passes_closed_oriented_manifold_check": True,
+            },
+            "intersection_audit": {
+                "status": intersections["status"],
+                "self_intersection_status": intersections["self_intersection_status"],
+            },
+            "limitations": [
+                "仅在拓扑与自交审计通过后，才报告边界分类。",
+                "边界容差内的点不分类为内部或外部。",
+                "实体分类按连通分量分别输出，不推断分量并集或空腔语义。",
+            ],
         }
 
     # 以共享边建立连通分量，与拓扑审计采用相同的面邻接定义。
