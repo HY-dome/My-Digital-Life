@@ -73,6 +73,16 @@ def test_shared_topological_edge_is_explicitly_unresolved():
     assert result["shared_feature_resolution"] == "requires_additional_overlap_analysis"
 
 
+def test_nearly_collinear_triangle_pair_is_indeterminate():
+    surface = make_pair(
+        [[0, 0, 0], [1, 0, 0], [2, 1e-7, 0]],
+        [[0, 0, 1], [1, 0, 1], [0, 1, 1]],
+    )
+    result = classify_triangle_pair(surface, 0, 1)
+    assert result["status"] == "indeterminate"
+    assert result["reason"] == "degenerate_or_ill_conditioned_triangle"
+
+
 def test_invalid_face_indices_are_rejected():
     surface = make_pair(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0]],

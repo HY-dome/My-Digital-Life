@@ -43,6 +43,7 @@ def classify_triangle_pair(
 
     status 为 separated、intersecting 或 indeterminate。
     intersecting 包含边/点接触；它不表示有正面积穿透。
+    退化或严重病态的三角形对返回 indeterminate。
     若两个面共享顶点/边，仍需调用更高层逻辑区分预期邻接与额外重叠。
     """
     if not isinstance(surface, TriangleMeshSurface):
@@ -73,10 +74,30 @@ def classify_triangle_pair(
     normal_first = _cross(edges_first[0], _sub(first[2], first[0]))
     normal_second = _cross(edges_second[0], _sub(second[2], second[0]))
 
-    # 容差尺度取三角形自身的边长，不把两面之间的距离计入尺度；
-    # 否则相距很远的两个面会被人为放大容差。
+    # 容差尺度取三角形自身的边长，不把两面之间的距离计入尺度。
     scale = max(_length(edge) for edge in edges_first + edges_second)
     tolerance = float(absolute_tolerance_m) + float(relative_tolerance) * scale
+    # 面积量纲为 m²；相对阈值用于拦截近共线、数值条件很差的面。
+    # 这不是把近退化面判为无效，而是拒绝对其作肯定几何结论。
+    degeneracy_threshold = max(1e-30, scale * scale * 1e-12)
+    first_area_twice = _length(normal_first)
+    second_area_twice = _length(normal_second)
+    if (
+        not math.isfinite(scale)
+        or scale <= 0.0
+        or not math.isfinite(first_area_twice)
+        or not math.isfinite(second_area_twice)
+        or first_area_twice <= degeneracy_threshold
+        or second_area_twice <= degeneracy_threshold
+    ):
+        return {
+            "status": "indeterminate",
+            "reason": "degenerate_or_ill_conditioned_triangle",
+            "tested_axis_count": 0,
+            "tolerance_m": tolerance,
+            "degeneracy_threshold_m2": degeneracy_threshold,
+        }
+
     axes = [normal_first, normal_second]
     axes.extend(_cross(edge_a, edge_b) for edge_a in edges_first for edge_b in edges_second)
     # 面内边法线补足共面三角形的二维分离轴。
