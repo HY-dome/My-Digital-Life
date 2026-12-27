@@ -77,7 +77,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 包含 Web、API、容器、人体资产审计、Python 依赖审计和 MHR 契约检查。最新完整 CI 对应 `develop` 提交 `003baedb08ee9488615d056eb015b1b1abe62ad9`，工作流 Run `52135330448`（2026-12-27），七个作业全部成功。人体资产工具审计 99 项测试通过；API 437 项测试通过（1 条警告）；Web 89 个测试文件、477 项测试通过，TypeScript 与 Vite 生产构建成功，npm 审计为 0 个漏洞。容器作业完成镜像构建、Compose 启动、数据库/API 健康检查及 Nginx 到隔离 MHR mock runtime 的同源代理 smoke test。该 mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。Python 依赖审计仍有 1 项忽略项，详见[测试报告](测试报告.md)，不代表该项风险已修复。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 包含 Web、API、容器、人体资产审计、Python 依赖审计和 MHR 契约检查。最新已完成完整 CI 的代码提交为 `4867319f759d8e2c1c0645679199cffcba333d06`，工作流 Run `52139794152`（2026-12-27），七个作业全部成功。人体资产工具审计 124 项测试通过；API 437 项测试通过（1 条警告）；Web 89 个测试文件、477 项测试通过，TypeScript 与 Vite 生产构建成功，npm 审计为 0 个漏洞。后续 `develop` 提交 `d8d580d`、`d3908fa` 仅补充 CustomJoint 算法来源、作者版权与许可证登记，相关 CI 正在执行。容器作业完成镜像构建、Compose 启动、数据库/API 健康检查及 Nginx 到隔离 MHR mock runtime 的同源代理 smoke test。该 mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。Python 依赖审计仍有 1 项忽略项，详见[测试报告](测试报告.md)，不代表该项风险已修复。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
 
 ## MHR 浏览器视口现状
 
