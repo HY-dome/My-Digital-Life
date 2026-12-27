@@ -53,6 +53,9 @@ def test_path_outside_clearance_passes_sampled_checks():
     assert report["passes_sampled_checks"] is True
     assert report["continuous_clearance_status"] == "indeterminate"
     assert report["passes_continuous_clearance_check"] is False
+    assert report["continuous_clearance_scope"] == "unsigned_distance_to_surface_only"
+    assert report["surface_side_status"] == "not_evaluated"
+    assert report["passes_nonpenetration_check"] is False
     assert report["status"] == "sandbox_geometric_audit"
     assert any("连续间隙下界" in item for item in report["limitations"])
 
