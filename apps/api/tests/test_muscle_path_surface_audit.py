@@ -16,6 +16,14 @@ def bone_bvh():
     return build_triangle_mesh_bvh(surface)
 
 
+def closed_tetrahedron_bvh():
+    surface = build_triangle_mesh_surface(
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        [[1, 2, 3], [0, 2, 1], [0, 1, 3], [0, 3, 2]],
+    )
+    return build_triangle_mesh_bvh(surface)
+
+
 def test_path_segment_intersection_is_detected_even_when_endpoints_are_clear():
     report = audit_muscle_path_against_bone_surface(
         [[0.2, 0.2, 1], [0.2, 0.2, -1]],
@@ -39,6 +47,46 @@ def test_parallel_path_reports_sampled_clearance_violations():
     assert report["minimum_sampled_distance_m"] == pytest.approx(0.02)
     assert report["below_clearance_sample_count"] == report["sample_count"]
     assert report["passes_sampled_checks"] is False
+
+
+def test_closed_mesh_path_outside_every_component_passes_nonpenetration():
+    report = audit_muscle_path_against_bone_surface(
+        [[2, 2, 2], [3, 2, 2]],
+        closed_tetrahedron_bvh(),
+        minimum_clearance_m=0.01,
+        sample_spacing_m=0.1,
+    )
+    assert report["intersection_count"] == 0
+    assert report["surface_side_status"] == "proven_outside_all_checked_components"
+    assert report["passes_nonpenetration_check"] is True
+    assert len(report["path_point_classifications"]) == 2
+    assert all(
+        item["component_results"][0]["classification"] == "outside"
+        for item in report["path_point_classifications"]
+    )
+
+
+def test_closed_mesh_path_with_inside_control_point_fails_nonpenetration():
+    report = audit_muscle_path_against_bone_surface(
+        [[0.1, 0.1, 0.1], [0.2, 0.1, 0.1]],
+        closed_tetrahedron_bvh(),
+        minimum_clearance_m=0.0,
+        sample_spacing_m=0.05,
+    )
+    assert report["surface_side_status"] == "path_point_inside_bone_component"
+    assert report["passes_nonpenetration_check"] is False
+
+
+def test_closed_mesh_path_crossing_surface_fails_nonpenetration():
+    report = audit_muscle_path_against_bone_surface(
+        [[0.1, 0.1, 0.1], [2, 0.1, 0.1]],
+        closed_tetrahedron_bvh(),
+        minimum_clearance_m=0.0,
+        sample_spacing_m=0.1,
+    )
+    assert report["intersection_count"] >= 1
+    assert report["surface_side_status"] == "surface_intersection_or_boundary_contact"
+    assert report["passes_nonpenetration_check"] is False
 
 
 def test_path_outside_clearance_passes_sampled_checks():
