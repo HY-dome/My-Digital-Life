@@ -102,6 +102,9 @@ export default function App() {
       setLife(null);
       setSkeletonSyncKey(null);
       setSkeletonAudit(null);
+      setSimulationPoseRequest(null);
+      mhrRestSkeletonRef.current = null;
+      mhrLatestSkeletonRef.current = null;
       mhrSyncContextRef.current = null;
       mhrPendingSkeletonRef.current = null;
       if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
@@ -292,6 +295,9 @@ export default function App() {
       setLife(null);
       setSkeletonSyncKey(null);
       setSkeletonAudit(null);
+      setSimulationPoseRequest(null);
+      mhrRestSkeletonRef.current = null;
+      mhrLatestSkeletonRef.current = null;
       mhrSyncContextRef.current = null;
       mhrPendingSkeletonRef.current = null;
       if (mhrSyncTimerRef.current !== null) window.clearTimeout(mhrSyncTimerRef.current);
