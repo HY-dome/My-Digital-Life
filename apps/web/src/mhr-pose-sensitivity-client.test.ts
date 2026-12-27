@@ -66,6 +66,26 @@ describe("MhrPoseSensitivityClient", () => {
     await expect(client.run(baseline, 4, 0.1)).rejects.toThrow(/metrics are invalid/);
   });
 
+  it("rejects a response for a different parameter or perturbation", async () => {
+    const client = new MhrPoseSensitivityClient({
+      fetchImpl: (async () => response({
+        ...result,
+        parameter: { ...result.parameter, index: 5 }
+      })) as unknown as typeof fetch
+    });
+    await expect(client.run(baseline, 4, 0.1)).rejects.toThrow(/does not match the requested parameter experiment/);
+  });
+
+  it("rejects internally inconsistent displacement metrics", async () => {
+    const client = new MhrPoseSensitivityClient({
+      fetchImpl: (async () => response({
+        ...result,
+        response: { ...result.response, vertex_displacement_rms_m: 0.02 }
+      })) as unknown as typeof fetch
+    });
+    await expect(client.run(baseline, 4, 0.1)).rejects.toThrow(/metrics are invalid/);
+  });
+
   it("surfaces service errors with their HTTP status", async () => {
     const client = new MhrPoseSensitivityClient({
       fetchImpl: (async () => response("not ready", 503)) as unknown as typeof fetch
