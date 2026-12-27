@@ -19,6 +19,7 @@ from tools.import_opensim_body_parameters import (
     audit_opensim_joint_body_graph,
     compute_opensim_body_world_transforms,
     build_opensim_joint_body_transforms,
+    compute_opensim_model_world_fk,
     main,
     parse_opensim_bodies,
     parse_opensim_structure,
@@ -219,6 +220,16 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             hip_transform["execution"],
             "custom_joint_frame_and_spatial_transform_composition",
         )
+        world_fk = compute_opensim_model_world_fk(
+            structure, {"hip_flexion_r": 0.25}
+        )
+        self.assertEqual(
+            world_fk["pipeline"], "osim_xml_to_custom_joint_to_body_world_fk"
+        )
+        self.assertAlmostEqual(
+            world_fk["body_world_transforms"]["femur_r"][1][3], 0.1, places=7
+        )
+        self.assertEqual(world_fk["unsupported_joint_types"], [])
 
     def test_resolves_joint_owned_frame_socket_recursively_to_body(self):
         bodies = {"pelvis", "femur"}
