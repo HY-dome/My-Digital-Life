@@ -212,7 +212,7 @@ def _coplanar_segment_triangle_hit(start, end, a, b, c, normal):
             if at_start < -tolerance:
                 return None
             continue
-        crossing = (-tolerance - at_start) / delta
+        crossing = -at_start / delta
         if delta > 0.0:
             lower = max(lower, crossing)
         else:
