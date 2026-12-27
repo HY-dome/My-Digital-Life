@@ -15,6 +15,13 @@ export type MhrPoseSensitivityResponse = {
   };
   response: {
     changed_joint_count: number;
+    joint_deltas: Array<{
+      joint_index: number;
+      joint_name: string;
+      translation_delta_m: [number, number, number];
+      rotation_delta_degrees: number;
+      scale_delta: number;
+    }>;
     vertex_count: number;
     vertex_displacement_rms_m: number;
     vertex_displacement_max_m: number;
@@ -65,11 +72,21 @@ function validateResult(value: unknown, expected: { parameterIndex: number; base
       Math.abs((parameter.perturbed_value as number) - (expected.baselineValue + expected.delta)) > tolerance) {
     throw new Error("MHR pose sensitivity response does not match the requested parameter experiment");
   }
-  if (!finite(response.changed_joint_count) || !Number.isInteger(response.changed_joint_count) || (response.changed_joint_count as number) < 0 ||
+  if (!Array.isArray(response.joint_deltas) || !response.joint_deltas.every((joint) => {
+        if (!joint || typeof joint !== "object") return false;
+        const item = joint as Record<string, unknown>;
+        return finite(item.joint_index) && Number.isInteger(item.joint_index) && item.joint_index >= 0 && item.joint_index < 127 &&
+          typeof item.joint_name === "string" && item.joint_name.trim().length > 0 &&
+          Array.isArray(item.translation_delta_m) && item.translation_delta_m.length === 3 && item.translation_delta_m.every(finite) &&
+          finite(item.rotation_delta_degrees) && item.rotation_delta_degrees >= 0 &&
+          finite(item.scale_delta);
+      }) || new Set(response.joint_deltas.map((joint) => (joint as Record<string, unknown>).joint_index)).size !== response.joint_deltas.length ||
+      !finite(response.changed_joint_count) || !Number.isInteger(response.changed_joint_count) || (response.changed_joint_count as number) < 0 ||
       !finite(response.vertex_count) || !Number.isInteger(response.vertex_count) || (response.vertex_count as number) < 1 ||
       !finite(response.vertex_displacement_rms_m) || (response.vertex_displacement_rms_m as number) < 0 ||
       !finite(response.vertex_displacement_max_m) || (response.vertex_displacement_max_m as number) < 0 ||
       (response.changed_joint_count as number) > 127 ||
+      response.joint_deltas.length !== response.changed_joint_count ||
       (response.vertex_displacement_rms_m as number) > (response.vertex_displacement_max_m as number) + 1e-9) {
     throw new Error("MHR pose sensitivity response metrics are invalid");
   }
