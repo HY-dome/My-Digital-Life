@@ -49,13 +49,13 @@ function validateResult(value: unknown): MhrPoseSensitivityResponse {
   for (const key of ["index", "baseline_value", "perturbed_value", "delta", "asset_min", "asset_max"]) {
     if (!finite(parameter[key])) throw new Error(`MHR pose sensitivity parameter field ${key} is invalid`);
   }
-  if (!Number.isInteger(parameter.index) || (parameter.index as number) < 0 ||
+  if (!finite(parameter.index) || !Number.isInteger(parameter.index) || (parameter.index as number) < 0 ||
       (parameter.index as number) > 203 || typeof parameter.name !== "string" ||
       !parameter.name.trim() || (parameter.asset_min as number) > (parameter.asset_max as number)) {
     throw new Error("MHR pose sensitivity parameter metadata is inconsistent");
   }
-  if (!Number.isInteger(response.changed_joint_count) || (response.changed_joint_count as number) < 0 ||
-      !Number.isInteger(response.vertex_count) || (response.vertex_count as number) < 1 ||
+  if (!finite(response.changed_joint_count) || !Number.isInteger(response.changed_joint_count) || (response.changed_joint_count as number) < 0 ||
+      !finite(response.vertex_count) || !Number.isInteger(response.vertex_count) || (response.vertex_count as number) < 1 ||
       !finite(response.vertex_displacement_rms_m) || (response.vertex_displacement_rms_m as number) < 0 ||
       !finite(response.vertex_displacement_max_m) || (response.vertex_displacement_max_m as number) < 0) {
     throw new Error("MHR pose sensitivity response metrics are invalid");
