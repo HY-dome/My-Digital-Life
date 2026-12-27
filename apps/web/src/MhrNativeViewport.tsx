@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
+import { resolveMhrApiBase } from "./mhr-api-url";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
@@ -62,7 +63,7 @@ const MHR_TRANSFORM_CHANNEL_LABELS: Record<string, string> = {
   rotation_euler_z: "欧拉旋转 Z",
   log2_scale: "log₂ 统一缩放",
 };
-const MHR_API_BASE = (import.meta.env.VITE_MHR_API_URL ?? "http://127.0.0.1:8892").replace(/\/$/, "");
+const MHR_API_BASE = resolveMhrApiBase(import.meta.env.VITE_MHR_API_URL);
 const NEUTRAL_REQUEST = {
   identity_coeffs: Array(45).fill(0),
   model_parameters: Array(204).fill(0),

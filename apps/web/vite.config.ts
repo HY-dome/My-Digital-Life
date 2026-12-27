@@ -5,6 +5,14 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: "127.0.0.1",
-    proxy: { "/api": "http://localhost:8000", "/health": "http://localhost:8000" }
+    proxy: {
+      "/api": "http://localhost:8000",
+      "/health": "http://localhost:8000",
+      "/mhr": {
+        target: "http://127.0.0.1:8892",
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/mhr/, "")
+      }
+    }
   }
 });
