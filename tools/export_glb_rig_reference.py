@@ -113,8 +113,8 @@ def decompose_trs(m: list[list[float]], label: str) -> dict[str, list[float]]:
         raise RuntimeError(f"{label} 变换包含剪切，无法无损表示为 RigSkeleton TRS")
     det = (
         axes[0][0] * (axes[1][1]*axes[2][2]-axes[1][2]*axes[2][1])
-        - axes[1][0] * (axes[0][1]*axes[2][2]-axes[0][2]*axes[2][1])
-        + axes[2][0] * (axes[0][1]*axes[1][2]-axes[0][2]*axes[1][1])
+        - axes[0][1] * (axes[1][0]*axes[2][2]-axes[1][2]*axes[2][0])
+        + axes[0][2] * (axes[1][0]*axes[2][1]-axes[1][1]*axes[2][0])
     )
     if det < 0:
         raise RuntimeError(f"{label} 变换包含镜像/负手性缩放")
