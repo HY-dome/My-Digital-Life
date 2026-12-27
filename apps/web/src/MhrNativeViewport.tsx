@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
+import { MhrPoseSensitivityClient, type MhrPoseSensitivityResponse } from "./mhr-pose-sensitivity-client";
 import { resolveMhrApiBase } from "./mhr-api-url";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
@@ -149,6 +150,8 @@ export default function MhrNativeViewport({
   const [selectedPoseIndex, setSelectedPoseIndex] = useState(0);
   const [poseValue, setPoseValue] = useState(0);
   const [poseCoefficients, setPoseCoefficients] = useState<number[]>(Array(204).fill(0));
+  const [poseSensitivityResult, setPoseSensitivityResult] = useState<MhrPoseSensitivityResponse | null>(null);
+  const [runningPoseSensitivity, setRunningPoseSensitivity] = useState(false);
   const selectedJointInspection = jointInspection[selectedJointIndex] ?? null;
   const [surfaceReady, setSurfaceReady] = useState(false);
   const [safetyState, setSafetyState] = useState<"ready" | "paused" | "stopped">("ready");
@@ -1012,6 +1015,40 @@ export default function MhrNativeViewport({
     }
   };
 
+  const runPoseSensitivity = async () => {
+    const parameter = poseParameters[selectedPoseIndex];
+    if (!parameter || !parameter.bounded || parameter.min === null || parameter.max === null ||
+        runningPoseSensitivity || safetyState !== "ready" || !surfaceReady) return;
+    const currentValue = poseCoefficients[selectedPoseIndex] ?? 0;
+    const span = parameter.max - parameter.min;
+    const magnitude = Math.min(0.1, span * 0.05);
+    let delta = currentValue + magnitude <= parameter.max ? magnitude : -magnitude;
+    if (currentValue + delta < parameter.min || currentValue + delta > parameter.max || Math.abs(delta) < 1e-8) {
+      setError("当前参数值附近没有足够的资产许可扰动范围，无法执行敏感度实验。");
+      return;
+    }
+    setRunningPoseSensitivity(true);
+    setPoseSensitivityResult(null);
+    try {
+      const result = await new MhrPoseSensitivityClient({
+        endpoint: `${MHR_API_BASE}/api/v1/pose-sensitivity`
+      }).run({
+        identity_coeffs: [...identityCoefficients],
+        model_parameters: [...poseCoefficients],
+        face_expr_coeffs: [...expressionCoefficients]
+      }, selectedPoseIndex, delta);
+      setPoseSensitivityResult(result);
+      setStatus(`姿态参数敏感度实验完成 · ${parameter.name}`);
+      setError("");
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : "姿态参数敏感度实验失败";
+      setError(detail);
+      setStatus("姿态参数敏感度实验失败");
+    } finally {
+      setRunningPoseSensitivity(false);
+    }
+  };
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
 
   return (
@@ -1065,7 +1102,15 @@ export default function MhrNativeViewport({
               `${influence.joint} · ${MHR_TRANSFORM_CHANNEL_LABELS[channel.channel]} ${channel.coefficient >= 0 ? "+" : ""}${channel.coefficient.toFixed(3)}`
             )
           ).join("；") || "未检测到直接变换通道影响"}</small>
-          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
+          <button className="mhr-retry" onClick={() => void applyPoseParameter()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity || runningPoseSensitivity}>{applyingPose ? "正在计算..." : "应用姿态参数"}</button>
+          <button className="mhr-retry" onClick={() => void runPoseSensitivity()} disabled={safetyState !== "ready" || !selectedPoseParameter.bounded || applyingPose || applyingExpression || applyingIdentity || runningPoseSensitivity}>{runningPoseSensitivity ? "正在进行双次推理实验..." : "测量该参数的模型影响"}</button>
+          {poseSensitivityResult && poseSensitivityResult.parameter.index === selectedPoseIndex && <div className="mhr-motion-keyframe" role="status" aria-live="polite">
+            <strong>单参数有限差分结果 · {poseSensitivityResult.parameter.name}</strong>
+            <small>扰动：{poseSensitivityResult.parameter.delta >= 0 ? "+" : ""}{poseSensitivityResult.parameter.delta.toFixed(4)} · 变化关节：{poseSensitivityResult.response.changed_joint_count}/{rigJointCount}</small>
+            <small>网格顶点：{poseSensitivityResult.response.vertex_count.toLocaleString()} · 位移 RMS：{(poseSensitivityResult.response.vertex_displacement_rms_m * 1000).toFixed(3)} mm</small>
+            <small>最大顶点位移：{(poseSensitivityResult.response.vertex_displacement_max_m * 1000).toFixed(3)} mm</small>
+            <small>此结果仅表示模型输出对参数的响应，不是医学解剖、关节活动度或生物力学验证。</small>
+          </div>}
         </section>}
 
         {jointInspection.length === 127 && <section className="mhr-motion-control mhr-joint-inspector">
