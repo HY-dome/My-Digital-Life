@@ -142,3 +142,12 @@ Docker Compose 默认将 Web、API、MHR Runtime、PostgreSQL 和 Redis 绑定�
 全身肌肉驱动模拟的首选研究候选调整为 MuJoCo MJCF 格式的 MS-Human-700；OpenSim RajagopalLaiUhlrich2023 保留为对照模型。MS-Human-700 上游 README 声明主模型具有 700 个肌肉执行器、90 个身体部件（优化为 80）和 206 个关节（为控制稳定性约束为 85）。它比主要由下肢肌肉驱动、上肢理想力矩驱动的 Rajagopal 模型更接近全身肌肉控制目标，但当前尚未下载、加载或运行，也不能代表所有人体动作和全部组织结构。
 
 新增只读 MJCF include 清单审计工具，可递归检查 XML 依赖、路径安全和结构计数；该工具不替代 MuJoCo 官方 runtime，不计算动力学。完整模型和几何资产仍需许可与来源审查后才可获取。
+
+
+## MS-Human-700 官方 MuJoCo 运行时验证
+
+已新增独立 MuJoCo 官方 Python 运行时验证流程。固定上游提交 `2d686957aefd5739cf4d2859a6acfd94c8f84400` 的 MS-Human-700 主模型已在 MuJoCo `3.16.0` 中成功编译，初始化前向动力学并执行 10 个仿真步（0.02 秒），状态数组均为有限数值。
+
+编译模型统计：81 个 body（含 world body）、85 个 joint、85 个 qpos、85 个 qvel、700 个 actuator、700 个 activation、700 个 tendon、189 个 mesh、42 个 equality constraint、1 个 keyframe。递归 XML 清单扫描了主文件及 22 个 include 文件，统计 80 个 body 标签、85 个 joint 标签、700 个肌肉执行器定义。
+
+该验证证明固定版本模型可以由固定版本 MuJoCo 编译和短时步进，不证明人体参数校准、长期稳定性、自然动作质量或 MHR 127 关节映射。模型只在 CI 临时工作区获取，没有捆绑进本仓库。
