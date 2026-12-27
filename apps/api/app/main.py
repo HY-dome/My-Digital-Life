@@ -1,0 +1,2789 @@
+from uuid import uuid4
+import json
+import math
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Literal
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+from .database import Base, SessionLocal, engine
+from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
+from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
+from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
+from .ai.body_balance import BodyBalanceError, evaluate_body_balance
+from .ai.joint_dynamics import JointDynamicsError, step_body_control
+from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
+from .ai.agents import AgentProposal
+from .ai.cognition import CognitionService, read_cycle_audit
+from .ai.cognition_safety import cognition_proposal_sha256
+from .ai.router import build_router_from_environment
+from .ai.contracts import ModelProviderError, PerceptionInput
+from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
+from .models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
+
+
+# SQLite is the lightweight local/test backend. PostgreSQL schema changes are
+# applied explicitly by Alembic before the API process starts.
+if engine.dialect.name == "sqlite":
+    Base.metadata.create_all(bind=engine)
+
+app = FastAPI(title="My Digital Life API", version="0.2.0")
+
+
+@app.middleware("http")
+async def require_api_bearer_token(request: Request, call_next):
+    # Health checks stay public; every life/data API route fails closed when
+    # the deployment has not been configured with a server-side secret.
+    if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+    if request.url.path.endswith("/media") or request.url.path.endswith("/media/audio"):
+        # Multipart parsing happens before the endpoint receives UploadFile.
+        # Require a bounded Content-Length to prevent unbounded parser spooling.
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.url.path.endswith("/mhr-rig") or request.url.path.endswith("/frames"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 320 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR skeleton request size is missing or exceeds the 320 KiB limit"})
+    if request.url.path.endswith("/simulations") or request.url.path.endswith("/objects"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 32 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
+    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else (
+                0 if request.url.path.endswith(("/pause", "/cancel")) else -1
+            )
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 16 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Body action plan request size is missing or exceeds the 16 KiB limit"})
+    if request.url.path in {"/api/v1/auth/register", "/api/v1/auth/login"}:
+        return await call_next(request)
+
+    configured_token = os.getenv("API_AUTH_TOKEN", "")
+    if len(configured_token) < 32:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "API authentication is not configured"},
+        )
+
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer":
+        return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
+    is_admin = len(configured_token) >= 32 and secrets.compare_digest(supplied_token, configured_token)
+    user_id = None if is_admin else verify_access_token(supplied_token)
+    if not is_admin and user_id is None:
+        return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
+    session_id = None
+    if user_id is not None:
+        session_id = user_id["jti"]
+        user_id = user_id["sub"]
+        with SessionLocal() as db:
+            user = db.get(UserRecord, user_id)
+            session = db.get(UserSessionRecord, session_id)
+            if user is None or not user.is_active or session is None or session.user_id != user_id or session.revoked or session.expires_at <= int(datetime.now(timezone.utc).timestamp()):
+                return JSONResponse(status_code=401, content={"detail": "Account session is invalid or expired"})
+    user_context = current_user_id.set(user_id)
+    session_context = current_session_id.set(session_id)
+    try:
+        return await call_next(request)
+    finally:
+        current_session_id.reset(session_context)
+        current_user_id.reset(user_context)
+
+
+
+class RegisterRequest(BaseModel):
+    bootstrap_token: str = Field(min_length=32, max_length=512)
+    username: str = Field(min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(min_length=12, max_length=256)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(min_length=12, max_length=256)
+
+
+class AuthUserState(BaseModel):
+    user_id: str
+    username: str
+    is_active: bool
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_at: int
+    user: AuthUserState
+
+
+class LifeState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    entity_id: str
+    status: str = "IDLE"
+    autonomy_enabled: bool = False
+    revision: int = 0
+    last_action: str = "IDLE"
+    execution_id: str | None = None
+    execution_status: str = "idle"
+    execution_revision: int = 0
+
+
+class Command(BaseModel):
+    action: str = Field(min_length=1, max_length=32)
+    parameters: dict = Field(default_factory=dict)
+    request_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+
+
+class CognitionCycleCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str = Field(min_length=1, max_length=2000)
+    observations: dict = Field(default_factory=dict)
+    outcome: dict = Field(default_factory=dict)
+
+
+class CognitionProposalReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
+
+
+class MemoryCreate(BaseModel):
+    memory_type: Literal["episodic", "semantic", "procedural", "autobiographical"]
+    memory_tier: Literal["working", "short_term", "long_term"] = "long_term"
+    content: str = Field(min_length=1, max_length=8000)
+    importance: float = Field(default=0.5, ge=0.0, le=1.0)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: str = Field(default="user_or_agent", min_length=1, max_length=128)
+    occurred_at: datetime | None = None
+    expires_at: datetime | None = None
+    context: dict = Field(default_factory=dict)
+
+    @field_validator("occurred_at", "expires_at")
+    @classmethod
+    def require_timezone_aware_datetime(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Memory timestamps must include a timezone")
+        return value
+
+
+class ObservationCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    modality: Literal["vision", "audio", "spatial", "proprioception", "touch", "other"]
+    content: str = Field(min_length=1, max_length=4000)
+    source: str = Field(min_length=1, max_length=116)
+    observed_at: datetime | None = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    uncertainty: str = Field(default="", max_length=1000)
+    details: dict = Field(default_factory=dict)
+
+    @field_validator("observed_at")
+    @classmethod
+    def observation_time_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Observation timestamps must include a timezone")
+        return value
+
+    @field_validator("details")
+    @classmethod
+    def validate_observation_details(cls, value: dict) -> dict:
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Observation details must contain finite JSON values") from exc
+        if len(encoded) > 4000:
+            raise ValueError("Observation details exceed 4000 characters")
+        return value
+
+
+class MemoryState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    memory_id: str
+    entity_id: str
+    memory_type: str
+    memory_tier: str
+    content: str
+    importance: float
+    confidence: float
+    source: str
+    occurred_at: datetime | None
+    expires_at: datetime | None
+    context: dict
+    is_archived: bool
+    recall_count: int
+    last_recalled_at: datetime | None
+    created_at: datetime
+
+
+
+class GoalCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    category: Literal["user_directed", "survival", "exploration", "social", "learning", "maintenance"] = "user_directed"
+    priority: float = Field(default=0.5, ge=0.0, le=1.0)
+    due_at: datetime | None = None
+    context: dict = Field(default_factory=dict)
+
+    @field_validator("due_at")
+    @classmethod
+    def goal_due_date_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Goal due_at must include a timezone")
+        return value
+
+
+class GoalUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+    priority: float | None = Field(default=None, ge=0.0, le=1.0)
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    status: Literal["proposed", "active", "paused", "completed", "abandoned"] | None = None
+
+
+class GoalState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    goal_id: str
+    entity_id: str
+    title: str
+    description: str
+    category: str
+    priority: float
+    status: str
+    progress: float
+    source: str
+    due_at: datetime | None
+    context: dict
+    created_at: datetime
+    updated_at: datetime
+
+
+class GoalRecommendation(BaseModel):
+    goal: GoalState
+    score: float
+    drive_alignment: float
+    base_priority: float
+    drive_revision: int
+    factors: dict[str, float]
+    rationale: str
+
+
+class PlanStepCreate(BaseModel):
+    action: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=2000)
+    parameters: dict = Field(default_factory=dict)
+
+
+class PlanCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    rationale: str = Field(default="", max_length=4000)
+    goal_id: str | None = None
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    steps: list[PlanStepCreate] = Field(min_length=1, max_length=32)
+
+
+class PlanReviewCreate(CognitionProposalReviewCreate):
+    pass
+
+
+class MhrActionRegistryWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    document: str = Field(min_length=2, max_length=8 * 1024 * 1024)
+    expected_revision: int = Field(ge=0)
+
+
+def _validate_mhr_skeleton_payload(value: dict) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("MHR skeleton must be a JSON object")
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("MHR skeleton must contain finite JSON values") from exc
+    if len(encoded.encode("utf-8")) > 256 * 1024:
+        raise ValueError("MHR skeleton payload exceeds 256 KiB")
+    return value
+
+
+class SimulationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    scene_name: str = Field(min_length=1, max_length=120)
+    seed: int = Field(default=0, ge=-(2**31), lt=2**31, strict=True)
+    world_state: dict = Field(default_factory=dict)
+
+
+class WorldObjectCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["agent", "prop", "hazard", "location", "resource"]
+    name: str = Field(min_length=1, max_length=120)
+    properties: dict = Field(default_factory=dict)
+    position: dict = Field(default_factory=dict)
+
+
+class MhrRigRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    skeleton: dict
+    joint_limits: dict = Field(default_factory=dict)
+
+    @field_validator("skeleton")
+    @classmethod
+    def validate_skeleton(cls, value: dict) -> dict:
+        return _validate_mhr_skeleton_payload(value)
+
+
+class MhrRigFrameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0, strict=True)
+    skeleton: dict
+
+    @field_validator("skeleton")
+    @classmethod
+    def validate_skeleton(cls, value: dict) -> dict:
+        return _validate_mhr_skeleton_payload(value)
+
+
+class BodyActionPlanCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_pose_revision: int = Field(ge=0, strict=True)
+    excitations: dict
+    delta_seconds: float = Field(gt=0.0, le=0.05)
+    steps: int = Field(ge=1, le=20, strict=True)
+    source: Literal["owner_or_agent_review", "owner_directed"] = "owner_or_agent_review"
+
+    @field_validator("excitations", mode="before")
+    @classmethod
+    def validate_excitations(cls, value):
+        if not isinstance(value, dict) or not 1 <= len(value) <= 64:
+            raise ValueError("excitations must contain 1 to 64 muscle names")
+        if any(not isinstance(name, str) or isinstance(amount, bool) or not isinstance(amount, (int, float)) for name, amount in value.items()):
+            raise ValueError("Excitations must map muscle names to numeric values")
+        return value
+
+    @field_validator("delta_seconds", mode="before")
+    @classmethod
+    def reject_boolean_timestep(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("delta_seconds must be numeric, not boolean")
+        return value
+
+
+class BodyActionPlanReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    approved_plan_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=2000)
+
+
+class BodyActionPlanExecute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    approved_plan_sha256: str = Field(min_length=64, max_length=64)
+
+
+class PlanStepResultCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "failed", "cancelled"]
+    revision: int = Field(ge=1)
+    detail: str = Field(default="", max_length=1000)
+
+
+class PlanStepState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    step_id: str
+    ordinal: int
+    action: str
+    description: str
+    parameters: dict
+    status: str
+    requires_approval: bool
+    revision: int
+    result_detail: str | None
+
+
+class PlanState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    plan_id: str
+    entity_id: str
+    goal_id: str | None
+    source_proposal_id: str | None
+    title: str
+    rationale: str
+    status: str
+    confidence: float
+    approval_required: bool
+    created_at: datetime
+    updated_at: datetime
+    steps: list[PlanStepState]
+
+
+
+class DriveUpdate(BaseModel):
+    energy_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    social_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    safety_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    comfort_need: float | None = Field(default=None, ge=0.0, le=1.0)
+    curiosity_drive: float | None = Field(default=None, ge=0.0, le=1.0)
+    competence_drive: float | None = Field(default=None, ge=0.0, le=1.0)
+    reason: str = Field(min_length=1, max_length=500)
+    source: Literal["user", "simulation", "agent", "system"] = "user"
+
+
+class DriveState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    entity_id: str
+    energy_need: float
+    social_need: float
+    safety_need: float
+    comfort_need: float
+    curiosity_drive: float
+    competence_drive: float
+    revision: int
+    updated_at: datetime
+
+
+class DriveEventState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    event_id: str
+    entity_id: str
+    revision: int
+    reason: str
+    source: str
+    changes: dict
+    snapshot: dict
+    created_at: datetime
+
+
+class ExecutionUpdate(BaseModel):
+    status: str = Field(min_length=1, max_length=16)
+    revision: int = Field(ge=1)
+    detail: str | None = Field(default=None, max_length=1000)
+
+
+_EXECUTION_TRANSITIONS = {
+    "queued": {"running", "failed", "cancelled"},
+    "running": {"paused", "completed", "failed", "cancelled"},
+    "paused": {"running", "failed", "cancelled"},
+}
+
+_ALLOWED_ACTIONS = {"IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"}
+_CONTROL_ACTIONS = {"PAUSE", "RESUME", "STOP"}
+
+
+def _get_life(db, entity_id: str, *, lock: bool = False) -> LifeRecord:
+    statement = select(LifeRecord).where(LifeRecord.entity_id == entity_id)
+    if lock:
+        statement = statement.with_for_update()
+    owner_id = current_user_id.get()
+    if owner_id is not None:
+        statement = statement.where(LifeRecord.owner_user_id == owner_id)
+    state = db.scalar(statement)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Digital life not found")
+    return state
+
+
+def _snapshot(state: LifeRecord) -> LifeState:
+    return LifeState.model_validate(state)
+
+
+@app.post("/api/v1/auth/register", response_model=AuthUserState)
+def register_account(payload: RegisterRequest):
+    bootstrap = os.getenv("API_AUTH_TOKEN", "")
+    if len(bootstrap) < 32 or not secrets.compare_digest(payload.bootstrap_token, bootstrap):
+        raise HTTPException(status_code=403, detail="Invalid account registration bootstrap credential")
+    with SessionLocal() as db:
+        if db.scalar(select(UserRecord).where(UserRecord.username == payload.username)):
+            raise HTTPException(status_code=409, detail="Username is already registered")
+        user = UserRecord(user_id=str(uuid4()), username=payload.username, password_hash=hash_password(payload.password), is_active=True)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        return AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active)
+
+
+@app.post("/api/v1/auth/login", response_model=AuthTokenResponse)
+def login_account(payload: LoginRequest):
+    if len(os.getenv("API_AUTH_TOKEN", "")) < 32:
+        raise HTTPException(status_code=503, detail="API authentication is not configured")
+    with SessionLocal() as db:
+        try:
+            user = authenticate_user(db, payload.username, payload.password)
+        except InvalidCredentials:
+            raise HTTPException(status_code=401, detail="Invalid username or password")
+        token, expires, session_id = create_access_token(user.user_id)
+        db.add(UserSessionRecord(session_id=session_id, user_id=user.user_id, expires_at=expires, revoked=False))
+        db.commit()
+        return AuthTokenResponse(access_token=token, expires_at=expires, user=AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active))
+
+
+@app.post("/api/v1/auth/logout")
+def logout_account():
+    session_id = current_session_id.get()
+    if session_id is None:
+        raise HTTPException(status_code=400, detail="User account session required")
+    with SessionLocal() as db:
+        session = db.get(UserSessionRecord, session_id)
+        if session is None:
+            raise HTTPException(status_code=401, detail="Account session is invalid")
+        session.revoked = True
+        db.commit()
+    return {"status": "logged_out"}
+
+
+@app.get("/api/v1/auth/me", response_model=AuthUserState)
+def current_account():
+    user_id = current_user_id.get()
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="User account token required")
+    with SessionLocal() as db:
+        user = db.get(UserRecord, user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="User account is inactive")
+        return AuthUserState(user_id=user.user_id, username=user.username, is_active=user.is_active)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "my-digital-life-api", "version": "0.2.0"}
+
+
+@app.post("/api/v1/life", response_model=LifeState)
+def create_life():
+    with SessionLocal() as db:
+        state = LifeRecord(entity_id=str(uuid4()), owner_user_id=current_user_id.get())
+        db.add(state)
+        db.commit()
+        db.refresh(state)
+        return _snapshot(state)
+
+
+@app.get("/api/v1/life/{entity_id}", response_model=LifeState)
+def get_life(entity_id: str):
+    with SessionLocal() as db:
+        return _snapshot(_get_life(db, entity_id))
+
+
+@app.post("/api/v1/life/{entity_id}/commands", response_model=LifeState)
+def send_command(entity_id: str, command: Command):
+    action = command.action.upper()
+    if action not in _ALLOWED_ACTIONS | _CONTROL_ACTIONS:
+        raise HTTPException(status_code=422, detail="Unsupported action")
+    if command.parameters:
+        raise HTTPException(status_code=422, detail="The current MHR action contract accepts empty parameters only")
+
+    with SessionLocal() as db:
+        state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may control this life")
+
+        if state.status == "STOPPED" and action != "STOP":
+            raise HTTPException(status_code=409, detail="Life is stopped; reset is required")
+
+        if action == "PAUSE":
+            if state.status == "PAUSED":
+                raise HTTPException(status_code=409, detail="Life is already paused")
+            state.status = "PAUSED"
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                state.execution_status = "paused"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="paused", detail="Owner paused plan execution",
+                ))
+        elif action == "RESUME":
+            if state.status != "PAUSED":
+                raise HTTPException(status_code=409, detail="Life is not paused")
+            state.status = "ACTING" if state.last_action != "IDLE" else "IDLE"
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                state.execution_status = "running"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="running", detail="Owner resumed plan execution",
+                ))
+        elif action == "STOP":
+            state.status = "STOPPED"
+            state.autonomy_enabled = False
+            plan_execution = db.scalar(select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == state.execution_id,
+                PlanExecutionRecord.status == "running",
+            )) if state.execution_id else None
+            if plan_execution is not None:
+                plan = db.scalar(select(PlanRecord).options(selectinload(PlanRecord.steps)).where(
+                    PlanRecord.plan_id == plan_execution.plan_id,
+                ).with_for_update())
+                if plan is not None:
+                    for step in plan.steps:
+                        if step.step_id == plan_execution.current_step_id and step.status == "running":
+                            step.status = "cancelled"
+                            step.result_detail = "Owner emergency stop cancelled the active step."
+                            step.revision += 1
+                        elif step.status == "pending":
+                            step.status = "skipped"
+                    plan.status = "cancelled"
+                plan_execution.status = "cancelled"
+                plan_execution.current_step_id = None
+                plan_execution.finished_at = utc_now()
+                state.execution_status = "cancelled"
+                state.execution_revision += 1
+                db.add(ExecutionEvent(
+                    entity_id=entity_id, execution_id=plan_execution.execution_id,
+                    revision=state.execution_revision, status="cancelled", detail="Owner emergency stop cancelled plan execution",
+                ))
+        else:
+            if state.status in {"PAUSED", "STOPPED"}:
+                raise HTTPException(status_code=409, detail="Life is paused or stopped")
+            if state.execution_status in {"queued", "running", "paused"}:
+                raise HTTPException(status_code=409, detail="An execution is already active")
+            request_id = command.request_id or str(uuid4())
+            reused_request = db.scalar(select(ExecutionEvent).where(
+                ExecutionEvent.entity_id == entity_id,
+                ExecutionEvent.execution_id == request_id,
+            ))
+            if reused_request is not None:
+                raise HTTPException(status_code=409, detail="Execution request ID has already been used")
+            state.execution_id = request_id
+            state.execution_status = "queued"
+            state.execution_revision = 0
+            state.status = "ACTING" if action != "IDLE" else "IDLE"
+            state.last_action = action
+            db.add(ExecutionEvent(
+                entity_id=entity_id,
+                execution_id=request_id,
+                revision=0,
+                status="queued",
+            ))
+
+        state.revision += 1
+        state.updated_at = utc_now()
+        db.commit()
+        db.refresh(state)
+        return _snapshot(state)
+
+
+@app.post("/api/v1/life/{entity_id}/executions/{request_id}", response_model=LifeState)
+def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
+    valid_statuses = {"queued", "running", "paused", "completed", "failed", "cancelled"}
+    if update.status not in valid_statuses:
+        raise HTTPException(status_code=422, detail="Unsupported execution status")
+
+    with SessionLocal() as db:
+        state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may report execution results")
+        if state.execution_id != request_id:
+            raise HTTPException(status_code=409, detail="Execution request is stale or unknown")
+        if db.scalar(select(PlanExecutionRecord).where(PlanExecutionRecord.execution_id == request_id)) is not None:
+            raise HTTPException(status_code=409, detail="Plan executions must report results through the plan step-result endpoint")
+        if update.revision <= state.execution_revision:
+            return _snapshot(state)
+        if update.revision != state.execution_revision + 1:
+            raise HTTPException(status_code=409, detail="Execution revision is out of sequence")
+
+        allowed = _EXECUTION_TRANSITIONS.get(state.execution_status, set())
+        if update.status not in allowed:
+            raise HTTPException(status_code=409, detail="Invalid execution state transition")
+
+        state.execution_status = update.status
+        state.execution_revision = update.revision
+        if state.status != "STOPPED":
+            if update.status == "paused":
+                state.status = "PAUSED"
+            elif update.status == "running":
+                state.status = "ACTING"
+            elif update.status in {"completed", "failed", "cancelled"} and state.last_action != "IDLE":
+                state.status = "IDLE"
+
+        state.revision += 1
+        state.updated_at = utc_now()
+        db.add(ExecutionEvent(
+            entity_id=entity_id,
+            execution_id=request_id,
+            revision=update.revision,
+            status=update.status,
+            detail=update.detail,
+        ))
+        if update.status in {"completed", "failed", "cancelled"} and state.last_action != "IDLE":
+            event_time = utc_now()
+            memory_importance = 0.55 if update.status == "failed" else 0.35
+            db.add(MemoryRecord(
+                memory_id=str(uuid4()),
+                entity_id=entity_id,
+                memory_type="episodic",
+                memory_tier="short_term",
+                content=f"Action {state.last_action} {update.status}.",
+                importance=memory_importance,
+                confidence=1.0,
+                source="action_execution",
+                occurred_at=event_time,
+                expires_at=event_time + timedelta(days=30),
+                context={
+                    "action": state.last_action,
+                    "execution_id": request_id,
+                    "status": update.status,
+                    "revision": update.revision,
+                    "detail": update.detail,
+                },
+            ))
+        db.commit()
+        db.refresh(state)
+        return _snapshot(state)
+
+
+@app.post("/api/v1/life/{entity_id}/autonomy", response_model=LifeState)
+def set_autonomy(entity_id: str, enabled: bool = False):
+    with SessionLocal() as db:
+        state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may change life controls")
+        if enabled:
+            raise HTTPException(status_code=403, detail="Autonomy is not enabled in this prototype")
+        state.autonomy_enabled = False
+        state.revision += 1
+        state.updated_at = utc_now()
+        db.commit()
+        db.refresh(state)
+        return _snapshot(state)
+
+
+@app.post("/api/v1/life/{entity_id}/reset", response_model=LifeState)
+def reset_life(entity_id: str):
+    with SessionLocal() as db:
+        state = _get_life(db, entity_id, lock=True)
+        caller_id = current_user_id.get()
+        if state.owner_user_id is not None and caller_id != state.owner_user_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may reset this life")
+        active_plan_execution = db.scalar(select(PlanExecutionRecord).where(
+            PlanExecutionRecord.execution_id == state.execution_id,
+            PlanExecutionRecord.status == "running",
+        )) if state.execution_id else None
+        if active_plan_execution is not None:
+            raise HTTPException(status_code=409, detail="Stop or finish the active plan execution before resetting")
+        state.status = "IDLE"
+        state.autonomy_enabled = False
+        state.last_action = "IDLE"
+        state.execution_id = None
+        state.execution_status = "idle"
+        state.execution_revision = 0
+        state.revision += 1
+        state.updated_at = utc_now()
+        db.commit()
+        db.refresh(state)
+        return _snapshot(state)
+
+
+
+@app.post("/api/v1/life/{entity_id}/media")
+async def upload_perception_image(
+    entity_id: str,
+    file: UploadFile = File(...),
+    source: str = Form(..., min_length=1, max_length=116),
+    captured_at: str = Form(..., min_length=1, max_length=64),
+    consent_granted: bool = Form(...),
+):
+    """Accept an explicitly consented image into short-lived process memory only."""
+    if consent_granted is not True:
+        raise HTTPException(status_code=403, detail="Explicit media consent is required")
+    if not source.strip():
+        raise HTTPException(status_code=422, detail="A non-empty capture source is required")
+    try:
+        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("timezone required")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="captured_at must be an ISO-8601 timestamp with timezone") from exc
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+
+    try:
+        content, detected_mime = await read_validated_image(file)
+        item = store_temporary_media(
+            entity_id=entity_id,
+            content=content,
+            mime_type=detected_mime,
+            source=source.strip(),
+            captured_at=timestamp,
+        )
+    except MediaValidationError as exc:
+        status_code = 413 if "8 MiB" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+    return {
+        "media_ref": item.media_ref,
+        "entity_id": item.entity_id,
+        "modality": "image",
+        "mime_type": item.mime_type,
+        "size_bytes": item.size_bytes,
+        "source": item.source,
+        "captured_at": item.captured_at.isoformat(),
+        "expires_at": item.expires_at.isoformat(),
+        "retention": "ephemeral_memory_only",
+        "uploaded_media_is_in_long_term_memory": False,
+    }
+
+
+@app.post("/api/v1/life/{entity_id}/media/audio")
+async def upload_perception_audio(
+    entity_id: str,
+    file: UploadFile = File(...),
+    source: str = Form(..., min_length=1, max_length=116),
+    captured_at: str = Form(..., min_length=1, max_length=64),
+    consent_granted: bool = Form(...),
+):
+    """Accept explicitly consented, strictly validated PCM WAV in short-lived memory."""
+    if consent_granted is not True:
+        raise HTTPException(status_code=403, detail="Explicit media consent is required")
+    if not source.strip():
+        raise HTTPException(status_code=422, detail="A non-empty capture source is required")
+    try:
+        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("timezone required")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="captured_at must be an ISO-8601 timestamp with timezone") from exc
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+    try:
+        content, detected_mime = await read_validated_audio(file)
+        duration_ms = validated_audio_duration_ms(content)
+        item = store_temporary_media(
+            entity_id=entity_id,
+            content=content,
+            mime_type=detected_mime,
+            source=source.strip(),
+            captured_at=timestamp,
+        )
+    except MediaValidationError as exc:
+        status_code = 413 if "8 MiB" in str(exc) else 422
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+    return {
+        "media_ref": item.media_ref,
+        "entity_id": item.entity_id,
+        "modality": "audio",
+        "mime_type": item.mime_type,
+        "size_bytes": item.size_bytes,
+        "duration_ms": duration_ms,
+        "source": item.source,
+        "captured_at": item.captured_at.isoformat(),
+        "expires_at": item.expires_at.isoformat(),
+        "retention": "ephemeral_memory_only",
+        "uploaded_media_is_in_long_term_memory": False,
+    }
+
+
+@app.delete("/api/v1/life/{entity_id}/media/{media_ref}")
+def revoke_perception_image(entity_id: str, media_ref: str):
+    """Allow the owner to discard an unconsumed temporary image before its TTL."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+    if not discard_temporary_media(entity_id=entity_id, media_ref=media_ref):
+        raise HTTPException(status_code=404, detail="Temporary media not found")
+    return {"status": "discarded", "media_ref": media_ref, "retained": False}
+
+
+@app.post("/api/v1/life/{entity_id}/media/{media_ref}/perceive")
+async def perceive_temporary_image(entity_id: str, media_ref: str):
+    """Consume one explicitly uploaded image, run a declared vision model, and store evidence."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+
+    raw_models = os.getenv("AI_AGENT_MODELS_JSON", "").strip()
+    try:
+        role_models = json.loads(raw_models) if raw_models else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail="AI_AGENT_MODELS_JSON must be valid JSON") from exc
+    model = role_models.get("perception") if isinstance(role_models, dict) else None
+    if not isinstance(model, str) or not model:
+        raise HTTPException(status_code=503, detail="A perception model must be configured in AI_AGENT_MODELS_JSON")
+
+    from .ai.media import consume_temporary_media
+    media = consume_temporary_media(entity_id=entity_id, media_ref=media_ref)
+    if media is None:
+        raise HTTPException(status_code=404, detail="Temporary media not found or expired")
+
+    perception_input = PerceptionInput(
+        modality="audio" if media.mime_type == "audio/wav" else "image",
+        media_ref=media.media_ref,
+        mime_type=media.mime_type,
+        captured_at=media.captured_at,
+        source=media.source,
+        consent_granted=True,
+        size_bytes=media.size_bytes,
+        duration_ms=validated_audio_duration_ms(media.content) if media.mime_type == "audio/wav" else None,
+    )
+    try:
+        router = build_router_from_environment()
+        result = await router.perceive(
+            "perception",
+            perception_input,
+            media.content,
+            model=model,
+        )
+    except (ModelProviderError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Configured perception provider could not process this media") from exc
+
+    stored_ids = []
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        for finding in result.findings:
+            record = MemoryRecord(
+                memory_id=str(uuid4()),
+                entity_id=entity_id,
+                memory_type="episodic",
+                memory_tier="long_term",
+                content=finding.statement,
+                importance=0.6,
+                confidence=finding.confidence,
+                source=f"perception:{result.provider}"[:128],
+                occurred_at=media.captured_at,
+                expires_at=None,
+                context={
+                    "schema": "digital-life.perception.v1",
+                    "modality": result.modality,
+                    "duration_ms": perception_input.duration_ms,
+                    "media_ref": result.media_ref,
+                    "source": media.source,
+                    "provider": result.provider,
+                    "model": result.model,
+                    "finding_kind": finding.kind,
+                    "uncertainty": finding.uncertainty,
+                    "evidence_status": finding.evidence_status,
+                    "raw_media_persisted": False,
+                },
+                is_archived=False,
+                recall_count=0,
+            )
+            db.add(record)
+            stored_ids.append(record.memory_id)
+        db.commit()
+
+    return {
+        "media_ref": result.media_ref,
+        "provider": result.provider,
+        "model": result.model,
+        "findings": [finding.model_dump(mode="json") for finding in result.findings],
+        "memory_ids": stored_ids,
+        "raw_media_persisted": False,
+        "all_findings_are_verified_facts": False,
+    }
+
+
+_MHR_REGISTRY_ACTIONS = {"IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"}
+_MHR_REGISTRY_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _is_finite_mhr_number(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value)) and abs(value) <= 1_000_000_000
+    except (OverflowError, ValueError):
+        return False
+
+
+def _validate_mhr_registry_document(source: str) -> tuple[str, dict]:
+    try:
+        encoded_size = len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="MHR action registry contains invalid Unicode") from exc
+    if encoded_size > _MHR_REGISTRY_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="MHR action registry exceeds the 8 MiB limit")
+    try:
+        document = json.loads(source)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise HTTPException(status_code=422, detail="MHR action registry must be valid, bounded JSON") from exc
+    if not isinstance(document, dict) or set(document) != {"format", "version", "modelFamily", "bindings"}:
+        raise HTTPException(status_code=422, detail="MHR action registry document shape is invalid")
+    model_family = document.get("modelFamily")
+    bindings = document.get("bindings")
+    if document.get("format") != "mhr-action-registry" or document.get("version") != 1:
+        raise HTTPException(status_code=422, detail="Unsupported MHR action registry format or version")
+    if not isinstance(model_family, str) or not model_family.strip() or len(model_family) > 256:
+        raise HTTPException(status_code=422, detail="MHR model family is invalid")
+    if not isinstance(bindings, dict) or not bindings or len(bindings) > len(_MHR_REGISTRY_ACTIONS):
+        raise HTTPException(status_code=422, detail="MHR registry must contain at least one supported action binding")
+
+    for action, binding in bindings.items():
+        if action not in _MHR_REGISTRY_ACTIONS or not isinstance(binding, dict):
+            raise HTTPException(status_code=422, detail="MHR registry contains an unsupported action binding")
+        if set(binding) != {"action", "clipId", "modelFamily", "source", "loop", "returnToIdle", "semanticReview", "clip"}:
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding shape is invalid")
+        if binding.get("action") != action or binding.get("modelFamily") != model_family:
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding identity does not match its registry")
+        if (not isinstance(binding.get("clipId"), str) or not binding["clipId"].strip() or len(binding["clipId"]) > 128 or
+                binding.get("source") not in {"runtime-capture", "validated-import"} or
+                binding.get("loop") not in {"repeat", "once"} or
+                not isinstance(binding.get("returnToIdle"), bool)):
+            raise HTTPException(status_code=422, detail=f"MHR {action} binding metadata is invalid")
+        review = binding.get("semanticReview")
+        if (not isinstance(review, dict) or set(review) != {"status", "reviewer", "reviewedAt", "notes"} or
+                review.get("status") != "human-reviewed" or
+                not isinstance(review.get("reviewer"), str) or not review["reviewer"].strip() or len(review["reviewer"]) > 128 or
+                not isinstance(review.get("notes"), str) or not review["notes"].strip() or len(review["notes"]) > 2000 or
+                not isinstance(review.get("reviewedAt"), str) or len(review["reviewedAt"]) > 64):
+            raise HTTPException(status_code=422, detail=f"MHR {action} semantic review metadata is incomplete")
+        try:
+            reviewed_at = datetime.fromisoformat(review["reviewedAt"].replace("Z", "+00:00"))
+            if reviewed_at.tzinfo is None or reviewed_at.utcoffset() is None:
+                raise ValueError("timezone required")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"MHR {action} review timestamp must include a timezone") from exc
+
+        clip = binding.get("clip")
+        if not isinstance(clip, dict) or set(clip) != {"version", "durationMs", "keyframes"} or clip.get("version") != 1:
+            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip version or shape is invalid")
+        duration = clip.get("durationMs")
+        frames = clip.get("keyframes")
+        if (not _is_finite_mhr_number(duration) or duration <= 0 or duration > 600_000 or
+                not isinstance(frames, list) or len(frames) < 2 or len(frames) > 500):
+            raise HTTPException(status_code=422, detail=f"MHR {action} motion clip duration or frame count is invalid")
+        previous_time = -1.0
+        for index, frame in enumerate(frames):
+            if not isinstance(frame, dict) or set(frame) != {"timeMs", "identityCoeffs", "modelParameters", "faceExpressionCoeffs"}:
+                raise HTTPException(status_code=422, detail=f"MHR {action} contains an invalid keyframe shape")
+            time_ms = frame.get("timeMs")
+            vectors = (
+                ("identityCoeffs", 45),
+                ("modelParameters", 204),
+                ("faceExpressionCoeffs", 72),
+            )
+            if (not _is_finite_mhr_number(time_ms) or time_ms <= previous_time or time_ms < 0 or time_ms > duration or
+                    (index == 0 and time_ms != 0)):
+                raise HTTPException(status_code=422, detail=f"MHR {action} keyframe times must increase from zero within the clip")
+            previous_time = time_ms
+            for key, expected_length in vectors:
+                values = frame.get(key)
+                if (not isinstance(values, list) or len(values) != expected_length or
+                        any(not _is_finite_mhr_number(value) for value in values)):
+                    raise HTTPException(status_code=422, detail=f"MHR {action} {key} must contain {expected_length} finite numbers")
+                if key == "faceExpressionCoeffs" and any(value < -1 or value > 1 for value in values):
+                    raise HTTPException(status_code=422, detail=f"MHR {action} facial expression values must be within [-1, 1]")
+    return model_family, document
+
+
+@app.get("/api/v1/life/{entity_id}/action-registries")
+def get_mhr_action_registry(entity_id: str, model_family: str = Query(min_length=1, max_length=256)):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may access action registries")
+        record = db.scalar(select(MhrActionRegistryRecord).where(
+            MhrActionRegistryRecord.entity_id == entity_id,
+            MhrActionRegistryRecord.model_family == model_family,
+        ))
+        if record is None:
+            raise HTTPException(status_code=404, detail="MHR action registry not found")
+        return {
+            "registry_id": record.registry_id,
+            "entity_id": record.entity_id,
+            "model_family": record.model_family,
+            "document": record.document,
+            "revision": record.revision,
+            "updated_at": record.updated_at,
+            "updated_by": record.updated_by,
+        }
+
+
+@app.put("/api/v1/life/{entity_id}/action-registries")
+def put_mhr_action_registry(entity_id: str, payload: MhrActionRegistryWrite):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    model_family, _ = _validate_mhr_registry_document(payload.document)
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may update action registries")
+        record = db.scalar(select(MhrActionRegistryRecord).where(
+            MhrActionRegistryRecord.entity_id == entity_id,
+            MhrActionRegistryRecord.model_family == model_family,
+        ).with_for_update())
+        if record is None:
+            if payload.expected_revision != 0:
+                raise HTTPException(status_code=409, detail="Action registry revision is stale; expected revision 0 for creation")
+            record = MhrActionRegistryRecord(
+                registry_id=str(uuid4()),
+                entity_id=entity_id,
+                model_family=model_family,
+                document=payload.document,
+                revision=1,
+                updated_by=owner_id,
+                created_at=utc_now(),
+                updated_at=utc_now(),
+            )
+            db.add(record)
+        else:
+            if payload.expected_revision != record.revision:
+                raise HTTPException(status_code=409, detail="Action registry revision is stale")
+            record.document = payload.document
+            record.revision += 1
+            record.updated_by = owner_id
+            record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return {
+            "registry_id": record.registry_id,
+            "entity_id": record.entity_id,
+            "model_family": record.model_family,
+            "revision": record.revision,
+            "updated_at": record.updated_at,
+            "updated_by": record.updated_by,
+            "document_saved": True,
+            "executable_content_stored": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations")
+def create_life_simulation(entity_id: str, payload: SimulationCreateRequest):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return create_simulation(
+                db, entity_id=entity_id, scene_name=payload.scene_name,
+                seed=payload.seed, world_state=payload.world_state,
+            )
+        except SimulationWorldError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects")
+def create_life_world_object(
+    entity_id: str, simulation_id: str, payload: WorldObjectCreateRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return add_world_object(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                kind=payload.kind, name=payload.name,
+                properties=payload.properties, position=payload.position,
+            )
+        except SimulationWorldError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig")
+def register_life_mhr_rig(
+    entity_id: str, simulation_id: str, object_id: str, payload: MhrRigRegisterRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return register_mhr_body_rig(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                object_id=object_id, skeleton=payload.skeleton,
+                joint_limits=payload.joint_limits,
+            )
+        except BodyKinematicsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames")
+def ingest_life_mhr_rig_frame(
+    entity_id: str, simulation_id: str, rig_id: str, payload: MhrRigFrameRequest,
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return apply_mhr_skeleton_pose(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                rig_id=rig_id, skeleton=payload.skeleton,
+                expected_revision=payload.expected_revision,
+            )
+        except BodyKinematicsError as exc:
+            status_code = 409 if str(exc).startswith("MHR frame revision conflict") else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+
+
+def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
+    balance = db.scalar(select(BodyBalanceFrameRecord).where(
+        BodyBalanceFrameRecord.entity_id == life.entity_id,
+        BodyBalanceFrameRecord.simulation_id == simulation.simulation_id,
+        BodyBalanceFrameRecord.rig_id == rig_id,
+        BodyBalanceFrameRecord.pose_revision == pose.revision,
+    ).order_by(BodyBalanceFrameRecord.revision.desc()).limit(1))
+    profiles = db.scalars(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.entity_id == life.entity_id,
+        MuscleProfileRecord.rig_id == rig_id,
+    ).order_by(MuscleProfileRecord.name).limit(256)).all()
+    report = evaluate_body_action_safety(
+        plan,
+        life_status=life.status,
+        autonomy_enabled=life.autonomy_enabled,
+        simulation_status=simulation.status,
+        current_pose_revision=pose.revision,
+        balance_frame=({
+            "pose_revision": balance.pose_revision,
+            "stable": balance.stable,
+            "stability_margin_m": balance.stability_margin_m,
+            "support_contacts": balance.support_contacts,
+        } if balance is not None else None),
+        muscle_force_limits_n={item.name: item.max_isometric_force_n for item in profiles},
+    )
+    return report
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans")
+def create_body_action_plan(
+    entity_id: str, simulation_id: str, rig_id: str, payload: BodyActionPlanCreate,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may create body action plans")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        if simulation is None or simulation.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation owned by this life is required")
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == rig_id,
+            BodyRigRecord.simulation_id == simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        if rig is None:
+            raise HTTPException(status_code=404, detail="Body rig not found")
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == rig_id,
+            BodyPoseRecord.simulation_id == simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if pose is None:
+            raise HTTPException(status_code=409, detail="A persisted body pose is required")
+        if pose.revision != payload.expected_pose_revision:
+            raise HTTPException(status_code=409, detail="Body pose revision changed; refresh perception before planning")
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.rig_id == rig_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ).order_by(MuscleProfileRecord.name).limit(256)).all()
+        try:
+            plan = build_body_action_plan(
+                entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+                muscle_profiles=[{"name": item.name} for item in profiles],
+                excitations=payload.excitations,
+                expected_pose_revision=payload.expected_pose_revision,
+                delta_seconds=payload.delta_seconds, steps=payload.steps,
+                source=payload.source,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        duplicate = db.scalar(select(BodyActionPlanRecord.plan_id).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+            BodyActionPlanRecord.plan_sha256 == plan["plan_sha256"],
+        ))
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="An identical body action plan already exists")
+        safety_report = _body_action_safety_report(
+            db, plan=plan, life=life, simulation=simulation, pose=pose, rig_id=rig_id,
+        )
+        record = BodyActionPlanRecord(
+            plan_id=str(uuid4()), entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, source_pose_revision=pose.revision,
+            plan_sha256=plan["plan_sha256"], plan=plan,
+            status="pending" if safety_report["decision"] == "cleared_for_owner_review" else "blocked",
+            safety_review=safety_report,
+            created_by=owner_id, created_at=utc_now(),
+        )
+        db.add(record)
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "entity_id": entity_id,
+            "simulation_id": simulation_id, "rig_id": rig_id,
+            "source_pose_revision": record.source_pose_revision,
+            "plan_sha256": record.plan_sha256, "status": record.status,
+            "plan": record.plan, "safety_review": record.safety_review, "execution_started": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/body-action-plans")
+def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect body action plans")
+        records = db.scalars(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).order_by(BodyActionPlanRecord.created_at.desc()).limit(limit)).all()
+        return [{
+            "plan_id": item.plan_id, "simulation_id": item.simulation_id,
+            "rig_id": item.rig_id, "source_pose_revision": item.source_pose_revision,
+            "plan_sha256": item.plan_sha256, "status": item.status,
+            "reviewed_by": item.reviewed_by, "review_note": item.review_note,
+            "resulting_pose_revision": item.resulting_pose_revision,
+            "execution_result": item.execution_result, "execution_step": item.execution_step, "safety_review": item.safety_review, "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/review")
+def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanReview):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review body action plans")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "pending":
+            raise HTTPException(status_code=409, detail="Only pending body action plans can be reviewed")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Review hash does not match the stored plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if payload.decision == "approved":
+            if simulation is None or pose is None:
+                raise HTTPException(status_code=409, detail="Source simulation or pose is unavailable")
+            try:
+                verify_body_action_approval(
+                    record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                    current_pose_revision=pose.revision, simulation_status=simulation.status,
+                    life_status=life.status,
+                )
+            except BodyActionPlanError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            safety_report = _body_action_safety_report(
+                db, plan=record.plan, life=life, simulation=simulation,
+                pose=pose, rig_id=record.rig_id,
+            )
+            record.safety_review = safety_report
+            if safety_report["decision"] != "cleared_for_owner_review":
+                record.status = "blocked"
+                record.reviewed_by = owner_id
+                record.review_note = "Blocked by deterministic safety gate: " + ", ".join(safety_report["reasons"])
+                record.reviewed_at = utc_now()
+                db.commit()
+                raise HTTPException(status_code=409, detail={
+                    "message": "Body action blocked by independent safety gate",
+                    "safety_review": safety_report,
+                })
+        record.status = payload.decision
+        record.reviewed_by = owner_id
+        record.review_note = payload.note.strip()
+        record.reviewed_at = utc_now()
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "status": record.status,
+            "reviewed_by": record.reviewed_by, "reviewed_at": record.reviewed_at,
+            "safety_review": record.safety_review, "execution_started": False, "side_effects_performed": False,
+        }
+
+
+def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
+    if record.execution_step >= record.plan["steps"]:
+        raise BodyActionPlanError("All body action checkpoints have already been completed")
+    expected_revision = record.resulting_pose_revision if record.execution_step else record.source_pose_revision
+    if pose.revision != expected_revision:
+        raise BodyActionPlanError(
+            f"Body action checkpoint conflict: expected pose revision {expected_revision}, current {pose.revision}"
+        )
+    verify_body_action_approval(
+        record.plan, approved_plan_sha256=record.plan_sha256,
+        current_pose_revision=record.source_pose_revision,
+        simulation_status=simulation.status, life_status=life.status,
+    )
+    step_plan = dict(record.plan)
+    step_plan["expected_pose_revision"] = pose.revision
+    safety_report = _body_action_safety_report(
+        db, plan=step_plan, life=life, simulation=simulation,
+        pose=pose, rig_id=record.rig_id,
+    )
+    record.safety_review = safety_report
+    if safety_report["decision"] != "cleared_for_owner_review":
+        raise BodyActionSafetyError(
+            "Pre-step safety gate rejected action: " + ", ".join(safety_report["reasons"])
+        )
+
+    result = step_body_control(
+        db, entity_id=record.entity_id, simulation_id=record.simulation_id,
+        rig_id=record.rig_id, excitations=record.plan["excitations"],
+        delta_seconds=record.plan["delta_seconds"],
+        expected_pose_revision=pose.revision, commit=False,
+    )
+    next_revision = result["joint_state"]["body_pose_revision"]
+    balance_result = evaluate_body_balance(
+        db, entity_id=record.entity_id, simulation_id=record.simulation_id,
+        rig_id=record.rig_id, commit=False,
+    )
+    # SessionLocal disables autoflush; the post-step safety query must see
+    # the balance frame created in this same transaction.
+    db.flush()
+    next_pose = db.scalar(select(BodyPoseRecord).where(
+        BodyPoseRecord.rig_id == record.rig_id,
+        BodyPoseRecord.simulation_id == record.simulation_id,
+        BodyPoseRecord.entity_id == record.entity_id,
+        BodyPoseRecord.revision == next_revision,
+    ))
+    next_plan = dict(record.plan)
+    next_plan["expected_pose_revision"] = next_revision
+    if next_pose is None:
+        raise BodyActionSafetyError("The post-step body pose was not persisted")
+    next_report = _body_action_safety_report(
+        db, plan=next_plan, life=life, simulation=simulation,
+        pose=next_pose, rig_id=record.rig_id,
+    )
+    if balance_result["stable"] is not True or next_report["decision"] != "cleared_for_owner_review":
+        raise BodyActionSafetyError(
+            "Post-step safety check failed: "
+            + ", ".join(next_report["reasons"] or ["body_balance_not_stable"])
+        )
+
+    record.safety_review = next_report
+    record.execution_step += 1
+    record.resulting_pose_revision = next_revision
+    previous = record.execution_result or {
+        "schema": "digital-life.body-action-result.v1",
+        "steps_completed": 0, "step_results": [],
+        "sandbox_only": True, "external_actuators_connected": False,
+    }
+    step_results = list(previous.get("step_results") or [])
+    step_results.append({
+        "ordinal": record.execution_step,
+        "body_pose_revision": next_revision,
+        "control_status": result["control_status"],
+        "balance_stable": balance_result["stable"],
+        "stability_margin_m": balance_result["stability_margin_m"],
+    })
+    complete = record.execution_step >= record.plan["steps"]
+    record.execution_result = {
+        "schema": "digital-life.body-action-result.v1",
+        "steps_completed": record.execution_step,
+        "steps_total": record.plan["steps"],
+        "step_results": step_results,
+        "final_pose_revision": next_revision,
+        "sandbox_only": True,
+        "external_actuators_connected": False,
+        "interruption": None,
+    }
+    if complete:
+        record.status = "executed"
+        record.executed_at = utc_now()
+    else:
+        record.status = "running"
+    return {
+        "plan_id": record.plan_id, "status": record.status,
+        "execution_step": record.execution_step,
+        "steps_total": record.plan["steps"],
+        "resulting_pose_revision": record.resulting_pose_revision,
+        "execution_result": record.execution_result,
+        "safety_review": record.safety_review,
+        "external_actuators_connected": False,
+    }
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute")
+def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may execute body action plans")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "approved" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="An owner-approved, unexecuted body action plan is required")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Execution hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Source simulation or body pose is unavailable")
+        try:
+            verify_body_action_approval(
+                record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                current_pose_revision=pose.revision, simulation_status=simulation.status,
+                life_status=life.status,
+            )
+            safety_report = _body_action_safety_report(
+                db, plan=record.plan, life=life, simulation=simulation,
+                pose=pose, rig_id=record.rig_id,
+            )
+            record.safety_review = safety_report
+            if safety_report["decision"] != "cleared_for_owner_review":
+                record.status = "blocked"
+                db.commit()
+                raise HTTPException(status_code=409, detail={
+                    "message": "Body action blocked by independent safety gate",
+                    "safety_review": safety_report,
+                })
+            record.status = "running"
+            record.execution_step = 0
+            record.resulting_pose_revision = pose.revision
+            record.execution_result = {
+                "schema": "digital-life.body-action-result.v1",
+                "steps_completed": 0, "steps_total": record.plan["steps"],
+                "step_results": [], "final_pose_revision": pose.revision,
+                "sandbox_only": True, "external_actuators_connected": False,
+                "interruption": None,
+            }
+            response = _advance_body_action_plan_step(
+                db, record=record, life=life, simulation=simulation, pose=pose,
+            )
+            db.commit()
+        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, BodyBalanceError, KeyError) as exc:
+            db.rollback()
+            failed = db.scalar(select(BodyActionPlanRecord).where(
+                BodyActionPlanRecord.plan_id == plan_id,
+                BodyActionPlanRecord.entity_id == entity_id,
+            ).with_for_update())
+            if failed is not None and failed.status in {"approved", "running"}:
+                failed.status = "failed"
+                previous = failed.execution_result or {}
+                previous["failure"] = str(exc)
+                previous["interruption"] = "safety_or_execution_failure"
+                failed.execution_result = previous
+                db.commit()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return response
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/continue")
+def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may continue body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "running" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only an active owner-approved body action can continue")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Continuation hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            response = _advance_body_action_plan_step(
+                db, record=record, life=life, simulation=simulation, pose=pose,
+            )
+            db.commit()
+        except (BodyActionPlanError, BodyActionSafetyError, JointDynamicsError, BodyBalanceError, KeyError) as exc:
+            db.rollback()
+            failed = db.scalar(select(BodyActionPlanRecord).where(
+                BodyActionPlanRecord.plan_id == plan_id,
+                BodyActionPlanRecord.entity_id == entity_id,
+            ).with_for_update())
+            if failed is not None and failed.status == "running":
+                failed.status = "failed"
+                previous = failed.execution_result or {}
+                previous["failure"] = str(exc)
+                previous["interruption"] = "safety_or_execution_failure"
+                failed.execution_result = previous
+                db.commit()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return response
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/pause")
+def pause_body_action_plan(entity_id: str, plan_id: str):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may pause body actions")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "running" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a running owner-approved action can be paused")
+        record.status = "paused"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = "owner_paused"
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "resulting_pose_revision": record.resulting_pose_revision, "execution_result": record.execution_result}
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/resume")
+def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may resume body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status != "paused" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a paused owner-approved action can resume")
+        if payload.approved_plan_sha256 != record.plan_sha256:
+            raise HTTPException(status_code=409, detail="Resume hash does not match the approved plan")
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == record.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == record.rig_id,
+            BodyPoseRecord.simulation_id == record.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or pose is None:
+            raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            verify_body_action_approval(
+                record.plan, approved_plan_sha256=payload.approved_plan_sha256,
+                current_pose_revision=record.source_pose_revision,
+                simulation_status=simulation.status, life_status=life.status,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        expected_revision = record.resulting_pose_revision
+        if pose.revision != expected_revision:
+            record.status = "failed"
+            progress = dict(record.execution_result or {})
+            progress["failure"] = "Body pose changed while the action was paused"
+            progress["interruption"] = "stale_checkpoint"
+            record.execution_result = progress
+            db.commit()
+            raise HTTPException(status_code=409, detail="Body pose changed while the action was paused")
+        step_plan = dict(record.plan)
+        step_plan["expected_pose_revision"] = pose.revision
+        safety_report = _body_action_safety_report(
+            db, plan=step_plan, life=life, simulation=simulation,
+            pose=pose, rig_id=record.rig_id,
+        )
+        record.safety_review = safety_report
+        if safety_report["decision"] != "cleared_for_owner_review":
+            record.status = "failed"
+            progress = dict(record.execution_result or {})
+            progress["failure"] = "Safety gate rejected resumed action: " + ", ".join(safety_report["reasons"])
+            progress["interruption"] = "resume_safety_rejection"
+            record.execution_result = progress
+            db.commit()
+            raise HTTPException(status_code=409, detail={"message": "Safety gate rejected resumed action", "safety_review": safety_report})
+        record.status = "running"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = None
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "steps_total": record.plan["steps"], "resulting_pose_revision": record.resulting_pose_revision,
+                "execution_result": record.execution_result, "safety_review": record.safety_review}
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/cancel")
+def cancel_body_action_plan(entity_id: str, plan_id: str):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may cancel body actions")
+        record = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action plan not found")
+        if record.status not in {"running", "paused"} or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="Only a running or paused owner-approved action can be cancelled")
+        record.status = "cancelled"
+        progress = dict(record.execution_result or {})
+        progress["interruption"] = "owner_cancelled"
+        record.execution_result = progress
+        db.commit()
+        return {"plan_id": plan_id, "status": record.status, "execution_step": record.execution_step,
+                "resulting_pose_revision": record.resulting_pose_revision, "execution_result": record.execution_result}
+
+
+@app.post("/api/v1/life/{entity_id}/observations", response_model=MemoryState)
+def record_observation(entity_id: str, observation: ObservationCreate):
+    """Persist a sourced observation as an episodic memory without treating it as verified truth."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        observed_at = observation.observed_at or utc_now()
+        record = MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="long_term",
+            content=observation.content,
+            importance=0.6,
+            confidence=observation.confidence,
+            source=f"observation:{observation.source}",
+            occurred_at=observed_at,
+            expires_at=None,
+            context={
+                "schema": "digital-life.observation.v1",
+                "modality": observation.modality,
+                "source": observation.source,
+                "uncertainty": observation.uncertainty,
+                "details": observation.details,
+                "evidence_status": "unverified_observation",
+            },
+            is_archived=False,
+            recall_count=0,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+@app.post("/api/v1/life/{entity_id}/memories", response_model=MemoryState)
+def create_memory(entity_id: str, memory: MemoryCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        values = memory.model_dump()
+        now = utc_now()
+        if values["memory_type"] == "episodic" and values["occurred_at"] is None:
+            values["occurred_at"] = now
+        if values["expires_at"] is None:
+            if values["memory_tier"] == "working":
+                values["expires_at"] = now + timedelta(hours=6)
+            elif values["memory_tier"] == "short_term":
+                values["expires_at"] = now + timedelta(days=30)
+        if values["expires_at"] and values["occurred_at"] and values["expires_at"] <= values["occurred_at"]:
+            raise HTTPException(status_code=422, detail="Memory expiry must be later than its occurrence time")
+        record = MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            **values,
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/memories", response_model=list[MemoryState])
+def list_memories(
+    entity_id: str,
+    memory_type: Literal["episodic", "semantic", "procedural", "autobiographical"] | None = None,
+    memory_tier: Literal["working", "short_term", "long_term"] | None = None,
+    query: str | None = Query(default=None, min_length=1, max_length=200),
+    include_archived: bool = False,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(MemoryRecord).where(MemoryRecord.entity_id == entity_id)
+        if memory_type:
+            statement = statement.where(MemoryRecord.memory_type == memory_type)
+        if memory_tier:
+            statement = statement.where(MemoryRecord.memory_tier == memory_tier)
+        if query:
+            statement = statement.where(MemoryRecord.content.contains(query, autoescape=True))
+        if not include_archived:
+            statement = statement.where(MemoryRecord.is_archived.is_(False))
+        now = datetime.now(timezone.utc)
+        statement = statement.where(
+            (MemoryRecord.expires_at.is_(None)) | (MemoryRecord.expires_at > now)
+        )
+        statement = statement.order_by(
+            MemoryRecord.importance.desc(),
+            MemoryRecord.created_at.desc(),
+        ).limit(limit)
+        records = db.scalars(statement).all()
+        return [MemoryState.model_validate(record) for record in records]
+
+
+@app.post("/api/v1/life/{entity_id}/memories/{memory_id}/recall", response_model=MemoryState)
+def recall_memory(entity_id: str, memory_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id,
+            MemoryRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        if record.is_archived:
+            raise HTTPException(status_code=409, detail="Archived memory cannot be recalled")
+        record.recall_count += 1
+        record.last_recalled_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+@app.post("/api/v1/life/{entity_id}/memories/{memory_id}/archive", response_model=MemoryState)
+def archive_memory(entity_id: str, memory_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(MemoryRecord).where(
+            MemoryRecord.memory_id == memory_id,
+            MemoryRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        record.is_archived = True
+        db.commit()
+        db.refresh(record)
+        return MemoryState.model_validate(record)
+
+
+
+_GOAL_DRIVE_WEIGHTS = {
+    "survival": {"safety_need": 0.45, "energy_need": 0.35, "comfort_need": 0.20},
+    "social": {"social_need": 0.80, "comfort_need": 0.20},
+    "exploration": {"curiosity_drive": 0.75, "competence_drive": 0.25},
+    "learning": {"curiosity_drive": 0.65, "competence_drive": 0.35},
+    "maintenance": {"energy_need": 0.60, "comfort_need": 0.40},
+    "user_directed": {"competence_drive": 0.60, "curiosity_drive": 0.40},
+}
+
+
+def _score_goal(goal: GoalRecord, drives: DriveStateRecord) -> dict:
+    weights = _GOAL_DRIVE_WEIGHTS.get(goal.category, _GOAL_DRIVE_WEIGHTS["user_directed"])
+    factors = {key: float(getattr(drives, key)) for key in weights}
+    alignment = sum(factors[key] * weight for key, weight in weights.items())
+    base_priority = float(goal.priority)
+    score = max(0.0, min(1.0, 0.35 * base_priority + 0.65 * alignment))
+    return {
+        "score": round(score, 6),
+        "drive_alignment": round(alignment, 6),
+        "base_priority": round(0.35 * base_priority, 6),
+        "factors": {key: round(value, 6) for key, value in factors.items()},
+        "rationale": (
+            f"{goal.category} goal: 35% user-set priority and 65% weighted drive alignment; "
+            f"drive revision {drives.revision}."
+        ),
+    }
+
+
+_GOAL_TRANSITIONS = {
+    "proposed": {"active", "paused", "completed", "abandoned"},
+    "active": {"paused", "completed", "abandoned"},
+    "paused": {"active", "completed", "abandoned"},
+    "completed": set(),
+    "abandoned": set(),
+}
+_PLANNING_ACTIONS = _ALLOWED_ACTIONS | {"THINK", "RECALL_MEMORY", "OBSERVE", "ASK_USER", "WAIT", "SPEAK"}
+
+
+@app.post("/api/v1/life/{entity_id}/goals", response_model=GoalState)
+def create_goal(entity_id: str, goal: GoalCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = GoalRecord(
+            goal_id=str(uuid4()),
+            entity_id=entity_id,
+            **goal.model_dump(),
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return GoalState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/goals", response_model=list[GoalState])
+def list_goals(
+    entity_id: str,
+    status: Literal["proposed", "active", "paused", "completed", "abandoned"] | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(GoalRecord).where(GoalRecord.entity_id == entity_id)
+        if status:
+            statement = statement.where(GoalRecord.status == status)
+        statement = statement.order_by(GoalRecord.priority.desc(), GoalRecord.created_at.desc()).limit(limit)
+        return [GoalState.model_validate(record) for record in db.scalars(statement).all()]
+
+
+@app.patch("/api/v1/life/{entity_id}/goals/{goal_id}", response_model=GoalState)
+def update_goal(entity_id: str, goal_id: str, update: GoalUpdate):
+    changes = update.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one goal field must be updated")
+    if any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Goal update fields cannot be null")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(GoalRecord).where(
+            GoalRecord.goal_id == goal_id,
+            GoalRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Goal not found")
+        if "status" in changes and changes["status"] != record.status:
+            if changes["status"] not in _GOAL_TRANSITIONS[record.status]:
+                raise HTTPException(status_code=409, detail="Invalid goal status transition")
+        if changes.get("status") == "completed":
+            changes["progress"] = 1.0
+        for key, value in changes.items():
+            setattr(record, key, value)
+        record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return GoalState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/goals/recommendations", response_model=list[GoalRecommendation])
+def recommend_goals(entity_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        drives = db.get(DriveStateRecord, entity_id)
+        if drives is None:
+            drives = DriveStateRecord(entity_id=entity_id)
+            db.add(drives)
+            db.commit()
+            db.refresh(drives)
+        goals = db.scalars(
+            select(GoalRecord)
+            .where(
+                GoalRecord.entity_id == entity_id,
+                GoalRecord.status.in_({"proposed", "active"}),
+            )
+        ).all()
+        ranked = []
+        for goal in goals:
+            scored = _score_goal(goal, drives)
+            ranked.append(GoalRecommendation(
+                goal=GoalState.model_validate(goal),
+                score=scored["score"],
+                drive_alignment=scored["drive_alignment"],
+                base_priority=scored["base_priority"],
+                drive_revision=drives.revision,
+                factors=scored["factors"],
+                rationale=scored["rationale"],
+            ))
+        ranked.sort(key=lambda item: (-item.score, -item.goal.priority, item.goal.goal_id))
+        return ranked[:limit]
+
+
+@app.post("/api/v1/life/{entity_id}/plans", response_model=PlanState)
+def create_plan(entity_id: str, plan: PlanCreate):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        if plan.goal_id is not None:
+            goal = db.scalar(select(GoalRecord).where(
+                GoalRecord.goal_id == plan.goal_id,
+                GoalRecord.entity_id == entity_id,
+            ))
+            if goal is None:
+                raise HTTPException(status_code=404, detail="Goal not found for this life entity")
+        invalid_actions = sorted({step.action.upper() for step in plan.steps} - _PLANNING_ACTIONS)
+        if invalid_actions:
+            raise HTTPException(status_code=422, detail=f"Unsupported planning actions: {', '.join(invalid_actions)}")
+        record = PlanRecord(
+            plan_id=str(uuid4()),
+            entity_id=entity_id,
+            goal_id=plan.goal_id,
+            title=plan.title,
+            rationale=plan.rationale,
+            confidence=plan.confidence,
+            status="draft",
+            approval_required=True,
+            steps=[
+                PlanStepRecord(
+                    step_id=str(uuid4()),
+                    ordinal=index,
+                    action=step.action.upper(),
+                    description=step.description,
+                    parameters=step.parameters,
+                    status="pending",
+                    requires_approval=True,
+                )
+                for index, step in enumerate(plan.steps)
+            ],
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return PlanState.model_validate(record)
+
+
+@app.get("/api/v1/life/{entity_id}/plans", response_model=list[PlanState])
+def list_plans(
+    entity_id: str,
+    status: Literal["draft", "awaiting_approval", "approved", "running", "completed", "failed", "cancelled"] | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(PlanRecord).options(selectinload(PlanRecord.steps)).where(
+            PlanRecord.entity_id == entity_id
+        )
+        if status:
+            statement = statement.where(PlanRecord.status == status)
+        statement = statement.order_by(PlanRecord.created_at.desc()).limit(limit)
+        return [PlanState.model_validate(record) for record in db.scalars(statement).all()]
+
+
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/review")
+def review_plan(entity_id: str, plan_id: str, payload: PlanReviewCreate):
+    """Record the owner's one-time plan decision; approval never starts execution."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review plans")
+        plan = db.scalar(
+            select(PlanRecord)
+            .options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        if plan.status != "draft" or plan.approval_required is not True:
+            raise HTTPException(status_code=409, detail="Only an unreviewed draft plan can be reviewed")
+        existing = db.scalar(select(PlanReviewRecord).where(PlanReviewRecord.plan_id == plan_id))
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A review already exists for this plan")
+
+        now = utc_now()
+        review = PlanReviewRecord(
+            review_id=str(uuid4()),
+            plan_id=plan_id,
+            entity_id=entity_id,
+            reviewer_id=reviewer_id,
+            decision=payload.decision,
+            note=payload.note.strip(),
+            created_at=now,
+        )
+        db.add(review)
+        if payload.decision == "approved":
+            plan.status = "approved"
+            plan.approval_required = False
+            for step in plan.steps:
+                step.requires_approval = False
+        else:
+            plan.status = "cancelled"
+            plan.approval_required = False
+            for step in plan.steps:
+                step.status = "skipped"
+        plan.updated_at = now
+        db.commit()
+        db.refresh(review)
+        return {
+            "review_id": review.review_id,
+            "plan_id": review.plan_id,
+            "entity_id": review.entity_id,
+            "reviewer_id": review.reviewer_id,
+            "decision": review.decision,
+            "note": review.note,
+            "created_at": review.created_at,
+            "plan_status": plan.status,
+            "approval_required": plan.approval_required,
+            "execution_started": False,
+            "side_effects_performed": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/plans/{plan_id}/execution-preflight")
+def plan_execution_preflight(entity_id: str, plan_id: str):
+    """Report whether a reviewed plan fits the current simulated MHR executor contract; never dispatches actions."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect execution readiness")
+        plan = db.scalar(
+            select(PlanRecord)
+            .options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        review = db.scalar(
+            select(PlanReviewRecord).where(
+                PlanReviewRecord.plan_id == plan_id,
+                PlanReviewRecord.entity_id == entity_id,
+            )
+        )
+
+        blockers: list[str] = []
+        if plan.status != "approved" or plan.approval_required:
+            blockers.append("plan_not_owner_approved")
+        if review is None or review.decision != "approved" or review.reviewer_id != reviewer_id:
+            blockers.append("owner_approval_audit_missing")
+        if life.status in {"PAUSED", "STOPPED"}:
+            blockers.append(f"life_state_{life.status.lower()}")
+        if life.execution_status in {"queued", "running", "paused"}:
+            blockers.append("another_execution_is_active")
+        if life.autonomy_enabled:
+            blockers.append("autonomy_must_remain_disabled")
+        if not plan.steps:
+            blockers.append("plan_has_no_steps")
+
+        step_results = []
+        for step in plan.steps:
+            step_blockers = []
+            if step.action not in _ALLOWED_ACTIONS:
+                step_blockers.append("action_not_supported_by_mhr_runtime")
+            if step.parameters:
+                step_blockers.append("action_parameters_not_supported_by_current_runtime")
+            if step.requires_approval:
+                step_blockers.append("step_approval_required")
+            if step.status != "pending":
+                step_blockers.append("step_not_pending")
+            step_results.append({
+                "step_id": step.step_id,
+                "ordinal": step.ordinal,
+                "action": step.action,
+                "ready": not step_blockers,
+                "blockers": step_blockers,
+            })
+            blockers.extend(f"step_{step.ordinal}:{reason}" for reason in step_blockers)
+
+        return {
+            "entity_id": entity_id,
+            "plan_id": plan_id,
+            "plan_status": plan.status,
+            "ready": not blockers,
+            "execution_started": False,
+            "side_effects_performed": False,
+            "autonomy_enabled": life.autonomy_enabled,
+            "blockers": blockers,
+            "steps": step_results,
+            "executor_contract": "simulated_mhr_actions_v1",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/execute")
+def start_plan_execution(entity_id: str, plan_id: str):
+    """Explicit owner action starts one approved plan in the simulated MHR runtime."""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may execute this plan")
+        plan = db.scalar(
+            select(PlanRecord).options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        if plan is None:
+            raise HTTPException(status_code=404, detail="Plan not found")
+        review = db.scalar(select(PlanReviewRecord).where(
+            PlanReviewRecord.plan_id == plan_id,
+            PlanReviewRecord.entity_id == entity_id,
+        ))
+        if plan.status != "approved" or plan.approval_required or review is None or review.decision != "approved" or review.reviewer_id != owner_id:
+            raise HTTPException(status_code=409, detail="A valid owner approval is required")
+        if db.scalar(select(PlanExecutionRecord).where(PlanExecutionRecord.plan_id == plan_id)) is not None:
+            raise HTTPException(status_code=409, detail="This plan already has an execution record")
+        if life.status in {"PAUSED", "STOPPED"}:
+            raise HTTPException(status_code=409, detail="Life is paused or stopped")
+        if life.execution_status in {"queued", "running", "paused"}:
+            raise HTTPException(status_code=409, detail="Another execution is active")
+        if life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Autonomy must remain disabled")
+        steps = sorted(plan.steps, key=lambda item: item.ordinal)
+        if not steps:
+            raise HTTPException(status_code=409, detail="Plan has no steps")
+        for step in steps:
+            if step.action not in _ALLOWED_ACTIONS or step.parameters or step.requires_approval or step.status != "pending":
+                raise HTTPException(status_code=409, detail=f"Step {step.ordinal} no longer matches the simulated MHR executor contract")
+
+        now = utc_now()
+        execution_id = str(uuid4())
+        first = steps[0]
+        execution = PlanExecutionRecord(
+            execution_id=execution_id,
+            plan_id=plan_id,
+            entity_id=entity_id,
+            started_by=owner_id,
+            status="running",
+            current_step_id=first.step_id,
+            revision=1,
+            started_at=now,
+        )
+        plan.status = "running"
+        first.status = "running"
+        first.revision += 1
+        life.execution_id = execution_id
+        life.execution_status = "running"
+        life.execution_revision = 0
+        life.last_action = first.action
+        life.status = "ACTING"
+        life.revision += 1
+        life.updated_at = now
+        db.add(execution)
+        db.add(ExecutionEvent(entity_id=entity_id, execution_id=execution_id, revision=0, status="running", detail=f"plan:{plan_id};step:{first.step_id}"))
+        db.commit()
+        return {
+            "execution_id": execution_id,
+            "plan_id": plan_id,
+            "entity_id": entity_id,
+            "status": execution.status,
+            "revision": execution.revision,
+            "current_step": {
+                "step_id": first.step_id,
+                "ordinal": first.ordinal,
+                "action": first.action,
+                "parameters": first.parameters,
+                "description": first.description,
+            },
+            "execution_started": True,
+            "action_dispatched": False,
+            "dispatch_mode": "owner_authorized_simulated_mhr",
+            "autonomy_enabled": False,
+            "side_effects_performed": False,
+            "result_trust": "client_reported_not_independently_verified",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result")
+def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, payload: PlanStepResultCreate):
+    """Accept one owner-scoped result and either advance exactly one step or terminate the plan."""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may report plan execution results")
+        plan = db.scalar(
+            select(PlanRecord).options(selectinload(PlanRecord.steps))
+            .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
+            .with_for_update()
+        )
+        execution = db.scalar(
+            select(PlanExecutionRecord).where(
+                PlanExecutionRecord.execution_id == execution_id,
+                PlanExecutionRecord.plan_id == plan_id,
+                PlanExecutionRecord.entity_id == entity_id,
+            ).with_for_update()
+        )
+        if plan is None or execution is None:
+            raise HTTPException(status_code=404, detail="Plan execution not found")
+        if execution.status != "running" or plan.status != "running":
+            raise HTTPException(status_code=409, detail="Plan execution is not active")
+        if payload.revision != execution.revision:
+            raise HTTPException(status_code=409, detail="Execution result revision is stale or out of sequence")
+        current = next((step for step in plan.steps if step.step_id == execution.current_step_id), None)
+        if current is None or current.status != "running":
+            raise HTTPException(status_code=409, detail="Current plan step is inconsistent")
+        if life.status in {"PAUSED", "STOPPED"}:
+            raise HTTPException(status_code=409, detail="Life is paused or stopped; no further step may be reported")
+
+        now = utc_now()
+        current.revision += 1
+        current.status = payload.status
+        detail = payload.detail.strip() or f"Client reported {payload.status}; outcome is not independently verified."
+        current.result_detail = detail
+        if payload.status == "completed":
+            next_step = next((step for step in sorted(plan.steps, key=lambda item: item.ordinal) if step.status == "pending"), None)
+            if next_step is not None:
+                if next_step.action not in _ALLOWED_ACTIONS or next_step.parameters or next_step.requires_approval:
+                    current.status = "failed"
+                    execution.status = "failed"
+                    plan.status = "failed"
+                    execution.current_step_id = None
+                    execution.finished_at = now
+                    for step in plan.steps:
+                        if step.status == "pending":
+                            step.status = "skipped"
+                    terminal_status = "failed"
+                    detail = "Next step no longer matches the simulated MHR executor contract."
+                else:
+                    next_step.status = "running"
+                    next_step.revision += 1
+                    execution.current_step_id = next_step.step_id
+                    execution.revision += 1
+                    life.last_action = next_step.action
+                    life.execution_status = "running"
+                    life.execution_revision += 1
+                    life.status = "ACTING"
+                    life.revision += 1
+                    life.updated_at = now
+                    db.add(ExecutionEvent(
+                        entity_id=entity_id, execution_id=execution_id,
+                        revision=life.execution_revision, status="running",
+                        detail=f"plan:{plan_id};step:{next_step.step_id}",
+                    ))
+                    db.commit()
+                    return {
+                        "execution_id": execution_id,
+                        "plan_id": plan_id,
+                        "status": execution.status,
+                        "revision": execution.revision,
+                        "completed_step_id": current.step_id,
+                        "next_step": {
+                            "step_id": next_step.step_id,
+                            "ordinal": next_step.ordinal,
+                            "action": next_step.action,
+                            "parameters": next_step.parameters,
+                            "description": next_step.description,
+                        },
+                        "execution_started": True,
+                        "action_dispatched": False,
+                        "result_trust": "client_reported_not_independently_verified",
+                    }
+            else:
+                execution.status = "completed"
+                execution.current_step_id = None
+                execution.finished_at = now
+                plan.status = "completed"
+                terminal_status = "completed"
+        else:
+            execution.status = payload.status
+            execution.current_step_id = None
+            execution.finished_at = now
+            plan.status = "failed" if payload.status == "failed" else "cancelled"
+            for step in plan.steps:
+                if step.status == "pending":
+                    step.status = "skipped"
+            terminal_status = payload.status
+
+        execution.revision += 1
+        life.execution_status = terminal_status
+        life.execution_revision += 1
+        life.status = "IDLE" if life.status != "STOPPED" else "STOPPED"
+        life.revision += 1
+        life.updated_at = now
+        db.add(ExecutionEvent(
+            entity_id=entity_id, execution_id=execution_id,
+            revision=life.execution_revision, status=terminal_status,
+            detail=f"plan:{plan_id};step:{current.step_id};{detail}",
+        ))
+        db.add(MemoryRecord(
+            memory_id=str(uuid4()),
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="short_term",
+            content=f"Plan {plan.title} {terminal_status}; last step {current.action} was client-reported as {payload.status}.",
+            importance=0.55 if terminal_status == "failed" else 0.35,
+            confidence=0.6,
+            source="plan_execution",
+            occurred_at=now,
+            expires_at=now + timedelta(days=30),
+            context={
+                "plan_id": plan_id,
+                "execution_id": execution_id,
+                "step_id": current.step_id,
+                "action": current.action,
+                "reported_status": payload.status,
+                "result_trust": "client_reported_not_independently_verified",
+                "detail": detail,
+            },
+        ))
+        db.commit()
+        return {
+            "execution_id": execution_id,
+            "plan_id": plan_id,
+            "status": execution.status,
+            "revision": execution.revision,
+            "completed_step_id": current.step_id if terminal_status == "completed" else None,
+            "next_step": None,
+            "execution_started": True,
+            "side_effects_performed": False,
+            "result_trust": "client_reported_not_independently_verified",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/cycles")
+async def run_cognition_cycle(entity_id: str, payload: CognitionCycleCreate):
+    """Run a proposal-only cognition cycle for the authenticated life owner."""
+    try:
+        model_by_role = json.loads(os.getenv("AI_AGENT_MODELS_JSON", "{}"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=503, detail="AI_AGENT_MODELS_JSON must be valid JSON") from exc
+    required_roles = {"perception", "memory", "planner", "safety", "reflection"}
+    if not isinstance(model_by_role, dict) or not required_roles.issubset(model_by_role) or any(
+        not isinstance(model_by_role[role], str) or not model_by_role[role]
+        for role in required_roles
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail="All five AI agent models must be configured in AI_AGENT_MODELS_JSON",
+        )
+
+    try:
+        router = build_router_from_environment()
+        service = CognitionService(router, model_by_role=model_by_role)
+        with SessionLocal() as db:
+            _get_life(db, entity_id)
+            result = await service.run_cycle(
+                db,
+                entity_id=entity_id,
+                objective=payload.objective,
+                observations=payload.observations,
+                outcome=payload.outcome,
+            )
+            return result.model_dump(mode="json")
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="Cognition provider failed; inspect the persisted cycle audit",
+        ) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/cognition/cycles/{cycle_id}")
+def get_cognition_cycle(entity_id: str, cycle_id: str):
+    """Read a cognition audit, scoped to the authenticated life owner."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        audit = read_cycle_audit(db, entity_id=entity_id, cycle_id=cycle_id)
+        if audit is None:
+            raise HTTPException(status_code=404, detail="Cognition cycle not found")
+        return audit
+
+
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/plan", response_model=PlanState)
+def create_plan_from_cognition_proposal(entity_id: str, proposal_id: str):
+    """Convert jointly owner-approved planner and safety proposals into a draft only."""
+    with SessionLocal() as db:
+        _get_life(db, entity_id, lock=True)
+        planner = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.proposal_id == proposal_id,
+                AgentProposalRecord.entity_id == entity_id,
+                AgentProposalRecord.role == "planner",
+            )
+            .with_for_update()
+        )
+        if planner is None:
+            raise HTTPException(status_code=404, detail="Planner proposal not found")
+        if planner.status != "completed" or planner.proposal is None:
+            raise HTTPException(status_code=409, detail="Planner proposal is not complete")
+        if planner.review_status != "approved":
+            raise HTTPException(status_code=409, detail="Planner proposal requires owner approval")
+
+        cycle = db.get(AgentCycleRecord, planner.cycle_id)
+        deterministic_review = (
+            cycle.context_snapshot.get("deterministic_safety_review")
+            if cycle is not None and isinstance(cycle.context_snapshot, dict)
+            else None
+        )
+        if (
+            not isinstance(deterministic_review, dict)
+            or deterministic_review.get("schema") != "digital-life.cognition-action-safety.v1"
+            or deterministic_review.get("decision") != "cleared_for_owner_review"
+            or deterministic_review.get("plan_creation_authorized") is not True
+            or deterministic_review.get("execution_authorized") is not False
+            or deterministic_review.get("proposal_sha256") != cognition_proposal_sha256(planner.proposal)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="A passing deterministic cognition safety review is required before draft-plan creation",
+            )
+
+        safety = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.cycle_id == planner.cycle_id,
+                AgentProposalRecord.entity_id == entity_id,
+                AgentProposalRecord.role == "safety",
+                AgentProposalRecord.status == "completed",
+            )
+            .with_for_update()
+        )
+        if safety is None or safety.review_status != "approved":
+            raise HTTPException(status_code=409, detail="The safety proposal must also be approved by the owner")
+
+        existing = db.scalar(
+            select(PlanRecord).where(PlanRecord.source_proposal_id == proposal_id)
+        )
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A plan already exists for this cognition proposal")
+
+        try:
+            proposal = AgentProposal.model_validate(planner.proposal)
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail="Stored planner proposal is invalid") from exc
+        if proposal.role != "planner" or proposal.requires_human_review is not True or proposal.side_effects_allowed is not False:
+            raise HTTPException(status_code=422, detail="Planner proposal does not satisfy the safe proposal contract")
+        if not proposal.plan_steps:
+            raise HTTPException(status_code=422, detail="Planner proposal contains no plan steps")
+
+        invalid_actions = sorted(
+            {step.action.upper() for step in proposal.plan_steps} - _PLANNING_ACTIONS
+        )
+        if invalid_actions:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported planning actions: {', '.join(invalid_actions)}",
+            )
+
+        record = PlanRecord(
+            plan_id=str(uuid4()),
+            entity_id=entity_id,
+            goal_id=None,
+            source_proposal_id=proposal_id,
+            title=proposal.summary[:200],
+            rationale=f"Derived from owner-approved cognition proposal {proposal_id}. {proposal.summary}",
+            confidence=proposal.confidence,
+            status="draft",
+            approval_required=True,
+            steps=[
+                PlanStepRecord(
+                    step_id=str(uuid4()),
+                    ordinal=index,
+                    action=step.action.upper(),
+                    description=step.description,
+                    parameters=step.parameters,
+                    status="pending",
+                    requires_approval=True,
+                )
+                for index, step in enumerate(proposal.plan_steps)
+            ],
+        )
+        db.add(record)
+        db.commit()
+        db.refresh(record)
+        return PlanState.model_validate(record)
+
+
+@app.post("/api/v1/life/{entity_id}/cognition/proposals/{proposal_id}/review")
+def review_cognition_proposal(entity_id: str, proposal_id: str, payload: CognitionProposalReviewCreate):
+    """Record one immutable owner decision; approval never executes a proposal."""
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != reviewer_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review proposals")
+        proposal = db.scalar(
+            select(AgentProposalRecord)
+            .where(
+                AgentProposalRecord.proposal_id == proposal_id,
+                AgentProposalRecord.entity_id == entity_id,
+            )
+            .with_for_update()
+        )
+        if proposal is None:
+            raise HTTPException(status_code=404, detail="Cognition proposal not found")
+        if proposal.status != "completed" or proposal.proposal is None:
+            raise HTTPException(status_code=409, detail="Only completed proposals can be reviewed")
+        if proposal.review_status != "pending":
+            raise HTTPException(status_code=409, detail="Cognition proposal has already been reviewed")
+        existing = db.scalar(
+            select(AgentProposalReviewRecord).where(AgentProposalReviewRecord.proposal_id == proposal_id)
+        )
+        if existing is not None:
+            raise HTTPException(status_code=409, detail="A review already exists for this proposal")
+
+        now = utc_now()
+        review = AgentProposalReviewRecord(
+            review_id=str(uuid4()),
+            proposal_id=proposal_id,
+            entity_id=entity_id,
+            reviewer_id=reviewer_id,
+            decision=payload.decision,
+            note=payload.note.strip(),
+            created_at=now,
+        )
+        db.add(review)
+        proposal.review_status = payload.decision
+        proposal.reviewed_by = reviewer_id
+        proposal.review_note = payload.note.strip()
+        proposal.reviewed_at = now
+        db.commit()
+        db.refresh(review)
+        return {
+            "review_id": review.review_id,
+            "proposal_id": review.proposal_id,
+            "entity_id": review.entity_id,
+            "reviewer_id": review.reviewer_id,
+            "decision": review.decision,
+            "note": review.note,
+            "created_at": review.created_at,
+            "side_effects_performed": False,
+            "plan_created": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/drives", response_model=DriveState)
+def get_drives(entity_id: str):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        state = db.get(DriveStateRecord, entity_id)
+        if state is None:
+            state = DriveStateRecord(entity_id=entity_id)
+            db.add(state)
+            db.commit()
+            db.refresh(state)
+        return DriveState.model_validate(state)
+
+
+@app.patch("/api/v1/life/{entity_id}/drives", response_model=DriveState)
+def update_drives(entity_id: str, update: DriveUpdate):
+    changes = update.model_dump(exclude={"reason", "source"}, exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=422, detail="At least one drive value must be updated")
+    if any(value is None for value in changes.values()):
+        raise HTTPException(status_code=422, detail="Drive values cannot be null")
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        state = db.scalar(select(DriveStateRecord).where(
+            DriveStateRecord.entity_id == entity_id
+        ).with_for_update())
+        if state is None:
+            state = DriveStateRecord(entity_id=entity_id)
+            db.add(state)
+            db.flush()
+        for key, value in changes.items():
+            setattr(state, key, value)
+        state.revision += 1
+        state.updated_at = utc_now()
+        snapshot = {
+            "energy_need": state.energy_need,
+            "social_need": state.social_need,
+            "safety_need": state.safety_need,
+            "comfort_need": state.comfort_need,
+            "curiosity_drive": state.curiosity_drive,
+            "competence_drive": state.competence_drive,
+        }
+        db.add(DriveEventRecord(
+            event_id=str(uuid4()),
+            entity_id=entity_id,
+            revision=state.revision,
+            reason=update.reason,
+            source=update.source,
+            changes=changes,
+            snapshot=snapshot,
+        ))
+        db.commit()
+        db.refresh(state)
+        return DriveState.model_validate(state)
+
+
+@app.get("/api/v1/life/{entity_id}/drives/events", response_model=list[DriveEventState])
+def list_drive_events(
+    entity_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+):
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        statement = select(DriveEventRecord).where(
+            DriveEventRecord.entity_id == entity_id
+        ).order_by(DriveEventRecord.revision.desc()).limit(limit)
+        return [DriveEventState.model_validate(event) for event in db.scalars(statement).all()]

@@ -1,0 +1,44 @@
+# Node
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Runtime / local data
+data/
+*.sqlite3
+*.db
+logs/
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test / build artifacts
+playwright-report/
+test-results/
+.pyright/
+.mypy_cache/
+
+# Licensed MHR model assets are supplied locally and never committed.
+runtime-assets/

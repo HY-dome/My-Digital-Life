@@ -1,0 +1,6 @@
+fastapi==0.168.5
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+numpy==2.2.2
+torch==2.13.0
+mhr==1.2.2
