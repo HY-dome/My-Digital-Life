@@ -1183,6 +1183,34 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
         for actual, wanted in zip(result["spatial_acceleration_6"], expected):
             self.assertAlmostEqual(actual, wanted, places=10)
 
+        # Independent trajectory-level check: d/dt(J(q(t))*qdot(t)).
+        trajectory_step = 2e-5
+        def spatial_velocity_at(time):
+            q_at = {
+                name: q[name] + time * qdot[name] + 0.5 * time * time * qddot[name]
+                for name in q
+            }
+            qdot_at = {
+                name: qdot[name] + time * qddot[name] for name in qdot
+            }
+            evaluated_at = evaluate_spatial_transform_axes(axes, q_at)
+            jacobian_at = compute_opensim_custom_joint_velocity_jacobian(
+                evaluated_at, coordinates
+            )["spatial_velocity_jacobian_6xn"]
+            return [
+                sum(jacobian_at[row][column] * [qdot_at["q0"], qdot_at["q1"]][column]
+                    for column in range(2))
+                for row in range(6)
+            ]
+        velocity_plus = spatial_velocity_at(trajectory_step)
+        velocity_minus = spatial_velocity_at(-trajectory_step)
+        acceleration_fd = [
+            (velocity_plus[row] - velocity_minus[row]) / (2.0 * trajectory_step)
+            for row in range(6)
+        ]
+        for actual, wanted in zip(result["spatial_acceleration_6"], acceleration_fd):
+            self.assertAlmostEqual(actual, wanted, places=5)
+
     def test_custom_joint_acceleration_kinematics_rejects_missing_or_invalid_inputs(self):
         names = ["rotation1", "rotation2", "rotation3",
                  "translation1", "translation2", "translation3"]
