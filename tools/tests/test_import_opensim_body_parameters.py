@@ -39,6 +39,48 @@ def write_model(xml: str, directory: str) -> Path:
     return path
 
 
+def finite_difference_spatial_jacobian(joint_type, coordinates, values, properties=None, epsilon=1e-6):
+    """以 Xdot*X^-1 的空间速度定义，对位置变换做中心差分。"""
+    base = compose_opensim_native_joint_motion(
+        joint_type, coordinates, values, properties
+    )["homogeneous_matrix_4x4"]
+    columns = []
+    for coordinate in coordinates:
+        name = coordinate["name"]
+        plus_values = dict(values)
+        minus_values = dict(values)
+        plus_values[name] += epsilon
+        minus_values[name] -= epsilon
+        plus = compose_opensim_native_joint_motion(
+            joint_type, coordinates, plus_values, properties
+        )["homogeneous_matrix_4x4"]
+        minus = compose_opensim_native_joint_motion(
+            joint_type, coordinates, minus_values, properties
+        )["homogeneous_matrix_4x4"]
+        rotation_dot = [
+            [(plus[i][j] - minus[i][j]) / (2.0 * epsilon) for j in range(3)]
+            for i in range(3)
+        ]
+        rotation = [row[:3] for row in base[:3]]
+        spatial_skew = [
+            [sum(rotation_dot[i][k] * rotation[j][k] for k in range(3))
+             for j in range(3)]
+            for i in range(3)
+        ]
+        angular = [
+            0.5 * (spatial_skew[2][1] - spatial_skew[1][2]),
+            0.5 * (spatial_skew[0][2] - spatial_skew[2][0]),
+            0.5 * (spatial_skew[1][0] - spatial_skew[0][1]),
+        ]
+        linear = [
+            (plus[i][3] - minus[i][3]) / (2.0 * epsilon)
+            for i in range(3)
+        ]
+        columns.append([*angular, *linear])
+    return [[columns[column][row] for column in range(len(columns))]
+            for row in range(6)]
+
+
 class OpenSimBodyParameterImportTests(unittest.TestCase):
     def test_imports_opensim_body_mass_com_and_inertia_components(self):
         xml = """<OpenSimDocument><Model><BodySet><objects>
@@ -285,6 +327,56 @@ class OpenSimBodyParameterImportTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "尚未实现"):
             compose_opensim_native_joint_motion("ScotchYokeJoint", [], {})
+
+    def test_native_joint_spatial_velocity_jacobians_match_finite_differences(self):
+        cases = [
+            ("PinJoint", ["rotational"], [0.37], None),
+            ("SliderJoint", ["translational"], [0.23], None),
+            ("PlanarJoint", ["rotational", "translational", "translational"],
+             [0.37, 0.23, -0.14], None),
+            ("UniversalJoint", ["rotational", "rotational"],
+             [0.31, -0.47], None),
+            ("GimbalJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22], None),
+            ("BallJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22], None),
+            ("FreeJoint", ["rotational"] * 3 + ["translational"] * 3,
+             [0.31, -0.47, 0.22, 0.11, -0.08, 0.16], None),
+            ("EllipsoidJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22],
+             {"radii_x_y_z": [0.21, 0.34, 0.42], "mirror_axis": None}),
+            ("EllipsoidJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22],
+             {"radii_x_y_z": [0.21, 0.34, 0.42], "mirror_axis": "x"}),
+            ("EllipsoidJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22],
+             {"radii_x_y_z": [0.21, 0.34, 0.42], "mirror_axis": "y"}),
+            ("EllipsoidJoint", ["rotational"] * 3,
+             [0.31, -0.47, 0.22],
+             {"radii_x_y_z": [0.21, 0.34, 0.42], "mirror_axis": "z"}),
+        ]
+        for joint_type, motion_types, values_list, properties in cases:
+            with self.subTest(joint_type=joint_type, properties=properties):
+                names = [f"q{index}" for index in range(len(motion_types))]
+                coordinates = [
+                    {"name": name, "motion_type_effective": motion}
+                    for name, motion in zip(names, motion_types)
+                ]
+                values = dict(zip(names, values_list))
+                analytic = compute_opensim_native_joint_velocity_jacobian(
+                    joint_type, coordinates, values, properties
+                )["spatial_velocity_jacobian_6xn"]
+                numeric = finite_difference_spatial_jacobian(
+                    joint_type, coordinates, values, properties
+                )
+                for row in range(6):
+                    for column in range(len(coordinates)):
+                        self.assertAlmostEqual(
+                            analytic[row][column], numeric[row][column],
+                            delta=2e-6,
+                            msg=f"{joint_type} J[{row},{column}] analytic="
+                                f"{analytic[row][column]} numeric={numeric[row][column]}",
+                        )
 
     def test_native_ellipsoid_joint_matches_simbody_surface_kinematics(self):
         coordinates = [
