@@ -31,6 +31,27 @@ describe("sandbox whole-body posture stability",()=>{
     expect(result.stability).toBe("insufficient_support_geometry");
     expect(result.stability_margin_m).toBeNull();
   });
+  it("projects COM and the support polygon consistently on an inclined ground plane",()=>{
+    const normal={x:0,y:Math.SQRT1_2,z:Math.SQRT1_2};
+    const u={x:0,y:Math.SQRT1_2,z:-Math.SQRT1_2};
+    const v={x:-1,y:0,z:0};
+    const point=(a:number,b:number)=>({x:u.x*a+v.x*b,y:u.y*a+v.y*b,z:u.z*a+v.z*b});
+    const result=evaluateHumanPostureStability({...base,ground_normal_world:normal,
+      support_points:[{contact_id:"a",point_world_m:point(-0.2,-0.4)},{contact_id:"b",point_world_m:point(0.2,-0.4)},
+        {contact_id:"c",point_world_m:point(0.2,0.4)},{contact_id:"d",point_world_m:point(-0.2,0.4)}]});
+    expect(result.stability).toBe("inside_support_polygon");
+    expect(result.projected_center_of_mass_world_m.y+result.projected_center_of_mass_world_m.z).toBeCloseTo(0,10);
+    expect(result.support_polygon_world_m.every(p=>Math.abs(p.y+p.z)<1e-10)).toBe(true);
+  });
+  it("treats near-collinear support contacts as insufficient geometry",()=>{
+    const result=evaluateHumanPostureStability({...base,support_points:[
+      {contact_id:"left",point_world_m:{x:-0.4,y:0,z:0}},
+      {contact_id:"middle",point_world_m:{x:0,y:0,z:1e-12}},
+      {contact_id:"right",point_world_m:{x:0.4,y:0,z:0}}
+    ]});
+    expect(result.stability).toBe("insufficient_support_geometry");
+    expect(result.stability_margin_m).toBeNull();
+  });
   it("rejects missing mass frames, invalid mass and gravity parallel to the ground",()=>{
     expect(()=>evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],segment_id:"missing"}]})).toThrow(/未知骨骼段/);
     expect(()=>evaluateHumanPostureStability({...base,mass_properties:[{...masses[0],mass_kg:0}]})).toThrow(/质量必须/);
