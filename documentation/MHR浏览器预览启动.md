@@ -24,7 +24,7 @@
 在 PowerShell 中执行：
 
 ```powershell
-Set-Location C:\Users\32288\mdl\My-Digital-Life
+Set-Location $HOME\mdl\My-Digital-Life
 $env:MHR_MODEL_DIR = Join-Path (Get-Location) "runtime-assets\mhr\assets"
 $env:MHR_MAX_VERTEX_COUNT = "1000000"
 Set-Location .\services\mhr-runtime
@@ -36,7 +36,7 @@ Set-Location .\services\mhr-runtime
 ## 第二个终端：启动 Web 开发服务器
 
 ```powershell
-Set-Location C:\Users\32288\mdl\My-Digital-Life\apps\web
+Set-Location $HOME\mdl\My-Digital-Life\apps\web
 npm install
 npm run dev
 ```
@@ -56,7 +56,7 @@ Vite 开发代理会把浏览器的 `/mhr/` 请求转发到本机的 `127.0.0.1:
 - **模型服务连接失败：** 检查第一个终端是否仍在运行，并访问 `http://127.0.0.1:8892/health`。
 - **服务提示缺少资产：** 检查 `MHR_MODEL_DIR` 是否指向 `runtime-assets\mhr\assets`，并确认其中有 `rig.npz`、`lod1.npz`、`LICENSE.txt`。
 - **页面空白或开发服务器端口变化：** 使用 Vite 终端实际输出的地址；若 5173 已被占用，Vite 可能自动改用下一个端口。
-- **Windows 路径错误：** 保持仓库位于较短路径，例如 `C:\Users\32288\mdl\My-Digital-Life`，避免重新触发 PyTorch 深层依赖路径限制。
+- **Windows 路径错误：** 保持仓库位于较短路径，例如 `$HOME\mdl\My-Digital-Life`，避免重新触发 PyTorch 深层依赖路径限制。
 
 ## 安全与发布边界
 
