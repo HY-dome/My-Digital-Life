@@ -167,6 +167,43 @@ def optional_text(element: ET.Element, name: str) -> str | None:
     return value or None
 
 
+def parse_coordinate_scalar(raw: str | None, field: str) -> tuple[float | None, str | None]:
+    if raw is None:
+        return None, None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None, f"{field} 不是数值"
+    if not math.isfinite(value):
+        return None, f"{field} 不是有限数值"
+    return value, None
+
+
+def parse_coordinate_range(raw: str | None) -> tuple[list[float] | None, str | None]:
+    if raw is None:
+        return None, None
+    try:
+        values = [float(token) for token in raw.split()]
+    except ValueError:
+        return None, "range 包含非数值"
+    if len(values) != 2 or not all(math.isfinite(value) for value in values):
+        return None, "range 必须包含两个有限数值"
+    if values[0] > values[1]:
+        return None, "range 下限大于上限"
+    return values, None
+
+
+def parse_coordinate_boolean(raw: str | None, field: str) -> tuple[bool | None, str | None]:
+    if raw is None:
+        return None, None
+    normalized = raw.strip().lower()
+    if normalized in ("true", "1"):
+        return True, None
+    if normalized in ("false", "0"):
+        return False, None
+    return None, f"{field} 必须是 true/false 或 1/0"
+
+
 def parse_function_definition(function_node: ET.Element | None) -> dict[str, Any] | None:
     """Parse a deliberately small, explicit subset of OpenSim scalar functions."""
     if function_node is None:
@@ -337,6 +374,25 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                 "meter" if motion_type == "translational" else
                 "unresolved_invalid_motion_type"
             )
+            default_value_raw = optional_text(coordinate, "default_value")
+            default_speed_raw = optional_text(coordinate, "default_speed_value")
+            range_raw = optional_text(coordinate, "range")
+            clamped_raw = optional_text(coordinate, "clamped")
+            locked_raw = optional_text(coordinate, "locked")
+            default_value, default_value_error = parse_coordinate_scalar(default_value_raw, "default_value")
+            default_speed, default_speed_error = parse_coordinate_scalar(default_speed_raw, "default_speed_value")
+            coordinate_range, range_error = parse_coordinate_range(range_raw)
+            clamped, clamped_error = parse_coordinate_boolean(clamped_raw, "clamped")
+            locked, locked_error = parse_coordinate_boolean(locked_raw, "locked")
+            coordinate_issues = [
+                issue for issue in (
+                    default_value_error, default_speed_error, range_error,
+                    clamped_error, locked_error,
+                ) if issue
+            ]
+            if (default_value is not None and coordinate_range is not None
+                    and not coordinate_range[0] <= default_value <= coordinate_range[1]):
+                coordinate_issues.append("default_value 超出显式 range")
             coordinates.append({
                 "name": coordinate.attrib.get("name"),
                 "motion_type_raw": motion_type_raw,
@@ -347,16 +403,22 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
                     "radian_per_second" if motion_type == "rotational" else
                     "meter_per_second" if motion_type == "translational" else None
                 ),
-                "default_value_raw": optional_text(coordinate, "default_value"),
-                "default_speed_value_raw": optional_text(coordinate, "default_speed_value"),
-                "range_raw": optional_text(coordinate, "range"),
+                "default_value_raw": default_value_raw,
+                "default_value": default_value,
+                "default_speed_value_raw": default_speed_raw,
+                "default_speed_value": default_speed,
+                "range_raw": range_raw,
+                "range": coordinate_range,
+                "clamped_raw": clamped_raw,
+                "clamped": clamped,
+                "locked_raw": locked_raw,
+                "locked": locked,
+                "validation_issues": coordinate_issues,
                 "prescribed_function_xml": (
                     ET.tostring(list(direct_child(coordinate, "prescribed_function"))[0], encoding="unicode")
                     if direct_child(coordinate, "prescribed_function") is not None
                     and len(direct_child(coordinate, "prescribed_function")) > 0 else None
                 ),
-                "clamped_raw": optional_text(coordinate, "clamped"),
-                "locked_raw": optional_text(coordinate, "locked"),
                 "unit_status": unit_status,
             })
 
@@ -384,6 +446,10 @@ def parse_opensim_structure(model_path: Path) -> dict[str, Any]:
     for joint in joints:
         for coordinate in joint["coordinates"]:
             coordinate_name = coordinate.get("name")
+            for detail in coordinate.get("validation_issues", []):
+                issues.append({"severity": "error", "code": "coordinate_value_invalid",
+                               "joint": joint["name"],
+                               "detail": f"Coordinate {coordinate_name or '<unnamed>'}: {detail}"})
             if not coordinate_name:
                 issues.append({"severity": "error", "code": "coordinate_name_missing",
                                "joint": joint["name"], "detail": "Coordinate 缺少 name"})
