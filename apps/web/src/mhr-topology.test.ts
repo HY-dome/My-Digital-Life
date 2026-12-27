@@ -113,4 +113,18 @@ describe("updateMhrGeometryAfterTopologyCheck", () => {
     expect(Array.from(geometry.getAttribute("position").array)).toEqual(before);
     geometry.dispose();
   });
+
+  it("calls the default fetch implementation with the global receiver", async () => {
+    const nativeFetch = vi.fn(function (this: typeof globalThis) {
+      expect(this).toBe(globalThis);
+      return Promise.resolve(new Response(JSON.stringify(topology()), { status: 200 }));
+    });
+    vi.stubGlobal("fetch", nativeFetch);
+    try {
+      await new MhrTopologyClient().load();
+      expect(nativeFetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
