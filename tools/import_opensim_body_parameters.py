@@ -697,6 +697,26 @@ def build_opensim_joint_body_transforms(
         raise ValueError("OpenSim 结构缺少 Body 或 Joint 数据")
     if graph.get("status") != "passed":
         raise ValueError("OpenSim Body 关节图未完全通过审计")
+    declared_coordinates: dict[str, dict[str, Any]] = {}
+    duplicate_coordinates: set[str] = set()
+    for joint in joints:
+        for coordinate in joint.get("coordinates", []):
+            coordinate_name = coordinate.get("name")
+            if not coordinate_name:
+                raise ValueError(f"Joint {joint.get('name')} 存在未命名 Coordinate")
+            if coordinate_name in declared_coordinates:
+                duplicate_coordinates.add(coordinate_name)
+            declared_coordinates[coordinate_name] = coordinate
+    if duplicate_coordinates:
+        raise ValueError(f"Coordinate 名称重复，无法安全绑定状态：{sorted(duplicate_coordinates)}")
+    unknown_values = set(coordinate_values) - set(declared_coordinates)
+    if unknown_values:
+        raise ValueError(f"输入包含模型未声明的 Coordinate：{sorted(unknown_values)}")
+    validated_values: dict[str, float] = {}
+    for coordinate_name, value in coordinate_values.items():
+        validated = validate_coordinate_state(declared_coordinates[coordinate_name], value)
+        validated_values[coordinate_name] = validated["value"]
+
     results: dict[str, dict[str, Any]] = {}
     for joint in joints:
         name = joint.get("name")
@@ -715,7 +735,7 @@ def build_opensim_joint_body_transforms(
             child_socket, body_names, joints, body_frames
         )
         evaluated = evaluate_spatial_transform_axes(
-            joint.get("spatial_transform_axes", []), coordinate_values
+            joint.get("spatial_transform_axes", []), validated_values
         )
         mobilizer = compose_opensim_spatial_transform(evaluated)
         composed = compose_opensim_joint_frame_transform(
@@ -727,7 +747,7 @@ def build_opensim_joint_body_transforms(
             "child_body": child["body"],
             "parent_frame_chain": parent["chain"],
             "child_frame_chain": child["chain"],
-            "coordinate_values": dict(coordinate_values),
+            "coordinate_values": dict(validated_values),
             "execution": "custom_joint_frame_and_spatial_transform_composition",
         }
     return results
