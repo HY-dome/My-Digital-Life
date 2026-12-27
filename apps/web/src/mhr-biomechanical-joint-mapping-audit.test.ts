@@ -39,6 +39,14 @@ function mapping(overrides: Partial<MhrBiomechanicalJointMapping> = {}): MhrBiom
   };
 }
 
+
+function validMappings(): MhrBiomechanicalJointMapping[] {
+  return [
+    mapping({ sourceJointId: "pelvis", targetMhrJointName: "body_world" }),
+    mapping({ sourceJointId: "hip_l", targetMhrJointName: "joint_1" })
+  ];
+}
+
 describe("MHR biomechanical joint mapping audit", () => {
   it("does not treat an empty manifest as an approved mapping set", () => {
     const result = auditMhrBiomechanicalJointMappings({
@@ -51,7 +59,7 @@ describe("MHR biomechanical joint mapping audit", () => {
 
   it("accepts a fully documented, independently validated explicit mapping", () => {
     const result = auditMhrBiomechanicalJointMappings({
-      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: [mapping()]
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: validMappings()
     });
     expect(result.status).toBe("ready");
     expect(result.verifiedMappingCount).toBe(2);
@@ -64,10 +72,10 @@ describe("MHR biomechanical joint mapping audit", () => {
       validationStatus: "pending"
     });
     const result = auditMhrBiomechanicalJointMappings({
-      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: [item]
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: [validMappings()[0], item]
     });
     expect(result.status).toBe("incomplete");
-    expect(result.verifiedMappingCount).toBe(1);
+    expect(result.verifiedMappingCount).toBe(2);
     expect(result.issues.map(issue => issue.code)).toContain("PROVENANCE_UNVERIFIED");
     expect(result.issues.map(issue => issue.code)).toContain("VALIDATION_NOT_PASSED");
   });
@@ -94,23 +102,33 @@ describe("MHR biomechanical joint mapping audit", () => {
     const target = makeMhr();
     target.joints.pop();
     const invalidRig = auditMhrBiomechanicalJointMappings({
-      sourceSkeleton: makeSource(), targetMhrRig: target, mappings: [mapping()]
+      sourceSkeleton: makeSource(), targetMhrRig: target, mappings: validMappings()
     });
     expect(invalidRig.status).toBe("invalid");
     const duplicate = auditMhrBiomechanicalJointMappings({
       sourceSkeleton: makeSource(),
       targetMhrRig: makeMhr(),
-      mappings: [mapping(), mapping({ sourceJointId: "pelvis" })]
+      mappings: [validMappings()[0], validMappings()[1], mapping({ sourceJointId: "hip_l", targetMhrJointName: "joint_1" })]
     });
     expect(duplicate.status).toBe("invalid");
     expect(duplicate.issues.map(issue => issue.code)).toContain("TARGET_JOINT_DUPLICATED");
+  });
+
+  it("rejects mappings that do not preserve the source parent hierarchy", () => {
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(),
+      targetMhrRig: makeMhr(),
+      mappings: [mapping({ sourceJointId: "hip_l", targetMhrJointName: "joint_2" })]
+    });
+    expect(result.status).toBe("invalid");
+    expect(result.issues.map(issue => issue.code)).toContain("MAPPING_PARENT_MISMATCH");
   });
 
   it("rejects a source joint identifier duplicated in the source skeleton", () => {
     const source = makeSource();
     source.push({ ...source[1] });
     const result = auditMhrBiomechanicalJointMappings({
-      sourceSkeleton: source, targetMhrRig: makeMhr(), mappings: [mapping()]
+      sourceSkeleton: source, targetMhrRig: makeMhr(), mappings: validMappings()
     });
     expect(result.status).toBe("invalid");
     expect(result.issues.map(issue => issue.code)).toContain("SOURCE_JOINT_ID_INVALID");
