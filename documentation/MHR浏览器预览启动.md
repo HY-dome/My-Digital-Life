@@ -19,6 +19,18 @@
 - 已安装 Node.js 20 或兼容的较新 LTS 版本。
 - 模型资产必须位于仓库根目录的 `runtime-assets/mhr/assets`，不要将资产或虚拟环境提交到 Git。
 
+## 开始前：更新项目代码
+
+先把本地仓库更新到已修复服务入口的 `develop` 分支。以下路径按本机报告中的 `$HOME\mdl\My-Digital-Life` 目录编写；如果仓库放在其他位置，请替换为实际目录。
+
+```powershell
+Set-Location $HOME\mdl\My-Digital-Life
+git status --short
+git pull --ff-only origin develop
+```
+
+如果 `git status --short` 显示本地改动，先保留并检查这些改动，不要直接覆盖或清理。
+
 ## 第一个终端：启动 MHR 推理服务
 
 在 PowerShell 中执行：
