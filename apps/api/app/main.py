@@ -1513,6 +1513,58 @@ def ingest_life_mhr_rig_frame(
 
 
 
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/pose")
+def read_life_mhr_rig_pose(entity_id: str, simulation_id: str, rig_id: str):
+    """读取指定 MHR 身体骨架的最新持久化姿态，供浏览器回放和核验。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if simulation is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == rig_id,
+            BodyRigRecord.simulation_id == simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        if rig is None:
+            raise HTTPException(status_code=404, detail="Body rig not found for this life and simulation")
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == rig_id,
+            BodyPoseRecord.simulation_id == simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if pose is None:
+            raise HTTPException(status_code=404, detail="No persisted body pose exists for this rig")
+        return {
+            "schema": "digital-life.body-rig-pose.v1",
+            "entity_id": entity_id,
+            "simulation_id": simulation_id,
+            "rig": {
+                "rig_id": rig.rig_id,
+                "rig_format": rig.rig_format,
+                "joint_count": rig.joint_count,
+                "hierarchy": rig.hierarchy,
+                "rest_pose": rig.rest_pose,
+                "joint_limits": rig.joint_limits,
+            },
+            "pose": {
+                "pose_id": pose.pose_id,
+                "revision": pose.revision,
+                "requested_rotations": pose.requested_rotations,
+                "root_position_m": pose.root_position_m,
+                "local_transforms": pose.applied_local_transforms,
+                "global_transforms": pose.global_transforms,
+                "limit_hits": pose.limit_hits,
+                "created_at": pose.created_at,
+            },
+            "execution_scope": "sandbox_only",
+            "external_actuators_connected": False,
+        }
+
+
 
 def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
     balance = db.scalar(select(BodyBalanceFrameRecord).where(

@@ -159,6 +159,20 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
     assert result["execution_result"]["steps_completed"] == 3
     assert result["resulting_pose_revision"] == 4
 
+    pose_readback = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/pose",
+        headers=headers,
+    )
+    assert pose_readback.status_code == 200
+    pose_document = pose_readback.json()
+    assert pose_document["schema"] == "digital-life.body-rig-pose.v1"
+    assert pose_document["rig"]["joint_count"] == 4
+    assert pose_document["pose"]["revision"] == 4
+    assert len(pose_document["pose"]["local_transforms"]) == 4
+    assert len(pose_document["pose"]["global_transforms"]) == 4
+    assert pose_document["execution_scope"] == "sandbox_only"
+    assert pose_document["external_actuators_connected"] is False
+
     from app.ai.context import build_cognition_context
     with SessionLocal() as db:
         cognition = build_cognition_context(
@@ -458,3 +472,36 @@ def test_life_pause_interlock_blocks_checkpoint_continuation(monkeypatch):
         stored = db.query(BodyActionPlanRecord).filter_by(plan_id=plan["plan_id"]).one()
     assert stored.status == "running"
     assert stored.execution_step == 1
+
+
+
+def test_body_rig_pose_readback_is_owner_and_simulation_scoped(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    owner = owner_headers("body-pose-readback-owner")
+    foreign = owner_headers("body-pose-readback-foreign")
+    entity_id, simulation_id, rig_id = setup_body(owner)
+
+    own = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/pose",
+        headers=owner,
+    )
+    assert own.status_code == 200
+    assert own.json()["pose"]["revision"] == 1
+
+    foreign_access = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/pose",
+        headers=foreign,
+    )
+    assert foreign_access.status_code == 404
+
+    missing_rig = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/missing/pose",
+        headers=owner,
+    )
+    assert missing_rig.status_code == 404
+
+    missing_simulation = client.get(
+        f"/api/v1/life/{entity_id}/simulations/missing/mhr-rigs/{rig_id}/pose",
+        headers=owner,
+    )
+    assert missing_simulation.status_code == 404
