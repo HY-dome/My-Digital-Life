@@ -405,7 +405,7 @@ def test_muscle_activation_step_rejects_foreign_owner_unknown_muscle_and_invalid
         f"/mhr-rigs/{rig_id}/muscle-activation-steps"
     )
     payload = {"excitations": {"arm_flexor": 0.5}, "delta_seconds": 0.02}
-    assert client.post(path, headers=foreign, json=payload).status_code == 403
+    assert client.post(path, headers=foreign, json=payload).status_code == 404
     unknown = client.post(
         path, headers=headers,
         json={"excitations": {"unknown_muscle": 0.5}, "delta_seconds": 0.02},
