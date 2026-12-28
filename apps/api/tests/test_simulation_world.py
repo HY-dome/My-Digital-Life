@@ -1309,7 +1309,7 @@ def test_camera_quality_endpoint_is_revision_bound_and_read_only():
     entity_id=create_life()
     sid=make_simulation(entity_id)["simulation_id"]
     calibration=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
-    created=client.post(calibration,json={"source_id":"quality-cam","expected_revision":0,"image_width":100,"image_height":100,"intrinsics":{"fx":100,"fy":100,"cx":50,"cy":50},"camera_to_world":I})
+    created=client.post(calibration,json={"source_id":"quality-cam","expected_revision":0,"image_width":100,"image_height":100,"intrinsics":{"fx":100,"fy":100,"cx":50,"cy":50},"camera_to_world":identity})
     assert created.status_code==200
     samples=[
         {"world_point":{"x":0,"y":0,"z":5},"observed_pixel":{"u":50,"v":50}},
