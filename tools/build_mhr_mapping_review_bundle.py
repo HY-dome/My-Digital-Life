@@ -143,8 +143,6 @@ def validate_mhr(rig: dict[str, Any], report: dict[str, Any], rig_path: Path) ->
             roots += 1
         position = finite_vector(joint.get("position"), 3, f"MHR {joint['name']}.position")
         quaternion = normalized_quaternion(joint.get("quaternion"), f"MHR {joint['name']}.quaternion")
-        if parent >= 0 and parent >= index:
-            raise MappingBundleError(f"MHR 关节 {joint['name']} 的父节点必须先于子节点")
         normalized.append({
             "index": index,
             "name": joint["name"],
@@ -155,6 +153,19 @@ def validate_mhr(rig: dict[str, Any], report: dict[str, Any], rig_path: Path) ->
         })
     if roots != 1:
         raise MappingBundleError("MHR rest rig 必须且只能有一个根节点")
+    states = [0] * 127
+    def visit(index: int) -> None:
+        if states[index] == 1:
+            raise MappingBundleError("MHR rest rig 层级存在循环")
+        if states[index] == 2:
+            return
+        states[index] = 1
+        parent = normalized[index]["parent_index"]
+        if parent >= 0:
+            visit(parent)
+        states[index] = 2
+    for index in range(127):
+        visit(index)
     return normalized
 
 
