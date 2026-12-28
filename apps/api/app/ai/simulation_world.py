@@ -89,6 +89,9 @@ def add_world_object(
         "object_id": record.object_id, "simulation_id": simulation_id,
         "entity_id": entity_id, "kind": kind, "name": record.name,
         "properties": props, "position": coords, "is_active": True,
+        "revision": record.revision, "is_visible": record.is_visible,
+        "last_observed_at": record.last_observed_at,
+        "last_observation_confidence": record.last_observation_confidence,
     }
 
 
