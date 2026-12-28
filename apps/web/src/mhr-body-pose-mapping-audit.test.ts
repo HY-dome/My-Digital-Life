@@ -19,7 +19,7 @@ function mapping(sourceBodyName: string, sourceParentBodyName: string, targetMhr
   targetParentMhrJointName: string | null): MhrBodyPoseMapping {
   return {
     sourceBodyName, sourceParentBodyName, targetMhrJointName, targetParentMhrJointName,
-    sourceToTargetBasis: identity, translationScale: 1, allowTranslation: false,
+    sourceParentToTargetParentBasis: identity, sourceJointToTargetJointBasis: identity, translationScale: 1, allowTranslation: false,
     evidence: { sourceName: "Synthetic body-pose fixture", sourceVersion: "fixture-1",
       sourceLocator: "fixture://" + sourceBodyName, method: "synthetic-test-only",
       reviewedAt: "2026-12-28", reviewer: "test", status: "verified" },
@@ -46,7 +46,7 @@ describe("MHR body-pose mapping audit", () => {
   });
   it("rejects source or target parent mismatches and non-normalized basis quaternions", () => {
     const bad = mappings.map(item => ({ ...item }));
-    bad[1] = { ...bad[1], sourceParentBodyName: "world", targetParentMhrJointName: "body_world", sourceToTargetBasis: [0, 0, 0, 2] };
+    bad[1] = { ...bad[1], sourceParentBodyName: "world", targetParentMhrJointName: "body_world", sourceParentToTargetParentBasis: [0, 0, 0, 2] };
     const result = auditMhrBodyPoseMappings({ sourceBodies, targetMhrRestRig: targetRig, mappings: bad, unmappedBodies });
     expect(result.status).toBe("invalid");
     expect(result.issues.some(issue => issue.code === "SOURCE_PARENT_MISMATCH")).toBe(true);

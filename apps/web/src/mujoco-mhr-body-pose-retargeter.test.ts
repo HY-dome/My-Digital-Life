@@ -23,7 +23,7 @@ function targetRig(): RigSkeleton {
 function mapping(sourceBodyName: string, sourceParentBodyName: string,
   targetMhrJointName: string, targetParentMhrJointName: string): MhrBodyPoseMapping {
   return { sourceBodyName, sourceParentBodyName, targetMhrJointName, targetParentMhrJointName,
-    sourceToTargetBasis: identity, translationScale: 1, allowTranslation: true,
+    sourceParentToTargetParentBasis: identity, sourceJointToTargetJointBasis: identity, translationScale: 1, allowTranslation: true,
     evidence: { sourceName: "synthetic fixture", sourceVersion: "1", sourceLocator: "fixture://mapping",
       method: "unit-test", reviewedAt: "2026-12-28", reviewer: "test", status: "verified" },
     validationStatus: "passed" };
@@ -50,7 +50,7 @@ describe("MuJoCo to MHR body-pose retargeter", () => {
     const rotated = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2)
       .toArray() as [number, number, number, number];
     const perMappingAudit = { ...audit, mappings: audit.mappings.map((item, index) =>
-      index === 1 ? { ...item, sourceToTargetBasis: rotated } : item) };
+      index === 1 ? { ...item, sourceJointToTargetJointBasis: rotated } : item) };
     const current = sourceRig(0, 0);
     current.joints[2].quaternion = new THREE.Quaternion()
       .setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)

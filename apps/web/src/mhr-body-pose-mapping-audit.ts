@@ -14,7 +14,8 @@ export type MhrBodyPoseMappingEvidence = {
 export type MhrBodyPoseMapping = {
   sourceBodyName: string; sourceParentBodyName: string;
   targetMhrJointName: string; targetParentMhrJointName: string | null;
-  sourceToTargetBasis: [number, number, number, number];
+  sourceParentToTargetParentBasis: [number, number, number, number];
+  sourceJointToTargetJointBasis: [number, number, number, number];
   translationScale: number; allowTranslation: boolean;
   evidence: MhrBodyPoseMappingEvidence;
   validationStatus: "pending" | "passed" | "failed";
@@ -158,9 +159,11 @@ export function auditMhrBodyPoseMappings(input: {
       const actualParent = parentIndex === -1 ? null : targetJoints[parentIndex]?.name ?? "__invalid_parent__";
       if (mapping.targetParentMhrJointName !== actualParent) add("TARGET_PARENT_MISMATCH", `目标 MHR 关节父级声明不匹配：${mapping.targetMhrJointName}`, index);
     }
-    if (!finiteTuple(mapping.sourceToTargetBasis, 4) ||
-        Math.abs(Math.hypot(...(mapping.sourceToTargetBasis ?? [])) - 1) > 1e-3) {
-      add("BASIS_INVALID", "源父级局部坐标到目标父级局部坐标的四元数必须归一化", index);
+    if (!finiteTuple(mapping.sourceParentToTargetParentBasis, 4) ||
+        Math.abs(Math.hypot(...(mapping.sourceParentToTargetParentBasis ?? [])) - 1) > 1e-3 ||
+        !finiteTuple(mapping.sourceJointToTargetJointBasis, 4) ||
+        Math.abs(Math.hypot(...(mapping.sourceJointToTargetJointBasis ?? [])) - 1) > 1e-3) {
+      add("BASIS_INVALID", "源父级坐标基和源关节局部坐标基到目标对应坐标基的四元数都必须归一化", index);
     }
     if (!Number.isFinite(mapping.translationScale) || mapping.translationScale < 0 ||
         typeof mapping.allowTranslation !== "boolean") add("TRANSLATION_POLICY_INVALID", "平移策略必须显式声明非负比例及 allowTranslation", index);

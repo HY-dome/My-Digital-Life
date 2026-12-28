@@ -107,17 +107,18 @@ export function retargetMujocoBodyPoseToMhrRig(input: {
   for (const { mapping, si, ti } of prepared) {
     const sourceRestJoint = sourceRest.joints[si]; const sourceCurrentJoint = sourceCurrent.joints[si];
     const targetRestJoint = targetRest.joints[ti];
-    const basis = new THREE.Quaternion(...mapping.sourceToTargetBasis).normalize();
-    const inverseBasis = basis.clone().invert();
+    const jointBasis = new THREE.Quaternion(...mapping.sourceJointToTargetJointBasis).normalize();
+    const inverseJointBasis = jointBasis.clone().invert();
     const delta = new THREE.Quaternion(...sourceRestJoint.quaternion).normalize().invert()
       .multiply(new THREE.Quaternion(...sourceCurrentJoint.quaternion).normalize()).normalize();
-    const targetDelta = basis.clone().multiply(delta).multiply(inverseBasis).normalize();
+    const targetDelta = jointBasis.clone().multiply(delta).multiply(inverseJointBasis).normalize();
     const targetRotation = new THREE.Quaternion(...targetRestJoint.quaternion).normalize()
       .multiply(targetDelta).normalize();
     targetCurrent.joints[ti].quaternion = targetRotation.toArray() as [number, number, number, number];
     if (mapping.allowTranslation) {
+      const parentBasis = new THREE.Quaternion(...mapping.sourceParentToTargetParentBasis).normalize();
       const displacement = new THREE.Vector3(...sourceCurrentJoint.position)
-        .sub(new THREE.Vector3(...sourceRestJoint.position)).applyQuaternion(basis)
+        .sub(new THREE.Vector3(...sourceRestJoint.position)).applyQuaternion(parentBasis)
         .multiplyScalar(mapping.translationScale);
       targetCurrent.joints[ti].position = new THREE.Vector3(...targetRestJoint.position)
         .add(displacement).toArray() as [number, number, number];

@@ -27,7 +27,7 @@ function targetRig(): RigSkeleton {
 function mapping(sourceBodyName: string, sourceParentBodyName: string,
   targetMhrJointName: string, targetParentMhrJointName: string): MhrBodyPoseMapping {
   return { sourceBodyName, sourceParentBodyName, targetMhrJointName, targetParentMhrJointName,
-    sourceToTargetBasis: identity, translationScale: 1, allowTranslation: true,
+    sourceParentToTargetParentBasis: identity, sourceJointToTargetJointBasis: identity, translationScale: 1, allowTranslation: true,
     evidence: { sourceName: "synthetic fixture", sourceVersion: "1", sourceLocator: "fixture://mapping",
       method: "unit-test", reviewedAt: "2026-12-28", reviewer: "test", status: "verified" },
     validationStatus: "passed" };
