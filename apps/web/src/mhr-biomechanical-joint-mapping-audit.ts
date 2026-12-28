@@ -51,7 +51,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 function isValidReviewTimestamp(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(value);
-  const dateTimeWithZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+  const dateTimeWithZone = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:[.]\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value);
   if (!dateOnly && !dateTimeWithZone) return false;
   const parsed = Date.parse(value);
   if (!Number.isFinite(parsed)) return false;

@@ -174,15 +174,20 @@ describe("MHR biomechanical provenance integrity", () => {
     expect(result.issues.map(issue => issue.code)).toContain("SOURCE_SHA256_INVALID");
   });
 
-  it("accepts a fully qualified ISO timestamp with an explicit timezone", () => {
-    const mappings = validMappings().map(item => ({
-      ...item,
-      evidence: { ...item.evidence, reviewedAt: "2026-12-28T09:30:00+08:00" }
-    }));
-    const result = auditMhrBiomechanicalJointMappings({
-      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings
-    });
-    expect(result.status).toBe("ready");
-    expect(result.verifiedMappingCount).toBe(2);
+  it("accepts ISO timestamps with timezone offsets and fractional seconds", () => {
+    for (const reviewedAt of [
+      "2026-12-28T09:30:00+08:00",
+      "2026-12-28T01:30:00.123456Z"
+    ]) {
+      const mappings = validMappings().map(item => ({
+        ...item,
+        evidence: { ...item.evidence, reviewedAt }
+      }));
+      const result = auditMhrBiomechanicalJointMappings({
+        sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings
+      });
+      expect(result.status).toBe("ready");
+      expect(result.verifiedMappingCount).toBe(2);
+    }
   });
 });
