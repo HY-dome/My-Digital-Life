@@ -82,10 +82,46 @@ jobs:
         run: |
           pip-compile --constraint=apps/api/requirements-runtime-linux-py311.lock --output-file=/tmp/api-runtime.lock apps/api/requirements-runtime.txt
           pip-compile --constraint=apps/api/requirements-development-linux-py311.lock --output-file=/tmp/api-development.lock apps/api/requirements.txt
-          sed -i 's|#    pip-compile .*|#    pip-compile --output-file=apps/api/requirements-runtime-linux-py311.lock apps/api/requirements-runtime.txt|' /tmp/api-runtime.lock
-          sed -i 's|#    pip-compile .*|#    pip-compile --output-file=apps/api/requirements-development-linux-py311.lock apps/api/requirements.txt|' /tmp/api-development.lock
-          diff -u apps/api/requirements-runtime-linux-py311.lock /tmp/api-runtime.lock
-          diff -u apps/api/requirements-development-linux-py311.lock /tmp/api-development.lock
+          python - <<'PY'
+          from pathlib import Path
+          from packaging.requirements import Requirement
+          from packaging.utils import canonicalize_name
+
+          def read_pins(path: str) -> dict[str, str]:
+              pins: dict[str, str] = {}
+              for raw_line in Path(path).read_text(encoding="utf-8").splitlines():
+                  line = raw_line.split("#", 1)[0].strip()
+                  if not line or line.startswith("-"):
+                      continue
+                  requirement = Requirement(line)
+                  specifiers = list(requirement.specifier)
+                  if len(specifiers) != 1 or specifiers[0].operator != "==":
+                      raise SystemExit(f"{path}: non-exact pin: {line}")
+                  name = canonicalize_name(requirement.name)
+                  if name in pins:
+                      raise SystemExit(f"{path}: duplicate package: {name}")
+                  pins[name] = specifiers[0].version
+              return pins
+
+          pairs = (
+              ("apps/api/requirements-runtime-linux-py311.lock", "/tmp/api-runtime.lock"),
+              ("apps/api/requirements-development-linux-py311.lock", "/tmp/api-development.lock"),
+          )
+          for checked_path, generated_path in pairs:
+              checked = read_pins(checked_path)
+              generated = read_pins(generated_path)
+              if checked != generated:
+                  missing = sorted(set(generated) - set(checked))
+                  extra = sorted(set(checked) - set(generated))
+                  changed = sorted(
+                      name for name in set(checked) & set(generated)
+                      if checked[name] != generated[name]
+                  )
+                  raise SystemExit(
+                      f"{checked_path} differs: missing={missing}, extra={extra}, changed={changed}"
+                  )
+              print(f"Dependency pins match: {checked_path} ({len(checked)} packages)")
+          PY
 
   mujoco-model-validation:
     runs-on: ubuntu-latest
