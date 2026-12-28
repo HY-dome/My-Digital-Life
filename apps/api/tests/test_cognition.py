@@ -846,7 +846,7 @@ def test_plan_execution_preflight_blocks_actions_not_supported_by_mhr():
         assert plan.status == "approved"
 
 
-def test_plan_execution_preflight_marks_supported_simulated_plan_ready_without_dispatch():
+def test_plan_execution_preflight_blocks_supported_plan_until_server_dispatcher_exists():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
 
@@ -855,8 +855,9 @@ def test_plan_execution_preflight_marks_supported_simulated_plan_ready_without_d
     )
     assert response.status_code == 200
     result = response.json()
-    assert result["ready"] is True
-    assert result["executor_contract"] == "simulated_mhr_actions_v1"
+    assert result["ready"] is False
+    assert result["executor_contract"] == "unavailable_until_server_dispatcher_is_implemented"
+    assert "server_side_action_dispatcher_not_available" in result["blockers"]
     assert all(step["ready"] for step in result["steps"])
     assert result["execution_started"] is False
     assert result["side_effects_performed"] is False
@@ -887,58 +888,38 @@ def test_plan_execution_preflight_blocks_unimplemented_action_parameters():
 
 
 
-def test_plan_execution_rejects_client_reported_completion_without_advancing_steps():
+def test_plan_execution_does_not_create_running_record_without_server_dispatcher():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
-    started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    assert started.status_code == 200
-    execution = started.json()
-    assert execution["status"] == "running"
-    assert execution["current_step"]["action"] == "WALK"
-    assert execution["side_effects_performed"] is False
-    response = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution['execution_id']}/step-result",
-        json={"status": "completed", "revision": 1, "detail": "Client claims completion."},
-    )
+    response = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
     assert response.status_code == 409
     assert "server-side action dispatcher" in response.json()["detail"]
+    assert "No execution was started" in response.json()["detail"]
     with SessionLocal() as db:
         plan = db.get(PlanRecord, plan_id)
-        run = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
         life = db.get(LifeRecord, entity_id)
-        assert plan.status == "running"
-        assert [step.status for step in plan.steps] == ["running", "pending"]
-        assert [step.revision for step in plan.steps] == [1, 0]
-        assert run.status == "running" and run.revision == 1
-        assert life.execution_status == "running"
+        assert plan.status == "approved"
+        assert [step.status for step in plan.steps] == ["pending", "pending"]
+        assert [step.revision for step in plan.steps] == [0, 0]
+        assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
+        assert life.execution_id is None
+        assert life.execution_status == "idle"
+        assert life.status == "IDLE"
         assert db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").count() == 0
 
-def test_plan_execution_failure_skips_remaining_steps_and_is_terminal():
-    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
+
+def test_plan_execution_step_result_cannot_be_fabricated_without_execution_record():
+    entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
     started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    assert started.status_code == 200
-    execution_id = started.json()["execution_id"]
-
-    failed = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
-        json={"status": "failed", "revision": 1, "detail": "MHR runtime reported a motion error."},
+    assert started.status_code == 409
+    response = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/not-created/step-result",
+        json={"status": "failed", "revision": 1, "detail": "Fake result."},
     )
-    assert failed.status_code == 200
-    assert failed.json()["status"] == "failed"
-
-    replay = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
-        json={"status": "completed", "revision": 1},
-    )
-    assert replay.status_code == 409
-
+    assert response.status_code == 404
     with SessionLocal() as db:
-        plan = db.get(PlanRecord, plan_id)
-        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
-        assert plan.status == "failed"
-        assert [step.status for step in plan.steps] == ["failed", "skipped"]
-        assert execution.status == "failed"
+        assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
 
 
 def test_admin_token_cannot_control_or_report_actions_for_owner_bound_life():
@@ -951,34 +932,24 @@ def test_admin_token_cannot_control_or_report_actions_for_owner_bound_life():
 
 
 
-def test_plan_execution_pause_resume_and_emergency_stop_are_owner_controlled():
+def test_plan_execution_controls_cannot_create_or_mutate_a_nonexistent_execution():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
     started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    assert started.status_code == 200
-    execution_id = started.json()["execution_id"]
-    active_reset = owner_client.post(f"/api/v1/life/{entity_id}/reset")
-    assert active_reset.status_code == 409
+    assert started.status_code == 409
 
-    paused = owner_client.post(
+    pause_result = owner_client.post(
         f"/api/v1/life/{entity_id}/commands",
         json={"action": "PAUSE", "parameters": {}},
     )
-    assert paused.status_code == 200
-    assert paused.json()["execution_status"] == "paused"
-
-    blocked_result = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
-        json={"status": "completed", "revision": 1},
-    )
-    assert blocked_result.status_code == 409
-
-    resumed = owner_client.post(
+    assert pause_result.status_code == 200
+    assert pause_result.json()["execution_status"] == "idle"
+    resume_result = owner_client.post(
         f"/api/v1/life/{entity_id}/commands",
         json={"action": "RESUME", "parameters": {}},
     )
-    assert resumed.status_code == 200
-    assert resumed.json()["execution_status"] == "running"
+    assert resume_result.status_code == 200
+    assert resume_result.json()["execution_status"] == "idle"
 
     stopped = owner_client.post(
         f"/api/v1/life/{entity_id}/commands",
@@ -986,35 +957,29 @@ def test_plan_execution_pause_resume_and_emergency_stop_are_owner_controlled():
     )
     assert stopped.status_code == 200
     assert stopped.json()["status"] == "STOPPED"
-    assert stopped.json()["execution_status"] == "cancelled"
-
+    assert stopped.json()["execution_status"] == "idle"
     with SessionLocal() as db:
         plan = db.get(PlanRecord, plan_id)
-        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
-        assert plan.status == "cancelled"
-        assert [step.status for step in plan.steps] == ["cancelled", "skipped"]
-        assert execution.status == "cancelled"
-        assert execution.current_step_id is None
-
-    late_result = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
-        json={"status": "completed", "revision": 1},
-    )
-    assert late_result.status_code == 409
+        life = db.get(LifeRecord, entity_id)
+        assert plan.status == "approved"
+        assert [step.status for step in plan.steps] == ["pending", "pending"]
+        assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
+        assert life.execution_id is None
 
 
 def test_plan_execution_cannot_be_updated_through_generic_execution_endpoint():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
     started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    execution_id = started.json()["execution_id"]
+    assert started.status_code == 409
 
     response = owner_client.post(
-        f"/api/v1/life/{entity_id}/executions/{execution_id}",
+        f"/api/v1/life/{entity_id}/executions/not-created",
         json={"status": "completed", "revision": 1},
     )
     assert response.status_code == 409
-
+    with SessionLocal() as db:
+        assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
 
 
 def test_owner_bound_actions_reject_unknown_parameters_and_admin_controls():
