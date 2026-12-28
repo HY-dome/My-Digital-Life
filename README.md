@@ -210,3 +210,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MuJoCo 真实 world 根节点序列化修正
 
 修复 MuJoCo 导出器将 world body 内部 parent id（0）直接输出、与 RigSkeleton 根节点约定（-1）冲突的问题。导出文件现在统一使用 `world`、`parent_index=-1`、`parent_name=null`；浏览器适配器同步校验该契约。该修复补齐了此前合成测试未覆盖的真实数据接口边界，CI 与真实资产端到端结果仍待验证。
+
+
+## MuJoCo 导出数据 → MHR 人工映射模板
+
+新增 `mujoco-mhr-mapping-template-adapter.ts`，可直接把 MuJoCo 导出 JSON 中的 `body_layout`、时间戳帧、固定模型身份和真实 MHR 静息 Rig 转成完整人工映射工作表。它校验模型级 body 清单与首帧拓扑完全一致，并提取源 body 关联 DOF 和首帧局部姿态；映射仍保持空白，禁止自动推断解剖对应。

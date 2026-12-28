@@ -229,3 +229,16 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 浏览器 `MujocoExportedBodyLocalPose.parent_name` 现允许根节点为 null，并严格验证根/非根父级语义。Python 导出测试、TypeScript 格式适配测试及 MuJoCo→MHR 桥接测试均增加根节点契约断言。
 
 此修正消除了一个真实导出/消费契约不匹配，但 CI 尚未完成，且尚未在本机真实 MS-Human-700 导出文件上进行端到端验收。
+
+
+## 新增：从真实 MuJoCo 导出结果直接生成审核模板
+
+新增 `apps/web/src/mujoco-mhr-mapping-template-adapter.ts`。它接收：
+- `export_mujoco_trajectory.py` 输出的模型级 `body_layout`；
+- 导出的时间戳轨迹帧（至少一帧）；
+- 固定源模型身份（名称、版本、模型文件、上游 commit，可选 SHA-256）；
+- 真实 MHR 127 关节静息 Rig。
+
+适配器先用现有 MuJoCo trajectory adapter 验证所有帧时间戳、body 数量、父子层级及拓扑，再逐项核对模型级 `body_layout` 与首帧，提取每个 body 的 joint_names 和首帧局部参考姿态，最后调用人工映射模板生成器。输出仍然是空映射清单，不会创建任何解剖对应。
+
+这使后续可以直接用真实导出文件和本机 MHR neutral rig 生成审核材料，而不需要人工重新抄写 80 个 body 的名称、父级和关节列表。该函数的合成测试通过只验证接口行为；实际模型文件导出和真实 MHR runtime 数据尚未在本轮执行。
