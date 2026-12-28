@@ -46,5 +46,18 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
             and key["referred_columns"] == ["memory_id"]
             for key in foreign_keys
         )
+        world_columns = {
+            column["name"] for column in inspector.get_columns("world_objects")
+        }
+        assert {
+            "revision",
+            "is_visible",
+            "last_observed_at",
+            "last_observation_confidence",
+        }.issubset(world_columns)
+        world_checks = inspector.get_check_constraints("world_objects")
+        world_check_names = {item["name"] for item in world_checks}
+        assert "ck_world_object_revision_positive" in world_check_names
+        assert "ck_world_object_observation_confidence" in world_check_names
     finally:
         engine.dispose()
