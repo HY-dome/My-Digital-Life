@@ -585,6 +585,8 @@ class MuscleProfileRecord(Base):
         CheckConstraint("tendon_slack_length_m >= 0 AND tendon_slack_length_m <= 2", name="ck_muscle_tendon_length"),
         CheckConstraint("pennation_angle_rad >= 0 AND pennation_angle_rad < 1.5", name="ck_muscle_pennation"),
         CheckConstraint("moment_arm_m >= 0.001 AND moment_arm_m <= 0.2", name="ck_muscle_moment_arm"),
+        CheckConstraint("parameter_source_type IN ('assumed', 'literature', 'measured')", name="ck_muscle_source_type"),
+        CheckConstraint("calibration_status IN ('not_calibrated', 'pending_review')", name="ck_muscle_calibration_status"),
         Index("ix_muscle_profiles_entity_rig", "entity_id", "rig_id"),
     )
 
@@ -607,6 +609,13 @@ class MuscleProfileRecord(Base):
     moment_arm_m: Mapped[float] = mapped_column(Float, nullable=False)
     moment_arm_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="fixed")
     activation_tau_s: Mapped[float] = mapped_column(Float, nullable=False)
+    parameter_source_type: Mapped[str] = mapped_column(String(24), nullable=False, default="assumed")
+    parameter_source_name: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    parameter_source_version: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    parameter_source_locator: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    parameter_source_license: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    parameter_source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    calibration_status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_calibrated")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 

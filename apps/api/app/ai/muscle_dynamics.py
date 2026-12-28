@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -43,6 +44,47 @@ def _vector(value, label: str, *, maximum: float = 1.0) -> list[float]:
             raise MuscleDynamicsError(f"{label} must contain finite bounded numbers")
         result.append(number)
     return result
+
+
+def _normalize_muscle_parameter_provenance(
+    *,
+    source_type: str = "assumed",
+    source_name: str | None = None,
+    source_version: str | None = None,
+    source_locator: str | None = None,
+    source_license: str | None = None,
+    source_sha256: str | None = None,
+) -> dict:
+    """校验肌肉参数来源元数据；格式完整不等于来源真实性或人体校准通过。"""
+    if source_type not in {"assumed", "literature", "measured"}:
+        raise MuscleDynamicsError("parameter_source_type must be assumed, literature, or measured")
+    fields = {
+        "parameter_source_name": (source_name, 240),
+        "parameter_source_version": (source_version, 120),
+        "parameter_source_locator": (source_locator, 1000),
+        "parameter_source_license": (source_license, 240),
+    }
+    normalized = {}
+    for label, (value, maximum) in fields.items():
+        if value is not None and (
+            not isinstance(value, str) or not value.strip() or len(value.strip()) > maximum
+        ):
+            raise MuscleDynamicsError(f"{label} must be a non-empty string within {maximum} characters")
+        normalized[label] = value.strip() if isinstance(value, str) else None
+    if source_type in {"literature", "measured"} and any(value is None for value in normalized.values()):
+        raise MuscleDynamicsError(
+            "literature or measured muscle parameters require source name, version, locator, and license"
+        )
+    if source_sha256 is not None:
+        if not isinstance(source_sha256, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", source_sha256):
+            raise MuscleDynamicsError("parameter_source_sha256 must be a complete 64-character hexadecimal digest")
+        source_sha256 = source_sha256.lower()
+    return {
+        "parameter_source_type": source_type,
+        **normalized,
+        "parameter_source_sha256": source_sha256,
+        "calibration_status": "not_calibrated",
+    }
 
 
 def _bounded_number(value, label: str, low: float, high: float, *, inclusive_low: bool = True) -> float:
@@ -360,7 +402,21 @@ def configure_muscle_profile(
     moment_arm_mode: str = "fixed",
     via_points: list[dict] | None = None,
     joint_contributions: list[dict] | None = None,
+    parameter_source_type: str = "assumed",
+    parameter_source_name: str | None = None,
+    parameter_source_version: str | None = None,
+    parameter_source_locator: str | None = None,
+    parameter_source_license: str | None = None,
+    parameter_source_sha256: str | None = None,
 ) -> dict:
+    provenance = _normalize_muscle_parameter_provenance(
+        source_type=parameter_source_type,
+        source_name=parameter_source_name,
+        source_version=parameter_source_version,
+        source_locator=parameter_source_locator,
+        source_license=parameter_source_license,
+        source_sha256=parameter_source_sha256,
+    )
     session = db.scalar(select(SimulationSessionRecord).where(
         SimulationSessionRecord.simulation_id == simulation_id,
         SimulationSessionRecord.entity_id == entity_id,
@@ -454,6 +510,7 @@ def configure_muscle_profile(
         via_points=normalized_via_points,
         joint_contributions=normalized_contributions,
         activation_tau_s=tau, created_at=datetime.now(timezone.utc),
+        **provenance,
     )
     db.add(record)
     db.commit()
@@ -464,6 +521,16 @@ def configure_muscle_profile(
         "moment_arm_mode": record.moment_arm_mode,
         "via_points": record.via_points,
         "joint_contributions": record.joint_contributions,
+        "parameter_provenance": {
+            "source_type": record.parameter_source_type,
+            "source_name": record.parameter_source_name,
+            "source_version": record.parameter_source_version,
+            "source_locator": record.parameter_source_locator,
+            "source_license": record.parameter_source_license,
+            "source_sha256": record.parameter_source_sha256,
+            "calibration_status": record.calibration_status,
+        },
+        "actuator_eligibility": "sandbox_only_unverified_parameters",
     }
 
 
@@ -713,6 +780,16 @@ def step_muscle_activation(
             "moment_arm_mode": profile.moment_arm_mode,
             "torque_nm": torque, "target_joint": profile.target_joint,
             "joint_torque_vectors_nm": frame_joint_torques,
+            "parameter_provenance": {
+                "source_type": profile.parameter_source_type,
+                "source_name": profile.parameter_source_name,
+                "source_version": profile.parameter_source_version,
+                "source_locator": profile.parameter_source_locator,
+                "source_license": profile.parameter_source_license,
+                "source_sha256": profile.parameter_source_sha256,
+                "calibration_status": profile.calibration_status,
+            },
+            "actuator_eligibility": "sandbox_only_unverified_parameters",
         })
     if commit:
         db.commit()
