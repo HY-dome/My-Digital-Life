@@ -63,7 +63,94 @@ type RigPose = {
   rig: {
     hierarchy: Array<{ index: number; name: string; parent_index: number }>;
   };
+  pose: { revision: number };
 };
+
+type GoalOption = {
+  goal_id: string;
+  title: string;
+  status: string;
+  progress: number;
+  priority: number;
+};
+
+type BodyActionPlan = {
+  plan_id: string;
+  simulation_id: string;
+  rig_id: string;
+  goal_id: string | null;
+  source_pose_revision: number;
+  plan_sha256: string;
+  status: string;
+  reviewed_by?: string | null;
+  review_note?: string | null;
+  resulting_pose_revision?: number | null;
+  execution_step: number;
+  steps_total?: number;
+  execution_result?: {
+    steps_completed?: number;
+    steps_total?: number;
+    final_pose_revision?: number;
+    interruption?: string | null;
+    goal_progress?: {
+      goal_id: string;
+      progress_before: number;
+      progress_delta: number;
+      progress_after: number;
+      goal_status_after: string;
+      evidence_status: string;
+    } | null;
+    failure?: string;
+  } | null;
+  safety_review?: { decision?: string; reasons?: string[] } | null;
+  created_at?: string;
+};
+
+export function buildBodyActionPlanPayload(input: {
+  poseRevision: number;
+  profiles: Array<{ name: string }>;
+  excitations: Record<string, number>;
+  deltaSeconds: number;
+  steps: number;
+  goalId?: string;
+  goalProgressDelta?: number;
+}) {
+  if (!Number.isSafeInteger(input.poseRevision) || input.poseRevision < 1) {
+    throw new Error("身体姿态版本无效，请先同步 MHR 骨架");
+  }
+  if (!Number.isFinite(input.deltaSeconds) || input.deltaSeconds < 0.001 || input.deltaSeconds > 0.05) {
+    throw new Error("动作时间步必须在 0.001 至 0.05 秒之间");
+  }
+  if (!Number.isSafeInteger(input.steps) || input.steps < 1 || input.steps > 20) {
+    throw new Error("动作检查点数量必须在 1 至 20 之间");
+  }
+  if (input.profiles.length === 0) throw new Error("请先配置至少一条肌肉");
+  const excitations = Object.fromEntries(input.profiles.map(profile => {
+    const value = input.excitations[profile.name] ?? 0;
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      throw new Error("肌肉激励必须在 0 至 1 之间");
+    }
+    return [profile.name, value];
+  }));
+  if (!Object.values(excitations).some(value => value > 0)) {
+    throw new Error("至少需要一条非零肌肉激励");
+  }
+  if (input.goalId) {
+    if (!Number.isFinite(input.goalProgressDelta) || (input.goalProgressDelta ?? 0) <= 0 || (input.goalProgressDelta ?? 0) > 1) {
+      throw new Error("关联目标时，必须设置大于 0 且不超过 100% 的进度增量");
+    }
+  } else if (input.goalProgressDelta !== undefined && input.goalProgressDelta !== 0) {
+    throw new Error("未选择目标时不能设置目标进度增量");
+  }
+  return {
+    expected_pose_revision: input.poseRevision,
+    excitations,
+    delta_seconds: input.deltaSeconds,
+    steps: input.steps,
+    source: "owner_directed" as const,
+    ...(input.goalId ? { goal_id: input.goalId, goal_progress_delta: input.goalProgressDelta } : {}),
+  };
+}
 
 type Props = {
   entityId: string;
@@ -114,10 +201,19 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
   const [torqueAxis, setTorqueAxis] = useState("0,0,1");
   const [excitations, setExcitations] = useState<Record<string, number>>({});
   const [deltaSeconds, setDeltaSeconds] = useState("0.02");
+  const [actionDeltaSeconds, setActionDeltaSeconds] = useState("0.02");
   const [result, setResult] = useState<ActivationResult | null>(null);
   const [history, setHistory] = useState<ActivationFrame[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待 MHR 身体 Rig 注册");
+  const [poseRevision, setPoseRevision] = useState(0);
+  const [goals, setGoals] = useState<GoalOption[]>([]);
+  const [selectedGoalId, setSelectedGoalId] = useState("");
+  const [goalProgressDelta, setGoalProgressDelta] = useState("0.05");
+  const [actionSteps, setActionSteps] = useState("3");
+  const [actionPlans, setActionPlans] = useState<BodyActionPlan[]>([]);
+  const [actionPlanBusy, setActionPlanBusy] = useState(false);
+  const [actionPlanMessage, setActionPlanMessage] = useState("动作计划尚未创建");
 
   const basePath = useMemo(() => {
     if (!simulationId || !rigId) return "";
@@ -138,13 +234,19 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
 
   async function refresh() {
     if (!basePath) return;
-    const [items, pose, frames] = await Promise.all([
+    const [items, pose, frames, goalItems, planItems] = await Promise.all([
       requestJson(basePath + "/muscle-profiles") as Promise<MuscleProfile[]>,
       requestJson(basePath + "/pose") as Promise<RigPose>,
       requestJson(basePath + "/muscle-activation-frames?limit=30") as Promise<ActivationFrame[]>,
+      requestJson("/api/v1/life/" + encodeURIComponent(entityId) + "/goals?status=active") as Promise<GoalOption[]>,
+      requestJson("/api/v1/life/" + encodeURIComponent(entityId) + "/body-action-plans?limit=20") as Promise<BodyActionPlan[]>,
     ]);
     setProfiles(items);
     setJointNames(pose.rig.hierarchy.map(item => item.name));
+    setPoseRevision(pose.pose.revision);
+    setGoals(goalItems);
+    setSelectedGoalId(current => current && goalItems.some(goal => goal.goal_id === current) ? current : "");
+    setActionPlans(planItems);
     setHistory(frames);
     setExcitations(current => {
       const next: Record<string, number> = {};
@@ -161,19 +263,29 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
       setProfiles([]);
       setJointNames([]);
       setResult(null);
+      setPoseRevision(0);
+      setGoals([]);
+      setActionPlans([]);
+      setSelectedGoalId("");
       setMessage("等待 MHR 身体 Rig 注册");
       return () => { active = false; };
     }
     void (async () => {
       try {
-        const [items, pose, frames] = await Promise.all([
+        const [items, pose, frames, goalItems, planItems] = await Promise.all([
           requestJson(basePath + "/muscle-profiles") as Promise<MuscleProfile[]>,
           requestJson(basePath + "/pose") as Promise<RigPose>,
           requestJson(basePath + "/muscle-activation-frames?limit=30") as Promise<ActivationFrame[]>,
+          requestJson("/api/v1/life/" + encodeURIComponent(entityId) + "/goals?status=active") as Promise<GoalOption[]>,
+          requestJson("/api/v1/life/" + encodeURIComponent(entityId) + "/body-action-plans?limit=20") as Promise<BodyActionPlan[]>,
         ]);
         if (!active) return;
         setProfiles(items);
         setJointNames(pose.rig.hierarchy.map(item => item.name));
+        setPoseRevision(pose.pose.revision);
+        setGoals(goalItems);
+        setSelectedGoalId(current => current && goalItems.some(goal => goal.goal_id === current) ? current : "");
+        setActionPlans(planItems);
         setHistory(frames);
         setExcitations(current => {
           const next: Record<string, number> = {};
@@ -232,6 +344,101 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
       setMessage(error instanceof Error ? error.message : "肌肉配置保存失败");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function createBodyActionPlan() {
+    if (!basePath || actionPlanBusy || profiles.length === 0) return;
+    setActionPlanBusy(true);
+    try {
+      const latestPose = await requestJson(basePath + "/pose") as RigPose;
+      const latestPoseRevision = latestPose.pose.revision;
+      setPoseRevision(latestPoseRevision);
+      const count = Number(actionSteps);
+      const delta = selectedGoalId ? Number(goalProgressDelta) : undefined;
+      const linkedGoal = goals.find(goal => goal.goal_id === selectedGoalId);
+      if (linkedGoal && (delta ?? 0) > 1 - linkedGoal.progress + 1e-9) {
+        throw new Error("本次进度增量超过该目标剩余进度；请调低增量或先刷新目标状态");
+      }
+      const payload = buildBodyActionPlanPayload({
+        poseRevision: latestPoseRevision,
+        profiles,
+        excitations,
+        deltaSeconds: Number(actionDeltaSeconds),
+        steps: count,
+        goalId: selectedGoalId || undefined,
+        goalProgressDelta: delta,
+      });
+      const created = await requestJson(basePath + "/action-plans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      await refresh();
+      setActionPlanMessage("计划已创建，状态：" + created.status + "。请先核对计划摘要与安全检查，再单独审批。");
+    } catch (error) {
+      setActionPlanMessage(error instanceof Error ? error.message : "身体动作计划创建失败");
+    } finally {
+      setActionPlanBusy(false);
+    }
+  }
+
+  async function reviewBodyActionPlan(plan: BodyActionPlan, decision: "approved" | "rejected") {
+    if (actionPlanBusy) return;
+    setActionPlanBusy(true);
+    try {
+      const result = await requestJson("/api/v1/life/" + encodeURIComponent(entityId) + "/body-action-plans/" + encodeURIComponent(plan.plan_id) + "/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision,
+          approved_plan_sha256: plan.plan_sha256,
+          note: decision === "approved" ? "主人在数字生命工作台审核精确计划哈希后批准沙盒执行" : "主人拒绝该沙盒身体动作计划",
+        }),
+      });
+      await refresh();
+      setActionPlanMessage(decision === "approved"
+        ? "计划已审批，但尚未执行。请再次检查当前姿态与安全状态，再手动启动。"
+        : "计划已拒绝；未执行任何动作。");
+      return result;
+    } catch (error) {
+      setActionPlanMessage(error instanceof Error ? error.message : "计划审核失败");
+    } finally {
+      setActionPlanBusy(false);
+    }
+  }
+
+  async function runBodyActionPlan(plan: BodyActionPlan, operation: "execute" | "continue" | "resume" | "pause" | "cancel") {
+    if (actionPlanBusy) return;
+    setActionPlanBusy(true);
+    try {
+      const base = "/api/v1/life/" + encodeURIComponent(entityId) + "/body-action-plans/" + encodeURIComponent(plan.plan_id);
+      const init: RequestInit = operation === "pause" || operation === "cancel"
+        ? { method: "POST" }
+        : {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              approved_plan_sha256: plan.plan_sha256,
+              ...(operation === "continue" || operation === "resume" ? { expected_execution_step: plan.execution_step } : {}),
+            }),
+          };
+      const result = await requestJson(base + (operation === "execute" ? "/execute" : "/" + operation), init);
+      await refresh();
+      if (operation === "execute" || operation === "continue") {
+        setActionPlanMessage(
+          result.status === "executed"
+            ? "动作计划已完成。目标进度证据：" + (result.execution_result?.goal_progress ? "已由服务端沙盒检查点确认并更新。" : "本计划未绑定目标。")
+            : "已完成一个人工触发的沙盒动作检查点；下一步不会自动运行，请再次检查状态后手动继续。",
+        );
+      } else {
+        setActionPlanMessage("动作计划状态已更新为：" + result.status);
+      }
+    } catch (error) {
+      setActionPlanMessage(error instanceof Error ? error.message : "身体动作执行操作失败");
+      await refresh().catch(() => undefined);
+    } finally {
+      setActionPlanBusy(false);
     }
   }
 
@@ -313,6 +520,70 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
             <span>力矩 {frame.torque_nm.toFixed(3)} N·m</span>
           </div>)}
         </div>}
+        <div className="muscle-activation-editor body-action-planner">
+          <div className="muscle-activation-head">
+            <strong>主人审核的身体动作计划</strong>
+            <small>姿态版本 {poseRevision || "未就绪"} · 仅沙盒执行</small>
+          </div>
+          <p className="muscle-control-note">
+            计划会锁定当前姿态版本、肌肉激励和检查点数量。创建、审批、启动与每个后续检查点均由主人分别触发；每次执行最多推进一个检查点，不会自动连续运行。
+          </p>
+          <div className="muscle-profile-grid">
+            <label>关联目标（可选）
+              <select value={selectedGoalId} onChange={event => setSelectedGoalId(event.target.value)}>
+                <option value="">不关联目标</option>
+                {goals.map(goal => <option key={goal.goal_id} value={goal.goal_id}>{goal.title} · {Math.round(goal.progress * 100)}%</option>)}
+              </select>
+            </label>
+            {selectedGoalId && <label>计划完成后的目标进度增量（0–1）
+              <input type="number" min="0.0001" max="1" step="0.01" value={goalProgressDelta} onChange={event => setGoalProgressDelta(event.target.value)} />
+            </label>}
+            <label>动作检查点数量（1–20）
+              <input type="number" min="1" max="20" step="1" value={actionSteps} onChange={event => setActionSteps(event.target.value)} />
+            </label>
+            <label>动作单步时长（秒，最多 0.05）
+              <input type="number" min="0.001" max="0.05" step="0.001" value={actionDeltaSeconds} onChange={event => setActionDeltaSeconds(event.target.value)} />
+            </label>
+          </div>
+          <button className="secondary" type="button" disabled={actionPlanBusy || profiles.length === 0 || poseRevision < 1} onClick={() => void createBodyActionPlan()}>
+            {actionPlanBusy ? "正在处理…" : "创建身体动作计划（不执行）"}
+          </button>
+          <p className="muscle-control-message">{actionPlanMessage}</p>
+          {actionPlans.length > 0 && <div className="muscle-activation-history">
+            <strong>身体动作计划记录 · 最近 {actionPlans.length} 项</strong>
+            {actionPlans.map(plan => {
+              const goal = goals.find(item => item.goal_id === plan.goal_id);
+              const total = plan.steps_total ?? plan.execution_result?.steps_total ?? 0;
+              const complete = plan.execution_step >= total && total > 0;
+              return <div className="muscle-action-plan-row" key={plan.plan_id}>
+                <div>
+                  <strong>{plan.status === "pending" ? "待主人审核" : plan.status === "approved" ? "已审批待启动" : plan.status === "running" ? "执行中（逐步手动）" : plan.status === "executed" ? "已完成" : plan.status === "blocked" ? "安全门禁阻止" : plan.status === "failed" ? "执行失败" : plan.status === "cancelled" ? "已取消" : plan.status}</strong>
+                  <small>检查点 {plan.execution_step}/{total || "—"} · 姿态版本 {plan.source_pose_revision} → {plan.resulting_pose_revision ?? "—"}</small>
+                  <small>目标：{goal?.title ?? (plan.goal_id ? "关联目标 " + plan.goal_id : "未关联")} · SHA-256 {plan.plan_sha256.slice(0, 16)}…</small>
+                  {plan.safety_review?.reasons?.length ? <small>安全门禁：{plan.safety_review.reasons.join("；")}</small> : null}
+                  {plan.execution_result?.failure ? <small>失败原因：{plan.execution_result.failure}</small> : null}
+                  {plan.execution_result?.goal_progress && <small>目标进度：{Math.round(plan.execution_result.goal_progress.progress_before * 100)}% → {Math.round(plan.execution_result.goal_progress.progress_after * 100)}% · 服务端沙盒证据</small>}
+                </div>
+                <div className="muscle-action-plan-buttons">
+                  {plan.status === "pending" && <>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void reviewBodyActionPlan(plan, "approved")}>审核并批准</button>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void reviewBodyActionPlan(plan, "rejected")}>拒绝</button>
+                  </>}
+                  {plan.status === "approved" && <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void runBodyActionPlan(plan, "execute")}>手动启动第一步</button>}
+                  {plan.status === "running" && <>
+                    <button className="secondary" type="button" disabled={actionPlanBusy || complete} onClick={() => void runBodyActionPlan(plan, "continue")}>手动执行下一步</button>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void runBodyActionPlan(plan, "pause")}>暂停</button>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void runBodyActionPlan(plan, "cancel")}>取消</button>
+                  </>}
+                  {plan.status === "paused" && <>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void runBodyActionPlan(plan, "resume")}>恢复</button>
+                    <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void runBodyActionPlan(plan, "cancel")}>取消</button>
+                  </>}
+                </div>
+              </div>;
+            })}
+          </div>}
+        </div>
         {result && <div className="muscle-activation-result">
           <strong>最近一次服务端结果</strong>
           <small>姿态版本 {result.body_pose_revision} · 时间步 {result.delta_seconds}s · 姿态未修改 · 外部执行器未连接</small>

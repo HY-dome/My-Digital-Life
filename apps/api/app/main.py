@@ -1814,7 +1814,9 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
             "plan_sha256": item.plan_sha256, "status": item.status,
             "reviewed_by": item.reviewed_by, "review_note": item.review_note,
             "resulting_pose_revision": item.resulting_pose_revision,
-            "execution_result": item.execution_result, "execution_step": item.execution_step, "safety_review": item.safety_review, "created_at": item.created_at,
+            "execution_result": item.execution_result, "execution_step": item.execution_step,
+            "steps_total": item.plan.get("steps") if isinstance(item.plan, dict) else None,
+            "safety_review": item.safety_review, "created_at": item.created_at,
         } for item in records]
 
 

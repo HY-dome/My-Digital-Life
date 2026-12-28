@@ -409,3 +409,15 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .muscle-activation-history>strong{color:#a9e8f4;font-size:10px}
 .muscle-history-row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px;padding:7px 0;border-bottom:1px solid rgba(100,180,220,.1);color:#9bb8c9;font:9px 'IBM Plex Mono',monospace;overflow-wrap:anywhere}
 @media(max-width:760px){.muscle-history-row{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+
+/* 身体动作计划：计划、审核与逐检查点执行分离展示。 */
+.body-action-planner{border-color:rgba(95,210,190,.24);background:rgba(5,24,34,.5)}
+.body-action-planner>p{margin:0}
+.muscle-action-plan-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px;padding:10px 0;border-bottom:1px solid rgba(100,180,220,.12)}
+.muscle-action-plan-row>div:first-child{display:grid;gap:5px;min-width:0}
+.muscle-action-plan-row strong{color:#d7efff;font-size:10px}
+.muscle-action-plan-row small{color:#829fb2;font-size:9px;line-height:1.55;overflow-wrap:anywhere}
+.muscle-action-plan-buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:320px}
+.muscle-action-plan-buttons button{font-size:9px;padding:7px 9px}
+@media(max-width:760px){.muscle-action-plan-row{grid-template-columns:1fr}.muscle-action-plan-buttons{justify-content:flex-start;max-width:none}}

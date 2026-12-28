@@ -534,6 +534,26 @@ def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):
     assert foreign_list.status_code == 404
 
 
+
+def test_body_action_plan_list_includes_step_count_and_goal_link(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-list-step-count")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+
+    listed = client.get(
+        f"/api/v1/life/{entity_id}/body-action-plans",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    record = next(item for item in listed.json() if item["plan_id"] == plan["plan_id"])
+    assert record["steps_total"] == plan["plan"]["steps"]
+    assert record["goal_id"] is None
+    assert record["execution_step"] == 0
+
+
 def test_body_action_plan_creation_rejects_unknown_muscles(monkeypatch):
     monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
     headers = owner_headers("body-action-owner-unknown")
