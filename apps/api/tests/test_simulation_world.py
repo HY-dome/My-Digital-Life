@@ -830,6 +830,16 @@ def test_fresh_high_confidence_observation_updates_only_the_identified_world_obj
     assert tracked["is_visible"] is False
     assert tracked["last_observation_confidence"] == pytest.approx(0.93)
     assert tracked["last_observed_at"] is not None
+    from app.ai.context import build_cognition_context
+    with SessionLocal() as db:
+        cognition = build_cognition_context(db, entity_id=entity_id, objective="Check current scene")
+    context_object = next(
+        item for item in cognition["simulation_world"]["objects"]
+        if item["object_id"] == obj["object_id"]
+    )
+    assert context_object["revision"] == 2
+    assert context_object["is_visible"] is False
+    assert context_object["last_observation_confidence"] == pytest.approx(0.93)
 
 
 def test_low_confidence_or_stale_revision_observation_is_recorded_but_not_applied():
