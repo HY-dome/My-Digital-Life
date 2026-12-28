@@ -659,3 +659,76 @@ def test_simulation_observation_api_rejects_naive_timestamp_and_oversized_payloa
         },
     )
     assert oversized.status_code == 422
+
+
+def test_simulation_world_http_routes_create_step_read_and_pause():
+    entity_id = create_life()
+    created = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "browser-playground", "seed": 29, "world_state": {"gravity": 9.81}},
+    )
+    assert created.status_code == 200
+    simulation_id = created.json()["simulation_id"]
+
+    agent = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={
+            "kind": "agent", "name": "digital-human",
+            "properties": {"velocity": {"x": 1.0, "y": 0.0, "z": 0.0}, "collision_radius": 0.5},
+            "position": {"x": 0.0, "y": 0.0, "z": 0.0},
+        },
+    )
+    prop = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "wall", "properties": {"collision_radius": 0.5}, "position": {"x": 1.0, "y": 0.0, "z": 0.0}},
+    )
+    assert agent.status_code == 200
+    assert prop.status_code == 200
+
+    tick = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/ticks",
+        json={"delta_seconds": 0.5},
+    )
+    assert tick.status_code == 200
+    assert tick.json()["tick_index"] == 1
+    assert tick.json()["object_updates"][0]["after"]["x"] == pytest.approx(0.5)
+    assert len(tick.json()["collisions"]) == 1
+
+    world = client.get(f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world")
+    assert world.status_code == 200
+    assert len(world.json()["objects"]) == 2
+    assert len(world.json()["observations"]) == 1
+    assert world.json()["ticks"][0]["tick_index"] == 1
+
+    paused = client.patch(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/status",
+        json={"status": "paused"},
+    )
+    assert paused.status_code == 200
+    rejected_tick = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/ticks",
+        json={"delta_seconds": 0.1},
+    )
+    assert rejected_tick.status_code == 409
+
+
+def test_simulation_world_routes_enforce_entity_ownership_and_bounded_steps():
+    entity_id = create_life()
+    other_entity_id = create_life()
+    simulation = make_simulation(entity_id)
+    simulation_id = simulation["simulation_id"]
+
+    hidden_world = client.get(f"/api/v1/life/{other_entity_id}/simulations/{simulation_id}/world")
+    assert hidden_world.status_code == 404
+
+    oversized = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/ticks",
+        json={"delta_seconds": 1.5},
+    )
+    assert oversized.status_code == 422
+
+    missing_simulation = client.post(
+        f"/api/v1/life/{other_entity_id}/simulations/{simulation_id}/ticks",
+        json={"delta_seconds": 0.1},
+    )
+    assert missing_simulation.status_code == 404

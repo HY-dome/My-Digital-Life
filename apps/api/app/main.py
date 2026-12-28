@@ -25,6 +25,8 @@ from .ai.simulation_world import (
     create_simulation,
     record_observation as record_simulation_observation,
     record_simulation_event,
+    set_simulation_status,
+    step_simulation,
 )
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
@@ -32,7 +34,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, UserRecord, UserSessionRecord, utc_now
+from .models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -363,6 +365,18 @@ class SimulationCreateRequest(BaseModel):
     scene_name: str = Field(min_length=1, max_length=120)
     seed: int = Field(default=0, ge=-(2**31), lt=2**31, strict=True)
     world_state: dict = Field(default_factory=dict)
+
+
+class SimulationTickRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    delta_seconds: float = Field(gt=0, le=1, allow_inf_nan=False)
+
+
+class SimulationStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["running", "paused", "completed", "aborted"]
 
 
 class WorldObjectCreateRequest(BaseModel):
@@ -1291,6 +1305,106 @@ def create_life_simulation(entity_id: str, payload: SimulationCreateRequest):
             )
         except SimulationWorldError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/simulations")
+def list_life_simulations(entity_id: str, limit: int = Query(default=20, ge=1, le=100)):
+    """读取当前生命拥有的沙盒场景，按最近更新时间倒序返回。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        records = db.scalars(
+            select(SimulationSessionRecord)
+            .where(SimulationSessionRecord.entity_id == entity_id)
+            .order_by(SimulationSessionRecord.updated_at.desc())
+            .limit(limit)
+        ).all()
+        return [{
+            "simulation_id": item.simulation_id, "entity_id": item.entity_id,
+            "scene_name": item.scene_name, "status": item.status, "seed": item.seed,
+            "world_state": item.world_state, "created_at": item.created_at,
+            "updated_at": item.updated_at,
+        } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/world")
+def read_life_simulation_world(entity_id: str, simulation_id: str):
+    """读取场景、活动物体、近期观察与时间步进记录，严格限定生命归属。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        objects = db.scalars(
+            select(WorldObjectRecord)
+            .where(WorldObjectRecord.simulation_id == simulation_id, WorldObjectRecord.entity_id == entity_id)
+            .order_by(WorldObjectRecord.created_at)
+        ).all()
+        observations = db.scalars(
+            select(WorldObservationRecord)
+            .where(WorldObservationRecord.simulation_id == simulation_id, WorldObservationRecord.entity_id == entity_id)
+            .order_by(WorldObservationRecord.created_at.desc())
+            .limit(50)
+        ).all()
+        ticks = db.scalars(
+            select(SimulationTickRecord)
+            .where(SimulationTickRecord.simulation_id == simulation_id, SimulationTickRecord.entity_id == entity_id)
+            .order_by(SimulationTickRecord.tick_index.desc())
+            .limit(20)
+        ).all()
+        return {
+            "simulation": {
+                "simulation_id": session.simulation_id, "entity_id": session.entity_id,
+                "scene_name": session.scene_name, "status": session.status,
+                "seed": session.seed, "world_state": session.world_state,
+                "created_at": session.created_at, "updated_at": session.updated_at,
+            },
+            "objects": [{
+                "object_id": item.object_id, "kind": item.kind, "name": item.name,
+                "properties": item.properties, "position": item.position, "is_active": item.is_active,
+            } for item in objects],
+            "observations": [{
+                "observation_id": item.observation_id, "observation_type": item.observation_type,
+                "subject_object_id": item.subject_object_id, "payload": item.payload,
+                "observed_at": item.observed_at,
+            } for item in observations],
+            "ticks": [{
+                "tick_id": item.tick_id, "tick_index": item.tick_index,
+                "delta_seconds": item.delta_seconds, "object_updates": item.object_updates,
+                "collisions": item.collisions, "created_at": item.created_at,
+            } for item in ticks],
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/ticks")
+def advance_life_simulation(entity_id: str, simulation_id: str, payload: SimulationTickRequest):
+    """推进一个有界时间步，并持久化物体运动、碰撞和时间状态。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return step_simulation(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                delta_seconds=payload.delta_seconds,
+            )
+        except SimulationWorldError as exc:
+            status_code = 404 if "owned by this life" in str(exc) else 409 if "running simulation" in str(exc) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+@app.patch("/api/v1/life/{entity_id}/simulations/{simulation_id}/status")
+def update_life_simulation_status(entity_id: str, simulation_id: str, payload: SimulationStatusRequest):
+    """按沙盒状态机暂停、恢复或结束场景。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return set_simulation_status(
+                db, entity_id=entity_id, simulation_id=simulation_id, status=payload.status,
+            )
+        except SimulationWorldError as exc:
+            status_code = 404 if "not found for this life" in str(exc) else 409 if "Invalid simulation transition" in str(exc) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects")
