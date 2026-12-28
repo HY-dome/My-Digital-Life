@@ -848,6 +848,8 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     promoted_body = promoted.json()
     assert promoted_body["memory_promotion"] == "created"
     assert promoted_body["created"] is True
+    assert promoted_body["persistent_memory_created"] is True
+    assert promoted_body["external_actuators_connected"] is False
     assert promoted_body["memory"]["memory_type"] == "episodic"
     assert promoted_body["memory"]["memory_tier"] == "short_term"
     assert promoted_body["memory"]["context"]["candidate_id"] == candidate_id
