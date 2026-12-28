@@ -22,7 +22,7 @@ def test_transform_camera_point_to_world():
 
 def test_projection_with_brown_conrady_distortion():
     result=project_camera_point_to_pixel({"x":1,"y":0,"z":2},intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},distortion_model="brown_conrady",distortion_coefficients=[0.1,0,0,0])
-    assert result["u"]==pytest.approx(75.625)
+    assert result["u"]==pytest.approx(101.25)
     assert result["v"]==pytest.approx(50.0)
 
 @pytest.mark.parametrize("intrinsics",[

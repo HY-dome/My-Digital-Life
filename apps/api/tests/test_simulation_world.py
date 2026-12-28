@@ -1261,6 +1261,7 @@ def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():
 
 
 def test_camera_calibration_rejects_reflection_bad_distortion_and_unknown_fields():
+    identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     entity_id=create_life()
     sid=make_simulation(entity_id)["simulation_id"]
     endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
