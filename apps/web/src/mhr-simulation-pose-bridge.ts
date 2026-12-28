@@ -287,7 +287,7 @@ export async function applyMhrSimulationPoseToSurface(input: {
       !input.expressionCoefficients.every(Number.isFinite)) {
     throw new Error("MHR simulation bridge requires 45 identity and 72 expression coefficients");
   }
-  const thresholds = resolveThresholds(input.thresholds ?? input.options?.thresholds as Partial<MhrPoseFitThresholds> | undefined);
+  const thresholds = resolveThresholds(input.thresholds);
   const transaction = input.meshTransaction;
   if (transaction?.applyCandidate &&
       (!transaction.rollbackCandidate || (!transaction.captureSnapshot && !input.baselineVertices))) {
