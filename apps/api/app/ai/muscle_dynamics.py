@@ -390,6 +390,39 @@ def _force_velocity_factor(
         1.0 + (eccentric_cap - 1.0) * (1.0 - math.exp(-normalized_velocity / eccentric_scale)),
     )
 
+def _compute_muscle_force_n(
+    *,
+    activation: float,
+    max_isometric_force_n: float,
+    force_length_factor: float,
+    force_velocity_factor: float,
+    pennation_angle_rad: float,
+) -> float:
+    """计算沙盒肌纤维力分量；只保证数值边界与公式一致，不代表生理校准。"""
+    activation_value = _bounded_number(activation, "activation", 0.0, 1.0)
+    maximum_force = _bounded_number(max_isometric_force_n, "max_isometric_force_n", 0.0, 10000.0)
+    length_factor = _bounded_number(force_length_factor, "force_length_factor", 0.0, 1.0)
+    velocity_factor = _bounded_number(force_velocity_factor, "force_velocity_factor", 0.0, 2.0)
+    pennation = _bounded_number(pennation_angle_rad, "pennation_angle_rad", 0.0, 1.499)
+    force = (
+        activation_value * maximum_force * length_factor
+        * velocity_factor * math.cos(pennation)
+    )
+    if not math.isfinite(force) or force < 0.0:
+        raise MuscleDynamicsError("Computed muscle force must be finite and non-negative")
+    return force
+
+
+def _muscle_torque_nm(force_n: float, moment_arm_m: float) -> float:
+    """计算有符号标量力矩幅值；不包含关节坐标轴或解剖方向验证。"""
+    force = _bounded_number(force_n, "force_n", 0.0, 20000.0)
+    moment_arm = _bounded_number(moment_arm_m, "moment_arm_m", 0.0, 0.2)
+    torque = force * moment_arm
+    if not math.isfinite(torque):
+        raise MuscleDynamicsError("Computed muscle torque must be finite")
+    return torque
+
+
 def configure_muscle_profile(
     db: Session, *, entity_id: str, simulation_id: str, rig_id: str,
     name: str, origin_joint: str, insertion_joint: str, target_joint: str,
@@ -716,15 +749,18 @@ def step_muscle_activation(
         force_velocity = _force_velocity_factor(
             fiber_velocity, profile.optimal_fiber_length_m,
         )
-        force = (
-            activation * profile.max_isometric_force_n * force_length
-            * force_velocity * math.cos(profile.pennation_angle_rad)
+        force = _compute_muscle_force_n(
+            activation=activation,
+            max_isometric_force_n=profile.max_isometric_force_n,
+            force_length_factor=force_length,
+            force_velocity_factor=force_velocity,
+            pennation_angle_rad=profile.pennation_angle_rad,
         )
         targets = [{"target_joint": profile.target_joint, "torque_axis_xyz": profile.torque_axis_xyz, "moment_arm_mode": profile.moment_arm_mode}]
         targets.extend({"target_joint": item["target_joint"], "torque_axis_xyz": item["torque_axis_xyz"], "moment_arm_mode": "geometric"} for item in (profile.joint_contributions or []))
         frame_joint_torques = {}
         primary_moment_arm = profile.moment_arm_m
-        primary_torque = force * primary_moment_arm
+        primary_torque = _muscle_torque_nm(force, primary_moment_arm)
         for target_index, target in enumerate(targets):
             if target["moment_arm_mode"] == "geometric":
                 target_moment_arm = _estimate_profile_geometric_moment_arm(
@@ -736,7 +772,7 @@ def step_muscle_activation(
                 )
             else:
                 target_moment_arm = profile.moment_arm_m
-            target_torque = force * target_moment_arm
+            target_torque = _muscle_torque_nm(force, target_moment_arm)
             if target_index == 0:
                 primary_moment_arm, primary_torque = target_moment_arm, target_torque
             vector = [component * target_torque for component in target["torque_axis_xyz"]]
