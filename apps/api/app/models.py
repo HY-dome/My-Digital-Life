@@ -851,6 +851,7 @@ class BodyActionPlanRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
     rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="CASCADE"), nullable=False)
+    goal_id: Mapped[str | None] = mapped_column(ForeignKey("goals.goal_id", ondelete="SET NULL"), nullable=True)
     source_pose_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     plan: Mapped[dict] = mapped_column(JSON, nullable=False)
