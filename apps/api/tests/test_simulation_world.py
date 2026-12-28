@@ -1535,6 +1535,54 @@ def test_camera_clock_sync_aligns_track_capture_time_to_server_clock():
     assert alignment["applied_offset_ms"] == pytest.approx(-250.0, abs=1.0)
 
 
+def test_camera_clock_sync_rejects_superseded_exchange():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-clock-superseded", "seed": 86, "world_state": {}},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/cameras/clock-sync"
+    first = client.post(f"{endpoint}/begin", json={"source_id": "clock-camera-superseded"}).json()
+    second = client.post(f"{endpoint}/begin", json={"source_id": "clock-camera-superseded"}).json()
+    first_received = datetime.fromisoformat(first["server_received_at"].replace("Z", "+00:00"))
+    first_sent = datetime.fromisoformat(first["server_sent_at"].replace("Z", "+00:00"))
+    offset = timedelta(milliseconds=100)
+    stale_complete = client.post(f"{endpoint}/complete", json={
+        "source_id": "clock-camera-superseded", "sync_id": first["sync_id"],
+        "client_sent_at": (first_received + offset).isoformat(),
+        "client_received_at": (first_sent + offset + timedelta(milliseconds=20)).isoformat(),
+    })
+    assert stale_complete.status_code == 409
+    assert "superseded" in stale_complete.json()["detail"]
+
+
+def test_camera_clock_sync_rejects_expired_exchange():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-clock-expired", "seed": 87, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync"
+    begin = client.post(f"{endpoint}/begin", json={"source_id": "clock-camera-expired"}).json()
+    with SessionLocal() as db:
+        record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+            CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+            CameraSourceHeartbeatRecord.source_id == "clock-camera-expired",
+        ))
+        record.pending_server_received_at = datetime.now(timezone.utc) - timedelta(seconds=31)
+        db.commit()
+    server_received = datetime.fromisoformat(begin["server_received_at"].replace("Z", "+00:00"))
+    server_sent = datetime.fromisoformat(begin["server_sent_at"].replace("Z", "+00:00"))
+    response = client.post(f"{endpoint}/complete", json={
+        "source_id": "clock-camera-expired", "sync_id": begin["sync_id"],
+        "client_sent_at": server_received.isoformat(),
+        "client_received_at": (server_sent + timedelta(milliseconds=20)).isoformat(),
+    })
+    assert response.status_code == 409
+    assert "expired" in response.json()["detail"]
+
+
 def test_camera_clock_sync_rejects_excessive_network_delay():
     entity_id = create_life()
     simulation = client.post(

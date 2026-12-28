@@ -1831,7 +1831,9 @@ def heartbeat_simulation_camera_source(entity_id: str, simulation_id: str, paylo
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync/begin")
 def begin_simulation_camera_clock_sync(entity_id: str, simulation_id: str, payload: CameraClockSyncBeginRequest):
-    """启动双向时钟测量；客户端需记录请求发送和响应接收时间。"""
+    """启动双向时钟测量；接收时间在数据库操作前采样，发送时间在持久化后采样。"""
+    # 尽可能靠近路由处理入口采样 t2，避免把身份查询和心跳数据库耗时排除在服务端处理时间之外。
+    server_received_at = utc_now()
     with SessionLocal() as db:
         _get_life(db, entity_id)
         session = db.scalar(select(SimulationSessionRecord).where(
@@ -1844,11 +1846,14 @@ def begin_simulation_camera_clock_sync(entity_id: str, simulation_id: str, paylo
         record = _touch_camera_source_heartbeat(
             db, entity_id=entity_id, simulation_id=simulation_id, source_id=source_id,
         )
-        server_received_at = utc_now()
-        server_sent_at = utc_now()
         sync_id = str(uuid4())
         record.pending_sync_id = sync_id
         record.pending_server_received_at = server_received_at
+        record.pending_server_sent_at = None
+        record.updated_at = utc_now()
+        # 先持久化本次交换及 t2，再采样 t3；避免把前置数据库工作误算为网络传输。
+        db.commit()
+        server_sent_at = utc_now()
         record.pending_server_sent_at = server_sent_at
         record.updated_at = server_sent_at
         db.commit()
@@ -1884,10 +1889,13 @@ def complete_simulation_camera_clock_sync(
         now = utc_now()
         received_utc = payload.client_received_at.astimezone(timezone.utc)
         sent_utc = payload.client_sent_at.astimezone(timezone.utc)
-        if (now - server_received_at).total_seconds() > 30:
-            raise HTTPException(status_code=409, detail="Clock sync exchange expired")
+        exchange_age_seconds = (now - server_received_at).total_seconds()
+        if exchange_age_seconds < -5 or exchange_age_seconds > 30:
+            raise HTTPException(status_code=409, detail="Clock sync exchange is expired or has a future server timestamp")
         client_elapsed_ms = (received_utc - sent_utc).total_seconds() * 1000.0
         server_processing_ms = (server_sent_at - server_received_at).total_seconds() * 1000.0
+        if not math.isfinite(server_processing_ms) or server_processing_ms < 0 or server_processing_ms > 10000:
+            raise HTTPException(status_code=409, detail="Clock sync server processing interval is invalid")
         round_trip_ms = client_elapsed_ms - server_processing_ms
         if client_elapsed_ms < 0 or client_elapsed_ms > 10000:
             raise HTTPException(status_code=422, detail="Client clock exchange duration is invalid")
