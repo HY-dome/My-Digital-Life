@@ -598,9 +598,10 @@ def test_simulation_observation_and_event_api_connects_feedback_to_cognition():
     assert drives.revision == 1
     assert drives.energy_need == pytest.approx(0.02)
     assert context["drives"]["energy_need"] == pytest.approx(0.02)
-    assert context["recent_simulated_experiences"][0]["external_event_id"] == (
-        f"{simulation_id}:api-rest-event-001"
-    )
+    assert context["recent_simulated_experiences"][0]["event_type"] == "rest_completed"
+    assert context["recent_simulated_experiences"][0]["source"] == "simulation"
+    assert context["simulation_world"]["recent_events"][0]["status"] == "processed"
+    assert observation_id in context["simulation_world"]["recent_events"][0]["observation_ids"]
 
 
 def test_simulation_event_api_rejects_observation_from_another_simulation():
