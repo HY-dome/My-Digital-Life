@@ -810,6 +810,21 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
         candidate_record.candidate = original_candidate_document
         db.commit()
+    # A pending candidate must not authorize replanning before its owner review.
+    pending_replan = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 2,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Must wait for explicit candidate approval",
+        },
+    )
+    assert pending_replan.status_code == 409
+    assert "owner approval" in pending_replan.json()["detail"]
     reviewed_candidate = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=headers,
