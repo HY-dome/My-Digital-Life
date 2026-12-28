@@ -80,8 +80,12 @@ jobs:
         run: python -m pip install --upgrade pip-tools==7.7.0
       - name: Verify API lock files match dependency declarations
         run: |
-          pip-compile --check --output-file=apps/api/requirements-runtime-linux-py311.lock apps/api/requirements-runtime.txt
-          pip-compile --check --output-file=apps/api/requirements-development-linux-py311.lock apps/api/requirements.txt
+          pip-compile --constraint=apps/api/requirements-runtime-linux-py311.lock --output-file=/tmp/api-runtime.lock apps/api/requirements-runtime.txt
+          pip-compile --constraint=apps/api/requirements-development-linux-py311.lock --output-file=/tmp/api-development.lock apps/api/requirements.txt
+          sed -i 's|#    pip-compile .*|#    pip-compile --output-file=apps/api/requirements-runtime-linux-py311.lock apps/api/requirements-runtime.txt|' /tmp/api-runtime.lock
+          sed -i 's|#    pip-compile .*|#    pip-compile --output-file=apps/api/requirements-development-linux-py311.lock apps/api/requirements.txt|' /tmp/api-development.lock
+          diff -u apps/api/requirements-runtime-linux-py311.lock /tmp/api-runtime.lock
+          diff -u apps/api/requirements-development-linux-py311.lock /tmp/api-development.lock
 
   mujoco-model-validation:
     runs-on: ubuntu-latest

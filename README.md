@@ -321,5 +321,5 @@ API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依
 - `apps/api/requirements-runtime.txt` 和 `requirements.txt` 是直接依赖声明。
 - `requirements-runtime-linux-py311.lock` 锁定 API 运行时及传递依赖，供 Docker 镜像安装。
 - `requirements-development-linux-py311.lock` 锁定开发/测试环境依赖，供 Linux Python 3.11 CI 安装。
-- CI 使用 pip-tools 7.7.0 检查锁文件与直接依赖声明是否一致，并分别审计运行时和开发依赖。
+- CI 使用 pip-tools 7.7.0，以锁文件约束重新解析并通过 diff 检查锁文件是否漂移；同时分别审计运行时和开发依赖。
 - 当前锁文件固定传递依赖版本，尚未启用每个发行文件的哈希校验；Windows 原生环境需要单独生成对应平台锁文件，推荐使用 Docker 保持 API 环境一致。

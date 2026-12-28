@@ -66,6 +66,8 @@ pydantic-core==2.27.2
     # via pydantic
 pygments==2.21.1
     # via pytest
+pytest==9.0.3
+    # via -r apps/api/requirements.txt
 python-dotenv==1.2.5
     # via uvicorn
 python-multipart==0.0.31
