@@ -65,6 +65,22 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
         assert {
             "external_observation_id", "request_sha256", "world_update_result",
         }.issubset(observation_columns)
+        assert "world_object_tracks" in inspector.get_table_names()
+        track_columns = {
+            column["name"] for column in inspector.get_columns("world_object_tracks")
+        }
+        assert {
+            "track_record_id", "simulation_id", "entity_id", "object_id",
+            "source_id", "track_id", "status", "last_frame_sequence",
+            "last_event_sha256", "consecutive_misses", "confidence",
+            "last_seen_at", "last_observed_at", "created_at", "updated_at",
+        }.issubset(track_columns)
+        track_uniques = inspector.get_unique_constraints("world_object_tracks")
+        assert any(
+            item["name"] == "uq_world_track_source_identity"
+            and item["column_names"] == ["simulation_id", "source_id", "track_id"]
+            for item in track_uniques
+        )
         observation_uniques = inspector.get_unique_constraints("world_observations")
         assert any(
             item["name"] == "uq_world_observation_external_id"

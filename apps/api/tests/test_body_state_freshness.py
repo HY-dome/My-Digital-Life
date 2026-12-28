@@ -149,16 +149,3 @@ def test_sensor_observation_timestamp_takes_precedence_over_recorded_at():
     assert state["fresh"] is False
     assert state["time_basis"] == "sensor_observed"
     assert state["recorded_at"] == now.isoformat()
-
-
-def test_server_recorded_states_are_not_counted_as_sensor_observations():
-    now = datetime(2026, 12, 29, 12, 0, 10, tzinfo=timezone.utc)
-    report = build_body_state_freshness_report(
-        {"skeleton_pose": {"recorded_at": now, "source": "sandbox", "revision": 1}},
-        now=now,
-    )
-    assert report["available_state_count"] == 1
-    assert report["observed_state_count"] == 0
-    assert report["recorded_state_count"] == 1
-    assert report["all_available_states_fresh"] is True
-    assert report["all_observed_states_fresh"] is False

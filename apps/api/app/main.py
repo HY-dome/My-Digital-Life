@@ -29,6 +29,7 @@ from .ai.simulation_world import (
     create_simulation,
     record_observation as record_simulation_observation,
     record_simulation_event,
+    update_world_track,
     set_simulation_status,
     step_simulation,
 )
@@ -38,7 +39,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -423,6 +424,32 @@ class SimulationObservationCreateRequest(BaseModel):
     def require_timezone_aware_observation_time(cls, value: datetime | None) -> datetime | None:
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Simulation observation timestamps must include a timezone")
+        return value
+
+
+class WorldTrackUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_id: str = Field(min_length=1, max_length=36)
+    source_id: str = Field(min_length=1, max_length=128)
+    track_id: str = Field(min_length=1, max_length=128)
+    frame_sequence: int = Field(ge=1, strict=True)
+    detection_state: Literal["visible", "occluded", "missing"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    observed_at: datetime | None = None
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def reject_boolean_track_confidence(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Track confidence must be numeric, not boolean")
+        return value
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_track_time(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Track timestamps must include a timezone")
         return value
 
 
@@ -1561,6 +1588,35 @@ def create_simulation_observation(
             ) else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
+
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks")
+def update_simulation_world_track(
+    entity_id: str, simulation_id: str, payload: WorldTrackUpdateRequest,
+):
+    """接收视觉跟踪器的显式轨迹证据；不在 API 内推断图像或三维位置。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return update_world_track(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                object_id=payload.object_id,
+                source_id=payload.source_id,
+                track_id=payload.track_id,
+                frame_sequence=payload.frame_sequence,
+                detection_state=payload.detection_state,
+                confidence=payload.confidence,
+                observed_at=payload.observed_at,
+            )
+        except SimulationWorldError as exc:
+            status_code = 409 if any(token in str(exc) for token in (
+                "running simulation", "already bound", "reused with different",
+                "Out-of-order", "first be established",
+            )) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/events")
 def create_simulation_event(

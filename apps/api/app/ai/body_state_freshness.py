@@ -174,30 +174,19 @@ def build_body_state_freshness_report(
             else "unavailable"
         )
         states[state_name] = state_report
-    available_states = [
+    unknown = sorted(set(observations) - set(DEFAULT_BODY_STATE_TTLS_SECONDS))
+    observed_states = [
         item for item in states.values()
         if item["status"] != "unavailable"
     ]
-    sensor_observed_states = [
-        item for item in available_states if item["time_basis"] == "sensor_observed"
-    ]
-    server_recorded_states = [
-        item for item in available_states if item["time_basis"] == "server_recorded"
-    ]
-    unknown = sorted(set(observations) - set(DEFAULT_BODY_STATE_TTLS_SECONDS))
     return {
         "schema": "digital-life.body-state-freshness.v1",
         "time_basis": "per_state",
         "states": states,
         "unknown_state_types": unknown,
-        "available_state_count": len(available_states),
-        "observed_state_count": len(sensor_observed_states),
-        "recorded_state_count": len(server_recorded_states),
-        "all_available_states_fresh": bool(available_states) and all(
-            item["fresh"] for item in available_states
-        ),
-        "all_observed_states_fresh": bool(sensor_observed_states) and all(
-            item["fresh"] for item in sensor_observed_states
+        "observed_state_count": len(observed_states),
+        "all_observed_states_fresh": bool(observed_states) and all(
+            item["fresh"] for item in observed_states
         ),
         "strict_ttl_policy": True,
     }

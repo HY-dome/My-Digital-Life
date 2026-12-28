@@ -356,6 +356,43 @@ class WorldObservationRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class WorldObjectTrackRecord(Base):
+    __tablename__ = "world_object_tracks"
+    __table_args__ = (
+        UniqueConstraint(
+            "simulation_id", "source_id", "track_id",
+            name="uq_world_track_source_identity",
+        ),
+        CheckConstraint(
+            "status IN ('visible', 'occluded', 'lost')",
+            name="ck_world_track_status",
+        ),
+        CheckConstraint("last_frame_sequence >= 1", name="ck_world_track_sequence_positive"),
+        CheckConstraint("consecutive_misses >= 0", name="ck_world_track_misses_nonnegative"),
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 1",
+            name="ck_world_track_confidence",
+        ),
+        Index("ix_world_object_tracks_simulation_status", "simulation_id", "status"),
+    )
+
+    track_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    object_id: Mapped[str] = mapped_column(ForeignKey("world_objects.object_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    track_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    last_frame_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_event_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    consecutive_misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
 class SimulationTickRecord(Base):
     __tablename__ = "simulation_ticks"
     __table_args__ = (

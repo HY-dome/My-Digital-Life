@@ -15,6 +15,7 @@ from ..models import (
     SimulationSessionRecord,
     WorldObjectRecord,
     WorldObservationRecord,
+    WorldObjectTrackRecord,
     SimulationTickRecord,
 )
 from .experience_feedback import EVENT_RULES, apply_simulated_experience
@@ -487,4 +488,161 @@ def step_simulation(
         "simulation_id": simulation_id, "tick_index": tick_index,
         "simulation_time_seconds": state["simulation_time_seconds"],
         "delta_seconds": dt, "object_updates": updates, "collisions": collisions,
+    }
+
+
+_TRACK_LOST_AFTER_MISSES = 3
+_TRACK_UPDATE_MIN_CONFIDENCE = 0.6
+_TRACK_VISIBLE_MIN_CONFIDENCE = 0.8
+
+
+def update_world_track(
+    db: Session, *, entity_id: str, simulation_id: str, object_id: str,
+    source_id: str, track_id: str, frame_sequence: int, detection_state: str,
+    confidence: float, observed_at: datetime | None = None,
+) -> dict:
+    """Persist explicit tracker evidence; never infer identity or 3D position here."""
+    if not isinstance(source_id, str) or not source_id.strip() or len(source_id) > 128:
+        raise SimulationWorldError("source_id must contain 1 to 128 characters")
+    if not isinstance(track_id, str) or not track_id.strip() or len(track_id) > 128:
+        raise SimulationWorldError("track_id must contain 1 to 128 characters")
+    if isinstance(frame_sequence, bool) or not isinstance(frame_sequence, int) or frame_sequence < 1:
+        raise SimulationWorldError("frame_sequence must be a positive integer")
+    if detection_state not in {"visible", "occluded", "missing"}:
+        raise SimulationWorldError("Unsupported track detection_state")
+    if (
+        isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+        or not math.isfinite(float(confidence)) or not 0 <= float(confidence) <= 1
+    ):
+        raise SimulationWorldError("Track confidence must be finite and between 0 and 1")
+    if float(confidence) < _TRACK_UPDATE_MIN_CONFIDENCE:
+        raise SimulationWorldError("Track confidence is below the update threshold")
+    if detection_state == "visible" and float(confidence) < _TRACK_VISIBLE_MIN_CONFIDENCE:
+        raise SimulationWorldError("Visible track confidence must be at least 0.8")
+    timestamp = observed_at or datetime.now(timezone.utc)
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise SimulationWorldError("Track observed_at must be timezone-aware")
+    observed_utc = timestamp.astimezone(timezone.utc)
+    now_utc = datetime.now(timezone.utc)
+    age_seconds = (now_utc - observed_utc).total_seconds()
+    if age_seconds < -60 or age_seconds > 300:
+        raise SimulationWorldError("Track observation timestamp is outside the accepted window")
+
+    session = db.scalar(select(SimulationSessionRecord).where(
+        SimulationSessionRecord.simulation_id == simulation_id,
+        SimulationSessionRecord.entity_id == entity_id,
+    ).with_for_update())
+    if session is None or session.status != "running":
+        raise SimulationWorldError("A running simulation owned by this life is required")
+    target = db.scalar(select(WorldObjectRecord).where(
+        WorldObjectRecord.object_id == object_id,
+        WorldObjectRecord.simulation_id == simulation_id,
+        WorldObjectRecord.entity_id == entity_id,
+        WorldObjectRecord.is_active.is_(True),
+    ).with_for_update())
+    if target is None:
+        raise SimulationWorldError("Track object must be active in this simulation")
+
+    normalized_source = source_id.strip()
+    normalized_track = track_id.strip()
+    event_payload = {
+        "object_id": object_id,
+        "source_id": normalized_source,
+        "track_id": normalized_track,
+        "frame_sequence": frame_sequence,
+        "detection_state": detection_state,
+        "confidence": float(confidence),
+        "observed_at": observed_utc.isoformat(),
+    }
+    event_sha = hashlib.sha256(json.dumps(
+        event_payload, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    track = db.scalar(select(WorldObjectTrackRecord).where(
+        WorldObjectTrackRecord.simulation_id == simulation_id,
+        WorldObjectTrackRecord.source_id == normalized_source,
+        WorldObjectTrackRecord.track_id == normalized_track,
+    ).with_for_update())
+    if track is not None:
+        if track.object_id != object_id:
+            raise SimulationWorldError("Track identity is already bound to a different world object")
+        if frame_sequence == track.last_frame_sequence:
+            if track.last_event_sha256 != event_sha:
+                raise SimulationWorldError("Frame sequence was reused with different track evidence")
+            return {
+                "track_record_id": track.track_record_id,
+                "object_id": track.object_id,
+                "source_id": track.source_id,
+                "track_id": track.track_id,
+                "status": track.status,
+                "consecutive_misses": track.consecutive_misses,
+                "last_frame_sequence": track.last_frame_sequence,
+                "confidence": track.confidence,
+                "last_seen_at": track.last_seen_at,
+                "last_observed_at": track.last_observed_at,
+                "duplicate": True,
+                "world_visibility_changed": False,
+                "world_object_revision": target.revision,
+            }
+        if frame_sequence < track.last_frame_sequence:
+            raise SimulationWorldError("Out-of-order track frame sequence")
+    elif detection_state == "missing":
+        raise SimulationWorldError("A track must first be established by a visible or occluded detection")
+
+    if track is None:
+        track = WorldObjectTrackRecord(
+            track_record_id=str(uuid4()),
+            simulation_id=simulation_id,
+            entity_id=entity_id,
+            object_id=object_id,
+            source_id=normalized_source,
+            track_id=normalized_track,
+            status="visible" if detection_state == "visible" else "occluded",
+            last_frame_sequence=frame_sequence,
+            last_event_sha256=event_sha,
+            consecutive_misses=0,
+            confidence=float(confidence),
+            last_seen_at=observed_utc if detection_state == "visible" else None,
+            last_observed_at=observed_utc,
+        )
+        db.add(track)
+    else:
+        if detection_state == "visible":
+            track.status = "visible"
+            track.consecutive_misses = 0
+            track.last_seen_at = observed_utc
+        elif detection_state == "occluded":
+            track.status = "occluded"
+            track.consecutive_misses = 0
+        else:
+            track.consecutive_misses += 1
+            track.status = "lost" if track.consecutive_misses >= _TRACK_LOST_AFTER_MISSES else "occluded"
+        track.last_frame_sequence = frame_sequence
+        track.last_event_sha256 = event_sha
+        track.confidence = float(confidence)
+        track.last_observed_at = observed_utc
+
+    previous_visibility = target.is_visible
+    if track.status == "lost":
+        target.is_visible = False
+    elif track.status == "visible":
+        target.is_visible = True
+    visibility_changed = target.is_visible != previous_visibility
+    if visibility_changed:
+        target.revision += 1
+    db.commit()
+    db.refresh(track)
+    return {
+        "track_record_id": track.track_record_id,
+        "object_id": track.object_id,
+        "source_id": track.source_id,
+        "track_id": track.track_id,
+        "status": track.status,
+        "consecutive_misses": track.consecutive_misses,
+        "last_frame_sequence": track.last_frame_sequence,
+        "confidence": track.confidence,
+        "last_seen_at": track.last_seen_at,
+        "last_observed_at": track.last_observed_at,
+        "duplicate": False,
+        "world_visibility_changed": visibility_changed,
+        "world_object_revision": target.revision,
     }

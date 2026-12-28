@@ -1118,3 +1118,114 @@ def test_null_or_unsupported_world_update_is_rejected():
         },
     )
     assert unsupported.status_code == 422
+
+
+def test_world_track_identity_persists_and_requires_three_misses_before_lost():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "track-lifecycle", "seed": 71, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "tracked-chair"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    base = {
+        "object_id": obj["object_id"], "source_id": "camera-east",
+        "track_id": "detector-track-17", "confidence": 0.95,
+    }
+    first = client.post(endpoint, json={**base, "frame_sequence": 1, "detection_state": "visible"})
+    assert first.status_code == 200
+    assert first.json()["status"] == "visible"
+    assert first.json()["world_visibility_changed"] is False
+
+    duplicate = client.post(endpoint, json={**base, "frame_sequence": 1, "detection_state": "visible"})
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+
+    occluded = client.post(endpoint, json={**base, "frame_sequence": 2, "detection_state": "missing"})
+    assert occluded.status_code == 200
+    assert occluded.json()["status"] == "occluded"
+    assert occluded.json()["consecutive_misses"] == 1
+    assert occluded.json()["world_visibility_changed"] is False
+
+    second_miss = client.post(endpoint, json={**base, "frame_sequence": 3, "detection_state": "missing"})
+    assert second_miss.status_code == 200
+    assert second_miss.json()["status"] == "occluded"
+
+    lost = client.post(endpoint, json={**base, "frame_sequence": 4, "detection_state": "missing"})
+    assert lost.status_code == 200
+    assert lost.json()["status"] == "lost"
+    assert lost.json()["world_visibility_changed"] is True
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    ).json()
+    tracked_object = next(item for item in world["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked_object["is_visible"] is False
+    assert tracked_object["revision"] == 2
+
+    recovered = client.post(endpoint, json={**base, "frame_sequence": 5, "detection_state": "visible"})
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "visible"
+    assert recovered.json()["world_visibility_changed"] is True
+    assert recovered.json()["world_object_revision"] == 3
+
+
+def test_world_track_rejects_reused_sequence_rebinding_and_out_of_order_frames():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "track-sequence", "seed": 72, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "track-target"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    base = {
+        "object_id": obj["object_id"], "source_id": "camera-west",
+        "track_id": "track-9", "confidence": 0.9,
+    }
+    assert client.post(endpoint, json={**base, "frame_sequence": 10, "detection_state": "visible"}).status_code == 200
+    conflict = client.post(endpoint, json={**base, "frame_sequence": 10, "detection_state": "occluded"})
+    assert conflict.status_code == 409
+    old = client.post(endpoint, json={**base, "frame_sequence": 9, "detection_state": "visible"})
+    assert old.status_code == 409
+    other_object = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "other-target"},
+    ).json()
+    rebound = client.post(endpoint, json={
+        **base, "object_id": other_object["object_id"],
+        "frame_sequence": 11, "detection_state": "visible",
+    })
+    assert rebound.status_code == 409
+
+
+def test_world_track_requires_valid_confidence_and_timezone_aware_time():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "track-validation", "seed": 73, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "validation-target"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    base = {
+        "object_id": obj["object_id"], "source_id": "camera-validation",
+        "track_id": "track-validation", "frame_sequence": 1,
+        "detection_state": "visible",
+    }
+    low = client.post(endpoint, json={**base, "confidence": 0.7})
+    assert low.status_code == 422
+    boolean = client.post(endpoint, json={**base, "confidence": True})
+    assert boolean.status_code == 422
+    naive = client.post(endpoint, json={**base, "confidence": 0.95, "observed_at": "2026-12-29T12:00:00"})
+    assert naive.status_code == 422
