@@ -3,6 +3,7 @@ import {
   createMhrNativeIdentityMappings,
   createMhrNativeSimulationPoseRequest,
   createMhrNativeSimulationPoseRequestFromRigFrame,
+  createMhrNativeSimulationPoseRequestFromPersistedPose,
   createMhrNativeSimulationSkeleton,
   createMhrNativeSimulationSkeletonFromGlobal,
   mhrGlobalSkeletonToRigSkeleton
@@ -138,3 +139,80 @@ describe("MHR native simulation rig adapter", () => {
       })).toThrow(/127 joints/);
     });
   });
+
+
+describe("persisted server body-pose bridge", () => {
+  function makeDocument(rest: RigSkeleton) {
+    const current = rest.joints.map((joint, index) => ({
+      index,
+      name: joint.name,
+      parent_index: joint.parentIndex,
+      local_position_m: [...joint.position],
+      local_rotation_xyzw: index === 4
+        ? [0, 0, Math.sin(0.15), Math.cos(0.15)]
+        : [...joint.quaternion],
+      local_scale: joint.scale[0]
+    }));
+    return {
+      schema: "digital-life.body-rig-pose.v1",
+      rig: {
+        joint_count: 127,
+        hierarchy: rest.joints.map((joint, index) => ({
+          index, name: joint.name, parent_index: joint.parentIndex
+        })),
+        rest_pose: rest.joints.map((joint) => ({
+          local_position_m: [...joint.position],
+          local_rotation_xyzw: [...joint.quaternion],
+          local_scale: joint.scale[0]
+        }))
+      },
+      pose: {
+        revision: 3,
+        root_position_m: [0, 0, 0],
+        local_transforms: current
+      }
+    };
+  }
+
+  it("builds a native MHR viewport request from a matching persisted 127-joint pose", () => {
+    const rest = makeMhrRig();
+    const request = createMhrNativeSimulationPoseRequestFromPersistedPose({
+      requestId: "persisted-body-pose-3",
+      document: makeDocument(rest),
+      targetRest: rest
+    });
+    expect(request.requestId).toBe("persisted-body-pose-3");
+    expect(request.targetCurrent.joints).toHaveLength(127);
+    expect(request.targetCurrent.joints[4].quaternion[2]).toBeCloseTo(Math.sin(0.15));
+  });
+
+  it("rejects foreign topology, mismatched rest pose and root translation", () => {
+    const rest = makeMhrRig();
+    const topology = makeDocument(rest);
+    topology.rig.hierarchy[40].name = "unreviewed_joint";
+    expect(() => createMhrNativeSimulationPoseRequestFromPersistedPose({
+      requestId: "bad-topology", document: topology, targetRest: rest
+    })).toThrow(/topology must exactly match/);
+
+    const restMismatch = makeDocument(rest);
+    restMismatch.rig.rest_pose[8].local_position_m[1] += 0.02;
+    expect(() => createMhrNativeSimulationPoseRequestFromPersistedPose({
+      requestId: "bad-rest", document: restMismatch, targetRest: rest
+    })).toThrow(/rest pose does not match/);
+
+    const translated = makeDocument(rest);
+    translated.pose.root_position_m = [0.1, 0, 0];
+    expect(() => createMhrNativeSimulationPoseRequestFromPersistedPose({
+      requestId: "root-translation", document: translated, targetRest: rest
+    })).toThrow(/root translation is not supported/);
+  });
+
+  it("rejects incomplete or non-native persisted rigs", () => {
+    const rest = makeMhrRig();
+    const document = makeDocument(rest);
+    document.rig.joint_count = 126;
+    expect(() => createMhrNativeSimulationPoseRequestFromPersistedPose({
+      requestId: "short-rig", document, targetRest: rest
+    })).toThrow(/complete 127-joint/);
+  });
+});

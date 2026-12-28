@@ -6,7 +6,11 @@ import CognitionPanel from "./CognitionPanel";
 import SimulationWorldPanel from "./SimulationWorldPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
-import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
+import {
+  mhrGlobalSkeletonToRigSkeleton,
+  createMhrNativeSimulationPoseRequest,
+  createMhrNativeSimulationPoseRequestFromPersistedPose
+} from "./mhr-native-simulation-rig";
 import { MhrNativeSimulationTrajectoryController, type MhrTrajectoryPlaybackState } from "./mhr-native-simulation-trajectory-controller";
 import type { TimestampedRigFrame } from "./timestamped-rig-pose-buffer";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
@@ -69,6 +73,7 @@ export default function App() {
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
+  const [serverPoseBusy, setServerPoseBusy] = useState(false);
   const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
   const [trajectoryRecording, setTrajectoryRecording] = useState(false);
   const [trajectoryPlaybackState, setTrajectoryPlaybackState] = useState<MhrTrajectoryPlaybackState>("idle");
@@ -233,6 +238,7 @@ export default function App() {
   }
 
   function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
+    if (serverPoseBusy || simulationPoseRequest) return;
     const context = mhrSyncContextRef.current;
     try {
       setSkeletonAudit(auditMhrSkeleton(skeleton));
@@ -421,6 +427,52 @@ export default function App() {
       setSimulationPoseStatus("已提交单次姿态逆解与真实 MHR 变形回读请求");
     } catch (error) {
       setSimulationPoseStatus(error instanceof Error ? `姿态请求构建失败：${error.message}` : "姿态请求构建失败");
+    }
+  }
+
+  async function applyPersistedServerBodyPoseToMhr() {
+    const context = mhrSyncContextRef.current;
+    const rest = mhrRestSkeletonRef.current;
+    const playbackState = trajectoryControllerRef.current?.state;
+    if (!context || !context.enabled || !context.rigId || !rest) {
+      setSimulationPoseStatus("服务端 MHR 骨架尚未注册或首帧尚未持久化");
+      return;
+    }
+    if (simulationPoseRequest || playbackState === "playing" || playbackState === "paused") {
+      setSimulationPoseStatus("当前存在 MHR 姿态请求或连续播放，请完成后再读取服务端姿态");
+      return;
+    }
+    if (mhrSyncTimerRef.current !== null || mhrPendingSkeletonRef.current) {
+      setSimulationPoseStatus("当前 MHR 骨架帧仍在同步，请稍后重试，避免读取旧版本");
+      return;
+    }
+    setServerPoseBusy(true);
+    try {
+      await mhrSyncQueueRef.current;
+      if (mhrSyncContextRef.current !== context || !context.enabled || !context.rigId) {
+        throw new Error("MHR 同步上下文已变化，请重新选择当前生命实例");
+      }
+      const response = await apiFetch(
+        `/api/v1/life/${context.entityId}/simulations/${context.simulationId}/mhr-rigs/${context.rigId}/pose`
+      );
+      const document = await response.json();
+      if (!response.ok) throw new Error(document.detail ?? "读取服务端身体姿态失败");
+      const revision = document?.pose?.revision;
+      const request = createMhrNativeSimulationPoseRequestFromPersistedPose({
+        requestId: crypto.randomUUID(),
+        document,
+        targetRest: mhrGlobalSkeletonToRigSkeleton(rest)
+      });
+      if (!Number.isSafeInteger(revision) || revision < 1) {
+        throw new Error("服务端身体姿态版本无效");
+      }
+      context.revision = revision;
+      setSimulationPoseRequest(request);
+      setSimulationPoseStatus(`已读取服务端姿态版本 ${revision}，正在通过 MHR Runtime 应用并回读真实网格`);
+    } catch (error) {
+      setSimulationPoseStatus(error instanceof Error ? `服务端姿态回读失败：${error.message}` : "服务端姿态回读失败");
+    } finally {
+      setServerPoseBusy(false);
     }
   }
 
@@ -784,6 +836,7 @@ export default function App() {
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
           <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>验证当前姿态回读</button></div>
+          <div className="skeleton-audit-foot"><span>服务端身体姿态 → MHR 原生网格</span><button className="secondary" onClick={applyPersistedServerBodyPoseToMhr} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || !life || busy || serverPoseBusy || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>{serverPoseBusy ? "正在读取…" : "读取服务端姿态并应用"}</button></div>
           <div className="skeleton-audit-foot">
             <span>轨迹采集：{trajectoryFrames.length} 帧 · {trajectoryRecording ? "录制中" : trajectoryPlaybackState === "playing" ? "播放中" : trajectoryPlaybackState === "paused" ? "已暂停" : trajectoryPlaybackState === "completed" ? "已完成" : "待机"}</span>
             {!trajectoryRecording

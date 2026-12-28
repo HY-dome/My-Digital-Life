@@ -1500,7 +1500,23 @@ def ingest_life_mhr_rig_frame(
     entity_id: str, simulation_id: str, rig_id: str, payload: MhrRigFrameRequest,
 ):
     with SessionLocal() as db:
-        _get_life(db, entity_id)
+        _get_life(db, entity_id, lock=True)
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        if simulation is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        active_body_action = db.scalar(select(BodyActionPlanRecord.plan_id).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+            BodyActionPlanRecord.rig_id == rig_id,
+            BodyActionPlanRecord.status.in_(["running", "paused"]),
+        ).limit(1))
+        if active_body_action is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="MHR frame ingestion is locked while a server-side body action checkpoint is active",
+            )
         try:
             return apply_mhr_skeleton_pose(
                 db, entity_id=entity_id, simulation_id=simulation_id,

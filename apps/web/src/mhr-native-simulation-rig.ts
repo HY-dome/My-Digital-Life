@@ -151,3 +151,134 @@ export function createMhrNativeSimulationPoseRequestFromRigFrame(input: {
     targetCurrent: input.frame.skeleton
   });
 }
+
+
+/** Shape returned by the authenticated server-side latest-body-pose readback endpoint. */
+export type PersistedMhrBodyPoseDocument = {
+  schema: "digital-life.body-rig-pose.v1";
+  rig: {
+    joint_count: number;
+    hierarchy: Array<{ index: number; name: string; parent_index: number }>;
+    rest_pose: Array<{ local_position_m: number[]; local_rotation_xyzw: number[]; local_scale: number }>;
+  };
+  pose: {
+    revision: number;
+    root_position_m: number[];
+    local_transforms: Array<{
+      index: number;
+      name: string;
+      parent_index: number;
+      local_position_m: number[];
+      local_rotation_xyzw: number[];
+      local_scale: number;
+    }>;
+  };
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function finiteVector(value: unknown, length: number): value is number[] {
+  return Array.isArray(value) && value.length === length &&
+    value.every((component) => typeof component === "number" && Number.isFinite(component));
+}
+
+function sameQuaternion(a: number[], b: number[]): boolean {
+  const normA = Math.hypot(...a);
+  const normB = Math.hypot(...b);
+  if (normA < 1e-8 || normB < 1e-8) return false;
+  const dot = Math.abs(a.reduce((sum, value, index) => sum + value * b[index], 0) / (normA * normB));
+  return Math.abs(1 - dot) <= 1e-5;
+}
+
+/**
+ * Converts a persisted server-side MHR-native BodyPoseRecord into a viewport
+ * request only when its 127-joint topology and rest pose exactly match the
+ * currently loaded native MHR rig. Root translation is rejected because this
+ * identity bridge currently handles joint rotations only.
+ */
+export function createMhrNativeSimulationPoseRequestFromPersistedPose(input: {
+  requestId: string;
+  document: unknown;
+  targetRest: RigSkeleton;
+}): MhrSimulationPoseRequest {
+  if (!input || typeof input.requestId !== "string" || !input.requestId.trim()) {
+    throw new Error("Persisted MHR pose bridge requires a request ID");
+  }
+  const document = input.document;
+  if (!isRecord(document) || document.schema !== "digital-life.body-rig-pose.v1" ||
+      !isRecord(document.rig) || !isRecord(document.pose)) {
+    throw new Error("Unsupported persisted MHR body pose document");
+  }
+  const rig = document.rig;
+  const pose = document.pose;
+  if (rig.joint_count !== MHR_JOINT_COUNT ||
+      !Array.isArray(rig.hierarchy) || rig.hierarchy.length !== MHR_JOINT_COUNT ||
+      !Array.isArray(rig.rest_pose) || rig.rest_pose.length !== MHR_JOINT_COUNT ||
+      !Array.isArray(pose.local_transforms) || pose.local_transforms.length !== MHR_JOINT_COUNT ||
+      !Number.isSafeInteger(pose.revision) || (pose.revision as number) < 1) {
+    throw new Error("Persisted MHR body pose must contain a complete 127-joint rig and pose revision");
+  }
+  if (!finiteVector(pose.root_position_m, 3) ||
+      pose.root_position_m.some((value) => Math.abs(value) > 1e-6)) {
+    throw new Error("Persisted MHR root translation is not supported by the current rotation-only bridge");
+  }
+  if (!input.targetRest || !Array.isArray(input.targetRest.joints) ||
+      input.targetRest.joints.length !== MHR_JOINT_COUNT) {
+    throw new Error("Persisted MHR pose target must be the loaded native 127-joint rig");
+  }
+
+  const currentJoints: RigSkeleton["joints"] = [];
+  for (let index = 0; index < MHR_JOINT_COUNT; index++) {
+    const hierarchy = rig.hierarchy[index];
+    const rest = rig.rest_pose[index];
+    const current = pose.local_transforms[index];
+    const target = input.targetRest.joints[index];
+    if (!isRecord(hierarchy) || !isRecord(rest) || !isRecord(current) ||
+        hierarchy.index !== index || current.index !== index ||
+        hierarchy.name !== target.name || current.name !== target.name ||
+        hierarchy.parent_index !== target.parentIndex || current.parent_index !== target.parentIndex) {
+      throw new Error("Persisted MHR body pose topology must exactly match the loaded native rig");
+    }
+    const restPosition = rest.local_position_m;
+    const restRotation = rest.local_rotation_xyzw;
+    const restScale = rest.local_scale;
+    const currentPosition = current.local_position_m;
+    const currentRotation = current.local_rotation_xyzw;
+    const currentScale = current.local_scale;
+    if (!finiteVector(restPosition, 3) || !finiteVector(restRotation, 4) ||
+        typeof restScale !== "number" || !Number.isFinite(restScale) ||
+        !finiteVector(currentPosition, 3) || !finiteVector(currentRotation, 4) ||
+        typeof currentScale !== "number" || !Number.isFinite(currentScale)) {
+      throw new Error(`Persisted MHR pose has invalid transforms at joint ${index}`);
+    }
+    if (restPosition.some((value, axis) => Math.abs(value - target.position[axis]) > 1e-4) ||
+        !sameQuaternion(restRotation, target.quaternion) ||
+        Math.abs(restScale - target.scale[0]) > 1e-5 ||
+        Math.abs(target.scale[0] - target.scale[1]) > 1e-5 ||
+        Math.abs(target.scale[1] - target.scale[2]) > 1e-5) {
+      throw new Error("Persisted MHR rest pose does not match the loaded native rig");
+    }
+    if (Math.abs(currentScale - restScale) > 1e-5 ||
+        Math.abs(currentScale - target.scale[0]) > 1e-5) {
+      throw new Error(`Persisted MHR pose contains an unsupported scale change at joint ${index}`);
+    }
+    const rotationNorm = Math.hypot(...currentRotation);
+    if (Math.abs(rotationNorm - 1) > 1e-3) {
+      throw new Error(`Persisted MHR pose quaternion is not normalized at joint ${index}`);
+    }
+    currentJoints.push({
+      name: target.name,
+      parentIndex: target.parentIndex,
+      position: [...currentPosition] as [number, number, number],
+      quaternion: [...currentRotation] as [number, number, number, number],
+      scale: [currentScale, currentScale, currentScale]
+    });
+  }
+  return createMhrNativeSimulationPoseRequest({
+    requestId: input.requestId,
+    targetRest: input.targetRest,
+    targetCurrent: { joints: currentJoints }
+  });
+}

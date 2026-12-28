@@ -505,3 +505,39 @@ def test_body_rig_pose_readback_is_owner_and_simulation_scoped(monkeypatch):
         headers=owner,
     )
     assert missing_simulation.status_code == 404
+
+
+
+def test_mhr_frame_ingestion_cannot_overwrite_active_body_action_checkpoint(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-frame-lock")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200
+    plan = created.json()
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert reviewed.status_code == 200
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers,
+        json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert started.status_code == 200
+    assert started.json()["status"] == "running"
+
+    blocked = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames",
+        headers=headers,
+        json={"expected_revision": 2, "skeleton": {}},
+    )
+    assert blocked.status_code == 409
+    assert "locked while a server-side body action checkpoint is active" in blocked.json()["detail"]
+    with SessionLocal() as db:
+        stored = db.query(BodyActionPlanRecord).filter_by(plan_id=plan["plan_id"]).one()
+        poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).order_by(BodyPoseRecord.revision).all()
+    assert stored.execution_step == 1
+    assert [pose.revision for pose in poses] == [1, 2]
