@@ -113,7 +113,8 @@ export function auditMhrBodyPoseMappings(input: {
       add("TARGET_PARENT_INVALID", `MHR 目标关节 ${joint.name} 的父索引无效`);
     }
     if (!finiteTuple(joint.position, 3) || !finiteTuple(joint.quaternion, 4) ||
-        !finiteTuple(joint.scale, 3) || Math.abs(Math.hypot(...joint.quaternion) - 1) > 1e-3) {
+        !finiteTuple(joint.scale, 3) || Math.abs(Math.hypot(...joint.quaternion) - 1) > 1e-3 ||
+        (Array.isArray(joint.scale) && joint.scale.some(component => component <= 0))) {
       add("TARGET_REST_POSE_INVALID", `MHR 目标关节 ${joint.name} 的静息姿态无效`);
     }
   }

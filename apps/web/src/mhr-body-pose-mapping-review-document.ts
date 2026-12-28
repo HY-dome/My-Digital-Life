@@ -157,6 +157,10 @@ export function validateMhrBodyPoseMappingReviewDocument(
           (!Array.isArray(mapping.validationNotes) || mapping.validationNotes.some(note => !nonEmpty(note))))) {
       throw new MhrBodyPoseMappingReviewDocumentError(`映射记录第 ${index} 项字段无效`);
     }
+    if (Math.abs(Math.hypot(...(mapping.sourceParentToTargetParentBasis as number[])) - 1) > 1e-3 ||
+        Math.abs(Math.hypot(...(mapping.sourceJointToTargetJointBasis as number[])) - 1) > 1e-3) {
+      throw new MhrBodyPoseMappingReviewDocumentError(`映射记录第 ${index} 项坐标基四元数未归一化`);
+    }
     return mapping as unknown as MhrBodyPoseMapping;
   });
   if (!Array.isArray(value.explicitly_unmapped_bodies)) {

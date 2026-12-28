@@ -92,7 +92,9 @@ export function createMhrBodyPoseMappingTemplate(input: {
         !Array.isArray(joint.position) || joint.position.length !== 3 || !joint.position.every(Number.isFinite) ||
         !Array.isArray(joint.quaternion) || joint.quaternion.length !== 4 ||
         !joint.quaternion.every(Number.isFinite) ||
-        Math.abs(Math.hypot(...joint.quaternion) - 1) > 1e-3) {
+        Math.abs(Math.hypot(...joint.quaternion) - 1) > 1e-3 ||
+        !Array.isArray(joint.scale) || joint.scale.length !== 3 ||
+        !joint.scale.every(value => Number.isFinite(value) && value > 0)) {
       throw new Error(`MHR 目标 Rig 第 ${index} 项无效或重复`);
     }
     targetNames.add(joint.name);

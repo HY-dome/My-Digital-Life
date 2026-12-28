@@ -102,6 +102,20 @@ describe("MHR body-pose mapping review document", () => {
     expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/MAPPING_PARENT_CLOSURE_INVALID/);
   });
 
+  it("rejects a non-normalized mapping basis quaternion", () => {
+    const document = createMhrBodyPoseMappingReviewDocument(template);
+    const mapping = validMapping("pelvis", "world", "joint_1", "root");
+    mapping.sourceJointToTargetJointBasis = [0, 0, 0, 2];
+    document.mappings = [mapping];
+    expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/未归一化/);
+  });
+
+  it("rejects a non-positive target joint scale", () => {
+    const document = createMhrBodyPoseMappingReviewDocument(template);
+    document.target_rig.joints[8].scale = [1, 0, 1];
+    expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/无效/);
+  });
+
   it("requires every non-world source body to be mapped or explicitly unmapped", () => {
     const document = createMhrBodyPoseMappingReviewDocument(template);
     document.explicitly_unmapped_bodies = [
