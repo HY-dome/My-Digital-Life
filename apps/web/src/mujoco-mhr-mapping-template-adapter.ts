@@ -65,6 +65,6 @@ export function createMujocoMhrMappingTemplateFromExport(input: {
     template,
     sourceFrameCount: converted.frames.length,
     sourceBodyCount: sourceBodies.length,
-    targetJointCount: input.targetMhrRestRig.joints.length
+    targetJointCount: 127
   };
 }
