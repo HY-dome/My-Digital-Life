@@ -917,7 +917,8 @@ def test_plan_execution_step_result_cannot_be_fabricated_without_execution_recor
         f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/not-created/step-result",
         json={"status": "failed", "revision": 1, "detail": "Fake result."},
     )
-    assert response.status_code == 404
+    assert response.status_code == 409
+    assert "Client-reported plan step outcomes are disabled" in response.json()["detail"]
     with SessionLocal() as db:
         assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
 
