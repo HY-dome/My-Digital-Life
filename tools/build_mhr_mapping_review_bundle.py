@@ -241,7 +241,7 @@ def build_bundle(trajectory_path: Path, rig_path: Path, report_path: Path, sourc
         "source_model": {
             "name": trajectory.get("source_model"),
             "version": trajectory.get("engine_version"),
-            "model_file": trajectory.get("source_model"),
+            "modelFile": trajectory.get("source_model"),
             "commit": source_commit.lower(),
             "sha256": source_hash,
         },
@@ -274,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mhr-rig", required=True, type=Path, help="export_mhr_retarget_reference.py 生成的 mhr-rest-rig.json")
     parser.add_argument("--mhr-report", required=True, type=Path, help="同次 MHR 导出的 export-report.json")
     parser.add_argument("--source-commit", required=True, help="固定的 MS-Human-700 上游 Git commit SHA")
-    parser.add_argument("--source-model-file", type=Path, help="可选：本地原始 MJCF 主文件，用于计算 SHA-256")
+    parser.add_argument("--source-model-file", required=True, type=Path, help="本地原始 MJCF 主文件，用于计算并登记 SHA-256")
     parser.add_argument("--output", required=True, type=Path, help="审核工作表 JSON 输出路径")
     args = parser.parse_args()
     bundle = build_bundle(args.trajectory, args.mhr_rig, args.mhr_report, args.source_commit, args.source_model_file)

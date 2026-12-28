@@ -254,7 +254,7 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 1. MuJoCo `export_mujoco_trajectory.py` 导出的轨迹 JSON；
 2. MHR Runtime `export_mhr_retarget_reference.py` 导出的 `mhr-rest-rig.json` 和同次 `export-report.json`。
 
-工具检查 MuJoCo schema、body_layout、首帧 body-local pose、父级索引/名称、四元数顺序和归一化；检查 MHR 127 关节 Rig，并用 export-report 中登记的 SHA-256 校验 MHR Rig 文件未被替换。生成结果保留源模型固定 commit、MuJoCo 版本、初始化 keyframe、首帧时间、MHR 导出时间和两侧输入文件 SHA-256。源四元数从 MuJoCo WXYZ 转为 RigSkeleton XYZW。
+工具检查 MuJoCo schema、body_layout、首帧 body-local pose、父级索引/名称、四元数顺序和归一化；检查 MHR 127 关节 Rig，并用 export-report 中登记的 SHA-256 校验 MHR Rig 文件未被替换。生成结果保留源模型固定 commit、MuJoCo 版本、初始化 keyframe、首帧时间、MHR 导出时间和两侧输入文件 SHA-256。命令行要求提供原始 MJCF 主文件并计算其 SHA-256；工作表中的源模型身份字段使用 `modelFile`，与浏览器模板生成器的数据契约一致。源四元数从 MuJoCo WXYZ 转为 RigSkeleton XYZW。
 
 **生成结果的 mappings 始终为空。** 工具不会根据名称、顺序或位置自动建立解剖映射。首帧只作为源模型 keyframe/model-default 参考姿态，不能自动称为人体解剖中立姿态。
 

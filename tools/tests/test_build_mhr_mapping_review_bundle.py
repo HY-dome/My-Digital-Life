@@ -49,7 +49,12 @@ class MappingReviewBundleTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_builds_full_unmapped_review_bundle_with_provenance(self):
-        result = build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+        source_model = self.root / "MS-Human-700.xml"
+        source_model.write_text("<mujoco/>", encoding="utf-8")
+        result = build_bundle(self.trajectory_path, self.rig_path, self.report_path,
+                              "2d686957aefd5739cf4d2859a6acfd94c8f84400", source_model)
+        self.assertEqual(result["source_model"]["modelFile"], "MS-Human-700.xml")
+        self.assertEqual(result["source_model"]["sha256"], hashlib.sha256(source_model.read_bytes()).hexdigest())
         self.assertEqual(result["source_body_count"], 3)
         self.assertEqual(result["target_rig"]["joint_count"], 127)
         self.assertEqual(len(result["target_rig"]["joints"]), 127)
