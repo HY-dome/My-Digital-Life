@@ -294,4 +294,32 @@ describe("applyMhrSimulationPoseToSurface", () => {
     expect(result.readbackFit.verdict).toBe("fit_accepted");
   });
 
+
+  it("rejects a numerically converged solve whose residual exceeds the fit gate", async () => {
+    const target = rig();
+    const unreachable = rig();
+    unreachable.joints[0].position[0] = 0.1;
+    const deform = vi.fn(async () => responseFor(target));
+    await expect(applyMhrSimulationPoseToSurface({
+      ...baseInput(target, deform),
+      targetCurrent: unreachable
+    })).rejects.toMatchObject({ code: "solve_fit_rejected" });
+    expect(deform).not.toHaveBeenCalled();
+  });
+
+  it("blocks deformation when the mesh snapshot cannot be captured", async () => {
+    const target = rig();
+    const deform = vi.fn(async () => responseFor(target));
+    await expect(applyMhrSimulationPoseToSurface({
+      ...baseInput(target, deform),
+      baselineVertices: new Float32Array(3),
+      meshTransaction: {
+        captureSnapshot: async () => { throw new Error("position buffer unavailable"); },
+        applyCandidate: async () => undefined,
+        rollbackCandidate: async () => undefined
+      }
+    })).rejects.toMatchObject({ code: "mesh_snapshot_failed" });
+    expect(deform).not.toHaveBeenCalled();
+  });
+
 });
