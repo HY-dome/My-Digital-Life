@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord, BalanceControlProposalRecord, BodyActionPlanRecord)
 from .memory_retrieval import retrieve_hybrid_memories
 from .body_state_freshness import (
-    DEFAULT_BODY_STATE_TTLS_SECONDS,
     build_body_state_freshness_report,
     normalize_utc_datetime,
 )
