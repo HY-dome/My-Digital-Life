@@ -61,8 +61,8 @@ describe("MuJoCo to MHR body-pose retargeter", () => {
       .toThrow(MujocoMhrBodyPoseRetargetError);
   });
   it("rejects non-closed mapped parent relationships", () => {
-    const broken = { ...audit, mappings: [mapping("pelvis", "world", "mhr_pelvis", "mhr_root"),
-      mapping("femur_r", "pelvis", "mhr_femur_r", "mhr_root")] };
+    const broken = { ...audit, mappings: [mapping("pelvis", "world", "mhr_3", "mhr_root"),
+      mapping("femur_r", "pelvis", "mhr_femur_r", "mhr_pelvis")] };
     expect(() => retargetMujocoBodyPoseToMhrRig({ sourceRest: sourceRig(), sourceCurrent: sourceRig(),
       targetRest: targetRig(), mappingAudit: broken })).toThrow(/父子关系不闭合/);
   });
