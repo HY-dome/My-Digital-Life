@@ -202,3 +202,25 @@ def test_safety_gate_rejects_aggregate_excitation_overflow_without_non_finite_re
     assert report["decision"] == "rejected"
     assert "invalid_aggregate_excitation" in report["reasons"]
     assert report["metrics"]["aggregate_excitation"] is None
+
+
+def test_safety_gate_requires_fresh_balance_and_skeleton_observations():
+    plan, balance = safe_inputs()
+    freshness = {
+        "schema": "digital-life.body-state-freshness.v1",
+        "states": {
+            "balance": {"fresh": False, "reason": "observation_ttl_expired"},
+            "skeleton_pose": {"fresh": True, "reason": "within_ttl"},
+        },
+    }
+    report = review(plan, balance, body_state_freshness=freshness)
+    assert report["decision"] == "rejected"
+    assert "balance_observation_not_fresh" in report["reasons"]
+    assert report["body_state_freshness"] == freshness
+
+
+def test_safety_gate_rejects_malformed_freshness_report():
+    plan, balance = safe_inputs()
+    report = review(plan, balance, body_state_freshness={"schema": "wrong", "states": {}})
+    assert report["decision"] == "rejected"
+    assert "invalid_body_state_freshness_report" in report["reasons"]
