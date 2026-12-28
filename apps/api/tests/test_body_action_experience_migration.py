@@ -1,0 +1,41 @@
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, inspect
+
+
+def test_all_migrations_create_independent_body_action_experience_candidates(tmp_path, monkeypatch):
+    api_root = Path(__file__).resolve().parents[1]
+    database_path = tmp_path / "migration-test.sqlite"
+    database_url = f"sqlite:///{database_path}"
+    monkeypatch.setenv("DATABASE_URL", database_url)
+
+    config = Config(str(api_root / "alembic.ini"))
+    config.set_main_option("script_location", str(api_root / "migrations"))
+    command.upgrade(config, "heads")
+
+    engine = create_engine(database_url)
+    try:
+        inspector = inspect(engine)
+        assert "body_action_experience_candidates" in inspector.get_table_names()
+        columns = {column["name"] for column in inspector.get_columns("body_action_experience_candidates")}
+        assert {
+            "candidate_id",
+            "entity_id",
+            "plan_id",
+            "simulation_id",
+            "parent_plan_hash",
+            "failure_checkpoint_hash",
+            "candidate_sha256",
+            "failed_step",
+            "candidate",
+            "status",
+            "created_by",
+            "reviewed_by",
+            "review_note",
+            "reviewed_at",
+            "created_at",
+        }.issubset(columns)
+    finally:
+        engine.dispose()
