@@ -18,6 +18,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
+from .ai.body_state_freshness import build_body_state_freshness_report
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
@@ -1684,6 +1685,21 @@ def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
         MuscleProfileRecord.entity_id == life.entity_id,
         MuscleProfileRecord.rig_id == rig_id,
     ).order_by(MuscleProfileRecord.name).limit(256)).all()
+    body_state_freshness = build_body_state_freshness_report(
+        {
+            "balance": {
+                "observed_at": balance.created_at if balance is not None else None,
+                "revision": balance.revision if balance is not None else None,
+                "source": "persisted_body_balance_frame",
+            },
+            "skeleton_pose": {
+                "observed_at": pose.created_at,
+                "revision": pose.revision,
+                "source": "persisted_body_pose",
+            },
+        },
+        ttl_overrides={"balance": 30.0, "skeleton_pose": 30.0},
+    )
     report = evaluate_body_action_safety(
         plan,
         life_status=life.status,
@@ -1704,6 +1720,7 @@ def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
             }
             for item in profiles
         },
+        body_state_freshness=body_state_freshness,
     )
     return report
 
