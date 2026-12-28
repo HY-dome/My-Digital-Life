@@ -1,6 +1,6 @@
 """来自模拟经历、经过来源校验门禁的确定性反馈。
 
-只有列入允许列表的模拟器事件才能更新驱动状态或目标进度。模型输出不能作为事件接收；每个被接受的事件都会以幂等方式记录审计信息。
+允许的模拟器事件可以更新驱动状态并写入审计记录。目标进度在可信计划执行结果接入前一律拒绝。
 """
 
 import json
@@ -14,7 +14,6 @@ from ..models import (
     DriveEventRecord,
     DriveStateRecord,
     ExperienceFeedbackRecord,
-    GoalRecord,
     LifeRecord,
 )
 
