@@ -1224,7 +1224,7 @@ def test_world_object_visibility_aggregates_tracks_across_cameras():
     assert east_lost.status_code == 200
     assert east_lost.json()["status"] == "lost"
     assert east_lost.json()["active_track_count"] == 1
-    assert east_lost.json()["visibility_evidence"] == "one_or_more_tracks_not_lost"
+    assert east_lost.json()["visibility_evidence"] == "one_or_more_fresh_tracks"
     assert east_lost.json()["world_visibility_changed"] is False
 
     world = client.get(f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world").json()
