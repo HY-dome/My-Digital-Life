@@ -1461,6 +1461,101 @@ def test_track_updates_refresh_camera_heartbeat():
         assert (datetime.now(timezone.utc) - heartbeat.last_heartbeat_at.replace(tzinfo=timezone.utc)).total_seconds() < 5
 
 
+def _complete_camera_clock_sync(entity_id, simulation_id, source_id, *, client_offset_ms=250.0, network_delay_ms=20.0):
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync"
+    begin = client.post(f"{endpoint}/begin", json={"source_id": source_id})
+    assert begin.status_code == 200
+    data = begin.json()
+    server_received = datetime.fromisoformat(data["server_received_at"].replace("Z", "+00:00"))
+    server_sent = datetime.fromisoformat(data["server_sent_at"].replace("Z", "+00:00"))
+    offset = timedelta(milliseconds=client_offset_ms)
+    half_delay = timedelta(milliseconds=network_delay_ms / 2.0)
+    client_sent = server_received + offset - half_delay
+    client_received = server_sent + offset + half_delay
+    complete = client.post(f"{endpoint}/complete", json={
+        "source_id": source_id, "sync_id": data["sync_id"],
+        "client_sent_at": client_sent.isoformat(),
+        "client_received_at": client_received.isoformat(),
+    })
+    return data, complete
+
+
+def test_camera_clock_sync_measures_offset_and_exposes_status():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-clock-sync", "seed": 83, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    begin, complete = _complete_camera_clock_sync(
+        entity_id, simulation_id, "clock-camera-1", client_offset_ms=250.0, network_delay_ms=20.0,
+    )
+    assert complete.status_code == 200, complete.text
+    result = complete.json()
+    assert result["status"] == "synchronized"
+    assert result["clock_offset_ms"] == pytest.approx(-250.0, abs=1.0)
+    assert result["round_trip_ms"] == pytest.approx(20.0, abs=1.0)
+    snapshot = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    ).json()
+    source = next(item for item in snapshot["camera_sources"] if item["source_id"] == "clock-camera-1")
+    assert source["clock_sync"]["status"] == "synchronized"
+    assert source["clock_sync"]["sync_id"] == begin["sync_id"]
+
+
+def test_camera_clock_sync_aligns_track_capture_time_to_server_clock():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-clock-track-alignment", "seed": 84, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "clock-alignment-target"},
+    ).json()
+    begin, complete = _complete_camera_clock_sync(
+        entity_id, simulation_id, "clock-camera-2", client_offset_ms=250.0, network_delay_ms=20.0,
+    )
+    assert complete.status_code == 200, complete.text
+    client_capture_time = datetime.now(timezone.utc) + timedelta(milliseconds=250)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks",
+        json={
+            "object_id": obj["object_id"], "source_id": "clock-camera-2",
+            "track_id": "clock-track-1", "frame_sequence": 1,
+            "detection_state": "visible", "confidence": 0.95,
+            "observed_at": client_capture_time.isoformat(),
+            "clock_sync_id": begin["sync_id"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    alignment = response.json()["timestamp_alignment"]
+    assert alignment["status"] == "synchronized"
+    assert alignment["applied_offset_ms"] == pytest.approx(-250.0, abs=1.0)
+
+
+def test_camera_clock_sync_rejects_excessive_network_delay():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-clock-delay", "seed": 85, "world_state": {}},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/cameras/clock-sync"
+    begin = client.post(f"{endpoint}/begin", json={"source_id": "clock-camera-delay"}).json()
+    server_received = datetime.fromisoformat(begin["server_received_at"].replace("Z", "+00:00"))
+    server_sent = datetime.fromisoformat(begin["server_sent_at"].replace("Z", "+00:00"))
+    client_sent = server_received
+    client_received = server_sent + timedelta(seconds=3)
+    response = client.post(f"{endpoint}/complete", json={
+        "source_id": "clock-camera-delay", "sync_id": begin["sync_id"],
+        "client_sent_at": client_sent.isoformat(),
+        "client_received_at": client_received.isoformat(),
+    })
+    assert response.status_code == 422
+    assert "network delay" in response.json()["detail"]
+
+
 def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():
     identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     entity_id=create_life()

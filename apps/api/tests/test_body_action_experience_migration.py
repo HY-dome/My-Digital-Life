@@ -70,6 +70,8 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
         assert "camera_source_heartbeats" in inspector.get_table_names()
         heartbeat_columns = {column["name"] for column in inspector.get_columns("camera_source_heartbeats")}
         assert {"heartbeat_id", "simulation_id", "entity_id", "source_id", "last_heartbeat_at", "created_at", "updated_at"}.issubset(heartbeat_columns)
+        heartbeat_columns = {column["name"] for column in inspector.get_columns("camera_source_heartbeats")}
+        assert {"pending_sync_id", "pending_server_received_at", "pending_server_sent_at", "last_sync_id", "clock_offset_ms", "clock_round_trip_ms", "clock_synced_at"}.issubset(heartbeat_columns)
         heartbeat_uniques = inspector.get_unique_constraints("camera_source_heartbeats")
         assert any(
             item["name"] == "uq_camera_source_heartbeat"
