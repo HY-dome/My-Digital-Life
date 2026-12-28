@@ -331,3 +331,23 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mapping-review-row small{color:#8da9bc;line-height:1.6}
 .mapping-review-row button{justify-self:start}
 @media(max-width:640px){.mapping-review-grid{grid-template-columns:minmax(0,1fr)}.mapping-review-editor{padding:10px}.mapping-review-row button{width:100%}}
+
+/* 多智能体认知工作台：每一步都保留独立的主人审核边界。 */
+.cognition-panel{display:grid;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid rgba(100,180,220,.16)}
+.cognition-panel-head,.cognition-audit-title,.cognition-proposal-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cognition-panel-head strong,.cognition-audit-title strong{color:#bfeaf1;font-size:12px}
+.cognition-panel-head span,.cognition-audit-title small,.cognition-proposal-title span{color:#7f9bb2;font-size:9px}
+.cognition-objective-label{color:#9bb8c9;font-size:10px}
+.cognition-panel textarea{width:100%;box-sizing:border-box;resize:vertical;border:1px solid rgba(100,180,220,.24);border-radius:6px;padding:9px;background:rgba(3,14,25,.72);color:#d7efff;font:11px/1.6 inherit}
+.cognition-message{margin:0;color:#8fb4c5;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+.cognition-audit,.cognition-proposals{display:grid;gap:9px}
+.cognition-gate,.cognition-proposal,.cognition-draft-plan{display:grid;gap:6px;padding:10px;border:1px solid rgba(75,190,220,.18);border-radius:7px;background:rgba(5,20,34,.45);overflow-wrap:anywhere}
+.cognition-gate strong,.cognition-draft-plan strong{color:#a9e8f4;font-size:10px}
+.cognition-gate small,.cognition-proposal small,.cognition-draft-plan small{color:#809bb0;font-size:9px;line-height:1.55}
+.cognition-proposal-title strong{color:#d1e8f4;font-size:10px}
+.cognition-proposal p{margin:0;color:#9eb8c9;font-size:10px;line-height:1.6}
+.cognition-review-actions{display:flex;flex-wrap:wrap;gap:6px}
+.cognition-review-actions button{flex:1 1 110px}
+.cognition-requirements{color:#7e9aaf;font-size:9px;line-height:1.6}
+.cognition-draft-plan ol{margin:0;padding-left:18px;color:#a8c4d5;font-size:10px;line-height:1.7}
+@media(max-width:640px){.cognition-review-actions{display:grid;grid-template-columns:1fr 1fr}.cognition-panel textarea{font-size:12px}}

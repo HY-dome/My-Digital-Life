@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "rea
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
+import CognitionPanel from "./CognitionPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
@@ -812,6 +813,10 @@ export default function App() {
             <div className="panel-head"><span><Brain size={15}/> 03 / 认知核心</span></div>
             <div className="core-visual"><div className="core-ring"><Cpu size={30}/></div><span>AI 运行时</span></div>
             <p>感知、情景记忆与多智能体认知已具备基础 API。已审批计划可由主人手动启动，并按步骤请求 MHR 视口执行；动作必须绑定经过人工语义审查的片段，客户端结果仍未独立验证。自主模式保持关闭。</p>
+            {life && <CognitionPanel entityId={life.entity_id} apiFetch={apiFetch} onPlansChanged={async () => {
+              const response = await apiFetch("/api/v1/life/" + life.entity_id + "/plans");
+              if (response.ok) setPlans(await response.json() as PlanItem[]);
+            }} />}
           </div>
         </aside>
       </section>
