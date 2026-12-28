@@ -314,3 +314,12 @@ CI 容器作业使用仅限临时测试的环境变量提供数据库密码和�
 ## API 运行时依赖与测试依赖分离（2026-12-28）
 
 API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依赖；pytest 等测试工具仅保留在开发/CI 依赖入口 `apps/api/requirements.txt`；httpx 是 AI 模型提供方适配器的运行时依赖，必须保留在运行镜像中。这样不会把测试框架和测试客户端打入默认 API 镜像。CI 继续对完整开发依赖清单执行漏洞审计，并通过容器构建和服务启动验证运行时清单可安装。首轮验证发现 httpx 仍是 AI 模型提供方运行时依赖，已将其保留在运行清单中；pytest 单独留在开发依赖中。
+
+
+## API Python 依赖锁定（Linux / Python 3.11）
+
+- `apps/api/requirements-runtime.txt` 和 `requirements.txt` 是直接依赖声明。
+- `requirements-runtime-linux-py311.lock` 锁定 API 运行时及传递依赖，供 Docker 镜像安装。
+- `requirements-development-linux-py311.lock` 锁定开发/测试环境依赖，供 Linux Python 3.11 CI 安装。
+- CI 使用 pip-tools 7.7.0 检查锁文件与直接依赖声明是否一致，并分别审计运行时和开发依赖。
+- 当前锁文件固定传递依赖版本，尚未启用每个发行文件的哈希校验；Windows 原生环境需要单独生成对应平台锁文件，推荐使用 Docker 保持 API 环境一致。

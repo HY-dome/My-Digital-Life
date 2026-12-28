@@ -1,8 +1,8 @@
 FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
 WORKDIR /app
-COPY requirements-runtime.txt .
-RUN pip install --no-cache-dir -r requirements-runtime.txt
+COPY requirements-runtime-linux-py311.lock .
+RUN pip install --no-cache-dir -r requirements-runtime-linux-py311.lock
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini .

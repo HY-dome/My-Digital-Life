@@ -34,9 +34,15 @@ def test_api_runtime_image_excludes_test_only_dependencies() -> None:
     runtime = (ROOT / "apps/api/requirements-runtime.txt").read_text(encoding="utf-8")
     development = (ROOT / "apps/api/requirements.txt").read_text(encoding="utf-8")
     dockerfile = (ROOT / "apps/api/Dockerfile").read_text(encoding="utf-8")
+    runtime_lock = (ROOT / "apps/api/requirements-runtime-linux-py311.lock").read_text(encoding="utf-8")
+    development_lock = (ROOT / "apps/api/requirements-development-linux-py311.lock").read_text(encoding="utf-8")
     runtime_lines = {line.strip().lower() for line in runtime.splitlines() if line.strip() and not line.lstrip().startswith("#")}
     assert not any(line.startswith("pytest") for line in runtime_lines)
     assert "-r requirements-runtime.txt" in development
     assert "pytest==9.0.3" in development
     assert "httpx==0.28.1" in runtime
-    assert "pip install --no-cache-dir -r requirements-runtime.txt" in dockerfile
+    assert "pip install --no-cache-dir -r requirements-runtime-linux-py311.lock" in dockerfile
+    assert "httpx==0.28.1" in runtime_lock
+    assert "starlette==1.11.2" in runtime_lock
+    assert "pytest==" not in runtime_lock
+    assert "pytest==9.0.3" in development_lock

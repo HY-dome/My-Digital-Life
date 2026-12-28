@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: pip install -r apps/api/requirements.txt
+      - run: pip install -r apps/api/requirements-development-linux-py311.lock
       - name: Validate database migrations
         run: alembic upgrade head
         working-directory: apps/api
@@ -61,13 +61,15 @@ jobs:
       - name: Install Python dependency auditor
         run: python -m pip install --upgrade pip pip-audit
       - name: Audit API dependencies
-        run: pip-audit -r apps/api/requirements.txt --ignore-vuln CVE-2026-137940
+        run: |
+          pip-audit -r apps/api/requirements-runtime-linux-py311.lock --ignore-vuln CVE-2026-137940
+          pip-audit -r apps/api/requirements-development-linux-py311.lock --ignore-vuln CVE-2026-137940
       - name: Audit MHR runtime dependencies
         run: pip-audit -r services/mhr-runtime/requirements.txt
       - name: Audit MuJoCo runtime dependency
         run: pip-audit -r tools/mujoco-runtime-requirements.txt
 
-  python-lock-candidates:
+  python-lock-consistency:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,18 +78,10 @@ jobs:
           python-version: "3.11"
       - name: Install pinned lock generator
         run: python -m pip install --upgrade pip-tools==7.7.0
-      - name: Resolve API runtime and development lock files
+      - name: Verify API lock files match dependency declarations
         run: |
-          pip-compile --output-file=apps/api/requirements-runtime.lock apps/api/requirements-runtime.txt
-          pip-compile --output-file=apps/api/requirements-development.lock apps/api/requirements.txt
-      - name: Upload resolved API lock candidates
-        uses: actions/upload-artifact@v4
-        with:
-          name: api-python-lock-candidates
-          path: |
-            apps/api/requirements-runtime.lock
-            apps/api/requirements-development.lock
-          if-no-files-found: error
+          pip-compile --check --output-file=apps/api/requirements-runtime-linux-py311.lock apps/api/requirements-runtime.txt
+          pip-compile --check --output-file=apps/api/requirements-development-linux-py311.lock apps/api/requirements.txt
 
   mujoco-model-validation:
     runs-on: ubuntu-latest
