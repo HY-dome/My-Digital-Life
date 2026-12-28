@@ -217,6 +217,22 @@ jobs:
           restored_state="$(curl --fail --silent "http://127.0.0.1:8080/api/v1/life/${life_id}" \
             -H "Authorization: Bearer ${API_AUTH_TOKEN}")"
           printf '%s' "${restored_state}" | python -c 'import json,sys; data=json.load(sys.stdin); assert data["entity_id"] and data["autonomy_enabled"] is False'
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml restart db
+          for attempt in {1..30}; do
+            if docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml exec -T db pg_isready -U digital_life -d digital_life >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml exec -T db pg_isready -U digital_life -d digital_life
+          database_restored_state=""
+          for attempt in {1..30}; do
+            if database_restored_state="$(curl --fail --silent "http://127.0.0.1:8080/api/v1/life/${life_id}" -H "Authorization: Bearer ${API_AUTH_TOKEN}")"; then
+              break
+            fi
+            sleep 2
+          done
+          printf '%s' "${database_restored_state}" | python -c 'import json,sys; data=json.load(sys.stdin); assert data["entity_id"] and data["autonomy_enabled"] is False'
       - name: Start isolated MHR proxy mock
         run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile ci-mhr-proxy up -d mhr-proxy-mock
       - name: Verify Nginx same-origin MHR proxy
