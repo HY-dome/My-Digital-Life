@@ -117,7 +117,7 @@
 
 容器作业中重复出现的 target web: npm run build 失败是同一 Web TypeScript 构建错误在 Docker 镜像构建阶段再次触发，不是另一个容器网络或 Docker 引擎故障。
 
-为减少旧运行堆积和工具运行时弃用警告，工作流已升级到 actions/checkout@v7、actions/setup-node@v7、actions/setup-python@v7、docker/setup-buildx-action@v4，并将 Node 构建环境更新为 24；新增同一分支只保留最新运行的 concurrency 策略。维护提交 1f6bf10e4f471694d928b0d9a11cc3227c480b13 的新 CI 仍需最终结果确认。
+为减少旧运行堆积和工具运行时弃用警告，工作流已升级到 actions/checkout@v7、actions/setup-node@v7、actions/setup-python@v7、docker/setup-buildx-action@v4，并将 Node 构建环境更新为 24；新增同一分支只保留最新运行的 concurrency 策略。维护提交 1f6bf10e4f471694d928b0d9a11cc3227c480b13 对应 Run 52248725024 已完成，八个作业全部成功。
 
 当前 main 与 develop 的分叉显示 main 落后 8 个提交，但逐个检查后确认这 8 个提交形成的净文件变更为零：main 的 tree SHA 与共同祖先相同。因此不需要把这组撤回/回滚历史合并进 develop，亦不应为了清理数字而改写历史。
 
