@@ -51,9 +51,15 @@ describe("MuJoCo to MHR body-pose retargeter", () => {
       .toArray() as [number, number, number, number];
     const perMappingAudit = { ...audit, mappings: audit.mappings.map((item, index) =>
       index === 1 ? { ...item, sourceToTargetBasis: rotated } : item) };
+    const current = sourceRig(0, 0);
+    current.joints[2].quaternion = new THREE.Quaternion()
+      .setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2)
+      .toArray() as [number, number, number, number];
     const result = retargetMujocoBodyPoseToMhrRig({ sourceRest: sourceRig(),
-      sourceCurrent: sourceRig(0, 0), targetRest: targetRig(), mappingAudit: perMappingAudit });
+      sourceCurrent: current, targetRest: targetRig(), mappingAudit: perMappingAudit });
     expect(result.mappedBodyCount).toBe(2);
+    expect(result.targetCurrent.joints[2].quaternion[1]).toBeCloseTo(-Math.SQRT1_2);
+    expect(result.targetCurrent.joints[2].quaternion[3]).toBeCloseTo(Math.SQRT1_2);
   });
   it("refuses incomplete mapping audits", () => {
     expect(() => retargetMujocoBodyPoseToMhrRig({ sourceRest: sourceRig(), sourceCurrent: sourceRig(),
