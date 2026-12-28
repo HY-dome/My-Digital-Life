@@ -703,6 +703,14 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert created.status_code == 200, created.text
     parent = created.json()
 
+    with SessionLocal() as db:
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, rotations={"arm": [0, 0, 0.01, 0.99995]},
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        )
     checkpoint = {
         "schema": "digital-life.body-action-failure-checkpoint.v1",
         "parent_plan_hash": parent["plan_sha256"],
@@ -711,7 +719,7 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         "completed_steps": [1],
         "partial_success_checkpoints": [],
         "world_revision": 0,
-        "pose_revision": 1,
+        "pose_revision": 2,
         "observed_outcome": {"status": "failed", "interruption": "safety_or_execution_failure"},
         "overall_status": "failed",
         "full_success": False,
@@ -727,7 +735,7 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         "failure_reason": checkpoint["failure_reason"],
         "completed_steps": [1],
         "world_revision": 0,
-        "pose_revision": 1,
+        "pose_revision": 2,
         "status": "candidate_pending_review",
         "promoted_to_confirmed_experience": False,
     }
@@ -747,7 +755,7 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
         headers=headers,
         json={
-            "expected_pose_revision": 1,
+            "expected_pose_revision": 2,
             "excitations": {"arm_flexor": 0.15},
             "delta_seconds": 0.02,
             "steps": 2,
@@ -764,6 +772,9 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert result["plan"]["replan_lineage"]["parent_plan_hash"] == parent["plan_sha256"]
     assert result["plan"]["replan_lineage"]["reapproval_required"] is True
     assert result["plan"]["replan_lineage"]["automatic_execution"] is False
+    assert result["plan"]["replan_lineage"]["completed_steps"] == [1]
+    assert result["plan"]["replan_lineage"]["resume_from_step"] == 2
+    assert result["plan"]["replan_lineage"]["skip_completed_steps"] is True
     assert result["plan"]["excitations"] == {"arm_flexor": 0.15}
 
     reviewed = client.post(
@@ -780,6 +791,30 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         assert stored_replan.execution_step == 0
         assert stored_replan.execution_result["approval_required"] is True
         assert stored_replan.execution_result["execution_started"] is False
+
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/execute",
+        headers=headers, json={"approved_plan_sha256": result["plan_sha256"]},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["execution_step"] == 1
+    from app import main as api_main
+    def unstable_balance(*args, **kwargs):
+        return {"stable": False, "stability_margin_m": -0.01}
+    monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
+    failed_again = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 1, "approved_plan_sha256": result["plan_sha256"]},
+    )
+    assert failed_again.status_code == 409
+    with SessionLocal() as db:
+        stored_replan = db.get(BodyActionPlanRecord, result["plan_id"])
+        assert stored_replan.status == "failed"
+        next_checkpoint = stored_replan.execution_result["failure_checkpoint"]
+        assert next_checkpoint["failed_step"] == 3
+        assert next_checkpoint["completed_steps"] == [1, 2]
+        assert next_checkpoint["pose_revision"] == 3
 
 
 def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch):
