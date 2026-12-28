@@ -782,6 +782,33 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     )
     assert listed_candidates.status_code == 200, listed_candidates.text
     assert listed_candidates.json()[0]["candidate_id"] == candidate_id
+    other_headers = owner_headers("body-action-replan-other-owner")
+    assert client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates",
+        headers=other_headers,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=other_headers,
+        json={"decision": "approved"},
+    ).status_code == 403
+    with SessionLocal() as db:
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        original_candidate_document = dict(candidate_record.candidate)
+        tampered_candidate_document = dict(original_candidate_document)
+        tampered_candidate_document["failure_reason"] = "tampered after persistence"
+        candidate_record.candidate = tampered_candidate_document
+        db.commit()
+    tampered_review = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "approved", "note": "Must reject modified candidate"},
+    )
+    assert tampered_review.status_code == 409
+    with SessionLocal() as db:
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        candidate_record.candidate = original_candidate_document
+        db.commit()
     reviewed_candidate = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=headers,
@@ -791,6 +818,12 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert reviewed_candidate.json()["status"] == "approved"
     assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
     assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
+    repeated_review = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "rejected", "note": "A second review must not overwrite the first"},
+    )
+    assert repeated_review.status_code == 409
 
     replanned = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
