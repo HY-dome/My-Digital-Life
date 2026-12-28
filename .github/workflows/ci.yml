@@ -116,6 +116,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       API_AUTH_TOKEN: ci-test-token-with-more-than-32-characters
+      POSTGRES_PASSWORD: ci-postgres-password-with-more-than-32-characters
+      DATABASE_URL: postgresql+psycopg://digital_life:ci-postgres-password-with-more-than-32-characters@db:5432/digital_life
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

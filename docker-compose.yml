@@ -3,7 +3,7 @@ services:
     build:
       context: ./apps/api
     environment:
-      APP_ENV: development
+      APP_ENV: ${APP_ENV:-development}
       API_AUTH_TOKEN: ${API_AUTH_TOKEN:?请在 .env 文件中设置 API_AUTH_TOKEN（至少 32 个字符）}
       AUTONOMY_DEFAULT_ENABLED: "false"
       DATABASE_URL: ${DATABASE_URL:?请在 .env 文件中设置 DATABASE_URL}
