@@ -12,6 +12,7 @@ export type MhrBodyPoseMappingReviewDocument = {
   schema_version: 1;
   source_model: MhrBodyPoseMappingTemplate["source_model"];
   source_reference_pose: MhrBodyPoseMappingTemplate["source_reference_pose"];
+  source_reference_pose_details?: Record<string, unknown>;
   target_rig: MhrBodyPoseMappingTemplate["target_rig"];
   source_body_inventory: MhrBodyPoseMappingTemplate["source_body_inventory"];
   mappings: MhrBodyPoseMapping[];
@@ -194,6 +195,8 @@ export function validateMhrBodyPoseMappingReviewDocument(
       sha256: (model.sha256 as string | null | undefined) ?? null
     },
     source_reference_pose: "first_exported_keyframe_requires_review",
+    ...(objectValue(value.source_reference_pose_details)
+      ? { source_reference_pose_details: value.source_reference_pose_details } : {}),
     target_rig: target as unknown as MhrBodyPoseMappingReviewDocument["target_rig"],
     source_body_inventory: inventory as unknown as MhrBodyPoseMappingReviewDocument["source_body_inventory"],
     mappings,

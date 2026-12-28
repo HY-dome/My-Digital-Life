@@ -53,7 +53,10 @@ class MappingReviewBundleTests(unittest.TestCase):
         source_model.write_text("<mujoco/>", encoding="utf-8")
         result = build_bundle(self.trajectory_path, self.rig_path, self.report_path,
                               "2d686957aefd5739cf4d2859a6acfd94c8f84400", source_model)
-        self.assertEqual(result["source_model"]["modelFile"], "MS-Human-700.xml")
+        self.assertEqual(result["source_model"]["model_file"], "MS-Human-700.xml")
+        self.assertEqual(result["source_reference_pose"], "first_exported_keyframe_requires_review")
+        self.assertEqual(result["source_reference_pose_details"]["initialization_method"], "first_keyframe")
+        self.assertEqual(result["explicitly_unmapped_bodies"], [])
         self.assertEqual(result["source_model"]["sha256"], hashlib.sha256(source_model.read_bytes()).hexdigest())
         self.assertEqual(result["source_body_count"], 3)
         self.assertEqual(result["target_rig"]["joint_count"], 127)
@@ -63,7 +66,7 @@ class MappingReviewBundleTests(unittest.TestCase):
         self.assertEqual(result["mappings"], [])
         self.assertEqual(result["source_body_inventory"][1]["jointNames"], ["pelvis_tx", "pelvis_ty"])
         self.assertEqual(result["source_body_inventory"][1]["restLocalQuaternion"], [0, 0, 0, 1])
-        self.assertEqual(result["source_reference_pose"]["initialization_method"], "first_keyframe")
+
 
     def test_rejects_mhr_file_hash_mismatch(self):
         tampered = json.loads(self.rig_path.read_text(encoding="utf-8"))

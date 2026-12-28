@@ -61,6 +61,7 @@ describe("MHR body-pose mapping review document", () => {
     const parsed = validateMhrBodyPoseMappingReviewDocument(document);
     expect(parsed.audit.status).toBe("incomplete");
     expect(parsed.audit.issues.some(issue => issue.code === "SOURCE_BODY_DISPOSITION_MISSING")).toBe(true);
+    expect(parsed.document.source_reference_pose).toBe("first_exported_keyframe_requires_review");
   });
 
   it("round-trips an explicitly completed synthetic review and returns ready audit", () => {
