@@ -384,9 +384,9 @@ def test_owner_can_create_and_list_explicitly_unverified_muscle_profiles(monkeyp
         headers=headers,
     )
     assert listed.status_code == 200
-    assert len(listed.json()) == 1
-    assert listed.json()[0]["name"] == "arm_flexor"
-    assert listed.json()[0]["actuator_eligibility"] == "sandbox_only_unverified_parameters"
+    assert len(listed.json()) == 2
+    created_profile = next(item for item in listed.json() if item["name"] == "api_arm_flexor")
+    assert created_profile["actuator_eligibility"] == "sandbox_only_unverified_parameters"
 
 
 def test_muscle_profile_api_enforces_owner_scope_and_source_provenance(monkeypatch):
