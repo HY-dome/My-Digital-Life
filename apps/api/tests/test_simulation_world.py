@@ -943,3 +943,71 @@ def test_world_update_requires_explicit_same_simulation_subject():
         },
     )
     assert foreign_subject.status_code == 422
+
+
+def test_stale_camera_observation_is_kept_as_history_without_moving_world_object():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "stale-camera-frame", "seed": 55, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "time-sensitive-object", "position": {"x": 2.0}},
+    ).json()
+
+    stale = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": obj["object_id"],
+            "observed_at": "2020-01-01T00:00:00Z",
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 900.0},
+                },
+            },
+        },
+    )
+    assert stale.status_code == 200
+    assert stale.json()["world_update"]["applied"] is False
+    assert stale.json()["world_update"]["reason"] == "observation_timestamp_outside_update_window"
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    tracked = next(item for item in world.json()["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked["position"]["x"] == pytest.approx(2.0)
+    assert tracked["revision"] == 1
+    assert len(world.json()["observations"]) == 1
+
+
+def test_null_or_unsupported_world_update_is_rejected():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "invalid-world-update", "seed": 56, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+
+    null_update = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={"observation_type": "visual", "payload": {"world_update": None}},
+    )
+    assert null_update.status_code == 422
+
+    unsupported = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 1.0}, "execute_command": "walk",
+                },
+            },
+        },
+    )
+    assert unsupported.status_code == 422
