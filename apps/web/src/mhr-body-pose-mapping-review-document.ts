@@ -79,7 +79,8 @@ export function validateMhrBodyPoseMappingReviewDocument(
   }
   const model = value.source_model;
   if (!objectValue(model) ||
-      ![model.name, model.version, model.model_file, model.commit].every(nonEmpty) ||
+      ![model.name, model.version, model.model_file].every(nonEmpty) ||
+      typeof model.commit !== "string" || !/^[a-f0-9]{40}$/i.test(model.commit) ||
       !(model.sha256 === null || model.sha256 === undefined ||
         (typeof model.sha256 === "string" && /^[a-f0-9]{64}$/i.test(model.sha256)))) {
     throw new MhrBodyPoseMappingReviewDocumentError("源模型身份字段缺失或 SHA-256 格式无效");
@@ -99,6 +100,12 @@ export function validateMhrBodyPoseMappingReviewDocument(
         !finiteTuple(joint.position, 3) || !finiteTuple(joint.quaternion, 4) ||
         !finiteTuple(joint.scale, 3)) {
       throw new MhrBodyPoseMappingReviewDocumentError(`目标 Rig 第 ${index} 项无效`);
+    }
+    const expectedParentName = joint.parent_index === -1
+      ? null
+      : (target.joints[joint.parent_index as number] as Record<string, unknown> | undefined)?.name;
+    if (joint.parent_name !== expectedParentName) {
+      throw new MhrBodyPoseMappingReviewDocumentError(`目标 Rig 第 ${index} 项 parent_name 与 parent_index 不一致`);
     }
     return {
       name: joint.name,
@@ -132,6 +139,7 @@ export function validateMhrBodyPoseMappingReviewDocument(
     throw new MhrBodyPoseMappingReviewDocumentError("mappings 必须是数组");
   }
   const mappings: MhrBodyPoseMapping[] = value.mappings.map((mapping, index) => {
+    const evidence = objectValue(mapping) && objectValue(mapping.evidence) ? mapping.evidence : null;
     if (!objectValue(mapping) ||
         !nonEmpty(mapping.sourceBodyName) || !nonEmpty(mapping.sourceParentBodyName) ||
         !nonEmpty(mapping.targetMhrJointName) ||
@@ -140,10 +148,10 @@ export function validateMhrBodyPoseMappingReviewDocument(
         !finiteTuple(mapping.sourceJointToTargetJointBasis, 4) ||
         !Number.isFinite(mapping.translationScale) || (mapping.translationScale as number) < 0 ||
         typeof mapping.allowTranslation !== "boolean" ||
-        !objectValue(mapping.evidence) ||
+        !evidence ||
         !["sourceName", "sourceVersion", "sourceLocator", "method", "reviewedAt", "reviewer"]
-          .every(key => nonEmpty(mapping.evidence?.[key])) ||
-        !["verified", "unverified"].includes(String(mapping.evidence.status)) ||
+          .every(key => nonEmpty(evidence[key])) ||
+        !["verified", "unverified"].includes(String(evidence.status)) ||
         !["pending", "passed", "failed"].includes(String(mapping.validationStatus)) ||
         (mapping.validationNotes !== undefined &&
           (!Array.isArray(mapping.validationNotes) || mapping.validationNotes.some(note => !nonEmpty(note))))) {

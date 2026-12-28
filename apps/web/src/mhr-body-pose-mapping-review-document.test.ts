@@ -17,8 +17,9 @@ const template: MhrBodyPoseMappingTemplate = {
     joint_count: 127,
     joints: Array.from({ length: 127 }, (_, index) => ({
       index, name: index === 0 ? "root" : `joint_${index}`,
-      parent_index: index === 0 ? -1 : 0,
-      parent_name: index === 0 ? null : "root"
+      parent_index: index === 0 ? -1 : (index === 2 ? 1 : 0),
+      parent_name: index === 0 ? null : (index === 2 ? "joint_1" : "root"),
+      position: [0, 0, 0], quaternion: [0, 0, 0, 1], scale: [1, 1, 1]
     }))
   },
   source_body_inventory: [
@@ -66,10 +67,8 @@ describe("MHR body-pose mapping review document", () => {
     const document = createMhrBodyPoseMappingReviewDocument(template);
     document.mappings = [
       validMapping("pelvis", "world", "joint_1", "root"),
-      validMapping("femur_r", "pelvis", "joint_2", "root")
+      validMapping("femur_r", "pelvis", "joint_2", "joint_1")
     ];
-    // The second mapping must follow the actual target parent relation.
-    document.mappings[1].targetParentMhrJointName = "root";
     const parsed = parseMhrBodyPoseMappingReviewDocumentJson(JSON.stringify(document));
     expect(parsed.audit.status).toBe("ready");
     expect(parsed.audit.verifiedMappingCount).toBe(2);
@@ -92,6 +91,15 @@ describe("MHR body-pose mapping review document", () => {
       validMapping("pelvis", "femur_r", "joint_1", "root")
     ];
     expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/无效/);
+  });
+
+  it("rejects a source-to-target mapping whose parent chain is not closed", () => {
+    const document = createMhrBodyPoseMappingReviewDocument(template);
+    document.mappings = [
+      validMapping("pelvis", "world", "joint_1", "root"),
+      validMapping("femur_r", "pelvis", "joint_2", "root")
+    ];
+    expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/MAPPING_PARENT_CLOSURE_INVALID/);
   });
 
   it("requires every non-world source body to be mapped or explicitly unmapped", () => {

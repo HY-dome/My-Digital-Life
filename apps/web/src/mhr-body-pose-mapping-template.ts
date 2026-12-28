@@ -13,6 +13,9 @@ export type MhrBodyPoseMappingTemplate = {
   source_reference_pose: "first_exported_keyframe_requires_review";
   target_rig: { joint_count: 127; joints: Array<{
     index: number; name: string; parent_index: number; parent_name: string | null;
+    position: [number, number, number];
+    quaternion: [number, number, number, number];
+    scale: [number, number, number];
   }> };
   source_body_inventory: Array<MhrBodyPoseSourceBody & {
     disposition: "pending_manual_review";
@@ -96,7 +99,10 @@ export function createMhrBodyPoseMappingTemplate(input: {
     if (joint.parentIndex === -1) targetRoots++;
     return {
       index, name: joint.name, parent_index: joint.parentIndex,
-      parent_name: joint.parentIndex === -1 ? null : target.joints[joint.parentIndex]?.name ?? null
+      parent_name: joint.parentIndex === -1 ? null : target.joints[joint.parentIndex]?.name ?? null,
+      position: [...joint.position] as [number, number, number],
+      quaternion: [...joint.quaternion] as [number, number, number, number],
+      scale: [...joint.scale] as [number, number, number]
     };
   });
   if (targetRoots !== 1) throw new Error("MHR 目标 Rig 必须且只能有一个根节点");
