@@ -42,7 +42,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -453,6 +453,18 @@ class WorldTrackUpdateRequest(BaseModel):
     def require_timezone_aware_track_time(cls, value):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Track timestamps must include a timezone")
+        return value
+
+
+class CameraHeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_heartbeat_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
         return value
 
 
@@ -1563,6 +1575,11 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             .where(CameraCalibrationRecord.simulation_id == simulation_id, CameraCalibrationRecord.entity_id == entity_id)
             .order_by(CameraCalibrationRecord.source_id)
         ).all()
+        camera_heartbeats = db.scalars(
+            select(CameraSourceHeartbeatRecord)
+            .where(CameraSourceHeartbeatRecord.simulation_id == simulation_id, CameraSourceHeartbeatRecord.entity_id == entity_id)
+            .order_by(CameraSourceHeartbeatRecord.source_id)
+        ).all()
         ticks = db.scalars(
             select(SimulationTickRecord)
             .where(SimulationTickRecord.simulation_id == simulation_id, SimulationTickRecord.entity_id == entity_id)
@@ -1588,6 +1605,9 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
                 "subject_object_id": item.subject_object_id, "payload": item.payload,
                 "observed_at": item.observed_at,
             } for item in observations],
+            "camera_sources": [{
+                **_camera_heartbeat_snapshot(item),
+            } for item in camera_heartbeats],
             "cameras": [{
                 "camera_id": item.camera_id, "source_id": item.source_id,
                 "revision": item.revision, "image_width": item.image_width,
@@ -1704,6 +1724,68 @@ def create_simulation_observation(
 
 
 
+_CAMERA_HEARTBEAT_TTL_SECONDS = 15.0
+
+
+def _touch_camera_source_heartbeat(db, *, entity_id: str, simulation_id: str, source_id: str):
+    now = utc_now()
+    record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+        CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+        CameraSourceHeartbeatRecord.source_id == source_id,
+    ).with_for_update())
+    if record is None:
+        record = CameraSourceHeartbeatRecord(
+            heartbeat_id=str(uuid4()), entity_id=entity_id,
+            simulation_id=simulation_id, source_id=source_id,
+            last_heartbeat_at=now, created_at=now, updated_at=now,
+        )
+        db.add(record)
+    else:
+        if record.entity_id != entity_id:
+            raise HTTPException(status_code=409, detail="Camera source identity is bound to another life")
+        record.last_heartbeat_at = now
+        record.updated_at = now
+    return record
+
+
+def _camera_heartbeat_snapshot(record, *, now=None):
+    current = now or utc_now()
+    observed = record.last_heartbeat_at
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    age = (current - observed.astimezone(timezone.utc)).total_seconds()
+    online = -60.0 <= age <= _CAMERA_HEARTBEAT_TTL_SECONDS
+    return {
+        "heartbeat_id": record.heartbeat_id,
+        "source_id": record.source_id,
+        "status": "online" if online else "offline",
+        "is_online": online,
+        "last_heartbeat_at": record.last_heartbeat_at,
+        "heartbeat_age_seconds": round(age, 6),
+        "offline_after_seconds": _CAMERA_HEARTBEAT_TTL_SECONDS,
+    }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/heartbeat")
+def heartbeat_simulation_camera_source(entity_id: str, simulation_id: str, payload: CameraHeartbeatRequest):
+    """记录相机进程心跳；在线状态由服务端 15 秒 TTL 推导。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        record = _touch_camera_source_heartbeat(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            source_id=payload.source_id.strip(),
+        )
+        db.commit()
+        db.refresh(record)
+        return _camera_heartbeat_snapshot(record)
+
+
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks")
 def update_simulation_world_track(
     entity_id: str, simulation_id: str, payload: WorldTrackUpdateRequest,
@@ -1712,7 +1794,7 @@ def update_simulation_world_track(
     with SessionLocal() as db:
         _get_life(db, entity_id)
         try:
-            return update_world_track(
+            result = update_world_track(
                 db,
                 entity_id=entity_id,
                 simulation_id=simulation_id,
@@ -1724,6 +1806,12 @@ def update_simulation_world_track(
                 confidence=payload.confidence,
                 observed_at=payload.observed_at,
             )
+            _touch_camera_source_heartbeat(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                source_id=payload.source_id,
+            )
+            db.commit()
+            return result
         except SimulationWorldError as exc:
             status_code = 409 if any(token in str(exc) for token in (
                 "running simulation", "already bound", "reused with different",

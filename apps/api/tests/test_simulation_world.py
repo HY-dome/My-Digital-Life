@@ -13,7 +13,7 @@ from app.ai.simulation_world import (
 )
 from app.database import SessionLocal
 from app.main import app
-from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord, WorldObjectTrackRecord
+from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraSourceHeartbeatRecord
 
 
 client = TestClient(app, headers={
@@ -1398,6 +1398,67 @@ def test_world_track_requires_valid_confidence_and_timezone_aware_time():
     assert boolean.status_code == 422
     naive = client.post(endpoint, json={**base, "confidence": 0.95, "observed_at": "2026-12-29T12:00:00"})
     assert naive.status_code == 422
+
+
+def test_camera_heartbeat_marks_source_online_then_offline_after_ttl():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "camera-heartbeat", "seed": 81, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/heartbeat"
+
+    first = client.post(endpoint, json={"source_id": "camera-heartbeat-1"})
+    assert first.status_code == 200
+    assert first.json()["status"] == "online"
+    assert first.json()["offline_after_seconds"] == 15.0
+
+    with SessionLocal() as db:
+        record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+            CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+            CameraSourceHeartbeatRecord.source_id == "camera-heartbeat-1",
+        ))
+        record.last_heartbeat_at = datetime.now(timezone.utc) - timedelta(seconds=20)
+        db.commit()
+
+    snapshot = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    assert snapshot.status_code == 200
+    source = next(item for item in snapshot.json()["camera_sources"] if item["source_id"] == "camera-heartbeat-1")
+    assert source["status"] == "offline"
+    assert source["is_online"] is False
+    assert source["offline_after_seconds"] == 15.0
+
+
+def test_track_updates_refresh_camera_heartbeat():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "track-refresh-heartbeat", "seed": 82, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "heartbeat-target"},
+    ).json()
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks",
+        json={
+            "object_id": obj["object_id"], "source_id": "camera-track-refresh",
+            "track_id": "track-heartbeat", "frame_sequence": 1,
+            "detection_state": "visible", "confidence": 0.95,
+        },
+    )
+    assert response.status_code == 200
+    with SessionLocal() as db:
+        heartbeat = db.scalar(select(CameraSourceHeartbeatRecord).where(
+            CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+            CameraSourceHeartbeatRecord.source_id == "camera-track-refresh",
+        ))
+        assert heartbeat is not None
+        assert (datetime.now(timezone.utc) - heartbeat.last_heartbeat_at.replace(tzinfo=timezone.utc)).total_seconds() < 5
 
 
 def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():

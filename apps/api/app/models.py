@@ -393,6 +393,22 @@ class WorldObjectTrackRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
+class CameraSourceHeartbeatRecord(Base):
+    __tablename__ = "camera_source_heartbeats"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "source_id", name="uq_camera_source_heartbeat"),
+        Index("ix_camera_source_heartbeats_entity_simulation", "entity_id", "simulation_id"),
+    )
+
+    heartbeat_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
 class CameraCalibrationRecord(Base):
     __tablename__ = "camera_calibrations"
     __table_args__ = (
