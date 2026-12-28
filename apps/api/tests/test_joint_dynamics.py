@@ -124,8 +124,12 @@ def test_127_joint_mhr_rig_receives_muscle_torque_and_persists_changed_pose():
                 {
                     "index": index,
                     "name": "mhr_root" if index == 0 else ("mhr_joint_1" if index == 1 else f"mhr_joint_{index}"),
-                    "parent_index": -1 if index == 0 else index - 1,
-                    "global_position_m": [0.0, index * 0.01, 0.0],
+                    "parent_index": -1 if index == 0 else (index - 1) // 2,
+                    "global_position_m": [
+                        index * 0.001,
+                        (index.bit_length() - 1) * 0.01,
+                        0.0,
+                    ],
                     "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
                     "global_scale": 1.0,
                 }
@@ -169,6 +173,9 @@ def test_127_joint_mhr_rig_receives_muscle_torque_and_persists_changed_pose():
     muscle = result["muscle_state"]["muscles"][0]
     joint = result["joint_state"]["joint_states"][0]
     assert rig["joint_count"] == 127
+    assert rig["hierarchy"][1]["parent_index"] == 0
+    assert rig["hierarchy"][2]["parent_index"] == 0
+    assert rig["hierarchy"][3]["parent_index"] == 1
     assert persisted is not None
     assert len(persisted.applied_local_transforms) == 127
     assert len(persisted.global_transforms) == 127
