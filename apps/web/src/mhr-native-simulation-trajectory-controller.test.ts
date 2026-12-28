@@ -111,13 +111,14 @@ describe("MHR native simulation trajectory controller", () => {
   });
 
   it("enters an error state and reports a failed viewport result", () => {
-    const { controller, requests, onError } = setup([frames(1)[0]]);
+    const { controller, requests, onError, onCancelRequest } = setup([frames(1)[0]]);
     controller.start(0);
     controller.pump(0);
     controller.acknowledge({ requestId: requests[0].requestId, status: "failed", detail: "solve failed" });
     expect(controller.state).toBe("error");
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "solve failed" }));
     expect(controller.metrics.failedFrames).toBe(1);
+    expect(onCancelRequest).not.toHaveBeenCalled();
   });
 
   it("rejects empty, unordered, duplicate-time and mismatched-topology trajectories", () => {

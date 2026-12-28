@@ -253,7 +253,7 @@ export class MhrNativeSimulationTrajectoryController {
     const pending = this.pendingRequestId;
     this.pendingRequestId = null;
     this.stateValue = "error";
-    this.options.onCancelRequest?.(pending || "");
+    if (pending) this.options.onCancelRequest?.(pending);
     this.options.onError?.(error);
   }
 
