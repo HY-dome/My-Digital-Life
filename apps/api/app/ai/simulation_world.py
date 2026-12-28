@@ -126,13 +126,86 @@ def record_observation(
         subject_object_id=subject_object_id, observation_type=observation_type,
         payload=data, observed_at=timestamp, created_at=datetime.now(timezone.utc),
     )
+    world_update_result = {
+        "requested": "world_update" in data,
+        "applied": False,
+        "reason": "no_explicit_world_update",
+        "object_revision": None,
+    }
+    world_update = data.get("world_update")
+    if world_update is not None:
+        if not isinstance(world_update, dict):
+            raise SimulationWorldError("world_update must be an object")
+        allowed_update_keys = {"expected_revision", "confidence", "position", "is_visible"}
+        if set(world_update) - allowed_update_keys:
+            raise SimulationWorldError("world_update contains unsupported fields")
+        if subject_object_id is None:
+            raise SimulationWorldError("world_update requires an explicitly identified subject_object_id")
+        expected_revision = world_update.get("expected_revision")
+        confidence = world_update.get("confidence")
+        if isinstance(expected_revision, bool) or not isinstance(expected_revision, int) or expected_revision < 1:
+            raise SimulationWorldError("world_update.expected_revision must be a positive integer")
+        if (
+            isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence)) or not 0 <= float(confidence) <= 1
+        ):
+            raise SimulationWorldError("world_update.confidence must be a finite number between 0 and 1")
+        if "is_visible" in world_update and not isinstance(world_update["is_visible"], bool):
+            raise SimulationWorldError("world_update.is_visible must be a boolean")
+        position_update = world_update.get("position")
+        if position_update is not None:
+            position_update = _json_object(position_update, limit=1000, label="world_update.position")
+            if not position_update or set(position_update) - {"x", "y", "z"}:
+                raise SimulationWorldError("world_update.position must contain one or more x/y/z coordinates")
+            for axis, coordinate in position_update.items():
+                if (
+                    isinstance(coordinate, bool) or not isinstance(coordinate, (int, float))
+                    or not math.isfinite(float(coordinate)) or abs(float(coordinate)) > 100000
+                ):
+                    raise SimulationWorldError("world_update.position coordinates must be finite and within bounds")
+        if position_update is None and "is_visible" not in world_update:
+            raise SimulationWorldError("world_update must change position or visibility")
+        observed_utc = timestamp.astimezone(timezone.utc)
+        now_utc = datetime.now(timezone.utc)
+        age_seconds = (now_utc - observed_utc).total_seconds()
+        if age_seconds < -60 or age_seconds > 300:
+            world_update_result["reason"] = "observation_timestamp_outside_update_window"
+        elif float(confidence) < 0.8:
+            world_update_result["reason"] = "confidence_below_update_threshold"
+        else:
+            target = db.scalar(select(WorldObjectRecord).where(
+                WorldObjectRecord.object_id == subject_object_id,
+                WorldObjectRecord.simulation_id == simulation_id,
+                WorldObjectRecord.entity_id == entity_id,
+                WorldObjectRecord.is_active.is_(True),
+            ).with_for_update())
+            if target is None:
+                raise SimulationWorldError("Observation subject must be an active object in this simulation")
+            if target.revision != expected_revision:
+                world_update_result["reason"] = "stale_object_revision"
+                world_update_result["object_revision"] = target.revision
+            else:
+                if position_update is not None:
+                    next_position = dict(target.position or {})
+                    next_position.update({axis: float(value) for axis, value in position_update.items()})
+                    target.position = next_position
+                if "is_visible" in world_update:
+                    target.is_visible = world_update["is_visible"]
+                target.last_observed_at = observed_utc
+                target.last_observation_confidence = float(confidence)
+                target.revision += 1
+                world_update_result.update({
+                    "applied": True,
+                    "reason": "applied",
+                    "object_revision": target.revision,
+                })
     db.add(record)
     db.commit()
     return {
         "observation_id": record.observation_id, "simulation_id": simulation_id,
         "entity_id": entity_id, "observation_type": observation_type,
         "subject_object_id": subject_object_id, "payload": data,
-        "observed_at": record.observed_at,
+        "observed_at": record.observed_at, "world_update": world_update_result,
     }
 
 
