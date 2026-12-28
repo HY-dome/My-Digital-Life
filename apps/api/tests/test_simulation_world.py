@@ -1322,8 +1322,12 @@ def test_camera_quality_endpoint_is_revision_bound_and_read_only():
     assert result.status_code==200,result.text
     assert result.json()["quality_status"]=="pass"
     assert result.json()["physical_calibration_verified"] is False
-    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":0,"samples":samples}).status_code==409
-    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":1,"samples":samples,"unknown":True}).status_code==422
+    # Successful quality evaluation is read-only: the calibration remains revision 1.
     world=client.get(f"/api/v1/life/{entity_id}/simulations/{sid}/world").json()
     camera=next(item for item in world["cameras"] if item["source_id"]=="quality-cam")
     assert camera["revision"]==1 and camera["calibration_status"]=="geometry_validated_unverified"
+    # Advance the calibration explicitly, then ensure the old quality request conflicts.
+    updated=client.post(calibration,json={"source_id":"quality-cam","expected_revision":1,"image_width":100,"image_height":100,"intrinsics":{"fx":100,"fy":100,"cx":50,"cy":50},"camera_to_world":identity})
+    assert updated.status_code==200 and updated.json()["revision"]==2
+    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":1,"samples":samples}).status_code==409
+    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":2,"samples":samples,"unknown":True}).status_code==422
