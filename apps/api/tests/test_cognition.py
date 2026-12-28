@@ -922,6 +922,55 @@ def test_plan_execution_step_result_cannot_be_fabricated_without_execution_recor
         assert db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).count() == 0
 
 
+def test_client_cannot_report_failed_or_cancelled_outcomes_for_legacy_running_execution():
+    for reported_status in ("failed", "cancelled"):
+        entity_id, plan_id, owner_id, token = _create_reviewed_plan_for_preflight(["WALK"])
+        execution_id = str(uuid4())
+        owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
+        with SessionLocal() as db:
+            life = db.get(LifeRecord, entity_id)
+            plan = db.get(PlanRecord, plan_id)
+            step = plan.steps[0]
+            plan.status = "running"
+            step.status = "running"
+            life.status = "ACTING"
+            life.execution_id = execution_id
+            life.execution_status = "running"
+            life.execution_revision = 1
+            db.add(PlanExecutionRecord(
+                execution_id=execution_id,
+                plan_id=plan_id,
+                entity_id=entity_id,
+                started_by=owner_id,
+                status="running",
+                current_step_id=step.step_id,
+                revision=1,
+            ))
+            db.commit()
+
+        response = owner_client.post(
+            f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result",
+            json={"status": reported_status, "revision": 1, "detail": "Client fabricated a terminal result."},
+        )
+        assert response.status_code == 409
+        assert "Client-reported plan step outcomes are disabled" in response.json()["detail"]
+
+        with SessionLocal() as db:
+            life = db.get(LifeRecord, entity_id)
+            plan = db.get(PlanRecord, plan_id)
+            execution = db.get(PlanExecutionRecord, execution_id)
+            step = plan.steps[0]
+            assert plan.status == "running"
+            assert step.status == "running"
+            assert step.revision == 0
+            assert execution.status == "running"
+            assert execution.revision == 1
+            assert life.status == "ACTING"
+            assert life.execution_status == "running"
+            assert life.execution_revision == 1
+            assert db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").count() == 0
+
+
 def test_admin_token_cannot_control_or_report_actions_for_owner_bound_life():
     entity_id, _, _, _ = _create_reviewed_plan_for_preflight(["WALK"])
     command = client.post(
