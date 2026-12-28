@@ -314,3 +314,20 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mapping-review-result li { margin: .35rem 0; overflow-wrap: anywhere; }
 .mapping-review-result small { color: var(--muted, #9aa8bd); }
 @media (max-width: 640px) { .mapping-review-actions > button, .mapping-file-label { flex: 1 1 100%; justify-content: center; } .mapping-json-editor { min-height: 210px; } }
+
+
+.mapping-review-editor{display:grid;gap:12px;padding:14px;border:1px solid rgba(75,190,220,.2);border-radius:10px;background:rgba(5,20,34,.5)}
+.mapping-review-editor h3,.mapping-review-existing h4{margin:0;color:#a9e8f4;font-size:13px;letter-spacing:.04em}
+.mapping-review-editor>p{margin:0;color:#8da9bc;font-size:11px;line-height:1.7}
+.mapping-review-editor label,.mapping-review-grid label{display:grid;gap:6px;color:#a9c5d5;font-size:11px}
+.mapping-review-editor input,.mapping-review-editor select{min-width:0;width:100%;box-sizing:border-box;border:1px solid rgba(100,180,220,.3);border-radius:6px;padding:9px;background:#071a2a;color:#d7efff;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.mapping-review-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.mapping-parent-hint{padding:9px 11px;border-left:2px solid #50c8d2;background:rgba(34,130,150,.09);color:#9edce4;font-size:11px;overflow-wrap:anywhere}
+.mapping-translation-toggle{display:flex!important;align-items:center;gap:8px!important}
+.mapping-translation-toggle input{width:auto}
+.mapping-review-existing{display:grid;gap:8px;padding-top:10px;border-top:1px solid rgba(100,180,220,.15)}
+.mapping-review-row{display:grid;gap:5px;padding:9px;border:1px solid rgba(100,180,220,.16);border-radius:7px;background:rgba(3,14,25,.45);font-size:11px;overflow-wrap:anywhere}
+.mapping-review-row>span{color:#d7efff}
+.mapping-review-row small{color:#8da9bc;line-height:1.6}
+.mapping-review-row button{justify-self:start}
+@media(max-width:640px){.mapping-review-grid{grid-template-columns:minmax(0,1fr)}.mapping-review-editor{padding:10px}.mapping-review-row button{width:100%}}
