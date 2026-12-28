@@ -8,7 +8,7 @@ from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord
+from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -350,6 +350,86 @@ def test_goal_progress_link_requires_both_goal_and_delta(monkeypatch):
     )
     assert response.status_code == 422
 
+
+
+
+
+def test_owner_can_step_muscle_activation_and_receive_non_actuating_torque_proposal(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("muscle-activation-owner")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    path = (
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}"
+        f"/mhr-rigs/{rig_id}/muscle-activation-steps"
+    )
+    response = client.post(
+        path, headers=headers,
+        json={"excitations": {"arm_flexor": 0.8}, "delta_seconds": 0.02},
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["actuator_status"] == "sandbox_proposal_only"
+    assert result["execution_scope"] == "sandbox_only"
+    assert result["pose_modified"] is False
+    assert result["external_actuators_connected"] is False
+    assert result["body_pose_revision"] == 1
+    assert len(result["muscles"]) == 1
+    muscle = result["muscles"][0]
+    assert muscle["name"] == "arm_flexor"
+    assert muscle["excitation"] == pytest.approx(0.8)
+    assert 0.0 < muscle["activation"] < 0.8
+    assert muscle["force_n"] > 0
+    assert muscle["torque_nm"] > 0
+    assert muscle["actuator_eligibility"] == "sandbox_only_unverified_parameters"
+
+    with SessionLocal() as db:
+        frames = db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        ).all()
+        poses = db.query(BodyPoseRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        ).all()
+    assert len(frames) == 1
+    assert frames[0].excitation == pytest.approx(0.8)
+    assert len(poses) == 1
+    assert poses[0].revision == 1
+
+
+def test_muscle_activation_step_rejects_foreign_owner_unknown_muscle_and_invalid_inputs(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("muscle-activation-scope-owner")
+    foreign = owner_headers("muscle-activation-scope-foreign")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    path = (
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}"
+        f"/mhr-rigs/{rig_id}/muscle-activation-steps"
+    )
+    payload = {"excitations": {"arm_flexor": 0.5}, "delta_seconds": 0.02}
+    assert client.post(path, headers=foreign, json=payload).status_code == 403
+    unknown = client.post(
+        path, headers=headers,
+        json={"excitations": {"unknown_muscle": 0.5}, "delta_seconds": 0.02},
+    )
+    assert unknown.status_code == 422
+    boolean = client.post(
+        path, headers=headers,
+        json={"excitations": {"arm_flexor": True}, "delta_seconds": 0.02},
+    )
+    assert boolean.status_code == 422
+    out_of_range = client.post(
+        path, headers=headers,
+        json={"excitations": {"arm_flexor": 1.1}, "delta_seconds": 0.02},
+    )
+    assert out_of_range.status_code == 422
+    oversized_step = client.post(
+        path, headers=headers,
+        json={"excitations": {"arm_flexor": 0.5}, "delta_seconds": 0.5},
+    )
+    assert oversized_step.status_code == 422
+    with SessionLocal() as db:
+        assert db.query(MuscleActivationFrameRecord).filter_by(
+            entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        ).count() == 0
 
 
 def test_owner_can_create_and_list_explicitly_unverified_muscle_profiles(monkeypatch):

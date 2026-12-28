@@ -20,7 +20,7 @@ from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan,
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
-from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile
+from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
 from .ai.simulation_world import (
     SimulationWorldError,
@@ -559,6 +559,34 @@ class MuscleProfileCreate(BaseModel):
     def reject_boolean_muscle_parameters(cls, value):
         if isinstance(value, bool):
             raise ValueError("Muscle parameters must be numeric, not boolean")
+        return value
+
+
+class MuscleActivationStepRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    excitations: dict[str, float] = Field(min_length=1, max_length=64)
+    delta_seconds: float = Field(gt=0.0, le=0.25)
+
+    @field_validator("excitations", mode="before")
+    @classmethod
+    def validate_muscle_excitations(cls, value):
+        if not isinstance(value, dict) or not 1 <= len(value) <= 64:
+            raise ValueError("excitations must contain 1 to 64 muscle names")
+        for name, amount in value.items():
+            if not isinstance(name, str) or not name or len(name) > 120:
+                raise ValueError("Excitation keys must be non-empty muscle names")
+            if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+                raise ValueError("Excitations must be finite numeric values between 0 and 1")
+            if not math.isfinite(float(amount)) or not 0.0 <= float(amount) <= 1.0:
+                raise ValueError("Excitations must be finite numeric values between 0 and 1")
+        return value
+
+    @field_validator("delta_seconds", mode="before")
+    @classmethod
+    def reject_boolean_muscle_timestep(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("delta_seconds must be numeric, not boolean")
         return value
 
 
@@ -1863,6 +1891,44 @@ def create_muscle_profile(
             )
         except MuscleDynamicsError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-activation-steps")
+def step_life_muscle_activation(
+    entity_id: str, simulation_id: str, rig_id: str,
+    payload: MuscleActivationStepRequest,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may step muscle activation")
+        try:
+            result = step_muscle_activation(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                rig_id=rig_id,
+                excitations=payload.excitations,
+                delta_seconds=payload.delta_seconds,
+            )
+            return {
+                **result,
+                "execution_scope": "sandbox_only",
+                "actuator_status": "sandbox_proposal_only",
+                "pose_modified": False,
+                "external_actuators_connected": False,
+            }
+        except MuscleDynamicsError as exc:
+            detail = str(exc)
+            status_code = 409 if (
+                "running simulation" in detail
+                or "persisted body pose" in detail
+                or "Body rig not found" in detail
+            ) else 422
+            raise HTTPException(status_code=status_code, detail=detail) from exc
 
 
 @app.get("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/review-events")
