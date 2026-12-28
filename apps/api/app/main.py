@@ -19,7 +19,13 @@ from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan,
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
-from .ai.simulation_world import SimulationWorldError, add_world_object, create_simulation
+from .ai.simulation_world import (
+    SimulationWorldError,
+    add_world_object,
+    create_simulation,
+    record_observation as record_simulation_observation,
+    record_simulation_event,
+)
 from .ai.agents import AgentProposal
 from .ai.cognition import CognitionService, read_cycle_audit
 from .ai.cognition_safety import cognition_proposal_sha256
@@ -71,7 +77,12 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 320 * 1024:
             return JSONResponse(status_code=413, content={"detail": "MHR skeleton request size is missing or exceeds the 320 KiB limit"})
-    if request.url.path.endswith("/simulations") or request.url.path.endswith("/objects"):
+    if (
+        request.url.path.endswith("/simulations")
+        or request.url.path.endswith("/objects")
+        or request.url.path.endswith("/observations")
+        or request.url.path.endswith("/events")
+    ):
         raw_length = request.headers.get("content-length")
         try:
             request_length = int(raw_length) if raw_length is not None else -1
@@ -359,6 +370,73 @@ class WorldObjectCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     properties: dict = Field(default_factory=dict)
     position: dict = Field(default_factory=dict)
+
+
+def _validate_simulation_payload(value: dict) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError("Simulation payload must be a JSON object")
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Simulation payload must contain finite JSON values") from exc
+    if len(encoded) > 4000:
+        raise ValueError("Simulation payload exceeds 4000 characters")
+    return value
+
+
+class SimulationObservationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observation_type: Literal["visual", "proximity", "collision", "state_change", "interaction", "system"]
+    payload: dict = Field(default_factory=dict)
+    subject_object_id: str | None = Field(default=None, min_length=1, max_length=36)
+    observed_at: datetime | None = None
+
+    @field_validator("payload")
+    @classmethod
+    def validate_payload(cls, value: dict) -> dict:
+        return _validate_simulation_payload(value)
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_observation_time(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Simulation observation timestamps must include a timezone")
+        return value
+
+
+class SimulationEventCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    external_event_id: str = Field(min_length=1, max_length=128)
+    event_type: Literal[
+        "rest_completed",
+        "social_interaction_positive",
+        "social_interaction_negative",
+        "hazard_detected",
+        "hazard_resolved",
+        "exploration_completed",
+        "learning_completed",
+        "task_failed",
+        "goal_step_completed",
+    ]
+    observation_ids: list[str] = Field(min_length=1, max_length=10)
+    payload: dict = Field(default_factory=dict)
+
+    @field_validator("observation_ids")
+    @classmethod
+    def validate_observation_ids(cls, value: list[str]) -> list[str]:
+        if (
+            any(not item.strip() or len(item) > 128 for item in value)
+            or len(value) != len(set(value))
+        ):
+            raise ValueError("Observation IDs must be unique non-empty strings")
+        return value
+
+    @field_validator("payload")
+    @classmethod
+    def validate_payload(cls, value: dict) -> dict:
+        return _validate_simulation_payload(value)
 
 
 class MhrRigRegisterRequest(BaseModel):
@@ -1227,6 +1305,54 @@ def create_life_world_object(
             )
         except SimulationWorldError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/observations")
+def create_simulation_observation(
+    entity_id: str,
+    simulation_id: str,
+    payload: SimulationObservationCreateRequest,
+):
+    """保存带有模拟会话归属校验的环境观察。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return record_simulation_observation(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                observation_type=payload.observation_type,
+                payload=payload.payload,
+                subject_object_id=payload.subject_object_id,
+                observed_at=payload.observed_at,
+            )
+        except SimulationWorldError as exc:
+            status_code = 409 if "running simulation" in str(exc) or "transition" in str(exc) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/events")
+def create_simulation_event(
+    entity_id: str,
+    simulation_id: str,
+    payload: SimulationEventCreateRequest,
+):
+    """验证持久化观察来源后应用一次模拟反馈，并返回幂等事件结果。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            return record_simulation_event(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                external_event_id=payload.external_event_id,
+                event_type=payload.event_type,
+                observation_ids=payload.observation_ids,
+                payload=payload.payload,
+            )
+        except SimulationWorldError as exc:
+            status_code = 409 if "running simulation" in str(exc) or "transition" in str(exc) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/objects/{object_id}/mhr-rig")

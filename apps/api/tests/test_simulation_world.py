@@ -547,3 +547,114 @@ def test_joint_dynamics_rejects_invalid_profile_and_unowned_rig():
                 db, entity_id=entity_id, simulation_id=sim["simulation_id"],
                 rig_id=rig["rig_id"], delta_seconds=0.2,
             )
+
+
+def test_simulation_observation_and_event_api_connects_feedback_to_cognition():
+    from app.ai.context import build_cognition_context
+
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "api-feedback-room", "seed": 23, "world_state": {}},
+    )
+    assert simulation.status_code == 200
+    simulation_id = simulation.json()["simulation_id"]
+
+    observation = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "system",
+            "payload": {"event": "rest_completed", "result": "rest period ended"},
+        },
+    )
+    assert observation.status_code == 200
+    observation_id = observation.json()["observation_id"]
+
+    event_payload = {
+        "external_event_id": "api-rest-event-001",
+        "event_type": "rest_completed",
+        "observation_ids": [observation_id],
+        "payload": {},
+    }
+    first = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/events",
+        json=event_payload,
+    )
+    second = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/events",
+        json=event_payload,
+    )
+    assert first.status_code == 200
+    assert first.json()["status"] == "processed"
+    assert first.json()["duplicate"] is False
+    assert second.status_code == 200
+    assert second.json()["duplicate"] is True
+
+    with SessionLocal() as db:
+        drives = db.get(DriveStateRecord, entity_id)
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="Choose the next safe activity"
+        )
+    assert drives.revision == 1
+    assert drives.energy_need == pytest.approx(0.02)
+    assert context["drives"]["energy_need"] == pytest.approx(0.02)
+    assert context["recent_simulated_experiences"][0]["external_event_id"] == (
+        f"{simulation_id}:api-rest-event-001"
+    )
+
+
+def test_simulation_event_api_rejects_observation_from_another_simulation():
+    entity_id = create_life()
+    first_simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "first-room", "seed": 1, "world_state": {}},
+    ).json()
+    second_simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "second-room", "seed": 2, "world_state": {}},
+    ).json()
+    observation = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{first_simulation['simulation_id']}/observations",
+        json={"observation_type": "system", "payload": {"source": "first-room"}},
+    )
+    assert observation.status_code == 200
+
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{second_simulation['simulation_id']}/events",
+        json={
+            "external_event_id": "cross-simulation-event",
+            "event_type": "rest_completed",
+            "observation_ids": [observation.json()["observation_id"]],
+            "payload": {},
+        },
+    )
+    assert response.status_code == 422
+    assert "persisted observation" in response.json()["detail"]
+
+
+def test_simulation_observation_api_rejects_naive_timestamp_and_oversized_payload():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "validation-room", "seed": 3, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+
+    naive_time = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "system",
+            "payload": {},
+            "observed_at": "2026-12-28T12:00:00",
+        },
+    )
+    assert naive_time.status_code == 422
+
+    oversized = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "system",
+            "payload": {"text": "x" * 4100},
+        },
+    )
+    assert oversized.status_code == 422
