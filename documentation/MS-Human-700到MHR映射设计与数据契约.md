@@ -254,7 +254,7 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 1. MuJoCo `export_mujoco_trajectory.py` 导出的轨迹 JSON；
 2. MHR Runtime `export_mhr_retarget_reference.py` 导出的 `mhr-rest-rig.json` 和同次 `export-report.json`。
 
-工具检查 MuJoCo schema、body_layout、首帧 body-local pose、父级索引/名称、四元数顺序和归一化；检查 MHR 127 关节 Rig，并用 export-report 中登记的 SHA-256 校验 MHR Rig 文件未被替换。生成结果保留源模型固定 commit、MuJoCo 版本、初始化 keyframe、首帧时间、MHR 导出时间和两侧输入文件 SHA-256。命令行要求提供原始 MJCF 主文件并计算其 SHA-256；工作表中的源模型身份字段使用 `modelFile`，与浏览器模板生成器的数据契约一致。源四元数从 MuJoCo WXYZ 转为 RigSkeleton XYZW。
+工具检查 MuJoCo schema、body_layout、首帧 body-local pose、父级索引/名称、四元数顺序和归一化；检查 MHR 127 关节 Rig，并用 export-report 中登记的 SHA-256 校验 MHR Rig 文件未被替换。生成结果保留源模型固定 commit、MuJoCo 版本、初始化 keyframe、首帧时间、MHR 导出时间和两侧输入文件 SHA-256。命令行要求提供原始 MJCF 主文件并计算其 SHA-256；工作表中的源模型身份字段统一使用 `model_file`，与浏览器模板/审核文档的数据契约一致。源四元数从 MuJoCo WXYZ 转为 RigSkeleton XYZW。
 
 **生成结果的 mappings 始终为空。** 工具不会根据名称、顺序或位置自动建立解剖映射。首帧只作为源模型 keyframe/model-default 参考姿态，不能自动称为人体解剖中立姿态。
 
@@ -330,3 +330,17 @@ CI Run `52240527413` 对应代码提交 `f3d6966ef292e670f41519934c5b3742014bc37
 - 不完整文档可导入并返回 incomplete；父级/结构冲突拒绝导入；没有自动生成解剖映射。
 
 本轮修正了模板此前只保存 MHR 关节名称/父级、没有保留局部静息姿态的问题。当前合成测试验证文档结构和校验规则，不证明真实映射通过。
+
+
+## 2026-12-28 Python 与浏览器审核 JSON 交接契约统一
+
+检查发现 Python 审核工作表生成器与浏览器审核文档解析器存在三处字段不一致：源模型文件字段一端使用 `modelFile`、另一端使用 `model_file`；源参考姿态一端输出对象、另一端要求固定类型标识；Python 输出缺少 `explicitly_unmapped_bodies` 空数组。
+
+现已统一：
+- `source_model.model_file`：固定源模型文件字段；
+- `source_reference_pose`：固定为 `first_exported_keyframe_requires_review`；
+- `source_reference_pose_details`：保留初始化方法、keyframe index、首帧索引和时间戳等详细信息；
+- `explicitly_unmapped_bodies`：初始为空数组，供人工逐项登记未映射原因；
+- 浏览器审核文档解析器保留可选的 `source_reference_pose_details`。
+
+新增 Python 测试断言，检查生成文件中的上述字段可供浏览器审核文档导入。该修复使真实本地导出物的 JSON 字段契约一致；尚未在本机真实 MHR Runtime 与真实 MS-Human-700 文件上完成端到端导出/导入。

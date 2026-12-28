@@ -276,3 +276,8 @@ MHR 连续轨迹请求超时保护代码提交 `f2f44ab6c90dae092f92d28332a535a1
 新增 `mhr-body-pose-mapping-review-document.ts`，将初始空白映射模板转换为可人工填写、可重新导入的版本化审核 JSON。文档保留源模型固定身份、源 body 清单、完整 MHR 127 关节静息位置/旋转/缩放、逐条映射证据以及明确未映射清单。
 
 导入校验会检查 schema、源模型 commit/SHA-256 格式、源与目标层级、目标父级名称、静息姿态、正缩放、坐标基单位四元数、映射证据和独立验证状态。映射父子链不闭合时拒绝进入 ready；待审核或未完成证据会保留为 incomplete，不会被误报为 ready。映射仍必须人工填写，不会自动猜测解剖对应。
+
+
+## MuJoCo / MHR 审核 JSON 跨语言契约统一
+
+修复 Python 工作表生成器与浏览器审核文档解析器之间的字段不一致：统一使用 `source_model.model_file`；`source_reference_pose` 使用稳定类型标识 `first_exported_keyframe_requires_review`，详细初始化方式/首帧时间放在 `source_reference_pose_details`；补齐空的 `explicitly_unmapped_bodies` 数组。浏览器审核文档解析器保留参考姿态详情，能直接消费 Python 工具输出的相同字段结构。新增 Python 断言覆盖这些交接字段。
