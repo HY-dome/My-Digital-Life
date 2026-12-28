@@ -134,9 +134,13 @@ def export_mujoco_trajectory(
         body_joint_indices[int(model.jnt_bodyid[joint_index])].append(joint_index)
     body_layout = []
     for index in range(model.nbody):
-        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, index) or f"body_{index}"
-        parent_index = int(model.body_parentid[index])
-        parent_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, parent_index) or "world"
+        name = "world" if index == 0 else (
+            mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, index) or f"body_{index}"
+        )
+        parent_index = -1 if index == 0 else int(model.body_parentid[index])
+        parent_name = None if index == 0 else (
+            mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, parent_index) or "world"
+        )
         body_layout.append({
             "index": index,
             "name": name,
@@ -165,7 +169,7 @@ def export_mujoco_trajectory(
         ]
         body_local_poses = []
         for index in range(model.nbody):
-            parent_index = int(model.body_parentid[index])
+            parent_index = -1 if index == 0 else int(model.body_parentid[index])
             if index == 0:
                 local_position = [0.0, 0.0, 0.0]
                 local_orientation = [1.0, 0.0, 0.0, 0.0]

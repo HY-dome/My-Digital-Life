@@ -32,6 +32,13 @@ class MujocoTrajectoryExportTests(unittest.TestCase):
             self.assertEqual(result["joint_layout"][0]["limited"], False)
             self.assertEqual(result["frames"][0]["qpos"][2], 1)
             self.assertEqual(len(result["frames"][0]["body_world_poses"]), 3)
+            world_layout = result["body_layout"][0]
+            self.assertEqual(world_layout["name"], "world")
+            self.assertEqual(world_layout["parent_index"], -1)
+            self.assertIsNone(world_layout["parent_name"])
+            world_local = result["frames"][0]["body_local_poses"][0]
+            self.assertEqual(world_local["parent_index"], -1)
+            self.assertIsNone(world_local["parent_name"])
             child_layout = next(body for body in result["body_layout"] if body["name"] == "child")
             self.assertEqual(child_layout["parent_name"], "root")
             self.assertEqual(child_layout["joint_names"], [])

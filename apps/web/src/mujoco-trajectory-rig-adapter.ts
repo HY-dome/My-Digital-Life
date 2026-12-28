@@ -5,7 +5,7 @@ export type MujocoExportedBodyLocalPose = {
   body_index: number;
   name: string;
   parent_index: number;
-  parent_name: string;
+  parent_name: string | null;
   position_m: [number, number, number];
   /** MuJoCo quaternion order is WXYZ; browser RigSkeleton uses XYZW. */
   orientation_wxyz: [number, number, number, number];
@@ -62,7 +62,8 @@ export function mujocoTrajectoryFrameToRigFrame(
       throw new MujocoTrajectoryRigAdapterError(`MuJoCo body ${body.name} 的 parent_index 无效`);
     }
     if (body.parent_index === -1) roots++;
-    if (body.parent_index >= 0 && bodies[body.parent_index]?.name !== body.parent_name) {
+    if ((body.parent_index === -1 && body.parent_name !== null) ||
+        (body.parent_index >= 0 && bodies[body.parent_index]?.name !== body.parent_name)) {
       throw new MujocoTrajectoryRigAdapterError(`MuJoCo body ${body.name} 的 parent_name 与 parent_index 不一致`);
     }
     if (!finiteTuple(body.position_m, 3) || !finiteTuple(body.orientation_wxyz, 4)) {

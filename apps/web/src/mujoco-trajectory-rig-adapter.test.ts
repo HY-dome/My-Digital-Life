@@ -12,7 +12,7 @@ function frame(frameIndex: number, timeSeconds: number, yaw = 0): MujocoExported
     frame_index: frameIndex,
     time_seconds: timeSeconds,
     body_local_poses: [
-      { body_index: 0, name: "world", parent_index: -1, parent_name: "world",
+      { body_index: 0, name: "world", parent_index: -1, parent_name: null,
         position_m: [0, 0, 0], orientation_wxyz: [1, 0, 0, 0] },
       { body_index: 1, name: "pelvis", parent_index: 0, parent_name: "world",
         position_m: [0, 0, 0.9], orientation_wxyz: [Math.cos(half), 0, 0, Math.sin(half)] },
@@ -28,6 +28,7 @@ describe("MuJoCo trajectory to RigSkeleton adapter", () => {
     expect(result.timestampMs).toBe(0);
     expect(result.skeleton.joints.map(joint => joint.name)).toEqual(["world", "pelvis", "femur_r"]);
     expect(result.skeleton.joints.map(joint => joint.parentIndex)).toEqual([-1, 0, 1]);
+    expect(result.skeleton.joints[0].name).toBe("world");
     expect(result.skeleton.joints[1].quaternion[2]).toBeCloseTo(Math.SQRT1_2);
     expect(result.skeleton.joints[1].quaternion[3]).toBeCloseTo(Math.SQRT1_2);
   });

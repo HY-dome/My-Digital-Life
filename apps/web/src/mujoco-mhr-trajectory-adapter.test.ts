@@ -9,7 +9,7 @@ const identity: [number, number, number, number] = [0, 0, 0, 1];
 function sourceFrame(frameIndex: number, timeSeconds: number, yaw: number): MujocoExportedTrajectoryFrame {
   const half = yaw / 2;
   return { frame_index: frameIndex, time_seconds: timeSeconds, body_local_poses: [
-    { body_index: 0, name: "world", parent_index: -1, parent_name: "world",
+    { body_index: 0, name: "world", parent_index: -1, parent_name: null,
       position_m: [0, 0, 0], orientation_wxyz: [1, 0, 0, 0] },
     { body_index: 1, name: "pelvis", parent_index: 0, parent_name: "world",
       position_m: [0, 0, 1], orientation_wxyz: [Math.cos(half), 0, 0, Math.sin(half)] },
