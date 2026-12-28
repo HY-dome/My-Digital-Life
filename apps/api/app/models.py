@@ -901,6 +901,6 @@ class BodyActionExperienceCandidateRecord(Base):
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     promoted_memory_id: Mapped[str | None] = mapped_column(
-        ForeignKey("memory_records.memory_id", ondelete="SET NULL"), nullable=True, unique=True,
+        ForeignKey("memory_records.memory_id", ondelete="SET NULL", name="fk_body_action_experience_candidate_promoted_memory"), nullable=True, unique=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
