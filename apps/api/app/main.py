@@ -1871,9 +1871,25 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             BodyActionExperienceCandidateRecord.entity_id == entity_id,
             BodyActionExperienceCandidateRecord.plan_id == parent.plan_id,
         ).with_for_update())
+        persisted_candidate = (
+            candidate_record.candidate
+            if candidate_record is not None and isinstance(candidate_record.candidate, dict)
+            else {}
+        )
+        persisted_unsigned = {
+            key: value for key, value in persisted_candidate.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        persisted_canonical = json.dumps(
+            persisted_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        persisted_hash = hashlib.sha256(persisted_canonical.encode("utf-8")).hexdigest()
         if (
             candidate_record is None
             or candidate_record.candidate_sha256 != candidate_hash
+            or persisted_hash != candidate_hash
+            or persisted_candidate.get("candidate_hash") != candidate_hash
+            or persisted_candidate.get("candidate_id") != candidate_id
             or candidate_record.parent_plan_hash != parent.plan_sha256
             or candidate_record.failure_checkpoint_hash != checkpoint_hash
             or candidate_record.status == "archived"
@@ -2084,6 +2100,21 @@ def review_body_action_experience_candidate(
             raise HTTPException(status_code=404, detail="Body action experience candidate not found")
         if record.status != "pending_review":
             raise HTTPException(status_code=409, detail="Only a pending experience candidate can be reviewed")
+        candidate_document = record.candidate if isinstance(record.candidate, dict) else {}
+        candidate_unsigned = {
+            key: value for key, value in candidate_document.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        candidate_canonical = json.dumps(
+            candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        )
+        candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        if (
+            candidate_hash != record.candidate_sha256
+            or candidate_document.get("candidate_hash") != record.candidate_sha256
+            or candidate_document.get("candidate_id") != record.candidate_id
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate integrity check failed")
         record.status = payload.decision
         record.reviewed_by = owner_id
         record.review_note = payload.note.strip() or None
