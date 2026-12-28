@@ -678,6 +678,17 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     assert stored.status == "failed"
     assert stored.execution_step == 1
     assert [pose.revision for pose in poses] == [1, 2]
+    checkpoint = stored.execution_result["failure_checkpoint"]
+    assert checkpoint["schema"] == "digital-life.body-action-failure-checkpoint.v1"
+    assert checkpoint["parent_plan_hash"] == plan["plan_sha256"]
+    assert checkpoint["failed_step"] == 2
+    assert checkpoint["completed_steps"] == [1]
+    assert checkpoint["pose_revision"] == 2
+    assert checkpoint["overall_status"] == "failed"
+    assert checkpoint["full_success"] is False
+    candidate = stored.execution_result["failure_experience_candidate"]
+    assert candidate["status"] == "candidate_pending_review"
+    assert candidate["promoted_to_confirmed_experience"] is False
 
 
 
