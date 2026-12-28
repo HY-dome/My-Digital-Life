@@ -38,7 +38,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -98,7 +98,7 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 32 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
-    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path:
+    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path or "/body-action-experience-candidates/" in request.url.path:
         raw_length = request.headers.get("content-length")
         try:
             request_length = int(raw_length) if raw_length is not None else (
@@ -528,6 +528,12 @@ class BodyActionPlanReview(BaseModel):
 
     decision: Literal["approved", "rejected"]
     approved_plan_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=2000)
+
+class BodyActionExperienceReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
     note: str = Field(default="", max_length=2000)
 
 
@@ -1849,11 +1855,30 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
         checkpoint_canonical = json.dumps(checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
         actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
         candidate_hash = candidate.get("candidate_hash")
-        candidate_unsigned = {key: value for key, value in candidate.items() if key != "candidate_hash"}
+        candidate_id = candidate.get("candidate_id")
+        candidate_unsigned = {
+            key: value for key, value in candidate.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
         candidate_canonical = json.dumps(candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
         actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
         if checkpoint_hash != actual_checkpoint_hash or candidate_hash != actual_candidate_hash:
             raise HTTPException(status_code=409, detail="Failure evidence integrity check failed")
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise HTTPException(status_code=409, detail="A persisted failure experience candidate ID is required")
+        candidate_record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+            BodyActionExperienceCandidateRecord.plan_id == parent.plan_id,
+        ).with_for_update())
+        if (
+            candidate_record is None
+            or candidate_record.candidate_sha256 != candidate_hash
+            or candidate_record.parent_plan_hash != parent.plan_sha256
+            or candidate_record.failure_checkpoint_hash != checkpoint_hash
+            or candidate_record.status == "archived"
+        ):
+            raise HTTPException(status_code=409, detail="Independent failure experience candidate record is missing or inconsistent")
         if checkpoint.get("parent_plan_hash") != parent.plan_sha256 or candidate.get("parent_plan_hash") != parent.plan_sha256:
             raise HTTPException(status_code=409, detail="Failure evidence does not belong to this parent plan")
         if candidate.get("status") != "candidate_pending_review" or candidate.get("promoted_to_confirmed_experience") is not False:
@@ -1936,6 +1961,7 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             "parent_plan_hash": parent.plan_sha256,
             "replan_reason": payload.replan_reason.strip(),
             "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_id": candidate_id,
             "failure_experience_candidate_hash": candidate_hash,
             "failed_step": failed_step,
             "completed_steps": completed_steps,
@@ -1978,6 +2004,7 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
                 "parent_plan_id": parent.plan_id,
                 "parent_plan_hash": parent.plan_sha256,
                 "failure_checkpoint_hash": checkpoint_hash,
+                "failure_experience_candidate_id": candidate_id,
                 "failure_experience_candidate_hash": candidate_hash,
                 "replan_reason": payload.replan_reason.strip(),
                 "approval_required": True,
@@ -1993,8 +2020,85 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             "plan_sha256": record.plan_sha256, "status": record.status,
             "plan": record.plan, "safety_review": record.safety_review,
             "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_id": candidate_id,
             "failure_experience_candidate_hash": candidate_hash,
             "approval_required": True, "execution_started": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/body-action-experience-candidates")
+def list_body_action_experience_candidates(
+    entity_id: str,
+    status: str | None = Query(default=None, pattern="^(pending_review|approved|rejected|archived)$"),
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect experience candidates")
+        query = select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        )
+        if status is not None:
+            query = query.where(BodyActionExperienceCandidateRecord.status == status)
+        records = db.scalars(
+            query.order_by(BodyActionExperienceCandidateRecord.created_at.desc()).limit(limit)
+        ).all()
+        return [{
+            "candidate_id": item.candidate_id,
+            "plan_id": item.plan_id,
+            "simulation_id": item.simulation_id,
+            "parent_plan_hash": item.parent_plan_hash,
+            "failure_checkpoint_hash": item.failure_checkpoint_hash,
+            "candidate_sha256": item.candidate_sha256,
+            "failed_step": item.failed_step,
+            "candidate": item.candidate,
+            "status": item.status,
+            "reviewed_by": item.reviewed_by,
+            "review_note": item.review_note,
+            "reviewed_at": item.reviewed_at,
+            "promoted_to_confirmed_experience": False,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review")
+def review_body_action_experience_candidate(
+    entity_id: str, candidate_id: str, payload: BodyActionExperienceReview,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review experience candidates")
+        record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action experience candidate not found")
+        if record.status != "pending_review":
+            raise HTTPException(status_code=409, detail="Only a pending experience candidate can be reviewed")
+        record.status = payload.decision
+        record.reviewed_by = owner_id
+        record.review_note = payload.note.strip() or None
+        record.reviewed_at = utc_now()
+        db.commit()
+        return {
+            "candidate_id": record.candidate_id,
+            "plan_id": record.plan_id,
+            "candidate_sha256": record.candidate_sha256,
+            "status": record.status,
+            "reviewed_by": record.reviewed_by,
+            "review_note": record.review_note,
+            "reviewed_at": record.reviewed_at,
+            "promoted_to_confirmed_experience": False,
+            "memory_promotion": "not_performed",
         }
 
 
@@ -2559,6 +2663,7 @@ def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: 
     }
     canonical = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False)
     checkpoint["failure_checkpoint_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    candidate_id = str(uuid4())
     candidate = {
         "schema": "digital-life.body-action-failure-experience-candidate.v1",
         "source_type": "body_action_failure",
@@ -2573,7 +2678,24 @@ def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: 
         "promoted_to_confirmed_experience": False,
     }
     candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    candidate["candidate_hash"] = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate["candidate_id"] = candidate_id
+    candidate["candidate_hash"] = candidate_hash
+
+    db.add(BodyActionExperienceCandidateRecord(
+        candidate_id=candidate_id,
+        entity_id=failed.entity_id,
+        plan_id=failed.plan_id,
+        simulation_id=failed.simulation_id,
+        parent_plan_hash=failed.plan_sha256,
+        failure_checkpoint_hash=checkpoint["failure_checkpoint_hash"],
+        candidate_sha256=candidate_hash,
+        failed_step=failed_step,
+        candidate=candidate,
+        status="pending_review",
+        created_by=failed.created_by,
+        created_at=utc_now(),
+    ))
 
     previous.setdefault("schema", "digital-life.body-action-result.v1")
     previous.setdefault("steps_completed", len(completed_steps))
