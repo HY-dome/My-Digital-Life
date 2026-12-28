@@ -2165,8 +2165,8 @@ def promote_body_action_experience_candidate_to_memory(
         ).with_for_update())
         if record is None:
             raise HTTPException(status_code=404, detail="Body action experience candidate not found")
-        if record.status != "approved":
-            raise HTTPException(status_code=409, detail="Only an owner-approved experience candidate can be promoted")
+        if record.status != "approved" or record.reviewed_by is None:
+            raise HTTPException(status_code=409, detail="Only an owner-reviewed and approved experience candidate can be promoted")
 
         if record.promoted_memory_id is not None:
             existing_memory = db.get(MemoryRecord, record.promoted_memory_id)
