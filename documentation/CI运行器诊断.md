@@ -121,4 +121,13 @@
 
 当前 main 与 develop 的分叉显示 main 落后 8 个提交，但逐个检查后确认这 8 个提交形成的净文件变更为零：main 的 tree SHA 与共同祖先相同。因此不需要把这组撤回/回滚历史合并进 develop，亦不应为了清理数字而改写历史。
 
-仓库管理遗留：main、develop 均未启用 branch protection，且没有 repository ruleset。读取分支保护端点返回权限拒绝，当前连接无法代替仓库管理员配置保护规则；应由仓库管理员启用 main PR 合并、要求 CI 检查、禁止 force-push/delete。另一个可处理但尚未完成的依赖复现问题是 apps/web/package-lock.json 缺失，因此当前继续使用 npm install，不能直接改为 npm ci。
+仓库管理遗留：main、develop 均未启用 branch protection，且没有 repository ruleset。读取分支保护端点返回权限拒绝，当前连接无法代替仓库管理员配置保护规则；应由仓库管理员启用 main PR 合并、要求 CI 检查、禁止 force-push/delete。Web 依赖锁文件遗留已解决：apps/web/package-lock.json 已提交，Web CI 改用 npm ci。
+
+
+## 2026-12-28 — Web 锁文件与 Pillow 依赖安全复核
+
+- 最新 Run 52251525516 对应 develop 提交 7b5568b33a54888c5ecc874f15811df80a7de1f3，九个 jobs 全部成功。
+- Web 锁文件由独立 web-lockfile 作业生成，仅该作业在 develop push 上获得 contents:write；PR/Web 测试作业保持只读。锁文件 commit 2024c52455c4e9b85ed93d051390e588863c6072，lockfileVersion 3，CI 使用 npm ci；100 个测试文件、540 项测试通过，npm audit 未发现漏洞。
+- Pillow 13.1.0 虽在上游安全公告中标记为修复版本，但截至 2026-12-28，CI PyPI 索引仅列出至 13.0.0。固定 13.1.0 的试验运行 52250809086 在 API 安装和 pip-audit 阶段失败，原因是包版本尚不可安装；已撤回该不可安装固定。
+- 当前保留 Pillow 13.0.0 与单项 CVE-2026-137940 精确例外，新增 AST 静态测试禁止 API 应用调用 PIL.ImageMath。此为临时风险缓解而非补丁，计划 2027-01-15 复查，或在 13.1.0 可安装时立即升级并删除例外。
+- 最新 API 测试 438 passed / 1 warning；人体工具 150 项；Web 540 项；MHR 契约 44 项；MuJoCo 两组测试 3 项和 4 项；容器镜像构建、Compose 启动、路由和 Nginx mock 代理均通过。
