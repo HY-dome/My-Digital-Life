@@ -85,7 +85,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52257263799`，对应提交 `8502ddd200effe16346b67fae7b90a4d98c3c9ed`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 441 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52257263799`，对应提交 `8502ddd200effe16346b67fae7b90a4d98c3c9ed`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 442 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
 
 ## MHR 浏览器视口现状
 
@@ -313,4 +313,4 @@ CI 容器作业使用仅限临时测试的环境变量提供数据库密码和�
 
 ## API 运行时依赖与测试依赖分离（2026-12-28）
 
-API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依赖；pytest 等测试工具仅保留在开发/CI 依赖入口 `apps/api/requirements.txt`；httpx 是 AI 模型提供方适配器的运行时依赖，必须保留在运行镜像中。这样不会把测试框架和测试客户端打入默认 API 镜像。CI 继续对完整开发依赖清单执行漏洞审计，并通过容器构建验证运行时清单可安装。
+API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依赖；pytest 等测试工具仅保留在开发/CI 依赖入口 `apps/api/requirements.txt`；httpx 是 AI 模型提供方适配器的运行时依赖，必须保留在运行镜像中。这样不会把测试框架和测试客户端打入默认 API 镜像。CI 继续对完整开发依赖清单执行漏洞审计，并通过容器构建和服务启动验证运行时清单可安装。首轮验证发现 httpx 仍是 AI 模型提供方运行时依赖，已将其保留在运行清单中；pytest 单独留在开发依赖中。
