@@ -94,3 +94,47 @@ def test_rejects_plan_mutation_after_hashing(profiles):
 def test_rejects_integer_values_that_overflow_float_conversion(profiles):
     with pytest.raises(BodyActionPlanError, match="finite number"):
         make_plan(profiles, excitations={"flexor-a": 10 ** 10000})
+
+
+def test_goal_progress_contract_is_included_in_the_owner_approved_plan_hash(profiles):
+    plan = make_plan(
+        profiles,
+        goal_id="goal-1",
+        expected_goal_progress=0.25,
+        goal_progress_delta=0.2,
+    )
+    assert plan["goal_progress"] == {
+        "goal_id": "goal-1",
+        "expected_progress": 0.25,
+        "progress_delta": 0.2,
+    }
+    assert plan["plan_sha256"] == make_plan(
+        profiles,
+        goal_id="goal-1",
+        expected_goal_progress=0.25,
+        goal_progress_delta=0.2,
+    )["plan_sha256"]
+    assert plan["plan_sha256"] != make_plan(
+        profiles,
+        goal_id="goal-1",
+        expected_goal_progress=0.25,
+        goal_progress_delta=0.1,
+    )["plan_sha256"]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"goal_id": "goal-1"},
+        {"goal_id": "goal-1", "expected_goal_progress": 0.2},
+        {"goal_id": "", "expected_goal_progress": 0.2, "goal_progress_delta": 0.1},
+        {"goal_id": "goal-1", "expected_goal_progress": 1.0, "goal_progress_delta": 0.1},
+        {"goal_id": "goal-1", "expected_goal_progress": 0.2, "goal_progress_delta": 0.0},
+        {"goal_id": "goal-1", "expected_goal_progress": 0.8, "goal_progress_delta": 0.3},
+        {"goal_id": "goal-1", "expected_goal_progress": float("nan"), "goal_progress_delta": 0.1},
+    ],
+)
+def test_rejects_invalid_goal_progress_contract(profiles, overrides):
+    with pytest.raises(BodyActionPlanError):
+        make_plan(profiles, **overrides)
+

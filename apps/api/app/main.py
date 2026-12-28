@@ -489,6 +489,15 @@ class BodyActionPlanCreate(BaseModel):
     delta_seconds: float = Field(gt=0.0, le=0.05)
     steps: int = Field(ge=1, le=20, strict=True)
     source: Literal["owner_or_agent_review", "owner_directed"] = "owner_or_agent_review"
+    goal_id: str | None = Field(default=None, min_length=1, max_length=36)
+    goal_progress_delta: float | None = Field(default=None, gt=0.0, le=1.0)
+
+    @field_validator("goal_progress_delta", mode="before")
+    @classmethod
+    def reject_boolean_goal_progress_delta(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("goal_progress_delta must be numeric, not boolean")
+        return value
 
     @field_validator("excitations", mode="before")
     @classmethod
@@ -1661,6 +1670,18 @@ def create_body_action_plan(
             raise HTTPException(status_code=409, detail="A persisted body pose is required")
         if pose.revision != payload.expected_pose_revision:
             raise HTTPException(status_code=409, detail="Body pose revision changed; refresh perception before planning")
+        linked_goal = None
+        if payload.goal_id is not None:
+            linked_goal = db.scalar(select(GoalRecord).where(
+                GoalRecord.goal_id == payload.goal_id,
+                GoalRecord.entity_id == entity_id,
+            ).with_for_update())
+            if linked_goal is None:
+                raise HTTPException(status_code=404, detail="Goal not found for this life")
+            if linked_goal.status != "active" or linked_goal.progress >= 1.0:
+                raise HTTPException(status_code=409, detail="Only an active, incomplete goal can be linked to a body action")
+        elif payload.goal_progress_delta is not None:
+            raise HTTPException(status_code=422, detail="goal_id is required when goal_progress_delta is supplied")
         profiles = db.scalars(select(MuscleProfileRecord).where(
             MuscleProfileRecord.rig_id == rig_id,
             MuscleProfileRecord.entity_id == entity_id,
@@ -1673,6 +1694,9 @@ def create_body_action_plan(
                 expected_pose_revision=payload.expected_pose_revision,
                 delta_seconds=payload.delta_seconds, steps=payload.steps,
                 source=payload.source,
+                goal_id=linked_goal.goal_id if linked_goal is not None else None,
+                expected_goal_progress=float(linked_goal.progress) if linked_goal is not None else None,
+                goal_progress_delta=payload.goal_progress_delta,
             )
         except BodyActionPlanError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1687,7 +1711,8 @@ def create_body_action_plan(
         )
         record = BodyActionPlanRecord(
             plan_id=str(uuid4()), entity_id=entity_id, simulation_id=simulation_id,
-            rig_id=rig_id, source_pose_revision=pose.revision,
+            rig_id=rig_id, goal_id=linked_goal.goal_id if linked_goal is not None else None,
+            source_pose_revision=pose.revision,
             plan_sha256=plan["plan_sha256"], plan=plan,
             status="pending" if safety_report["decision"] == "cleared_for_owner_review" else "blocked",
             safety_review=safety_report,
@@ -1718,7 +1743,8 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
         ).order_by(BodyActionPlanRecord.created_at.desc()).limit(limit)).all()
         return [{
             "plan_id": item.plan_id, "simulation_id": item.simulation_id,
-            "rig_id": item.rig_id, "source_pose_revision": item.source_pose_revision,
+            "rig_id": item.rig_id, "goal_id": item.goal_id,
+            "source_pose_revision": item.source_pose_revision,
             "plan_sha256": item.plan_sha256, "status": item.status,
             "reviewed_by": item.reviewed_by, "review_note": item.review_note,
             "resulting_pose_revision": item.resulting_pose_revision,
@@ -1899,6 +1925,25 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         raise BodyActionPlanError(
             f"Body action checkpoint conflict: expected pose revision {expected_revision}, current {pose.revision}"
         )
+    goal_progress_contract = record.plan.get("goal_progress")
+    linked_goal = None
+    if goal_progress_contract is not None:
+        if not isinstance(goal_progress_contract, dict):
+            raise BodyActionPlanError("Stored goal progress contract is malformed")
+        linked_goal = db.scalar(select(GoalRecord).where(
+            GoalRecord.goal_id == goal_progress_contract.get("goal_id"),
+            GoalRecord.entity_id == record.entity_id,
+        ).with_for_update())
+        if linked_goal is None or linked_goal.status != "active":
+            raise BodyActionPlanError("Linked goal is missing or is no longer active")
+        expected_goal_progress = goal_progress_contract.get("expected_progress")
+        if (
+            isinstance(expected_goal_progress, bool)
+            or not isinstance(expected_goal_progress, (int, float))
+            or not math.isfinite(float(expected_goal_progress))
+            or abs(float(linked_goal.progress) - float(expected_goal_progress)) > 1e-8
+        ):
+            raise BodyActionPlanError("Linked goal progress changed after this action plan was created")
     verify_body_action_approval(
         record.plan, approved_plan_sha256=record.plan_sha256,
         current_pose_revision=record.source_pose_revision,
@@ -1967,6 +2012,29 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         "stability_margin_m": balance_result["stability_margin_m"],
     })
     complete = record.execution_step >= record.plan["steps"]
+    goal_progress_result = None
+    if complete and linked_goal is not None:
+        progress_delta = float(goal_progress_contract["progress_delta"])
+        progress_before = float(linked_goal.progress)
+        progress_after = round(min(1.0, progress_before + progress_delta), 8)
+        if progress_delta <= 0.0 or progress_after <= progress_before or progress_after > 1.0:
+            raise BodyActionPlanError("Verified goal progress delta is invalid")
+        linked_goal.progress = progress_after
+        if progress_after >= 1.0:
+            linked_goal.status = "completed"
+        linked_goal.updated_at = utc_now()
+        goal_progress_result = {
+            "goal_id": linked_goal.goal_id,
+            "progress_before": progress_before,
+            "progress_delta": round(progress_after - progress_before, 8),
+            "progress_after": progress_after,
+            "goal_status_after": linked_goal.status,
+            "evidence_status": "server_verified_sandbox_body_action",
+            "plan_id": record.plan_id,
+            "final_pose_revision": next_revision,
+            "completed_steps": record.execution_step,
+            "total_steps": record.plan["steps"],
+        }
     record.execution_result = {
         "schema": "digital-life.body-action-result.v1",
         "steps_completed": record.execution_step,
@@ -1976,6 +2044,7 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         "sandbox_only": True,
         "external_actuators_connected": False,
         "interruption": None,
+        "goal_progress": goal_progress_result,
     }
     if complete:
         record.status = "executed"

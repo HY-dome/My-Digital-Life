@@ -844,6 +844,7 @@ class BodyActionPlanRecord(Base):
         CheckConstraint("execution_step >= 0 AND execution_step <= 20", name="ck_body_action_plan_execution_step"),
         UniqueConstraint("entity_id", "plan_sha256", name="uq_body_action_plan_hash"),
         Index("ix_body_action_plans_entity_status", "entity_id", "status"),
+        Index("ix_body_action_plans_goal_status", "goal_id", "status"),
     )
 
     plan_id: Mapped[str] = mapped_column(String(36), primary_key=True)

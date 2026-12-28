@@ -8,7 +8,7 @@ from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord
+from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -87,17 +87,22 @@ def setup_body(headers):
     return entity_id, simulation["simulation_id"], rig["rig_id"]
 
 
-def create_plan(headers, entity_id, simulation_id, rig_id, revision=1):
+def create_plan(headers, entity_id, simulation_id, rig_id, revision=1, goal_id=None, goal_progress_delta=None):
+    payload = {
+        "expected_pose_revision": revision,
+        "excitations": {"arm_flexor": 0.2},
+        "delta_seconds": 0.02,
+        "steps": 3,
+        "source": "owner_directed",
+    }
+    if goal_id is not None:
+        payload["goal_id"] = goal_id
+    if goal_progress_delta is not None:
+        payload["goal_progress_delta"] = goal_progress_delta
     return client.post(
         f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/action-plans",
         headers=headers,
-        json={
-            "expected_pose_revision": revision,
-            "excitations": {"arm_flexor": 0.2},
-            "delta_seconds": 0.02,
-            "steps": 3,
-            "source": "owner_directed",
-        },
+        json=payload,
     )
 
 
@@ -199,6 +204,151 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
     assert [pose.revision for pose in poses] == [1, 2, 3, 4]
     assert poses[-1].global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
     assert result["safety_review"]["decision"] == "cleared_for_owner_review"
+
+
+
+def test_goal_progress_advances_only_after_all_verified_body_action_steps(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-goal-progress")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    with SessionLocal() as db:
+        goal = GoalRecord(
+            goal_id="goal-body-action-progress",
+            entity_id=entity_id,
+            title="完成经审核的身体动作",
+            description="仅在服务端完成全部沙盒动作步骤后增加进度",
+            category="user_directed",
+            priority=0.8,
+            status="active",
+            progress=0.2,
+            source="user",
+            context={},
+        )
+        db.add(goal)
+        db.commit()
+
+    created = create_plan(
+        headers, entity_id, simulation_id, rig_id,
+        goal_id="goal-body-action-progress", goal_progress_delta=0.3,
+    )
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    assert plan["plan"]["goal_progress"] == {
+        "goal_id": "goal-body-action-progress",
+        "expected_progress": 0.2,
+        "progress_delta": 0.3,
+    }
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"], "note": "批准目标关联动作"},
+    )
+    assert reviewed.status_code == 200
+
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert started.status_code == 200
+    with SessionLocal() as db:
+        assert db.get(GoalRecord, "goal-body-action-progress").progress == 0.2
+
+    second = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert second.status_code == 200
+    with SessionLocal() as db:
+        assert db.get(GoalRecord, "goal-body-action-progress").progress == 0.2
+
+    finished = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 2, "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert finished.status_code == 200
+    assert finished.json()["status"] == "executed"
+    evidence = finished.json()["execution_result"]["goal_progress"]
+    assert evidence["evidence_status"] == "server_verified_sandbox_body_action"
+    assert evidence["progress_before"] == 0.2
+    assert evidence["progress_delta"] == 0.3
+    assert evidence["progress_after"] == 0.5
+    with SessionLocal() as db:
+        stored_goal = db.get(GoalRecord, "goal-body-action-progress")
+        stored_plan = db.get(BodyActionPlanRecord, plan["plan_id"])
+        assert stored_goal.progress == 0.5
+        assert stored_goal.status == "active"
+        assert stored_plan.goal_id == stored_goal.goal_id
+        assert stored_plan.execution_result["goal_progress"] == evidence
+
+    duplicate = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 3, "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert duplicate.status_code == 409
+    with SessionLocal() as db:
+        assert db.get(GoalRecord, "goal-body-action-progress").progress == 0.5
+
+
+def test_goal_progress_conflict_stops_body_action_without_overwriting_new_goal_state(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-goal-stale")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    with SessionLocal() as db:
+        db.add(GoalRecord(
+            goal_id="goal-body-action-stale", entity_id=entity_id,
+            title="保持目标进度版本一致", description="", category="user_directed",
+            priority=0.5, status="active", progress=0.1, source="user", context={},
+        ))
+        db.commit()
+    created = create_plan(
+        headers, entity_id, simulation_id, rig_id,
+        goal_id="goal-body-action-stale", goal_progress_delta=0.2,
+    )
+    assert created.status_code == 200, created.text
+    plan = created.json()
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert reviewed.status_code == 200
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/execute",
+        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert started.status_code == 200
+    with SessionLocal() as db:
+        goal = db.get(GoalRecord, "goal-body-action-stale")
+        goal.progress = 0.4
+        db.commit()
+    rejected = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
+    )
+    assert rejected.status_code == 409
+    with SessionLocal() as db:
+        goal = db.get(GoalRecord, "goal-body-action-stale")
+        stored = db.get(BodyActionPlanRecord, plan["plan_id"])
+        poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).order_by(BodyPoseRecord.revision).all()
+        assert goal.progress == 0.4
+        assert stored.status == "failed"
+        assert stored.execution_step == 1
+        assert [pose.revision for pose in poses] == [1, 2]
+
+
+def test_goal_progress_link_requires_both_goal_and_delta(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-goal-contract")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    response = create_plan(
+        headers, entity_id, simulation_id, rig_id,
+        goal_progress_delta=0.2,
+    )
+    assert response.status_code == 422
 
 
 def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):

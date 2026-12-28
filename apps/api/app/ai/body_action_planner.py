@@ -32,6 +32,9 @@ def build_body_action_plan(
     muscle_profiles: list[dict], excitations: dict[str, float],
     expected_pose_revision: int, delta_seconds: float, steps: int,
     source: str = "owner_or_agent_review",
+    goal_id: str | None = None,
+    expected_goal_progress: float | None = None,
+    goal_progress_delta: float | None = None,
 ) -> dict:
     """生成规范化预览；调用方必须先持久化并完成审核，之后才能进入执行流程。"""
     if not all(isinstance(value, str) and value.strip() and len(value) <= 128
@@ -68,6 +71,24 @@ def build_body_action_plan(
         if not 0.0 <= value <= 1.0:
             raise BodyActionPlanError("Muscle excitation must be between 0 and 1")
         normalized[muscle_id] = round(value, 8)
+    goal_contract = None
+    if goal_id is not None or expected_goal_progress is not None or goal_progress_delta is not None:
+        if not isinstance(goal_id, str) or not goal_id.strip() or len(goal_id) > 36:
+            raise BodyActionPlanError("A valid goal_id is required when linking goal progress")
+        if expected_goal_progress is None or goal_progress_delta is None:
+            raise BodyActionPlanError("Goal progress baseline and delta must be supplied together")
+        expected_progress = _finite_number(expected_goal_progress, "expected_goal_progress")
+        progress_delta = _finite_number(goal_progress_delta, "goal_progress_delta")
+        if not 0.0 <= expected_progress < 1.0:
+            raise BodyActionPlanError("Expected goal progress must be between 0 and less than 1")
+        if not 0.0 < progress_delta <= 1.0 or expected_progress + progress_delta > 1.0 + 1e-9:
+            raise BodyActionPlanError("Goal progress delta must be positive and cannot exceed 100 percent")
+        goal_contract = {
+            "goal_id": goal_id,
+            "expected_progress": round(expected_progress, 8),
+            "progress_delta": round(progress_delta, 8),
+        }
+
     plan = {
         "schema": "digital-life.body-action-plan.v1",
         "entity_id": entity_id, "simulation_id": simulation_id, "rig_id": rig_id,
@@ -77,6 +98,7 @@ def build_body_action_plan(
         "source": source,
         "control": "muscle_excitation",
         "excitations": normalized,
+        "goal_progress": goal_contract,
         "execution_status": "preview_only_requires_explicit_approval",
         "hardware_execution": False,
     }
