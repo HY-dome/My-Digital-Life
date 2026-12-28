@@ -54,14 +54,21 @@ def test_expired_observation_is_stale():
     assert report["fresh"] is False
 
 
-@pytest.mark.parametrize("ttl", [0, -1, True, False, float("nan"), float("inf"), "2", 604801])
-def test_invalid_ttl_fails_closed(ttl):
+@pytest.mark.parametrize(
+    ("ttl", "diagnostic_value"),
+    [
+        (0, 0.0), (-1, -1.0), (True, None), (False, None),
+        (float("nan"), None), (float("inf"), None), ("2", None),
+        (604801, 604801.0),
+    ],
+)
+def test_invalid_ttl_fails_closed(ttl, diagnostic_value):
     report = assess_body_state_freshness(
         datetime.now(timezone.utc), ttl_seconds=ttl,
     )
     assert report["status"] == "invalid_policy"
     assert report["fresh"] is False
-    assert report["ttl_seconds"] is None
+    assert report["ttl_seconds"] == diagnostic_value
 
 
 @pytest.mark.parametrize("timestamp", [None, "not-a-date", 123, float("nan")])
