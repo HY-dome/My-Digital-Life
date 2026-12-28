@@ -93,7 +93,8 @@ export function validateMhrBodyPoseMappingReviewDocument(
       target.joints.length !== 127) {
     throw new MhrBodyPoseMappingReviewDocumentError("目标 Rig 必须包含恰好 127 个关节");
   }
-  const targetJoints = target.joints.map((joint, index) => {
+  const targetJointEntries = target.joints;
+  const targetJoints = targetJointEntries.map((joint, index) => {
     if (!objectValue(joint) || joint.index !== index || !nonEmpty(joint.name) ||
         !Number.isInteger(joint.parent_index) ||
         (joint.parent_index as number) < -1 || (joint.parent_index as number) >= 127 ||
@@ -103,7 +104,7 @@ export function validateMhrBodyPoseMappingReviewDocument(
     }
     const expectedParentName = joint.parent_index === -1
       ? null
-      : (target.joints[joint.parent_index as number] as Record<string, unknown> | undefined)?.name;
+      : (targetJointEntries[joint.parent_index as number] as Record<string, unknown> | undefined)?.name;
     if (joint.parent_name !== expectedParentName) {
       throw new MhrBodyPoseMappingReviewDocumentError(`目标 Rig 第 ${index} 项 parent_name 与 parent_index 不一致`);
     }
