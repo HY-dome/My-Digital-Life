@@ -27,6 +27,7 @@ export type MhrTrajectoryPlaybackMetrics = {
 
 export type MhrTrajectoryPlaybackOptions = {
   requestIdPrefix?: string;
+  requestTimeoutMs?: number;
   onRequest: (request: MhrSimulationPoseRequest, frameIndex: number) => void;
   onCancelRequest?: (requestId: string) => void;
   onError?: (error: Error) => void;
@@ -93,6 +94,8 @@ export class MhrNativeSimulationTrajectoryController {
   private stateValue: MhrTrajectoryPlaybackState = "idle";
   private nextFrameIndex = 0;
   private pendingRequestId: string | null = null;
+  private pendingSinceMs: number | null = null;
+  private readonly requestTimeoutMs: number;
   private startedAtMs: number | null = null;
   private pausedAtMs: number | null = null;
   private session = 0;
@@ -120,6 +123,10 @@ export class MhrNativeSimulationTrajectoryController {
     this.targetRest = input.targetRest;
     this.options = input.options;
     this.requestIdPrefix = input.options.requestIdPrefix?.trim() || "mhr-trajectory";
+    this.requestTimeoutMs = input.options.requestTimeoutMs ?? 15000;
+    if (!Number.isFinite(this.requestTimeoutMs) || this.requestTimeoutMs <= 0) {
+      throw new Error("MHR trajectory request timeout must be a positive finite duration");
+    }
     this.frames = input.frames.map((frame, index) => {
       if (!frame || !Number.isFinite(frame.timestampMs)) {
         throw new Error(`MHR trajectory frame ${index} has an invalid timestamp`);
@@ -163,6 +170,7 @@ export class MhrNativeSimulationTrajectoryController {
     this.requestSequence = 0;
     this.nextFrameIndex = 0;
     this.pendingRequestId = null;
+    this.pendingSinceMs = null;
     this.startedAtMs = nowMs;
     this.pausedAtMs = null;
     this.metricsValue = {
@@ -193,6 +201,7 @@ export class MhrNativeSimulationTrajectoryController {
     const pending = this.pendingRequestId;
     this.session++;
     this.pendingRequestId = null;
+    this.pendingSinceMs = null;
     this.pausedAtMs = null;
     this.startedAtMs = null;
     this.stateValue = "stopped";
@@ -204,7 +213,13 @@ export class MhrNativeSimulationTrajectoryController {
   /** Dispatches at most one due frame. Call repeatedly from the host's RAF loop. */
   pump(nowMs: number): boolean {
     this.assertClock(nowMs);
-    if (this.stateValue !== "playing" || this.pendingRequestId || this.startedAtMs === null) return false;
+    if (this.stateValue !== "playing" || this.startedAtMs === null) return false;
+    if (this.pendingRequestId) {
+      if (this.pendingSinceMs !== null && nowMs - this.pendingSinceMs >= this.requestTimeoutMs) {
+        this.fail(new Error(`MHR trajectory request timed out after ${this.requestTimeoutMs} ms`));
+      }
+      return false;
+    }
     if (this.nextFrameIndex >= this.frames.length) {
       this.stateValue = "completed";
       return false;
@@ -219,6 +234,7 @@ export class MhrNativeSimulationTrajectoryController {
         requestId, frame, targetRest: this.targetRest
       });
       this.pendingRequestId = requestId;
+      this.pendingSinceMs = nowMs;
       this.options.onRequest(request, this.nextFrameIndex);
       return true;
     } catch (cause) {
@@ -231,6 +247,7 @@ export class MhrNativeSimulationTrajectoryController {
   acknowledge(result: MhrTrajectoryPlaybackResult): boolean {
     if (!result || !this.pendingRequestId || result.requestId !== this.pendingRequestId) return false;
     this.pendingRequestId = null;
+    this.pendingSinceMs = null;
     if (result.status === "failed") {
       this.metricsValue.failedFrames++;
       this.fail(new Error(result.detail || "MHR viewport failed to apply a trajectory frame"));
@@ -252,6 +269,7 @@ export class MhrNativeSimulationTrajectoryController {
   private fail(error: Error): void {
     const pending = this.pendingRequestId;
     this.pendingRequestId = null;
+    this.pendingSinceMs = null;
     this.stateValue = "error";
     if (pending) this.options.onCancelRequest?.(pending);
     this.options.onError?.(error);

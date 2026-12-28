@@ -107,7 +107,8 @@ export default function App() {
         return;
       }
       controller.pump(performance.now());
-      if (controller.state === "playing" && !controller.pendingRequest) {
+      if (controller.state === "playing") {
+        // Keep the watchdog clock alive while a viewport request is in flight.
         animationFrame = window.requestAnimationFrame(tick);
       } else {
         setTrajectoryPlaybackState(controller.state);
