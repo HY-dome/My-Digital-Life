@@ -550,6 +550,8 @@ def test_body_action_plan_list_includes_step_count_and_goal_link(monkeypatch):
     assert listed.status_code == 200
     record = next(item for item in listed.json() if item["plan_id"] == plan["plan_id"])
     assert record["steps_total"] == plan["plan"]["steps"]
+    assert record["plan_sha256"] == plan["plan_sha256"]
+    assert record["plan"]["excitations"] == plan["plan"]["excitations"]
     assert record["goal_id"] is None
     assert record["execution_step"] == 0
 

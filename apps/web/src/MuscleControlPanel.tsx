@@ -82,6 +82,17 @@ type BodyActionPlan = {
   source_pose_revision: number;
   plan_sha256: string;
   status: string;
+  plan?: {
+    delta_seconds: number;
+    duration_seconds: number;
+    steps: number;
+    excitations: Record<string, number>;
+    goal_progress?: {
+      goal_id: string;
+      expected_progress: number;
+      progress_delta: number;
+    } | null;
+  };
   reviewed_by?: string | null;
   review_note?: string | null;
   resulting_pose_revision?: number | null;
@@ -102,7 +113,7 @@ type BodyActionPlan = {
     } | null;
     failure?: string;
   } | null;
-  safety_review?: { decision?: string; reasons?: string[] } | null;
+  safety_review?: { decision?: string; reasons?: string[]; warnings?: string[] } | null;
   created_at?: string;
 };
 
@@ -559,8 +570,11 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
                 <div>
                   <strong>{plan.status === "pending" ? "待主人审核" : plan.status === "approved" ? "已审批待启动" : plan.status === "running" ? "执行中（逐步手动）" : plan.status === "executed" ? "已完成" : plan.status === "blocked" ? "安全门禁阻止" : plan.status === "failed" ? "执行失败" : plan.status === "cancelled" ? "已取消" : plan.status}</strong>
                   <small>检查点 {plan.execution_step}/{total || "—"} · 姿态版本 {plan.source_pose_revision} → {plan.resulting_pose_revision ?? "—"}</small>
-                  <small>目标：{goal?.title ?? (plan.goal_id ? "关联目标 " + plan.goal_id : "未关联")} · SHA-256 {plan.plan_sha256.slice(0, 16)}…</small>
-                  {plan.safety_review?.reasons?.length ? <small>安全门禁：{plan.safety_review.reasons.join("；")}</small> : null}
+                  <small>目标：{goal?.title ?? (plan.goal_id ? "关联目标 " + plan.goal_id : "未关联")} · SHA-256 {plan.plan_sha256}</small>
+                  {plan.plan && <small>审批摘要：{plan.plan.steps} 步 × {plan.plan.delta_seconds}s（总计 {plan.plan.duration_seconds}s） · 肌肉激励：{Object.entries(plan.plan.excitations).map(([name, value]) => name + " " + value.toFixed(2)).join("；")}</small>}
+                  {plan.plan?.goal_progress && <small>目标进度契约：基线 {Math.round(plan.plan.goal_progress.expected_progress * 100)}% · 完成后增加 {Math.round(plan.plan.goal_progress.progress_delta * 100)}%</small>}
+                  {plan.safety_review?.reasons?.length ? <small>安全门禁拒绝原因：{plan.safety_review.reasons.join("；")}</small> : null}
+                  {plan.safety_review?.warnings?.length ? <small>安全审查警告：{plan.safety_review.warnings.join("；")}</small> : null}
                   {plan.execution_result?.failure ? <small>失败原因：{plan.execution_result.failure}</small> : null}
                   {plan.execution_result?.goal_progress && <small>目标进度：{Math.round(plan.execution_result.goal_progress.progress_before * 100)}% → {Math.round(plan.execution_result.goal_progress.progress_after * 100)}% · 服务端沙盒证据</small>}
                 </div>
