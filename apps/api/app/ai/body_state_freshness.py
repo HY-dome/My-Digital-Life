@@ -56,7 +56,11 @@ def assess_body_state_freshness(
     """评估观测是否可作为当前状态；未来时间、缺失时间和无效策略均失败关闭。"""
     if not _finite_positive(ttl_seconds):
         try:
-            ttl_display = None if isinstance(ttl_seconds, bool) else float(ttl_seconds)
+            ttl_display = (
+                float(ttl_seconds)
+                if isinstance(ttl_seconds, (int, float)) and not isinstance(ttl_seconds, bool)
+                else None
+            )
             if ttl_display is not None and not math.isfinite(ttl_display):
                 ttl_display = None
         except (OverflowError, TypeError, ValueError):
