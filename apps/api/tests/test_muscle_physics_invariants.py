@@ -80,4 +80,10 @@ def test_torque_helper_rejects_negative_or_unbounded_inputs():
     with pytest.raises(MuscleDynamicsError):
         _muscle_torque_nm(-1.0, 0.04)
     with pytest.raises(MuscleDynamicsError):
-        _muscle_torque_nm(10.0, 0.21)
+        _muscle_torque_nm(10.0, 2.01)
+
+
+def test_geometric_scale_moment_arm_above_fixed_profile_limit_remains_supported():
+    # A geometric arm is derived from the current rig's coordinate scale;
+    # this checks the numeric bridge only, not anatomical plausibility.
+    assert _muscle_torque_nm(10.0, 0.5) == pytest.approx(5.0)
