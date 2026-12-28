@@ -145,14 +145,18 @@ def build_body_state_freshness_report(
             revision=item.get("revision"),
         )
     unknown = sorted(set(observations) - set(DEFAULT_BODY_STATE_TTLS_SECONDS))
+    observed_states = [
+        item for item in states.values()
+        if item["status"] != "unavailable"
+    ]
     return {
         "schema": "digital-life.body-state-freshness.v1",
         "time_basis": "server_utc",
         "states": states,
         "unknown_state_types": unknown,
-        "all_observed_states_fresh": all(
-            item["fresh"] for item in states.values()
-            if item["status"] != "unavailable"
+        "observed_state_count": len(observed_states),
+        "all_observed_states_fresh": bool(observed_states) and all(
+            item["fresh"] for item in observed_states
         ),
         "strict_ttl_policy": True,
     }
