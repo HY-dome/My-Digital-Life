@@ -23,7 +23,7 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
-from .ai.camera_geometry import CameraGeometryError, validate_camera_calibration
+from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel)
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -452,6 +452,11 @@ class WorldTrackUpdateRequest(BaseModel):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Track timestamps must include a timezone")
         return value
+
+
+class WorldPointProjectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    world_point: dict
 
 
 class CameraCalibrationRequest(BaseModel):
@@ -1738,6 +1743,61 @@ def save_simulation_camera_calibration(entity_id: str, simulation_id: str, paylo
             "distortion_model": record.distortion_model,
             "distortion_coefficients": record.distortion_coefficients,
             "calibration_status": record.calibration_status,
+            "physical_calibration_verified": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/project-world-point")
+def project_world_point_across_cameras(entity_id: str, simulation_id: str, payload: WorldPointProjectionRequest):
+    """将同一世界坐标点投影到该模拟中所有已登记摄像头的图像平面。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        cameras = db.scalars(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+        ).order_by(CameraCalibrationRecord.source_id)).all()
+        projections = []
+        for camera in cameras:
+            try:
+                pixel = project_world_point_to_camera_pixel(
+                    payload.world_point,
+                    intrinsics=camera.intrinsics,
+                    camera_to_world=camera.camera_to_world,
+                    distortion_model=camera.distortion_model,
+                    distortion_coefficients=camera.distortion_coefficients,
+                )
+            except CameraGeometryError as exc:
+                # A point behind one camera is a per-camera visibility result,
+                # not a reason to discard valid projections from other cameras.
+                projections.append({
+                    "source_id": camera.source_id,
+                    "calibration_revision": camera.revision,
+                    "projection": None,
+                    "in_frame": False,
+                    "reason": str(exc),
+                    "physical_calibration_verified": False,
+                })
+                continue
+            in_frame = 0 <= pixel["u"] < camera.image_width and 0 <= pixel["v"] < camera.image_height
+            projections.append({
+                "source_id": camera.source_id,
+                "calibration_revision": camera.revision,
+                "projection": pixel,
+                "in_frame": in_frame,
+                "reason": None if in_frame else "projected_point_outside_image",
+                "physical_calibration_verified": False,
+            })
+        return {
+            "world_point": payload.world_point,
+            "projection_count": len(projections),
+            "projections": projections,
+            "triangulation_performed": False,
             "physical_calibration_verified": False,
         }
 

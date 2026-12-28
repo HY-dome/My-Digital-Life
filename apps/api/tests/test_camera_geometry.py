@@ -33,3 +33,18 @@ def test_projection_with_brown_conrady_distortion():
 def test_rejects_invalid_intrinsics(intrinsics):
     with pytest.raises(CameraGeometryError):
         validate_camera_calibration(image_width=640,image_height=480,intrinsics=intrinsics,camera_to_world=I)
+
+
+def test_world_point_inverse_transform_and_projection():
+    from app.ai.camera_geometry import project_world_point_to_camera_pixel, transform_world_point_to_camera
+    matrix=[[1,0,0,1],[0,1,0,2],[0,0,1,3],[0,0,0,1]]
+    point={"x":2,"y":4,"z":8}
+    assert transform_world_point_to_camera(point,matrix)=={"x":1.0,"y":2.0,"z":5.0}
+    projected=project_world_point_to_camera_pixel(point,intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=matrix)
+    assert projected=={"u":70.0,"v":90.0,"depth":5.0}
+
+
+def test_world_point_behind_camera_is_rejected():
+    from app.ai.camera_geometry import transform_world_point_to_camera
+    with pytest.raises(CameraGeometryError,match="behind the camera"):
+        transform_world_point_to_camera({"x":0,"y":0,"z":-1},I)

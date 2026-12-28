@@ -80,3 +80,35 @@ def project_camera_point_to_pixel(point_camera, *, intrinsics, distortion_model=
     if not math.isfinite(u) or not math.isfinite(v):
         raise CameraGeometryError("Projected pixel coordinates are not finite")
     return {"u":u,"v":v,"depth":z}
+
+
+def transform_world_point_to_camera(point_world, camera_to_world):
+    """Apply the inverse rigid transform to express a world point in camera coordinates."""
+    if not isinstance(point_world, dict) or set(point_world) != {"x", "y", "z"}:
+        raise CameraGeometryError("point_world must contain exactly x, y and z")
+    p = [_number(point_world[k], f"point_world.{k}") for k in ("x", "y", "z")]
+    if any(abs(v) > 1e6 for v in p):
+        raise CameraGeometryError("World-space point exceeds permitted bounds")
+    matrix = validate_camera_calibration(
+        image_width=1, image_height=1,
+        intrinsics={"fx": 1, "fy": 1, "cx": 0, "cy": 0},
+        camera_to_world=camera_to_world,
+    )["camera_to_world"]
+    translated = [p[i] - matrix[i][3] for i in range(3)]
+    # For a rigid transform, inverse(R) equals transpose(R).
+    camera = [sum(matrix[j][i] * translated[j] for j in range(3)) for i in range(3)]
+    if camera[2] <= 0:
+        raise CameraGeometryError("World point is behind the camera")
+    return {axis: camera[i] for i, axis in enumerate(("x", "y", "z"))}
+
+
+def project_world_point_to_camera_pixel(
+    point_world, *, intrinsics, camera_to_world,
+    distortion_model="none", distortion_coefficients=None,
+):
+    point_camera = transform_world_point_to_camera(point_world, camera_to_world)
+    return project_camera_point_to_pixel(
+        point_camera, intrinsics=intrinsics,
+        distortion_model=distortion_model,
+        distortion_coefficients=distortion_coefficients,
+    )

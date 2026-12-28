@@ -1269,3 +1269,36 @@ def test_camera_calibration_rejects_reflection_bad_distortion_and_unknown_fields
     assert client.post(endpoint,json={**base,"camera_to_world":[[-1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}).status_code==422
     assert client.post(endpoint,json={**base,"distortion_model":"brown_conrady","distortion_coefficients":[0.1]}).status_code==422
     assert client.post(endpoint,json={**base,"execute_command":"walk"}).status_code==422
+
+
+def test_world_point_projects_into_multiple_camera_frames_without_claiming_triangulation():
+    entity_id=create_life()
+    sid=make_simulation(entity_id)["simulation_id"]
+    endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
+    base={"expected_revision":0,"image_width":100,"image_height":100,"intrinsics":{"fx":100,"fy":100,"cx":50,"cy":50}}
+    for source_id,translation in [("front",[0,0,0]),("side",[1,0,0])]:
+        matrix=[[1,0,0,translation[0]],[0,1,0,translation[1]],[0,0,1,translation[2]],[0,0,0,1]]
+        response=client.post(endpoint,json={**base,"source_id":source_id,"camera_to_world":matrix})
+        assert response.status_code==200,response.text
+    result=client.post(
+        f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/project-world-point",
+        json={"world_point":{"x":0,"y":0,"z":5}},
+    )
+    assert result.status_code==200,result.text
+    body=result.json()
+    assert body["projection_count"]==2
+    assert body["triangulation_performed"] is False
+    by_source={item["source_id"]:item for item in body["projections"]}
+    assert by_source["front"]["projection"]["u"]==pytest.approx(50)
+    assert by_source["side"]["projection"]["u"]==pytest.approx(30)
+    assert all(item["in_frame"] for item in body["projections"])
+    assert all(item["physical_calibration_verified"] is False for item in body["projections"])
+
+
+def test_world_point_projection_rejects_unknown_fields_and_unowned_simulation():
+    entity_id=create_life()
+    sid=make_simulation(entity_id)["simulation_id"]
+    endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/project-world-point"
+    assert client.post(endpoint,json={"world_point":{"x":0,"y":0,"z":2},"execute_command":"walk"}).status_code==422
+    other=create_life()
+    assert client.post(f"/api/v1/life/{other}/simulations/{sid}/cameras/project-world-point",json={"world_point":{"x":0,"y":0,"z":2}}).status_code==404
