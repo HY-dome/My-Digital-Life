@@ -73,10 +73,10 @@ def upgrade() -> None:
     # Backfill candidates already stored in body_action_plans.execution_result.
     # The candidate hash deliberately excludes candidate_id so legacy hashes remain valid.
     bind = op.get_bind()
-    rows = bind.execute(sa.text(
+    rows = list(bind.execute(sa.text(
         "SELECT plan_id, entity_id, simulation_id, plan_sha256, created_by, execution_result, created_at "
         "FROM body_action_plans WHERE execution_result IS NOT NULL"
-    )).mappings()
+    )).mappings())
     plan_table = sa.table(
         "body_action_plans",
         sa.column("plan_id", sa.String(length=36)),
@@ -118,7 +118,7 @@ def upgrade() -> None:
         ):
             continue
         candidate_id = candidate.get("candidate_id")
-        if not isinstance(candidate_id, str) or not candidate_id:
+        if not isinstance(candidate_id, str) or len(candidate_id) != 36:
             candidate_id = str(uuid4())
             candidate["candidate_id"] = candidate_id
             result["failure_experience_candidate"] = candidate
