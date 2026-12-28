@@ -74,6 +74,7 @@ export default function App() {
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
   const [serverPoseBusy, setServerPoseBusy] = useState(false);
+  const serverPoseBridgeBusyRef = useRef(false);
   const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
   const [trajectoryRecording, setTrajectoryRecording] = useState(false);
   const [trajectoryPlaybackState, setTrajectoryPlaybackState] = useState<MhrTrajectoryPlaybackState>("idle");
@@ -238,7 +239,7 @@ export default function App() {
   }
 
   function handleMhrSkeletonFrame(skeleton: MhrGlobalSkeleton) {
-    if (serverPoseBusy || simulationPoseRequest) return;
+    if (serverPoseBridgeBusyRef.current || serverPoseBusy || simulationPoseRequest) return;
     const context = mhrSyncContextRef.current;
     try {
       setSkeletonAudit(auditMhrSkeleton(skeleton));
@@ -446,6 +447,8 @@ export default function App() {
       setSimulationPoseStatus("当前 MHR 骨架帧仍在同步，请稍后重试，避免读取旧版本");
       return;
     }
+    serverPoseBridgeBusyRef.current = true;
+    let requestQueued = false;
     setServerPoseBusy(true);
     try {
       await mhrSyncQueueRef.current;
@@ -468,11 +471,13 @@ export default function App() {
       }
       context.revision = revision;
       setSimulationPoseRequest(request);
+      requestQueued = true;
       setSimulationPoseStatus(`已读取服务端姿态版本 ${revision}，正在通过 MHR Runtime 应用并回读真实网格`);
     } catch (error) {
       setSimulationPoseStatus(error instanceof Error ? `服务端姿态回读失败：${error.message}` : "服务端姿态回读失败");
     } finally {
       setServerPoseBusy(false);
+      if (!requestQueued) serverPoseBridgeBusyRef.current = false;
     }
   }
 
@@ -480,6 +485,7 @@ export default function App() {
     // Only the currently outstanding request may update UI or playback state.
     // This also prevents a late response from a stopped session being shown as current.
     if (!simulationPoseRequest || result.requestId !== simulationPoseRequest.requestId) return;
+    serverPoseBridgeBusyRef.current = false;
     setSimulationPoseRequest(null);
     const acknowledged = trajectoryControllerRef.current?.acknowledge({
       requestId: result.requestId,
