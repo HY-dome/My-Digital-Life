@@ -15,7 +15,7 @@ def upgrade() -> None:
             sa.Column(
                 "promoted_memory_id",
                 sa.String(length=36),
-                sa.ForeignKey("memory_records.memory_id", ondelete="SET NULL"),
+                sa.ForeignKey("memory_records.memory_id", ondelete="SET NULL", name="fk_body_action_experience_candidate_promoted_memory"),
                 nullable=True,
             )
         )
