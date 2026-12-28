@@ -99,3 +99,11 @@ def test_report_with_no_observations_is_not_reported_as_fresh():
     report = build_body_state_freshness_report({})
     assert report["observed_state_count"] == 0
     assert report["all_observed_states_fresh"] is False
+
+
+def test_future_skew_tolerance_overflow_fails_closed():
+    report = assess_body_state_freshness(
+        datetime.now(timezone.utc), ttl_seconds=1, max_future_skew_seconds=10 ** 400,
+    )
+    assert report["status"] == "invalid_policy"
+    assert report["fresh"] is False
