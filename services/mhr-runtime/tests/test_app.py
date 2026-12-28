@@ -19,12 +19,14 @@ try:
     spec.loader.exec_module(runtime_module)
     MHRInference = runtime_module.MHRInference
     runtime_metadata = runtime_module.runtime_metadata
+    create_app = runtime_module.create_app
 except ModuleNotFoundError as exc:
     if exc.name not in {"torch", "fastapi"}:
         raise
     torch = None
     MHRInference = None
     runtime_metadata = None
+    create_app = None
     DeformRequest = None
 
 
@@ -389,6 +391,55 @@ class MHRInferenceTests(unittest.TestCase):
     def test_rejects_model_over_vertex_limit(self):
         with self.assertRaisesRegex(RuntimeError, "vertex count"):
             MHRInference(FakeMHR(), max_vertex_count=2)
+
+    def test_pose_sensitivity_http_endpoint_runs_real_engine_and_returns_model_response(self):
+        from fastapi.testclient import TestClient
+        from schemas import PoseSensitivityRequest
+
+        application = create_app(model_loader=lambda _path, _limit: self.engine)
+        with TestClient(application) as client:
+            response = client.post(
+                "/api/v1/pose-sensitivity",
+                json={
+                    "baseline": self.request.model_dump(),
+                    "parameter_index": 0,
+                    "delta": 0.5,
+                },
+            )
+            self.assertEqual(response.status_code, 200)
+            result = response.json()
+            self.assertEqual(result["verification"], "model_response_only_not_anatomical_validation")
+            self.assertEqual(result["parameter"]["index"], 0)
+            self.assertEqual(result["response"]["changed_joint_count"], 1)
+
+            rejected = client.post(
+                "/api/v1/pose-sensitivity",
+                json={
+                    "baseline": self.request.model_dump(),
+                    "parameter_index": 2,
+                    "delta": 0.1,
+                },
+            )
+            self.assertEqual(rejected.status_code, 422)
+
+    def test_pose_sensitivity_http_endpoint_requires_ready_runtime(self):
+        from fastapi.testclient import TestClient
+
+        def unavailable_loader(_path, _limit):
+            raise RuntimeError("synthetic model unavailable")
+
+        application = create_app(model_loader=unavailable_loader)
+        with TestClient(application) as client:
+            self.assertEqual(client.get("/health").json()["status"], "unavailable")
+            response = client.post(
+                "/api/v1/pose-sensitivity",
+                json={
+                    "baseline": self.request.model_dump(),
+                    "parameter_index": 0,
+                    "delta": 0.1,
+                },
+            )
+            self.assertEqual(response.status_code, 503)
 
     def test_rejects_cyclic_joint_hierarchy(self):
         model = FakeMHR()
