@@ -37,7 +37,8 @@ def validate_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
         raise RuntimeError("Runtime 必须提供完整的 204 项姿态参数元数据")
     names: set[str] = set()
     for index, parameter in enumerate(parameters):
-        if not isinstance(parameter, dict) or parameter.get("index") != index:
+        raw_index = parameter.get("index") if isinstance(parameter, dict) else None
+        if isinstance(raw_index, bool) or not isinstance(raw_index, int) or raw_index != index:
             raise RuntimeError(f"姿态参数元数据索引或结构无效：{index}")
         name = parameter.get("name")
         if not isinstance(name, str) or not name.strip() or name in names:
@@ -70,7 +71,7 @@ def request_json(url: str, payload: dict[str, Any] | None, timeout: float) -> di
                 raise RuntimeError(f"Runtime 响应超过 {MAX_RESPONSE_BYTES} 字节上限")
             result = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        detail = exc.read(4096).decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code}: {detail[:1000]}") from exc
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise RuntimeError(f"Runtime 请求失败：{exc}") from exc
@@ -373,7 +374,9 @@ def main() -> int:
     parser.add_argument("--parameter-index", type=int, action="append", dest="parameter_indices",
                         help="只扫描指定参数索引；可重复传入，范围 0 至 203")
     args = parser.parse_args()
-    if not 0.0 < args.max_delta < 1.0:
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout 必须是正有限数值")
+    if not math.isfinite(args.max_delta) or not 0.0 < args.max_delta < 1.0:
         parser.error("--max-delta 必须大于 0 且小于 1")
     health = request_json(args.base_url.rstrip("/") + "/health", None, args.timeout)
     if health.get("status") != "ready":
