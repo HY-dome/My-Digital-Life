@@ -48,6 +48,16 @@ const finite = (value: number): boolean => Number.isFinite(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+function isValidReviewTimestamp(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const dateOnly = /^\\d{4}-\\d{2}-\\d{2}$/.test(value);
+  const dateTimeWithZone = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,9})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value);
+  if (!dateOnly && !dateTimeWithZone) return false;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return false;
+  return !dateOnly || new Date(parsed).toISOString().slice(0, 10) === value;
+}
+
 /**
  * Audit an explicitly authored biomechanical-to-MHR mapping manifest.
  * No joint correspondence, axis, limit, or coordinate basis is inferred.
@@ -203,6 +213,13 @@ export function auditMhrBiomechanicalJointMappings(input: {
       typeof evidence[key] === "string" && (evidence[key] as string).trim().length > 0);
     if (!evidenceComplete || evidence?.status !== "verified") {
       add("PROVENANCE_UNVERIFIED", "缺少完整来源、版本、定位、方法、审核时间或审核人；来源尚未标记为 verified", index);
+    }
+    if (evidence && !isValidReviewTimestamp(evidence.reviewedAt)) {
+      add("REVIEW_TIMESTAMP_INVALID", "映射审核时间必须是有效的 ISO 日期或带时区的 ISO 日期时间", index);
+    }
+    if (evidence?.sourceSha256 !== undefined &&
+        (typeof evidence.sourceSha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(evidence.sourceSha256))) {
+      add("SOURCE_SHA256_INVALID", "来源 SHA-256 如有提供，必须是完整的 64 位十六进制摘要", index);
     }
     if (mapping.validationStatus !== "passed") {
       add("VALIDATION_NOT_PASSED", "映射必须通过独立数值/解剖验证后才能用于驱动", index);

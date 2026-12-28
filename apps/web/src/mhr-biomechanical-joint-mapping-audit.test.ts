@@ -145,3 +145,44 @@ describe("MHR biomechanical joint mapping audit", () => {
     expect(result.issues.map(issue => issue.code)).toContain("SOURCE_JOINT_ID_INVALID");
   });
 });
+
+
+describe("MHR biomechanical provenance integrity", () => {
+  it("rejects free-form review dates that are not valid ISO dates or zoned timestamps", () => {
+    const invalid = validMappings().map(item => ({
+      ...item,
+      evidence: { ...item.evidence, reviewedAt: "reviewed recently" }
+    }));
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: invalid
+    });
+    expect(result.status).toBe("incomplete");
+    expect(result.verifiedMappingCount).toBe(0);
+    expect(result.issues.map(issue => issue.code)).toContain("REVIEW_TIMESTAMP_INVALID");
+  });
+
+  it("rejects malformed source hashes while preserving date-only ISO review records", () => {
+    const invalid = validMappings().map(item => ({
+      ...item,
+      evidence: { ...item.evidence, sourceSha256: "not-a-sha256" }
+    }));
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings: invalid
+    });
+    expect(result.status).toBe("incomplete");
+    expect(result.verifiedMappingCount).toBe(0);
+    expect(result.issues.map(issue => issue.code)).toContain("SOURCE_SHA256_INVALID");
+  });
+
+  it("accepts a fully qualified ISO timestamp with an explicit timezone", () => {
+    const mappings = validMappings().map(item => ({
+      ...item,
+      evidence: { ...item.evidence, reviewedAt: "2026-12-28T09:30:00+08:00" }
+    }));
+    const result = auditMhrBiomechanicalJointMappings({
+      sourceSkeleton: makeSource(), targetMhrRig: makeMhr(), mappings
+    });
+    expect(result.status).toBe("ready");
+    expect(result.verifiedMappingCount).toBe(2);
+  });
+});
