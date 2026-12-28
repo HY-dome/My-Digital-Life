@@ -8,12 +8,13 @@ from fastapi.testclient import TestClient
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
 from app.ai.context import build_cognition_context
 from app.ai.muscle_dynamics import configure_muscle_profile
+from app.ai.memory_retrieval import retrieve_hybrid_memories
 from app.ai.joint_dynamics import configure_joint_dynamics
 from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
+from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MemoryRecord, MuscleActivationFrameRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -819,6 +820,43 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert reviewed_candidate.json()["status"] == "approved"
     assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
     assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
+
+    promoted = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+        json={"confirm": True},
+    )
+    assert promoted.status_code == 200, promoted.text
+    promoted_result = promoted.json()
+    assert promoted_result["status"] == "promoted"
+    assert promoted_result["memory_type"] == "episodic"
+    assert promoted_result["memory_tier"] == "long_term"
+    assert promoted_result["confirmed_solution"] is False
+    assert promoted_result["action_eligibility"] == "recall_only_no_execution"
+    assert promoted_result["embedding_indexed"] is False
+    with SessionLocal() as db:
+        promoted_memory = db.get(MemoryRecord, promoted_result["memory_id"])
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        assert promoted_memory is not None
+        assert promoted_memory.memory_type == "episodic"
+        assert promoted_memory.memory_tier == "long_term"
+        assert promoted_memory.confidence == 0.25
+        assert promoted_memory.context["learning_status"] == "unverified_failure_episode"
+        assert promoted_memory.context["confirmed_solution"] is False
+        assert candidate_record.promoted_memory_id == promoted_memory.memory_id
+        recalled = retrieve_hybrid_memories(
+            db, entity_id=entity_id, objective="身体动作失败事件", limit=8,
+        )
+        assert any(item["memory_id"] == promoted_memory.memory_id for item in recalled["memories"])
+    duplicate_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+        json={"confirm": True},
+    )
+    assert duplicate_promotion.status_code == 200
+    assert duplicate_promotion.json()["status"] == "already_promoted"
+    assert duplicate_promotion.json()["memory_id"] == promoted_result["memory_id"]
+
     repeated_review = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=headers,
