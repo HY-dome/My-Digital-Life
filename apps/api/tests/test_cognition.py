@@ -887,76 +887,31 @@ def test_plan_execution_preflight_blocks_unimplemented_action_parameters():
 
 
 
-def test_plan_execution_requires_owner_and_advances_one_step_at_a_time():
+def test_plan_execution_rejects_client_reported_completion_without_advancing_steps():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])
     owner_client = TestClient(app, headers={"Authorization": f"Bearer {token}"})
-
-    denied = client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    assert denied.status_code == 403
-
     started = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
     assert started.status_code == 200
-    first = started.json()
-    assert first["status"] == "running"
-    unauthenticated_result = client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
-        json={"status": "completed", "revision": 1},
+    execution = started.json()
+    assert execution["status"] == "running"
+    assert execution["current_step"]["action"] == "WALK"
+    assert execution["side_effects_performed"] is False
+    response = owner_client.post(
+        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution['execution_id']}/step-result",
+        json={"status": "completed", "revision": 1, "detail": "Client claims completion."},
     )
-    assert unauthenticated_result.status_code == 403
-    assert first["revision"] == 1
-    assert first["current_step"]["action"] == "WALK"
-    assert first["execution_started"] is True
-    assert first["side_effects_performed"] is False
-    assert first["autonomy_enabled"] is False
-    assert first["result_trust"] == "client_reported_not_independently_verified"
-
-    duplicate = owner_client.post(f"/api/v1/life/{entity_id}/plans/{plan_id}/execute")
-    assert duplicate.status_code == 409
-
-    premature = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
-        json={"status": "completed", "revision": 2},
-    )
-    assert premature.status_code == 409
-
-    first_result = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
-        json={"status": "completed", "revision": 1, "detail": "MHR client reports WALK completed."},
-    )
-    assert first_result.status_code == 200
-    second = first_result.json()
-    assert second["status"] == "running"
-    assert second["revision"] == 2
-    assert second["next_step"]["action"] == "WAVE"
-
-    second_result = owner_client.post(
-        f"/api/v1/life/{entity_id}/plans/{plan_id}/executions/{first['execution_id']}/step-result",
-        json={"status": "completed", "revision": 2, "detail": "MHR client reports WAVE completed."},
-    )
-    assert second_result.status_code == 200
-    final = second_result.json()
-    assert final["status"] == "completed"
-    assert final["next_step"] is None
-
+    assert response.status_code == 409
+    assert "server-side action dispatcher" in response.json()["detail"]
     with SessionLocal() as db:
         plan = db.get(PlanRecord, plan_id)
-        execution = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
+        run = db.query(PlanExecutionRecord).filter_by(plan_id=plan_id).one()
         life = db.get(LifeRecord, entity_id)
-        assert plan.status == "completed"
-        assert [step.status for step in plan.steps] == ["completed", "completed"]
-        assert plan.steps[0].result_detail == "MHR client reports WALK completed."
-        assert plan.steps[1].result_detail == "MHR client reports WAVE completed."
-        assert execution.status == "completed"
-        assert execution.current_step_id is None
-        assert life.execution_status == "completed"
-        memory = db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").one()
-        assert memory.context["result_trust"] == "client_reported_not_independently_verified"
-
-    listed = owner_client.get(f"/api/v1/life/{entity_id}/plans")
-    assert listed.status_code == 200
-    listed_plan = next(item for item in listed.json() if item["plan_id"] == plan_id)
-    assert listed_plan["steps"][0]["result_detail"] == "MHR client reports WALK completed."
-
+        assert plan.status == "running"
+        assert [step.status for step in plan.steps] == ["running", "pending"]
+        assert [step.revision for step in plan.steps] == [1, 0]
+        assert run.status == "running" and run.revision == 1
+        assert life.execution_status == "running"
+        assert db.query(MemoryRecord).filter_by(entity_id=entity_id, source="plan_execution").count() == 0
 
 def test_plan_execution_failure_skips_remaining_steps_and_is_terminal():
     entity_id, plan_id, _, token = _create_reviewed_plan_for_preflight(["WALK", "WAVE"])

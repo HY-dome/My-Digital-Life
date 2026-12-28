@@ -2621,6 +2621,8 @@ def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, pay
         life = _get_life(db, entity_id, lock=True)
         if life.owner_user_id != owner_id:
             raise HTTPException(status_code=403, detail="Only the owning account may report plan execution results")
+        if payload.status == "completed":
+            raise HTTPException(status_code=409, detail="Client-reported completion cannot advance a plan; a server-side action dispatcher and independently verified execution result are required.")
         plan = db.scalar(
             select(PlanRecord).options(selectinload(PlanRecord.steps))
             .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
