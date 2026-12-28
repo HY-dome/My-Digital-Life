@@ -422,6 +422,10 @@ export default function App() {
   }
 
   function handleSimulationPoseResult(result: MhrSimulationPoseResult) {
+    // Only the currently outstanding request may update UI or playback state.
+    // This also prevents a late response from a stopped session being shown as current.
+    if (!simulationPoseRequest || result.requestId !== simulationPoseRequest.requestId) return;
+    setSimulationPoseRequest(null);
     const acknowledged = trajectoryControllerRef.current?.acknowledge({
       requestId: result.requestId,
       status: result.status,
