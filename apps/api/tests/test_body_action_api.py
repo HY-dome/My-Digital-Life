@@ -13,7 +13,7 @@ from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
+from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MemoryRecord, MuscleActivationFrameRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -825,6 +825,11 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     )
     assert pending_replan.status_code == 409
     assert "owner approval" in pending_replan.json()["detail"]
+    pending_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert pending_promotion.status_code == 409
     reviewed_candidate = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=headers,
@@ -834,6 +839,38 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert reviewed_candidate.json()["status"] == "approved"
     assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
     assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
+    promoted = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert promoted.status_code == 200, promoted.text
+    promoted_body = promoted.json()
+    assert promoted_body["memory_promotion"] == "created"
+    assert promoted_body["created"] is True
+    assert promoted_body["memory"]["memory_type"] == "episodic"
+    assert promoted_body["memory"]["memory_tier"] == "short_term"
+    assert promoted_body["memory"]["context"]["candidate_id"] == candidate_id
+    assert promoted_body["memory"]["context"]["general_rule_inferred"] is False
+    assert promoted_body["memory"]["context"]["sandbox_only"] is True
+    other_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=other_headers,
+    )
+    assert other_promotion.status_code == 404
+    repeated_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert repeated_promotion.status_code == 200, repeated_promotion.text
+    assert repeated_promotion.json()["memory_promotion"] == "already_promoted"
+    assert repeated_promotion.json()["created"] is False
+    assert repeated_promotion.json()["memory"]["memory_id"] == promoted_body["memory"]["memory_id"]
+    with SessionLocal() as db:
+        memory_record = db.get(MemoryRecord, promoted_body["memory"]["memory_id"])
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        assert memory_record is not None
+        assert memory_record.context["candidate_sha256"] == candidate_hash
+        assert candidate_record.promoted_memory_id == memory_record.memory_id
     # Malformed persisted evidence must return a controlled conflict, not a server error.
     with SessionLocal() as db:
         parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
