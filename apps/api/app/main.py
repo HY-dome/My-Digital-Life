@@ -1463,6 +1463,9 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             "objects": [{
                 "object_id": item.object_id, "kind": item.kind, "name": item.name,
                 "properties": item.properties, "position": item.position, "is_active": item.is_active,
+                "revision": item.revision, "is_visible": item.is_visible,
+                "last_observed_at": item.last_observed_at,
+                "last_observation_confidence": item.last_observation_confidence,
             } for item in objects],
             "observations": [{
                 "observation_id": item.observation_id, "observation_type": item.observation_type,
