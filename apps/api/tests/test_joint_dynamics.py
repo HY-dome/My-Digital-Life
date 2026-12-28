@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app.ai.body_kinematics import BodyKinematicsError, _finite_vector, _normalize_quaternion, _validated_hierarchy, apply_body_pose, register_body_rig
+from app.ai.body_kinematics import BodyKinematicsError, _finite_vector, _normalize_quaternion, _validated_hierarchy, apply_body_pose, register_body_rig, register_mhr_body_rig
 from app.ai import joint_dynamics
 from app.ai.joint_dynamics import JointDynamicsError, _triple, configure_joint_dynamics, step_body_control, step_joint_dynamics
 from app.ai.muscle_dynamics import MuscleDynamicsError, _bounded_number, _vector, configure_muscle_profile, step_muscle_activation, _estimate_geometric_moment_arm, _estimate_polyline_geometric_moment_arm, _estimate_profile_geometric_moment_arm, _force_velocity_factor, _joint_moves_with_target
@@ -99,6 +99,83 @@ def test_body_control_converts_muscle_excitation_into_bounded_joint_motion():
     assert joint_frame.angle_xyz_rad[2] == pytest.approx(joint["angle_xyz_rad"][2])
     assert latest_pose.revision == result["joint_state"]["body_pose_revision"]
     assert latest_pose.global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
+
+
+def test_127_joint_mhr_rig_receives_muscle_torque_and_persists_changed_pose():
+    """验证 127 关节 MHR 骨架进入肌肉—关节—姿态链；不代表真实权重校准。"""
+    entity_id = create_life()
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="mhr-127-muscle-integration",
+            seed=127, world_state={},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="mhr-127-body",
+        )
+        skeleton = {
+            "space": "global",
+            "coordinate_units": "meters",
+            "quaternion_order": "xyzw",
+            "scale_semantics": "uniform_multiplicative",
+            "joint_count": 127,
+            "joints": [
+                {
+                    "index": index,
+                    "name": "mhr_root" if index == 0 else ("mhr_joint_1" if index == 1 else f"mhr_joint_{index}"),
+                    "parent_index": -1 if index == 0 else index - 1,
+                    "global_position_m": [0.0, index * 0.01, 0.0],
+                    "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+                    "global_scale": 1.0,
+                }
+                for index in range(127)
+            ],
+        }
+        rig = register_mhr_body_rig(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            object_id=agent["object_id"], skeleton=skeleton,
+        )
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+        configure_muscle_profile(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], name="mhr_test_flexor",
+            origin_joint="mhr_root", insertion_joint="mhr_joint_1",
+            target_joint="mhr_joint_1", max_isometric_force_n=100,
+            optimal_fiber_length_m=0.01, tendon_slack_length_m=0.0,
+            pennation_angle_rad=0.0, moment_arm_m=0.05,
+            torque_axis_xyz=[0.0, 0.0, 1.0], activation_tau_s=0.04,
+        )
+        configure_joint_dynamics(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], joint_name="mhr_joint_1",
+            inertia_kg_m2=[1.0, 1.0, 1.0], damping_nm_s_rad=[0.0, 0.0, 0.0],
+            max_torque_nm=[10.0, 10.0, 10.0], max_speed_rad_s=[10.0, 10.0, 10.0],
+        )
+        result = step_body_control(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], excitations={"mhr_test_flexor": 1.0},
+            delta_seconds=0.05,
+        )
+        persisted = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.entity_id == entity_id,
+            BodyPoseRecord.simulation_id == simulation["simulation_id"],
+            BodyPoseRecord.rig_id == rig["rig_id"],
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+
+    muscle = result["muscle_state"]["muscles"][0]
+    joint = result["joint_state"]["joint_states"][0]
+    assert rig["joint_count"] == 127
+    assert persisted is not None
+    assert len(persisted.applied_local_transforms) == 127
+    assert len(persisted.global_transforms) == 127
+    assert muscle["force_n"] > 0
+    assert joint["applied_torque_nm"][2] > 0
+    assert joint["angle_xyz_rad"][2] > 0
+    assert persisted.global_transforms[1]["global_rotation_xyzw"] != [0.0, 0.0, 0.0, 1.0]
+    assert result["control_status"] == "sandbox_only"
 
 
 def test_geometric_moment_arm_mode_drives_torque_from_current_pose():
