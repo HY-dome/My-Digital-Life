@@ -65,12 +65,16 @@ def assess_body_state_freshness(
             "source": source,
             "revision": revision,
         }
+    try:
+        future_skew = future_skew
+    except (OverflowError, TypeError, ValueError):
+        future_skew = float("nan")
     if (
         isinstance(max_future_skew_seconds, bool)
         or not isinstance(max_future_skew_seconds, (int, float))
-        or not math.isfinite(float(max_future_skew_seconds))
-        or float(max_future_skew_seconds) < 0
-        or float(max_future_skew_seconds) > 300
+        or not math.isfinite(future_skew)
+        or future_skew < 0
+        or future_skew > 300
     ):
         return {
             "status": "invalid_policy",
