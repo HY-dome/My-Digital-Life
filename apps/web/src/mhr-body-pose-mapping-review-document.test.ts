@@ -82,7 +82,7 @@ describe("MHR body-pose mapping review document", () => {
   it("rejects malformed target rig hierarchy and basis values", () => {
     const document = createMhrBodyPoseMappingReviewDocument(template);
     document.target_rig.joints[0].parent_index = 1;
-    expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/无效/);
+    expect(() => validateMhrBodyPoseMappingReviewDocument(document)).toThrow(/parent_name/);
   });
 
   it("rejects a mapping whose source/target parent declarations do not match", () => {
