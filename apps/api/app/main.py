@@ -2665,7 +2665,9 @@ def plan_execution_preflight(entity_id: str, plan_id: str):
             )
         )
 
-        blockers: list[str] = []
+        blockers: list[str] = [
+            "server_side_action_dispatcher_not_available",
+        ]
         if plan.status != "approved" or plan.approval_required:
             blockers.append("plan_not_owner_approved")
         if review is None or review.decision != "approved" or review.reviewer_id != reviewer_id:
@@ -2709,25 +2711,24 @@ def plan_execution_preflight(entity_id: str, plan_id: str):
             "autonomy_enabled": life.autonomy_enabled,
             "blockers": blockers,
             "steps": step_results,
-            "executor_contract": "simulated_mhr_actions_v1",
+            "executor_contract": "unavailable_until_server_dispatcher_is_implemented",
         }
 
 
 @app.post("/api/v1/life/{entity_id}/plans/{plan_id}/execute")
 def start_plan_execution(entity_id: str, plan_id: str):
-    """Explicit owner action starts one approved plan in the simulated MHR runtime."""
+    """拒绝创建伪运行记录，直到服务端动作分发器与独立结果验证实现。"""
     owner_id = current_user_id.get()
     if owner_id is None:
         raise HTTPException(status_code=403, detail="An authenticated owner account is required")
 
     with SessionLocal() as db:
-        life = _get_life(db, entity_id, lock=True)
+        life = _get_life(db, entity_id)
         if life.owner_user_id != owner_id:
             raise HTTPException(status_code=403, detail="Only the owning account may execute this plan")
         plan = db.scalar(
-            select(PlanRecord).options(selectinload(PlanRecord.steps))
+            select(PlanRecord)
             .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
-            .with_for_update()
         )
         if plan is None:
             raise HTTPException(status_code=404, detail="Plan not found")
@@ -2737,67 +2738,14 @@ def start_plan_execution(entity_id: str, plan_id: str):
         ))
         if plan.status != "approved" or plan.approval_required or review is None or review.decision != "approved" or review.reviewer_id != owner_id:
             raise HTTPException(status_code=409, detail="A valid owner approval is required")
-        if db.scalar(select(PlanExecutionRecord).where(PlanExecutionRecord.plan_id == plan_id)) is not None:
-            raise HTTPException(status_code=409, detail="This plan already has an execution record")
-        if life.status in {"PAUSED", "STOPPED"}:
-            raise HTTPException(status_code=409, detail="Life is paused or stopped")
-        if life.execution_status in {"queued", "running", "paused"}:
-            raise HTTPException(status_code=409, detail="Another execution is active")
-        if life.autonomy_enabled:
-            raise HTTPException(status_code=409, detail="Autonomy must remain disabled")
-        steps = sorted(plan.steps, key=lambda item: item.ordinal)
-        if not steps:
-            raise HTTPException(status_code=409, detail="Plan has no steps")
-        for step in steps:
-            if step.action not in _ALLOWED_ACTIONS or step.parameters or step.requires_approval or step.status != "pending":
-                raise HTTPException(status_code=409, detail=f"Step {step.ordinal} no longer matches the simulated MHR executor contract")
-
-        now = utc_now()
-        execution_id = str(uuid4())
-        first = steps[0]
-        execution = PlanExecutionRecord(
-            execution_id=execution_id,
-            plan_id=plan_id,
-            entity_id=entity_id,
-            started_by=owner_id,
-            status="running",
-            current_step_id=first.step_id,
-            revision=1,
-            started_at=now,
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Plan execution is not available: the server-side action dispatcher and "
+                "independently verified execution-result pipeline have not been implemented. "
+                "No execution was started and no action was dispatched."
+            ),
         )
-        plan.status = "running"
-        first.status = "running"
-        first.revision += 1
-        life.execution_id = execution_id
-        life.execution_status = "running"
-        life.execution_revision = 0
-        life.last_action = first.action
-        life.status = "ACTING"
-        life.revision += 1
-        life.updated_at = now
-        db.add(execution)
-        db.add(ExecutionEvent(entity_id=entity_id, execution_id=execution_id, revision=0, status="running", detail=f"plan:{plan_id};step:{first.step_id}"))
-        db.commit()
-        return {
-            "execution_id": execution_id,
-            "plan_id": plan_id,
-            "entity_id": entity_id,
-            "status": execution.status,
-            "revision": execution.revision,
-            "current_step": {
-                "step_id": first.step_id,
-                "ordinal": first.ordinal,
-                "action": first.action,
-                "parameters": first.parameters,
-                "description": first.description,
-            },
-            "execution_started": True,
-            "action_dispatched": False,
-            "dispatch_mode": "owner_authorized_simulated_mhr",
-            "autonomy_enabled": False,
-            "side_effects_performed": False,
-            "result_trust": "client_reported_not_independently_verified",
-        }
 
 
 @app.post("/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result")
