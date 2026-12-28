@@ -177,6 +177,24 @@ export function auditMhrBodyPoseMappings(input: {
         evidence?.status === "verified" && mapping.validationStatus === "passed") verifiedMappingCount++;
   }
 
+  for (const [index, mapping] of mappings.entries()) {
+    if (!mapping || !nonEmpty(mapping.sourceBodyName)) continue;
+    const sourceParent = mapping.sourceParentBodyName;
+    if (sourceParent === "world") {
+      const targetParentIndex = targetByName.get(mapping.targetParentMhrJointName ?? "");
+      if (targetParentIndex === undefined || targetJoints[targetParentIndex]?.parentIndex !== -1) {
+        add("MAPPING_PARENT_CLOSURE_INVALID",
+          `源 body ${mapping.sourceBodyName} 的直接父级是 world，目标父级必须是 MHR 根关节`, index);
+      }
+    } else {
+      const parentMapping = mappings.find(item => item?.sourceBodyName === sourceParent);
+      if (!parentMapping || parentMapping.targetMhrJointName !== mapping.targetParentMhrJointName) {
+        add("MAPPING_PARENT_CLOSURE_INVALID",
+          `源 body ${mapping.sourceBodyName} 的父级 ${sourceParent} 必须映射到目标父关节 ${mapping.targetParentMhrJointName}`, index);
+      }
+    }
+  }
+
   for (const body of sourceBodies) {
     if (!body || body.bodyName === "world") continue;
     const mapped = sourceUsed.has(body.bodyName);
@@ -191,7 +209,8 @@ export function auditMhrBodyPoseMappings(input: {
     "TARGET_REST_POSE_INVALID", "TARGET_ROOT_INVALID", "TARGET_HIERARCHY_CYCLE", "SOURCE_REST_POSE_INVALID",
     "SOURCE_BODY_NOT_FOUND", "SOURCE_BODY_DUPLICATED", "TARGET_JOINT_NOT_FOUND", "TARGET_JOINT_DUPLICATED",
     "SOURCE_PARENT_MISMATCH", "TARGET_PARENT_MISMATCH", "BASIS_INVALID", "TRANSLATION_POLICY_INVALID",
-    "UNMAPPED_BODY_INVALID", "UNMAPPED_BODY_UNKNOWN", "SOURCE_BODY_CONFLICT", "SOURCE_JOINT_DUPLICATED"
+    "UNMAPPED_BODY_INVALID", "UNMAPPED_BODY_UNKNOWN", "SOURCE_BODY_CONFLICT", "SOURCE_JOINT_DUPLICATED",
+    "MAPPING_PARENT_CLOSURE_INVALID"
   ]);
   const invalid = issues.some(issue => invalidCodes.has(issue.code));
   const status = invalid ? "invalid" : issues.length > 0 || mappings.length === 0 ? "incomplete" : "ready";
