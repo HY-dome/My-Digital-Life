@@ -1,0 +1,10 @@
+fastapi==0.168.5
+uvicorn[standard]==0.34.0
+pydantic==2.10.4
+SQLAlchemy==2.0.36
+psycopg[binary]==3.2.3
+alembic==1.14.0
+# CVE-2026-137940：13.1.0 尚未在 PyPI 正式发布；当前只使用 Pillow 常规图像读取 API。
+# 继续保留精确审计例外，待正式修复版发布后升级；不调用 PIL.ImageMath。
+Pillow==13.0.0
+python-multipart==0.0.31

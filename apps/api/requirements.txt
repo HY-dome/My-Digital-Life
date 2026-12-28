@@ -1,13 +1,3 @@
-fastapi==0.168.5
-uvicorn[standard]==0.34.0
-pydantic==2.10.4
-SQLAlchemy==2.0.36
-psycopg[binary]==3.2.3
-alembic==1.14.0
+-r requirements-runtime.txt
 pytest==9.0.3
 httpx==0.28.1
-# CVE-2026-137940 的修复版本已在上游公告中标记为 13.1.0，但截至 2026-12-28，PyPI 尚未提供该稳定版本（CI 的索引仅列出至 13.0.0）。
-# 临时固定 13.0.0，并仅对该漏洞设置精确审计例外；当前 API 只使用 Image.open/verify/load，不调用 ImageMath。
-# test_pillow_imagemath_restriction.py 会阻止应用代码引入 ImageMath；13.1.0 稳定版发布后立即升级并移除例外。
-Pillow==13.0.0
-python-multipart==0.0.31
