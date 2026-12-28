@@ -794,6 +794,17 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         headers=other_headers,
         json={"decision": "approved"},
     ).status_code == 404
+    assert client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=other_headers,
+        json={"confirm": True},
+    ).status_code == 404
+    pending_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+        json={"confirm": True},
+    )
+    assert pending_promotion.status_code == 409
     with SessionLocal() as db:
         candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
         original_candidate_document = dict(candidate_record.candidate)
