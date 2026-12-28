@@ -176,10 +176,8 @@ describe("MhrNativeSurfaceController", () => {
     expect(scene.children).not.toContain(controller.mesh);
     await expect(controller.initialize()).rejects.toThrow(/disposed/);
   });
-});
 
-
-  it("captures and restores the exact native vertex buffer", async () => {
+it("captures and restores the exact native vertex buffer", async () => {
     await controller.initialize();
     const snapshot = controller.snapshotVertexPositions();
     expect(snapshot).toBeInstanceOf(Float32Array);
@@ -203,3 +201,4 @@ describe("MhrNativeSurfaceController", () => {
     expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
       .toEqual([5, 5, 5, 6, 6, 6, 7, 7, 7]);
   });
+});
