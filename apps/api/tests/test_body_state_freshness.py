@@ -1,0 +1,95 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.ai.body_state_freshness import (
+    DEFAULT_BODY_STATE_TTLS_SECONDS,
+    assess_body_state_freshness,
+    build_body_state_freshness_report,
+    normalize_utc_datetime,
+)
+
+
+def test_naive_datetime_is_normalized_as_utc():
+    value = datetime(2026, 12, 29, 12, 0, 0)
+    assert normalize_utc_datetime(value).tzinfo == timezone.utc
+
+
+def test_freshness_accepts_observation_inside_ttl():
+    now = datetime(2026, 12, 29, 12, 0, 10, tzinfo=timezone.utc)
+    report = assess_body_state_freshness(
+        now - timedelta(seconds=1), ttl_seconds=2, now=now, revision=7,
+    )
+    assert report["status"] == "fresh"
+    assert report["fresh"] is True
+    assert report["age_seconds"] == 1
+    assert report["revision"] == 7
+
+
+def test_future_timestamp_beyond_tolerance_is_rejected():
+    now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+    report = assess_body_state_freshness(
+        now + timedelta(seconds=6), ttl_seconds=10, now=now,
+    )
+    assert report["status"] == "stale"
+    assert report["reason"] == "future_timestamp_exceeds_tolerance"
+    assert report["fresh"] is False
+
+
+def test_small_future_skew_is_clamped_to_zero_age():
+    now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+    report = assess_body_state_freshness(
+        now + timedelta(seconds=2), ttl_seconds=10, now=now,
+    )
+    assert report["status"] == "fresh"
+    assert report["age_seconds"] == 0
+
+
+def test_expired_observation_is_stale():
+    now = datetime(2026, 12, 29, 12, 0, 10, tzinfo=timezone.utc)
+    report = assess_body_state_freshness(
+        now - timedelta(seconds=3), ttl_seconds=2, now=now,
+    )
+    assert report["reason"] == "observation_ttl_expired"
+    assert report["fresh"] is False
+
+
+@pytest.mark.parametrize("ttl", [0, -1, True, False, float("nan"), float("inf"), "2", 604801])
+def test_invalid_ttl_fails_closed(ttl):
+    report = assess_body_state_freshness(
+        datetime.now(timezone.utc), ttl_seconds=ttl,
+    )
+    assert report["status"] == "invalid_policy"
+    assert report["fresh"] is False
+
+
+@pytest.mark.parametrize("timestamp", [None, "not-a-date", 123, float("nan")])
+def test_missing_or_invalid_timestamp_is_unavailable(timestamp):
+    report = assess_body_state_freshness(timestamp, ttl_seconds=1)
+    assert report["status"] == "unavailable"
+    assert report["fresh"] is False
+
+
+def test_ttl_override_for_every_supported_state_is_reported():
+    now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
+    observations = {
+        name: {"observed_at": now, "source": "unit-test", "revision": 3}
+        for name in DEFAULT_BODY_STATE_TTLS_SECONDS
+    }
+    report = build_body_state_freshness_report(
+        observations, now=now, ttl_overrides={"skeleton_pose": 1.5},
+    )
+    assert report["schema"] == "digital-life.body-state-freshness.v1"
+    assert set(report["states"]) == set(DEFAULT_BODY_STATE_TTLS_SECONDS)
+    assert report["states"]["skeleton_pose"]["ttl_seconds"] == 1.5
+    assert report["all_observed_states_fresh"] is True
+
+
+def test_invalid_ttl_override_does_not_fall_back_to_default():
+    now = datetime.now(timezone.utc)
+    report = build_body_state_freshness_report(
+        {"balance": {"observed_at": now}},
+        ttl_overrides={"balance": float("nan")},
+    )
+    assert report["states"]["balance"]["status"] == "invalid_policy"
+    assert report["states"]["balance"]["fresh"] is False
