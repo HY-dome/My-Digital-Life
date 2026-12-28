@@ -72,7 +72,7 @@ def test_feedback_replay_is_idempotent_and_event_id_payload_is_immutable():
             )
 
 
-def test_goal_step_requires_active_goal_and_caps_each_progress_increment():
+def test_goal_progress_rejects_unverified_internal_feedback_calls():
     entity_id = create_life()
     goal_response = client.post(
         f"/api/v1/life/{entity_id}/goals",
@@ -87,37 +87,24 @@ def test_goal_step_requires_active_goal_and_caps_each_progress_increment():
     assert activate.status_code == 200
 
     with SessionLocal() as db:
-        with pytest.raises(ExperienceFeedbackError, match="at most 0.25"):
-            apply_simulated_experience(
-                db, entity_id=entity_id, external_event_id="too-much",
-                event_type="goal_step_completed", evidence=evidence("obs-too-much"),
-                goal_id=goal_id, progress_delta=0.5,
-            )
-        for index in range(4):
-            result = apply_simulated_experience(
-                db, entity_id=entity_id, external_event_id=f"goal-step-{index}",
-                event_type="goal_step_completed", evidence=evidence(f"obs-step-{index}"),
-                goal_id=goal_id, progress_delta=0.25,
-            )
-        replay = apply_simulated_experience(
-            db, entity_id=entity_id, external_event_id="goal-step-3",
-            event_type="goal_step_completed", evidence=evidence("obs-step-3"),
-            goal_id=goal_id, progress_delta=0.25,
-        )
-        assert replay["duplicate"] is True
-        with pytest.raises(ExperienceFeedbackError, match="different event"):
-            apply_simulated_experience(
-                db, entity_id=entity_id, external_event_id="goal-step-3",
-                event_type="goal_step_completed", evidence=evidence("obs-step-3"),
-                goal_id=goal_id, progress_delta=0.2,
-            )
+        for index, delta in enumerate((0.05, 0.25, 0.5)):
+            with pytest.raises(
+                ExperienceFeedbackError,
+                match="independently verified plan-execution result",
+            ):
+                apply_simulated_experience(
+                    db,
+                    entity_id=entity_id,
+                    external_event_id=f"unverified-goal-step-{index}",
+                    event_type="goal_step_completed",
+                    evidence=evidence(f"obs-unverified-{index}"),
+                    goal_id=goal_id,
+                    progress_delta=delta,
+                )
         goal = db.get(GoalRecord, goal_id)
-
-    assert result["goal_progress_before"] == pytest.approx(0.75)
-    assert result["goal_progress_after"] == pytest.approx(1.0)
-    assert goal.progress == pytest.approx(1.0)
-    assert goal.status == "completed"
-
+        assert goal.progress == pytest.approx(0.0)
+        assert goal.status == "active"
+        assert db.query(ExperienceFeedbackRecord).filter_by(entity_id=entity_id).count() == 0
 
 def test_feedback_rejects_missing_simulation_provenance_and_unknown_event():
     entity_id = create_life()
