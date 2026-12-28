@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from alembic import op
@@ -127,6 +128,14 @@ def upgrade() -> None:
                 .where(plan_table.c.plan_id == row["plan_id"])
                 .values(execution_result=result)
             )
+        created_at = row["created_at"]
+        if isinstance(created_at, str):
+            try:
+                created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            except ValueError:
+                created_at = None
+        if not isinstance(created_at, datetime):
+            created_at = datetime.now(timezone.utc)
         bind.execute(candidate_table.insert().values(
             candidate_id=candidate_id,
             entity_id=row["entity_id"],
@@ -139,7 +148,7 @@ def upgrade() -> None:
             candidate=candidate,
             status="pending_review",
             created_by=row["created_by"],
-            created_at=row["created_at"],
+            created_at=created_at,
         ))
 
 
