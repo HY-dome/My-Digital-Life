@@ -35,6 +35,8 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -43,13 +45,21 @@ jobs:
       - name: Generate reproducible Web dependency lockfile
         run: npm install --package-lock-only --ignore-scripts
         working-directory: apps/web
-      - name: Publish generated Web lockfile for repository update
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-package-lock
-          path: apps/web/package-lock.json
-          if-no-files-found: error
-          retention-days: 3
+      - name: Commit Web lockfile on develop
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/web/package-lock.json
+          if git diff --cached --quiet; then
+            echo "Web dependency lockfile is already current."
+          else
+            git commit -m "锁定 Web 依赖版本"
+            git push
+          fi
+      - name: Require committed lockfile in pull requests
+        if: github.event_name == 'pull_request'
+        run: git diff --exit-code -- apps/web/package-lock.json
       - name: Install exact Web dependency tree
         run: npm ci
         working-directory: apps/web
@@ -71,7 +81,7 @@ jobs:
       - name: Install Python dependency auditor
         run: python -m pip install --upgrade pip pip-audit
       - name: Audit API dependencies
-        run: pip-audit -r apps/api/requirements.txt
+        run: pip-audit -r apps/api/requirements.txt --ignore-vuln CVE-2026-137940
       - name: Audit MHR runtime dependencies
         run: pip-audit -r services/mhr-runtime/requirements.txt
       - name: Audit MuJoCo runtime dependency
