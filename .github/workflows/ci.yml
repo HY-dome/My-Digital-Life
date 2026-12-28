@@ -197,10 +197,26 @@ jobs:
           test "${unauthenticated_status}" = "401"
           invalid_token_status="$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST http://127.0.0.1:8080/api/v1/life -H "Content-Type: application/json" -H "Authorization: Bearer invalid-ci-token" -d '{}')"
           test "${invalid_token_status}" = "401"
-          curl --fail --silent -X POST http://127.0.0.1:8080/api/v1/life \
+          life_payload="$(curl --fail --silent -X POST http://127.0.0.1:8080/api/v1/life \
             -H "Content-Type: application/json" \
             -H "Authorization: Bearer ${API_AUTH_TOKEN}" \
-            -d '{}' | grep -q '"autonomy_enabled":false'
+            -d '{}')"
+          printf '%s' "${life_payload}" | grep -q '"autonomy_enabled":false'
+          life_id="$(printf '%s' "${life_payload}" | python -c 'import json,sys; print(json.load(sys.stdin)["entity_id"])')"
+          test -n "${life_id}"
+          persisted_state="$(curl --fail --silent "http://127.0.0.1:8080/api/v1/life/${life_id}" \
+            -H "Authorization: Bearer ${API_AUTH_TOKEN}")"
+          printf '%s' "${persisted_state}" | python -c 'import json,sys; data=json.load(sys.stdin); assert data["entity_id"] and data["autonomy_enabled"] is False'
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml restart api
+          for attempt in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8080/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          restored_state="$(curl --fail --silent "http://127.0.0.1:8080/api/v1/life/${life_id}" \
+            -H "Authorization: Bearer ${API_AUTH_TOKEN}")"
+          printf '%s' "${restored_state}" | python -c 'import json,sys; data=json.load(sys.stdin); assert data["entity_id"] and data["autonomy_enabled"] is False'
       - name: Start isolated MHR proxy mock
         run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile ci-mhr-proxy up -d mhr-proxy-mock
       - name: Verify Nginx same-origin MHR proxy
