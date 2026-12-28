@@ -2177,7 +2177,8 @@ def promote_body_action_experience_candidate_to_memory(entity_id: str, candidate
                 "memory": MemoryState.model_validate(existing_memory).model_dump(mode="json"),
                 "memory_promotion": "already_promoted",
                 "created": False,
-                "side_effects_performed": False,
+                "persistent_memory_created": False,
+                "external_actuators_connected": False,
             }
 
         candidate = record.candidate if isinstance(record.candidate, dict) else {}
@@ -2282,7 +2283,8 @@ def promote_body_action_experience_candidate_to_memory(entity_id: str, candidate
             "memory": MemoryState.model_validate(memory).model_dump(mode="json"),
             "memory_promotion": "created",
             "created": True,
-            "side_effects_performed": False,
+            "persistent_memory_created": True,
+            "external_actuators_connected": False,
         }
 
 
