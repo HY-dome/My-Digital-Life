@@ -313,6 +313,8 @@ def main() -> int:
     local_rig = validate_and_localize(skeleton)
     hierarchy = validate_metadata_hierarchy(metadata, skeleton)
     health = request_json(base + "/health")
+    if health.get("status") != "ready":
+        raise RuntimeError(f"MHR Runtime 未处于 ready 状态：{health.get('status')}")
     timestamp = datetime.now(timezone.utc).isoformat()
 
     hashes = {
@@ -326,6 +328,7 @@ def main() -> int:
         "base_url": base,
         "health": health,
         "joint_count": len(local_rig["joints"]),
+        "roundtrip_validation": local_rig["roundtrip_validation"],
         "root_joints": [j["name"] for j in local_rig["joints"] if j["parentIndex"] == -1],
         "files_sha256": hashes,
         "notes": [
