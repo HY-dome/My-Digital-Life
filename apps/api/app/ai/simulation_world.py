@@ -360,7 +360,11 @@ def step_simulation(
                 raise SimulationWorldError("Simulation position exceeded the world coordinate bound")
             after[axis] = round(coordinate, 6)
         obj.position = after
-        updates.append({"object_id": obj.object_id, "before": before, "after": after})
+        obj.revision += 1
+        updates.append({
+            "object_id": obj.object_id, "before": before, "after": after,
+            "revision": obj.revision,
+        })
     collisions = []
     timestamp = datetime.now(timezone.utc)
     for index, first in enumerate(objects):
