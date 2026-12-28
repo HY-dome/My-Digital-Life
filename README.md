@@ -188,3 +188,10 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MuJoCo 轨迹格式适配
 
 新增 `mujoco-trajectory-rig-adapter.ts`，可将 MuJoCo 导出器的 body-local pose 帧转换成项目 `RigSkeleton`，显式完成 WXYZ→XYZW 四元数顺序转换，并验证父子层级、时间戳递增和跨帧拓扑一致。它只建立源数据的 Rig 表示，不代表已完成 MuJoCo→MHR 解剖映射或坐标基校准。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。
+
+
+## MuJoCo → MHR body-pose 重定向执行器（算法层）
+
+新增 `mujoco-mhr-body-pose-retargeter.ts`，对通过完整审核的显式 body-pose 映射执行局部姿态增量重定向。每条映射使用独立 source-to-target basis；旋转增量经四元数基变换后应用于 MHR 静息姿态，平移仅在明确允许时应用。未映射目标关节保持静息姿态，源/目标父子关系不闭合时拒绝执行。
+
+当前仅通过合成骨架测试，尚无真实 MS-Human-700→MHR 解剖映射，也未接入浏览器 MHR runtime。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。
