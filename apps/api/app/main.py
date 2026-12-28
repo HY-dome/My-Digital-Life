@@ -37,6 +37,16 @@ if engine.dialect.name == "sqlite":
 app = FastAPI(title="My Digital Life API", version="0.2.0")
 
 
+_DEFAULT_API_AUTH_TOKEN_PLACEHOLDER = "replace-with-a-random-secret-at-least-32-characters-long"
+
+
+def _configured_api_auth_token() -> str | None:
+    token = os.getenv("API_AUTH_TOKEN", "")
+    if len(token) < 32 or secrets.compare_digest(token, _DEFAULT_API_AUTH_TOKEN_PLACEHOLDER):
+        return None
+    return token
+
+
 @app.middleware("http")
 async def require_api_bearer_token(request: Request, call_next):
     # Health checks stay public; every life/data API route fails closed when
@@ -82,8 +92,8 @@ async def require_api_bearer_token(request: Request, call_next):
     if request.url.path in {"/api/v1/auth/register", "/api/v1/auth/login"}:
         return await call_next(request)
 
-    configured_token = os.getenv("API_AUTH_TOKEN", "")
-    if len(configured_token) < 32:
+    configured_token = _configured_api_auth_token()
+    if configured_token is None:
         return JSONResponse(
             status_code=503,
             content={"detail": "API authentication is not configured"},
@@ -93,7 +103,7 @@ async def require_api_bearer_token(request: Request, call_next):
     scheme, separator, supplied_token = authorization.partition(" ")
     if not separator or scheme.lower() != "bearer":
         return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
-    is_admin = len(configured_token) >= 32 and secrets.compare_digest(supplied_token, configured_token)
+    is_admin = secrets.compare_digest(supplied_token, configured_token)
     user_id = None if is_admin else verify_access_token(supplied_token)
     if not is_admin and user_id is None:
         return JSONResponse(status_code=401, content={"detail": "A valid bearer token is required"}, headers={"WWW-Authenticate": "Bearer"})
@@ -528,8 +538,10 @@ def _snapshot(state: LifeRecord) -> LifeState:
 
 @app.post("/api/v1/auth/register", response_model=AuthUserState)
 def register_account(payload: RegisterRequest):
-    bootstrap = os.getenv("API_AUTH_TOKEN", "")
-    if len(bootstrap) < 32 or not secrets.compare_digest(payload.bootstrap_token, bootstrap):
+    bootstrap = _configured_api_auth_token()
+    if bootstrap is None:
+        raise HTTPException(status_code=503, detail="API authentication is not configured")
+    if not secrets.compare_digest(payload.bootstrap_token, bootstrap):
         raise HTTPException(status_code=403, detail="Invalid account registration bootstrap credential")
     with SessionLocal() as db:
         if db.scalar(select(UserRecord).where(UserRecord.username == payload.username)):
@@ -543,7 +555,7 @@ def register_account(payload: RegisterRequest):
 
 @app.post("/api/v1/auth/login", response_model=AuthTokenResponse)
 def login_account(payload: LoginRequest):
-    if len(os.getenv("API_AUTH_TOKEN", "")) < 32:
+    if _configured_api_auth_token() is None:
         raise HTTPException(status_code=503, detail="API authentication is not configured")
     with SessionLocal() as db:
         try:

@@ -40,3 +40,27 @@ def test_api_accepts_valid_bearer_token(monkeypatch):
         )
     assert response.status_code == 200
     assert response.json()["autonomy_enabled"] is False
+
+
+
+def test_example_placeholder_secret_fails_closed_for_api_and_account_auth(monkeypatch):
+    placeholder = "replace-with-a-random-secret-at-least-32-characters-long"
+    monkeypatch.setenv("API_AUTH_TOKEN", placeholder)
+    with TestClient(app) as client:
+        protected = client.post("/api/v1/life")
+        registration = client.post(
+            "/api/v1/auth/register",
+            json={
+                "bootstrap_token": placeholder,
+                "username": "placeholder-secret-user",
+                "password": "long-enough-test-password",
+            },
+        )
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"username": "placeholder-secret-user", "password": "long-enough-test-password"},
+        )
+    assert protected.status_code == 503
+    assert registration.status_code == 503
+    assert login.status_code == 503
+    assert protected.json()["detail"] == "API authentication is not configured"
