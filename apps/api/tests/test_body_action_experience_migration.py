@@ -59,17 +59,5 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
         world_check_names = {item["name"] for item in world_checks}
         assert "ck_world_object_revision_positive" in world_check_names
         assert "ck_world_object_observation_confidence" in world_check_names
-        observation_columns = {
-            column["name"] for column in inspector.get_columns("world_observations")
-        }
-        assert {
-            "external_observation_id", "request_sha256", "world_update_result",
-        }.issubset(observation_columns)
-        observation_uniques = inspector.get_unique_constraints("world_observations")
-        assert any(
-            item["name"] == "uq_world_observation_external_id"
-            and item["column_names"] == ["simulation_id", "external_observation_id"]
-            for item in observation_uniques
-        )
     finally:
         engine.dispose()

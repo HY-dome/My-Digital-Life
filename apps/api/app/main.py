@@ -410,7 +410,6 @@ class SimulationObservationCreateRequest(BaseModel):
     observation_type: Literal["visual", "proximity", "collision", "state_change", "interaction", "system"]
     payload: dict = Field(default_factory=dict)
     subject_object_id: str | None = Field(default=None, min_length=1, max_length=36)
-    external_observation_id: str | None = Field(default=None, min_length=1, max_length=128)
     observed_at: datetime | None = None
 
     @field_validator("payload")
@@ -1551,14 +1550,9 @@ def create_simulation_observation(
                 payload=payload.payload,
                 subject_object_id=payload.subject_object_id,
                 observed_at=payload.observed_at,
-                external_observation_id=payload.external_observation_id,
             )
         except SimulationWorldError as exc:
-            status_code = 409 if (
-                "running simulation" in str(exc)
-                or "transition" in str(exc)
-                or "already used with different observation content" in str(exc)
-            ) else 422
+            status_code = 409 if "running simulation" in str(exc) or "transition" in str(exc) else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
 
 
