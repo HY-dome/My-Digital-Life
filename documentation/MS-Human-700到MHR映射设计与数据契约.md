@@ -181,3 +181,35 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 - `sourceParentToTargetParentBasis`：源 body 父级局部坐标到目标 joint 父级局部坐标的坐标基，用于局部位置差的旋转变换。
 
 这两个坐标基对应不同的坐标系，不能未经证明复用一个四元数。审核器分别检查二者有限且归一化；重定向执行器分别用于旋转与平移。平移仍须显式允许并使用审核过的比例系数。
+
+
+## 2026-12-28 契约勘误与人工映射模板生成器
+
+### 契约勘误（以当前 TypeScript 类型为准）
+
+前文“建议的 body-pose 映射记录”表格属于早期设计草案，其中的 `sourceJointNames`、`sourceRestLocalPose`、`targetRestLocalPose`、单一 `sourceToTargetBasis` 等字段不是当前 `MhrBodyPoseMapping` 的实际字段。当前实际实现字段为：
+
+- `sourceBodyName` / `sourceParentBodyName`
+- `targetMhrJointName` / `targetParentMhrJointName`
+- `sourceParentToTargetParentBasis`：源父级局部坐标 → 目标父级局部坐标，用于局部平移差。
+- `sourceJointToTargetJointBasis`：源 body 自身局部旋转增量 → 目标 MHR joint 自身局部旋转增量，用于旋转增量。
+- `translationScale` / `allowTranslation`
+- `evidence` / `validationStatus` / `validationNotes`。
+
+源 body 所关联的关节坐标列表及源参考局部姿态属于源 body 清单数据，不是每条映射重复存储的字段。当前重定向执行器的实际旋转计算以源参考/当前 Rig 的局部四元数差为输入；平移则按单独的父级坐标基处理。未来仍需用真实模型与 MHR 资产验证这些局部坐标系假设。
+
+### 新增人工映射模板生成器
+
+新增：
+- `apps/web/src/mhr-body-pose-mapping-template.ts`
+- `apps/web/src/mhr-body-pose-mapping-template.test.ts`
+
+`createMhrBodyPoseMappingTemplate(...)` 接收固定版本源模型身份、完整源 body 清单和真实 MHR 127 关节静息 Rig，生成包含：
+- 源模型名称、版本、主文件、上游提交及可选 SHA-256；
+- 源 body 名称、父级、关联 joint 名称、源参考局部位置/旋转；
+- 127 个 MHR 目标关节的名称、索引、父级；
+- 空的 `mappings` 列表；
+- 每个源 body 的待人工审核状态与未映射原因；
+- 禁止自动猜测和审核门槛。
+
+该生成器故意不生成任何 source-body → MHR-joint 对应关系。合成测试只验证模板结构和拒绝条件；实际模板必须使用真实导出的 MS-Human-700 body layout 与本机 MHR runtime 导出的 neutral rig 才能成为可用审核材料。

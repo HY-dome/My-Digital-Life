@@ -200,3 +200,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MuJoCo → MHR 时间戳轨迹桥接
 
 新增 `mujoco-mhr-trajectory-adapter.ts`：在 body-pose 审核通过后，将 MuJoCo 导出轨迹逐帧重定向成 MHR 原生 127 关节 `TimestampedRigFrame[]`，可作为现有 MHR 连续回放控制器的输入。映射现在分别声明源关节局部旋转基和源父级局部平移基，避免把不同坐标系误当成同一基。该桥接及其合成测试尚不代表真实解剖映射已建立或真实动作质量已验证。
+
+
+## MHR 映射人工审核模板生成器
+
+新增 `mhr-body-pose-mapping-template.ts`，可把固定版本源模型的 body 清单和真实 MHR 127 关节静息 Rig 组织成审核工作表，记录源模型版本、body 父级、关联 DOF、参考局部姿态及全部 MHR 目标关节。生成结果保持 `mappings: []`，不会根据名称、索引或位置猜测解剖对应；每个源 body 均明确标记待人工审核。合成测试通过不代表真实映射已建立。
