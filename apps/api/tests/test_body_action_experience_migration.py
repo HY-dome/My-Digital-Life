@@ -38,5 +38,13 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
             "promoted_memory_id",
             "created_at",
         }.issubset(columns)
+        foreign_keys = inspector.get_foreign_keys("body_action_experience_candidates")
+        assert any(
+            key["name"] == "fk_body_action_experience_candidate_promoted_memory"
+            and key["referred_table"] == "memory_records"
+            and key["constrained_columns"] == ["promoted_memory_id"]
+            and key["referred_columns"] == ["memory_id"]
+            for key in foreign_keys
+        )
     finally:
         engine.dispose()
