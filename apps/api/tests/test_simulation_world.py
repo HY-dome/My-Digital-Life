@@ -155,6 +155,7 @@ def test_fixed_step_moves_objects_and_records_collision_observation():
     assert result["simulation_time_seconds"] == pytest.approx(0.5)
     assert result["object_updates"][0]["object_id"] == moving["object_id"]
     assert result["object_updates"][0]["after"]["x"] == pytest.approx(0.5)
+    assert result["object_updates"][0]["revision"] == 2
     assert len(result["collisions"]) == 1
     assert {result["collisions"][0]["object_a"], result["collisions"][0]["object_b"]} == {
         moving["object_id"], fixed["object_id"],
