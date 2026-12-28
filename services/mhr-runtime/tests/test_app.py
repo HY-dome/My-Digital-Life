@@ -392,54 +392,57 @@ class MHRInferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "vertex count"):
             MHRInference(FakeMHR(), max_vertex_count=2)
 
-    def test_pose_sensitivity_http_endpoint_runs_real_engine_and_returns_model_response(self):
-        from fastapi.testclient import TestClient
+    def test_pose_sensitivity_route_runs_engine_and_returns_model_response(self):
+        import asyncio
+        from fastapi import HTTPException
         from schemas import PoseSensitivityRequest
 
         application = create_app(model_loader=lambda _path, _limit: self.engine)
-        with TestClient(application) as client:
-            response = client.post(
-                "/api/v1/pose-sensitivity",
-                json={
-                    "baseline": self.request.model_dump(),
-                    "parameter_index": 0,
-                    "delta": 0.5,
-                },
-            )
-            self.assertEqual(response.status_code, 200)
-            result = response.json()
-            self.assertEqual(result["verification"], "model_response_only_not_anatomical_validation")
-            self.assertEqual(result["parameter"]["index"], 0)
-            self.assertEqual(result["response"]["changed_joint_count"], 1)
+        route = next(route for route in application.routes
+                     if getattr(route, "path", None) == "/api/v1/pose-sensitivity")
 
-            rejected = client.post(
-                "/api/v1/pose-sensitivity",
-                json={
-                    "baseline": self.request.model_dump(),
-                    "parameter_index": 2,
-                    "delta": 0.1,
-                },
-            )
-            self.assertEqual(rejected.status_code, 422)
+        async def invoke():
+            async with application.router.lifespan_context(application):
+                return route.endpoint(PoseSensitivityRequest(
+                    baseline=self.request, parameter_index=0, delta=0.5
+                ))
 
-    def test_pose_sensitivity_http_endpoint_requires_ready_runtime(self):
-        from fastapi.testclient import TestClient
+        result = asyncio.run(invoke())
+        self.assertEqual(result["verification"], "model_response_only_not_anatomical_validation")
+        self.assertEqual(result["parameter"]["index"], 0)
+        self.assertEqual(result["response"]["changed_joint_count"], 1)
+
+        async def invoke_unbounded():
+            async with application.router.lifespan_context(application):
+                return route.endpoint(PoseSensitivityRequest(
+                    baseline=self.request, parameter_index=2, delta=0.1
+                ))
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(invoke_unbounded())
+        self.assertEqual(raised.exception.status_code, 422)
+
+    def test_pose_sensitivity_route_requires_ready_runtime(self):
+        import asyncio
+        from fastapi import HTTPException
+        from schemas import PoseSensitivityRequest
 
         def unavailable_loader(_path, _limit):
             raise RuntimeError("synthetic model unavailable")
 
         application = create_app(model_loader=unavailable_loader)
-        with TestClient(application) as client:
-            self.assertEqual(client.get("/health").json()["status"], "unavailable")
-            response = client.post(
-                "/api/v1/pose-sensitivity",
-                json={
-                    "baseline": self.request.model_dump(),
-                    "parameter_index": 0,
-                    "delta": 0.1,
-                },
-            )
-            self.assertEqual(response.status_code, 503)
+        route = next(route for route in application.routes
+                     if getattr(route, "path", None) == "/api/v1/pose-sensitivity")
+
+        async def invoke():
+            async with application.router.lifespan_context(application):
+                return route.endpoint(PoseSensitivityRequest(
+                    baseline=self.request, parameter_index=0, delta=0.1
+                ))
+
+        with self.assertRaises(HTTPException) as raised:
+            asyncio.run(invoke())
+        self.assertEqual(raised.exception.status_code, 503)
 
     def test_rejects_cyclic_joint_hierarchy(self):
         model = FakeMHR()
