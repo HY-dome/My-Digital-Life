@@ -54,7 +54,9 @@ class MappingReviewBundleTests(unittest.TestCase):
         self.assertEqual(result["source_reference_pose"]["initialization_method"], "first_keyframe")
 
     def test_rejects_mhr_file_hash_mismatch(self):
-        self.rig_path.write_text('{"joints": []}', encoding="utf-8")
+        tampered = json.loads(self.rig_path.read_text(encoding="utf-8"))
+        tampered["joints"][0]["name"] = "tampered_joint_name"
+        write_json(self.rig_path, tampered)
         with self.assertRaisesRegex(MappingBundleError, "SHA-256"):
             build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
 
