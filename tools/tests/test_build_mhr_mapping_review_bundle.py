@@ -1,0 +1,81 @@
+import hashlib
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.build_mhr_mapping_review_bundle import MappingBundleError, build_bundle
+
+
+def write_json(path: Path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+class MappingReviewBundleTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        bodies = [
+            {"index": 0, "name": "world", "parent_index": -1, "parent_name": None, "joint_names": []},
+            {"index": 1, "name": "pelvis", "parent_index": 0, "parent_name": "world", "joint_names": ["pelvis_tx", "pelvis_ty"]},
+            {"index": 2, "name": "femur_r", "parent_index": 1, "parent_name": "pelvis", "joint_names": ["hip_flexion_r"]},
+        ]
+        poses = [
+            {"body_index": 0, "name": "world", "parent_index": -1, "parent_name": None, "position_m": [0, 0, 0], "orientation_wxyz": [1, 0, 0, 0]},
+            {"body_index": 1, "name": "pelvis", "parent_index": 0, "parent_name": "world", "position_m": [0, 0, 1], "orientation_wxyz": [1, 0, 0, 0]},
+            {"body_index": 2, "name": "femur_r", "parent_index": 1, "parent_name": "pelvis", "position_m": [0, -0.1, 0], "orientation_wxyz": [1, 0, 0, 0]},
+        ]
+        self.trajectory_path = write_json(self.root / "trajectory.json", {
+            "schema_version": 1, "source_engine": "MuJoCo", "engine_version": "3.16.0",
+            "source_model": "MS-Human-700.xml", "initialization": {"method": "first_keyframe", "keyframe_index": 0},
+            "frame_count": 1, "body_layout": bodies,
+            "frames": [{"frame_index": 0, "time_seconds": 0.0, "body_local_poses": poses}],
+        })
+        rig_joints = [{"name": "root" if i == 0 else f"joint_{i}", "parentIndex": -1 if i == 0 else 0,
+                       "position": [0, 0, 0], "quaternion": [0, 0, 0, 1], "scale": [1, 1, 1]} for i in range(127)]
+        self.rig_path = write_json(self.root / "mhr-rest-rig.json", {"joints": rig_joints})
+        self.report_path = write_json(self.root / "export-report.json", {
+            "files_sha256": {"mhr-rest-rig.json": hashlib.sha256(self.rig_path.read_bytes()).hexdigest()},
+            "exported_at_utc": "2026-12-28T00:00:00+00:00", "joint_count": 127,
+        })
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_builds_full_unmapped_review_bundle_with_provenance(self):
+        result = build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+        self.assertEqual(result["source_body_count"], 3)
+        self.assertEqual(result["target_rig"]["joint_count"], 127)
+        self.assertEqual(len(result["target_rig"]["joints"]), 127)
+        self.assertEqual(result["mappings"], [])
+        self.assertEqual(result["source_body_inventory"][1]["jointNames"], ["pelvis_tx", "pelvis_ty"])
+        self.assertEqual(result["source_body_inventory"][1]["restLocalQuaternion"], [0, 0, 0, 1])
+        self.assertEqual(result["source_reference_pose"]["initialization_method"], "first_keyframe")
+
+    def test_rejects_mhr_file_hash_mismatch(self):
+        self.rig_path.write_text('{"joints": []}', encoding="utf-8")
+        with self.assertRaisesRegex(MappingBundleError, "SHA-256"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+
+    def test_rejects_source_topology_mismatch(self):
+        payload = json.loads(self.trajectory_path.read_text(encoding="utf-8"))
+        payload["frames"][0]["body_local_poses"][2]["parent_name"] = "world"
+        write_json(self.trajectory_path, payload)
+        with self.assertRaisesRegex(MappingBundleError, "拓扑"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+
+    def test_rejects_non_normalized_source_quaternion(self):
+        payload = json.loads(self.trajectory_path.read_text(encoding="utf-8"))
+        payload["frames"][0]["body_local_poses"][1]["orientation_wxyz"] = [2, 0, 0, 0]
+        write_json(self.trajectory_path, payload)
+        with self.assertRaisesRegex(MappingBundleError, "归一化"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+
+    def test_rejects_invalid_source_commit(self):
+        with self.assertRaisesRegex(MappingBundleError, "40 位"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path, "bad")
+
+
+if __name__ == "__main__":
+    unittest.main()
