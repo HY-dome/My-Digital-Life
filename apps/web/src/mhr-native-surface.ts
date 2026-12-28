@@ -62,6 +62,9 @@ export class MhrNativeSurfaceController {
 
   /** Apply a candidate response only after its topology has been checked. */
   applyDeformedVertices(response: MhrDeformResponse): void {
+    if (this.currentState !== "ready") {
+      throw new Error("MHR surface is not ready to apply a candidate mesh");
+    }
     this.assertResponseMatchesTopology(response);
     updateMhrVertexPositionsFromResponse(this.mesh.geometry, response);
   }
