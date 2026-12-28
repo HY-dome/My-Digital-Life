@@ -35,8 +35,8 @@ def test_api_runtime_image_excludes_test_only_dependencies() -> None:
     development = (ROOT / "apps/api/requirements.txt").read_text(encoding="utf-8")
     dockerfile = (ROOT / "apps/api/Dockerfile").read_text(encoding="utf-8")
     runtime_lines = {line.strip().lower() for line in runtime.splitlines() if line.strip() and not line.lstrip().startswith("#")}
-    assert not any(line.startswith(("pytest", "httpx")) for line in runtime_lines)
+    assert not any(line.startswith("pytest") for line in runtime_lines)
     assert "-r requirements-runtime.txt" in development
     assert "pytest==9.0.3" in development
-    assert "httpx==0.28.1" in development
+    assert "httpx==0.28.1" in runtime
     assert "pip install --no-cache-dir -r requirements-runtime.txt" in dockerfile

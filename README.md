@@ -313,4 +313,4 @@ CI 容器作业使用仅限临时测试的环境变量提供数据库密码和�
 
 ## API 运行时依赖与测试依赖分离（2026-12-28）
 
-API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依赖；pytest 和 httpx 等测试工具仅保留在开发/CI 依赖入口 `apps/api/requirements.txt`。这样不会把测试框架和测试客户端打入默认 API 镜像。CI 继续对完整开发依赖清单执行漏洞审计，并通过容器构建验证运行时清单可安装。
+API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依赖；pytest 等测试工具仅保留在开发/CI 依赖入口 `apps/api/requirements.txt`；httpx 是 AI 模型提供方适配器的运行时依赖，必须保留在运行镜像中。这样不会把测试框架和测试客户端打入默认 API 镜像。CI 继续对完整开发依赖清单执行漏洞审计，并通过容器构建验证运行时清单可安装。

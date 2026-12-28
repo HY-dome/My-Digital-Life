@@ -8,3 +8,4 @@ alembic==1.14.0
 # 继续保留精确审计例外，待正式修复版发布后升级；不调用 PIL.ImageMath。
 Pillow==13.0.0
 python-multipart==0.0.31
+httpx==0.28.1
