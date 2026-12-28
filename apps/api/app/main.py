@@ -536,6 +536,11 @@ class BodyActionExperienceReview(BaseModel):
     decision: Literal["approved", "rejected"]
     note: str = Field(default="", max_length=2000)
 
+class BodyActionExperiencePromote(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm: Literal[True]
+
 
 class MuscleProfileCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -2079,6 +2084,8 @@ def list_body_action_experience_candidates(
             "reviewed_by": item.reviewed_by,
             "review_note": item.review_note,
             "reviewed_at": item.reviewed_at,
+            "promoted_memory_id": item.promoted_memory_id,
+            "promoted_at": item.promoted_at,
             "promoted_to_confirmed_experience": False,
             "created_at": item.created_at,
         } for item in records]
@@ -2136,6 +2143,124 @@ def review_body_action_experience_candidate(
             "reviewed_at": record.reviewed_at,
             "promoted_to_confirmed_experience": False,
             "memory_promotion": "not_performed",
+        }
+
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote")
+def promote_body_action_experience_candidate_to_memory(
+    entity_id: str, candidate_id: str, payload: BodyActionExperiencePromote,
+):
+    """经所有者再次明确确认后，将失败事实写入情景长期记忆；不生成已验证的操作策略。"""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may promote experience candidates")
+        record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action experience candidate not found")
+        if record.status != "approved":
+            raise HTTPException(status_code=409, detail="Only an owner-approved experience candidate can be promoted")
+
+        if record.promoted_memory_id is not None:
+            existing_memory = db.get(MemoryRecord, record.promoted_memory_id)
+            if existing_memory is not None:
+                return {
+                    "candidate_id": record.candidate_id,
+                    "memory_id": existing_memory.memory_id,
+                    "status": "already_promoted",
+                    "memory_type": existing_memory.memory_type,
+                    "memory_tier": existing_memory.memory_tier,
+                    "confirmed_solution": False,
+                    "action_eligibility": "recall_only_no_execution",
+                }
+            record.promoted_memory_id = None
+            record.promoted_at = None
+
+        candidate_document = record.candidate if isinstance(record.candidate, dict) else {}
+        candidate_unsigned = {
+            key: value for key, value in candidate_document.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        try:
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            candidate_hash = None
+        if (
+            candidate_hash != record.candidate_sha256
+            or candidate_document.get("candidate_hash") != record.candidate_sha256
+            or candidate_document.get("candidate_id") != record.candidate_id
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate integrity check failed")
+
+        failed_step = candidate_document.get("failed_step")
+        completed_steps = candidate_document.get("completed_steps")
+        if (
+            isinstance(failed_step, bool) or not isinstance(failed_step, int) or failed_step < 1
+            or not isinstance(completed_steps, list)
+            or any(isinstance(item, bool) or not isinstance(item, int) or item < 1 for item in completed_steps)
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate facts are malformed")
+        completed_text = "、".join(str(item) for item in completed_steps) if completed_steps else "无"
+        content = (
+            f"身体动作失败事件：计划在第 {failed_step} 步中止；此前完成步骤：{completed_text}。"
+            "该记忆仅记录历史失败事实，不代表已验证的解决策略，也不是执行指令。"
+        )
+        memory_id = str(uuid4())
+        memory = MemoryRecord(
+            memory_id=memory_id,
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="long_term",
+            content=content,
+            importance=0.35,
+            confidence=0.25,
+            source="body_action_failure_candidate",
+            occurred_at=record.created_at,
+            context={
+                "schema": "digital-life.memory-context.body-action-failure.v1",
+                "source_type": "body_action_failure",
+                "candidate_id": record.candidate_id,
+                "candidate_sha256": record.candidate_sha256,
+                "parent_plan_hash": record.parent_plan_hash,
+                "failure_checkpoint_hash": record.failure_checkpoint_hash,
+                "failure_reason": str(candidate_document.get("failure_reason", ""))[:2000],
+                "failed_step": failed_step,
+                "completed_steps": completed_steps,
+                "world_revision": candidate_document.get("world_revision"),
+                "pose_revision": candidate_document.get("pose_revision"),
+                "owner_reviewed": True,
+                "learning_status": "unverified_failure_episode",
+                "confirmed_solution": False,
+                "action_eligibility": "recall_only_no_execution",
+            },
+            is_archived=False,
+            recall_count=0,
+            created_at=utc_now(),
+        )
+        db.add(memory)
+        record.promoted_memory_id = memory_id
+        record.promoted_at = utc_now()
+        db.commit()
+        return {
+            "candidate_id": record.candidate_id,
+            "memory_id": memory.memory_id,
+            "status": "promoted",
+            "memory_type": memory.memory_type,
+            "memory_tier": memory.memory_tier,
+            "confidence": memory.confidence,
+            "confirmed_solution": False,
+            "action_eligibility": "recall_only_no_execution",
+            "embedding_indexed": False,
         }
 
 
