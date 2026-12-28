@@ -867,3 +867,37 @@ class BodyActionPlanRecord(Base):
     safety_review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     execution_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class BodyActionExperienceCandidateRecord(Base):
+    """Owner-reviewable failure-derived learning candidate; never auto-promoted to memory."""
+
+    __tablename__ = "body_action_experience_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending_review', 'approved', 'rejected', 'archived')",
+            name="ck_body_action_experience_candidate_status",
+        ),
+        CheckConstraint("failed_step >= 1", name="ck_body_action_experience_candidate_failed_step"),
+        UniqueConstraint("entity_id", "candidate_sha256", name="uq_body_action_experience_candidate_hash"),
+        UniqueConstraint("plan_id", name="uq_body_action_experience_candidate_plan"),
+        Index("ix_body_action_experience_candidates_entity_status", "entity_id", "status"),
+        Index("ix_body_action_experience_candidates_created", "entity_id", "created_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("body_action_plans.plan_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    parent_plan_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    failure_checkpoint_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_step: Mapped[int] = mapped_column(Integer, nullable=False)
+    candidate: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending_review")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
