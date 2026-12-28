@@ -66,7 +66,7 @@ def assess_body_state_freshness(
             "revision": revision,
         }
     try:
-        future_skew = future_skew
+        future_skew = float(max_future_skew_seconds)
     except (OverflowError, TypeError, ValueError):
         future_skew = float("nan")
     if (
