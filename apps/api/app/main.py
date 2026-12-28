@@ -2560,7 +2560,7 @@ def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: 
 
     previous.setdefault("schema", "digital-life.body-action-result.v1")
     previous.setdefault("steps_completed", len(completed_steps))
-    previous.setdefault("steps_total", total_steps)
+    previous.setdefault("steps_total", original_total_steps)
     previous.setdefault("step_results", step_results)
     previous["final_pose_revision"] = pose_revision
     previous["failure"] = str(error)[:2000]
