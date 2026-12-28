@@ -61,6 +61,7 @@ def test_invalid_ttl_fails_closed(ttl):
     )
     assert report["status"] == "invalid_policy"
     assert report["fresh"] is False
+    assert report["ttl_seconds"] is None
 
 
 @pytest.mark.parametrize("timestamp", [None, "not-a-date", 123, float("nan")])
