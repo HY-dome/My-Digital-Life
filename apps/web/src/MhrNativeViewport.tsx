@@ -270,7 +270,7 @@ export default function MhrNativeViewport({
           signal: controller.signal,
           baselineVertices: meshBaseline,
           requireMeshDeformationEvidence: requireMeshEvidenceRef.current,
-          isStale: () => controller.signal.aborted || simulationPoseAbortRef.current !== controller,
+          isStale: () => controller.signal.aborted || simulationPoseAbortRef.current !== controller || surface.state !== "ready",
           meshTransaction: {
             captureSnapshot: () => {
               if (!meshBaseline) throw new Error("缺少可恢复的 MHR 网格位置快照，已阻止变形");
