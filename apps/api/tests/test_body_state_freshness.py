@@ -36,15 +36,13 @@ def test_future_timestamp_beyond_tolerance_is_rejected():
     assert report["fresh"] is False
 
 
-def test_small_future_skew_is_fresh_but_preserves_negative_age():
+def test_small_future_skew_is_clamped_to_zero_age():
     now = datetime(2026, 12, 29, 12, 0, 0, tzinfo=timezone.utc)
     report = assess_body_state_freshness(
         now + timedelta(seconds=2), ttl_seconds=10, now=now,
     )
     assert report["status"] == "fresh"
-    assert report["reason"] == "within_future_clock_skew_tolerance"
-    assert report["age_seconds"] == -2
-    assert report["future_skew_seconds"] == 2
+    assert report["age_seconds"] == 0
 
 
 def test_expired_observation_is_stale():

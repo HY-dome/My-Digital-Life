@@ -75,19 +75,18 @@ def evaluate_body_action_safety(
     if simulation_status != "running":
         reasons.append("simulation_not_running")
 
-    if body_state_freshness is not None:
-        if (
-            not isinstance(body_state_freshness, dict)
-            or body_state_freshness.get("schema") != "digital-life.body-state-freshness.v1"
-            or not isinstance(body_state_freshness.get("states"), dict)
-        ):
-            reasons.append("invalid_body_state_freshness_report")
-        else:
-            freshness_states = body_state_freshness["states"]
-            for required_state in ("balance", "skeleton_pose"):
-                state_report = freshness_states.get(required_state)
-                if not isinstance(state_report, dict) or state_report.get("fresh") is not True:
-                    reasons.append(f"{required_state}_observation_not_fresh")
+    if (
+        not isinstance(body_state_freshness, dict)
+        or body_state_freshness.get("schema") != "digital-life.body-state-freshness.v1"
+        or not isinstance(body_state_freshness.get("states"), dict)
+    ):
+        reasons.append("invalid_body_state_freshness_report")
+    else:
+        freshness_states = body_state_freshness["states"]
+        for required_state in ("balance", "skeleton_pose"):
+            state_report = freshness_states.get(required_state)
+            if not isinstance(state_report, dict) or state_report.get("fresh") is not True:
+                reasons.append(f"{required_state}_observation_not_fresh")
 
     if not _valid_revision(current_pose_revision):
         reasons.append("invalid_pose_revision")

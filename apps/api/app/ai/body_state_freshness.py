@@ -117,16 +117,14 @@ def assess_body_state_freshness(
         status, reason, fresh = "stale", "future_timestamp_exceeds_tolerance", False
     elif age > float(ttl_seconds):
         status, reason, fresh = "stale", "observation_ttl_expired", False
-    elif age < 0:
-        status, reason, fresh = "fresh", "within_future_clock_skew_tolerance", True
     else:
         status, reason, fresh = "fresh", "within_ttl", True
+        age = max(0.0, age)
     return {
         "status": status,
         "fresh": fresh,
         "reason": reason,
         "age_seconds": round(age, 6),
-        "future_skew_seconds": round(max(0.0, -age), 6),
         "ttl_seconds": float(ttl_seconds),
         "observed_at": observed.isoformat(),
         "source": source,

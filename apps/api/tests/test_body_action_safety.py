@@ -28,6 +28,13 @@ def review(plan, balance, **overrides):
         "current_pose_revision": 8,
         "balance_frame": balance,
         "muscle_force_limits_n": {"left_flexor": 100.0, "right_flexor": 120.0},
+        "body_state_freshness": {
+            "schema": "digital-life.body-state-freshness.v1",
+            "states": {
+                "balance": {"fresh": True, "reason": "within_ttl"},
+                "skeleton_pose": {"fresh": True, "reason": "within_ttl"},
+            },
+        },
     }
     values.update(overrides)
     return evaluate_body_action_safety(plan, **values)
@@ -217,6 +224,13 @@ def test_safety_gate_requires_fresh_balance_and_skeleton_observations():
     assert report["decision"] == "rejected"
     assert "balance_observation_not_fresh" in report["reasons"]
     assert report["body_state_freshness"] == freshness
+
+
+def test_safety_gate_rejects_missing_freshness_report():
+    plan, balance = safe_inputs()
+    report = review(plan, balance, body_state_freshness=None)
+    assert report["decision"] == "rejected"
+    assert "invalid_body_state_freshness_report" in report["reasons"]
 
 
 def test_safety_gate_rejects_malformed_freshness_report():
