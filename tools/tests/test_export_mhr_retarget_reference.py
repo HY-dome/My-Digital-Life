@@ -47,6 +47,33 @@ class MhrRetargetReferenceExportTests(unittest.TestCase):
         self.assertAlmostEqual(rig["joints"][1]["position"][1], 0.0, places=7)
         self.assertAlmostEqual(rig["joints"][1]["quaternion"][3], 1.0, places=7)
 
+    def test_global_local_roundtrip_covers_branching_hierarchy_and_scale(self):
+        skeleton = make_skeleton()
+        for index, joint in enumerate(skeleton["joints"]):
+            joint["parent_index"] = -1 if index == 0 else (index - 1) // 2
+            joint["global_position_m"] = [
+                0.01 * index,
+                0.02 * (index.bit_length() - 1),
+                -0.003 * index,
+            ]
+            joint["global_rotation_xyzw"] = [0.0, 0.0, 0.0, 1.0]
+            joint["global_scale"] = 1.0
+        skeleton["joints"][0]["global_rotation_xyzw"] = [
+            0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5),
+        ]
+        skeleton["joints"][0]["global_scale"] = 1.25
+        for index in range(1, 127):
+            skeleton["joints"][index]["global_scale"] = 1.25
+        rig = validate_and_localize(skeleton)
+        result = rig["roundtrip_validation"]
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual(result["joint_count"], 127)
+        self.assertLessEqual(result["max_position_error_m"], 1e-5)
+        self.assertLessEqual(result["max_rotation_error_rad"], 1e-5)
+        self.assertLessEqual(result["max_scale_error"], 1e-5)
+        self.assertEqual(rig["joints"][2]["parentIndex"], 0)
+        self.assertEqual(rig["joints"][3]["parentIndex"], 1)
+
     def test_rejects_wrong_joint_count_and_duplicate_names(self):
         skeleton = make_skeleton()
         skeleton["joint_count"] = 126

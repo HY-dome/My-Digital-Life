@@ -71,6 +71,113 @@ def q_rotate(q: list[float], v: list[float]) -> list[float]:
     return rotated[:3]
 
 
+def validate_local_rig_roundtrip(
+    local_joints: list[dict[str, Any]],
+    source_positions: list[list[float]],
+    source_rotations: list[list[float]],
+    source_scales: list[float],
+    parents: list[int],
+) -> dict[str, Any]:
+    """重建 global 变换并量化 local/global 往返误差。"""
+    count = len(local_joints)
+    if not (
+        count == len(source_positions) == len(source_rotations) ==
+        len(source_scales) == len(parents)
+    ):
+        raise RuntimeError("MHR Rig 往返验证输入长度不一致")
+    state = [0] * count
+    order: list[int] = []
+
+    def visit(index: int) -> None:
+        if state[index] == 1:
+            raise RuntimeError("MHR local Rig 层级存在循环")
+        if state[index] == 2:
+            return
+        state[index] = 1
+        parent = parents[index]
+        if parent >= 0:
+            visit(parent)
+        state[index] = 2
+        order.append(index)
+
+    for index in range(count):
+        visit(index)
+
+    reconstructed_positions: list[list[float] | None] = [None] * count
+    reconstructed_rotations: list[list[float] | None] = [None] * count
+    reconstructed_scales: list[float | None] = [None] * count
+    for index in order:
+        local = local_joints[index]
+        parent = parents[index]
+        local_position = finite_vector(local["position"], 3, f"local[{index}].position")
+        local_rotation = q_normalize(finite_vector(local["quaternion"], 4, f"local[{index}].quaternion"))
+        local_scale = finite_vector(local["scale"], 3, f"local[{index}].scale")
+        if max(local_scale) - min(local_scale) > 1e-8 or local_scale[0] <= 0:
+            raise RuntimeError(f"MHR local Rig joint {index} has unsupported non-uniform scale")
+        if parent == -1:
+            reconstructed_positions[index] = local_position
+            reconstructed_rotations[index] = local_rotation
+            reconstructed_scales[index] = local_scale[0]
+            continue
+        parent_position = reconstructed_positions[parent]
+        parent_rotation = reconstructed_rotations[parent]
+        parent_scale = reconstructed_scales[parent]
+        if parent_position is None or parent_rotation is None or parent_scale is None:
+            raise RuntimeError(f"MHR local Rig joint {index} parent was not reconstructed")
+        offset = q_rotate(parent_rotation, [value * parent_scale for value in local_position])
+        reconstructed_positions[index] = [
+            parent_position[axis] + offset[axis] for axis in range(3)
+        ]
+        reconstructed_rotations[index] = q_normalize(q_multiply(parent_rotation, local_rotation))
+        reconstructed_scales[index] = parent_scale * local_scale[0]
+
+    position_errors = []
+    rotation_errors = []
+    scale_errors = []
+    for index in range(count):
+        position = reconstructed_positions[index]
+        rotation = reconstructed_rotations[index]
+        scale = reconstructed_scales[index]
+        if position is None or rotation is None or scale is None:
+            raise RuntimeError(f"MHR local Rig joint {index} was not reconstructed")
+        position_errors.append(math.sqrt(sum(
+            (position[axis] - source_positions[index][axis]) ** 2 for axis in range(3)
+        )))
+        dot = min(1.0, abs(sum(
+            rotation[axis] * source_rotations[index][axis] for axis in range(4)
+        )))
+        rotation_errors.append(2.0 * math.acos(dot))
+        scale_errors.append(abs(scale - source_scales[index]))
+
+    max_position_error = max(position_errors, default=0.0)
+    max_rotation_error = max(rotation_errors, default=0.0)
+    max_scale_error = max(scale_errors, default=0.0)
+    tolerances = {
+        "position_error_m": 1e-5,
+        "rotation_error_rad": 1e-5,
+        "scale_error": 1e-5,
+    }
+    passed = (
+        max_position_error <= tolerances["position_error_m"] and
+        max_rotation_error <= tolerances["rotation_error_rad"] and
+        max_scale_error <= tolerances["scale_error"]
+    )
+    result = {
+        "status": "passed" if passed else "failed",
+        "joint_count": count,
+        "max_position_error_m": max_position_error,
+        "max_rotation_error_rad": max_rotation_error,
+        "max_scale_error": max_scale_error,
+        "tolerances": tolerances,
+    }
+    if not passed:
+        raise RuntimeError(
+            "MHR global/local Rig 往返误差超限：" +
+            json.dumps(result, ensure_ascii=False, sort_keys=True)
+        )
+    return result
+
+
 def validate_and_localize(global_skeleton: dict[str, Any]) -> dict[str, Any]:
     if global_skeleton.get("space") != "global" or global_skeleton.get("coordinate_units") != "meters":
         raise RuntimeError("MHR 骨架必须是以米为单位的 global 坐标")
@@ -140,7 +247,10 @@ def validate_and_localize(global_skeleton: dict[str, Any]) -> dict[str, Any]:
             "quaternion": local_rotation,
             "scale": [local_scale, local_scale, local_scale],
         })
-    return {"joints": local_joints}
+    roundtrip = validate_local_rig_roundtrip(
+        local_joints, positions, rotations, scales, parents,
+    )
+    return {"joints": local_joints, "roundtrip_validation": roundtrip}
 
 
 def validate_metadata_hierarchy(metadata: dict[str, Any], skeleton: dict[str, Any]) -> list[dict[str, Any]]:
