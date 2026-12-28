@@ -113,3 +113,14 @@ def test_temporary_media_can_be_revoked_by_owner_only():
     assert consume_temporary_media(
         entity_id="life-revoke-owner", media_ref=item.media_ref
     ) is None
+
+
+def test_image_intake_rejects_tiff_before_pixel_decode():
+    output = BytesIO()
+    Image.new("I", (1, 1), -2147483648).save(output, format="TIFF")
+    upload = FakeUpload(output.getvalue())
+
+    with pytest.raises(MediaValidationError, match="Only JPEG, PNG, and WebP"):
+        asyncio.run(read_validated_image(upload))
+
+    assert upload.closed
