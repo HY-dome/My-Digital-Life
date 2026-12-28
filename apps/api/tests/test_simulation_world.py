@@ -161,6 +161,22 @@ def test_fixed_step_moves_objects_and_records_collision_observation():
         moving["object_id"], fixed["object_id"],
     }
     assert stored.payload["penetration"] == pytest.approx(0.5)
+    stale_camera_update = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{sim['simulation_id']}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": moving["object_id"],
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 50.0},
+                },
+            },
+        },
+    )
+    assert stale_camera_update.status_code == 200
+    assert stale_camera_update.json()["world_update"]["reason"] == "stale_object_revision"
+    assert stale_camera_update.json()["world_update"]["object_revision"] == 2
 
 
 def test_simulation_step_rejects_unbounded_delta_and_velocity():
