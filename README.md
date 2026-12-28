@@ -85,7 +85,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52257263799`，对应提交 `8502ddd200effe16346b67fae7b90a4d98c3c9ed`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 442 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 当前包含 9 个作业：Web、API、容器、人体资产审计、Python 依赖审计、Python 锁一致性、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备。最近一次完整通过的 CI 为 [Run `52275697686`](https://github.com/HY-dome/My-Digital-Life/actions/runs/52275697686)，对应提交 `87aca7ca92b568d62d4d61d1c623ea8e30c3c1bf`，9/9 作业全部成功。该轮 API 444 项测试通过（1 条弃用警告）；Web 100 个测试文件、540 项测试通过且生产构建成功；npm audit 未发现漏洞；人体资产审计、MHR 契约、MuJoCo 三种模型变体验证、容器、Windows MHR 准备和 Python 锁一致性均通过。Python 依赖审计仍对 API runtime 与 development 锁文件中的 Pillow `CVE-2026-137940` 保留 1 项精确忽略；这不代表漏洞已修复，也不应把尚未发布或未经公告确认的版本写成修复版本。应用源码静态测试禁止调用 `PIL.ImageMath`，当前记录的复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表 Linux 容器已加载用户本地真实权重，也不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
 
 ## MHR 浏览器视口现状
 
