@@ -13,7 +13,7 @@ from app.ai.muscle_dynamics import MuscleDynamicsError, _bounded_number, _vector
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyPoseRecord, JointDynamicsFrameRecord, MuscleActivationFrameRecord, MuscleProfileRecord
+from app.models import BodyPoseRecord, BodyRigRecord, JointDynamicsFrameRecord, MuscleActivationFrameRecord, MuscleProfileRecord
 
 
 client = TestClient(app, headers={
@@ -140,6 +140,8 @@ def test_127_joint_mhr_rig_receives_muscle_torque_and_persists_changed_pose():
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
             object_id=agent["object_id"], skeleton=skeleton,
         )
+        persisted_rig = db.get(BodyRigRecord, rig["rig_id"])
+        assert persisted_rig is not None
         apply_body_pose(
             db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
             rig_id=rig["rig_id"], rotations={},
@@ -173,9 +175,9 @@ def test_127_joint_mhr_rig_receives_muscle_torque_and_persists_changed_pose():
     muscle = result["muscle_state"]["muscles"][0]
     joint = result["joint_state"]["joint_states"][0]
     assert rig["joint_count"] == 127
-    assert rig["hierarchy"][1]["parent_index"] == 0
-    assert rig["hierarchy"][2]["parent_index"] == 0
-    assert rig["hierarchy"][3]["parent_index"] == 1
+    assert persisted_rig.hierarchy[1]["parent_index"] == 0
+    assert persisted_rig.hierarchy[2]["parent_index"] == 0
+    assert persisted_rig.hierarchy[3]["parent_index"] == 1
     assert persisted is not None
     assert len(persisted.applied_local_transforms) == 127
     assert len(persisted.global_transforms) == 127
