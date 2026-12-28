@@ -357,6 +357,8 @@ def build_cognition_context(
         "simulation_world": {
             "simulation_id": active_simulation.simulation_id if active_simulation else None,
             "scene_name": active_simulation.scene_name if active_simulation else None,
+            "status": active_simulation.status if active_simulation else None,
+            "updated_at": active_simulation.updated_at.isoformat() if active_simulation and active_simulation.updated_at else None,
             "seed": active_simulation.seed if active_simulation else None,
             "world_state": active_simulation.world_state if active_simulation else {},
             "objects": [
@@ -436,6 +438,9 @@ def build_cognition_context(
             "body_perception_never_interprets_missing_frames_as_zero": True,
             "running_simulation_preferred_paused_fallback": True,
             "active_simulation_only": active_simulation is None or active_simulation.status == "running",
+            "selected_simulation_status": active_simulation.status if active_simulation else None,
+            "selected_simulation_is_running": active_simulation is not None and active_simulation.status == "running",
+            "simulation_context_policy": "latest_running_else_latest_updated",
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
         },

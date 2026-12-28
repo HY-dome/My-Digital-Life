@@ -334,6 +334,10 @@ def test_context_falls_back_to_latest_paused_simulation_when_no_running_scene_ex
 
     world = context["simulation_world"]
     assert world["simulation_id"] == sim["simulation_id"]
+    assert world["status"] == "paused"
+    assert context["provenance"]["selected_simulation_status"] == "paused"
+    assert context["provenance"]["selected_simulation_is_running"] is False
+    assert context["provenance"]["simulation_context_policy"] == "latest_running_else_latest_updated"
     assert world["recent_observations"][0]["payload"]["source"] == "paused-scene-regression"
     assert world["objects"][0]["name"] == "paused-agent"
     assert context["provenance"]["running_simulation_preferred_paused_fallback"] is True
@@ -355,3 +359,5 @@ def test_context_prefers_running_scene_over_more_recent_paused_scene():
         )
 
     assert context["simulation_world"]["simulation_id"] == running["simulation_id"]
+    assert context["simulation_world"]["status"] == "running"
+    assert context["provenance"]["selected_simulation_is_running"] is True
