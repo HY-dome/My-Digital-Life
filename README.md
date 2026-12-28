@@ -77,7 +77,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52252296789`，对应提交 `a79a1e6524e2b88cedb566b054d57216f2fa06d2`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 438 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52252958529`，对应提交 `d5b19d080d6221b9f1baf0fe379ab3d9f94cef9e`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 438 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
 
 ## MHR 浏览器视口现状
 
@@ -281,3 +281,6 @@ MHR 连续轨迹请求超时保护代码提交 `f2f44ab6c90dae092f92d28332a535a1
 ## MuJoCo / MHR 审核 JSON 跨语言契约统一
 
 修复 Python 工作表生成器与浏览器审核文档解析器之间的字段不一致：统一使用 `source_model.model_file`；`source_reference_pose` 使用稳定类型标识 `first_exported_keyframe_requires_review`，详细初始化方式/首帧时间放在 `source_reference_pose_details`；补齐空的 `explicitly_unmapped_bodies` 数组。浏览器审核文档解析器保留参考姿态详情，能直接消费 Python 工具输出的相同字段结构。新增 Python 断言覆盖这些交接字段。
+
+
+分支保护尚需仓库管理员启用，具体规则和必需 CI 检查名称见[GitHub 分支保护配置指南](documentation/GitHub分支保护配置指南.md)。

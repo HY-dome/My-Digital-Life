@@ -136,5 +136,10 @@
 ## 2026-12-28 — 最小权限工作流最终复验
 
 - 已移除临时 web-lockfile 自动写入作业，避免常规 CI 持有仓库写权限；Web 作业只需读取仓库中的 package-lock.json 并运行 npm ci。
-- 最终工作流 Run 52252296789 对应 develop 提交 a79a1e6524e2b88cedb566b054d57216f2fa06d2，八个作业全部 success。
+- 最终工作流 Run 52252958529 对应 develop 提交 d5b19d080d6221b9f1baf0fe379ab3d9f94cef9e，八个作业全部 success。
 - API 438 passed / 1 warning；Web 100 个测试文件、540 项通过，npm audit 0 vulnerabilities；人体工具 150 项；MHR 契约 44 项；MuJoCo 两组测试 3 项和 4 项；Python 依赖审计除 Pillow 单项精确例外外无已知漏洞；容器构建、Compose 启动、Web/API smoke 和 Nginx mock 代理均通过。
+
+
+## 分支保护管理员操作项
+
+已新增 documentation/GitHub分支保护配置指南.md，按最新 Check Runs 列出 api、web、containers、windows-mhr-setup、mhr-contract、human-asset-audit、python-dependency-audit、mujoco-model-validation。当前连接没有仓库管理权限，无法启用规则；仓库管理员需按指南对 main 和 develop 应用 PR、required checks、禁止 force push/delete 和管理员绕过设置。
