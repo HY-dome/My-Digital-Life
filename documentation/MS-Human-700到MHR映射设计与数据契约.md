@@ -308,3 +308,10 @@ CI Run `52240527413` 对应代码提交 `f3d6966ef292e670f41519934c5b3742014bc37
 可选参数包括 `-OutputDirectory`、`-MhrBaseUrl`、`-Steps`、`-FrameStride`、`-SourceCommit`。默认输出在 `artifacts\MS-Human-700映射审核`。脚本会依次导出 MuJoCo 轨迹、MHR neutral deform / 127 关节静息 Rig，再生成审核工作表；最后再次检查映射列表为空且源 MJCF SHA-256 已登记。
 
 该脚本不会安装依赖、下载权重或猜测解剖映射。若 MuJoCo 或 MHR Runtime 未准备好，会明确失败并提示原因。PowerShell 语法由 Windows CI 自动检查；本机端到端执行仍需用户电脑上的实际模型文件和真实 MHR Runtime。
+
+
+## 2026-12-28 MHR 连续轨迹播放输入校验补强
+
+`MhrNativeSimulationTrajectoryController` 在构造时先完整审计目标静息 Rig 与每一帧：127 关节、唯一名称、父索引范围、唯一根节点、无循环、有限位置、归一化四元数和正缩放；再逐项核对每帧拓扑与目标 Rig 一致。该校验将错误提前到播放会话创建前，避免不完整或非有限姿态进入 MHR viewport 请求队列。
+
+新增单元测试覆盖非法位置、零四元数、非正缩放和错误根层级。此控制器仍只负责时间戳播放与单请求在途调度，不提供动力学积分或生理动作生成。
