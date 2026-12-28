@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -690,6 +693,93 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     assert candidate["status"] == "candidate_pending_review"
     assert candidate["promoted_to_confirmed_experience"] is False
 
+
+
+def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-replan-owner")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200, created.text
+    parent = created.json()
+
+    checkpoint = {
+        "schema": "digital-life.body-action-failure-checkpoint.v1",
+        "parent_plan_hash": parent["plan_sha256"],
+        "failed_step": 2,
+        "failure_reason": "A deterministic safety check rejected the next step",
+        "completed_steps": [1],
+        "partial_success_checkpoints": [],
+        "world_revision": 0,
+        "pose_revision": 1,
+        "observed_outcome": {"status": "failed", "interruption": "safety_or_execution_failure"},
+        "overall_status": "failed",
+        "full_success": False,
+    }
+    checkpoint_canonical = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    checkpoint["failure_checkpoint_hash"] = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+    candidate = {
+        "schema": "digital-life.body-action-failure-experience-candidate.v1",
+        "source_type": "body_action_failure",
+        "parent_plan_hash": parent["plan_sha256"],
+        "failure_checkpoint_hash": checkpoint["failure_checkpoint_hash"],
+        "failed_step": 2,
+        "failure_reason": checkpoint["failure_reason"],
+        "completed_steps": [1],
+        "world_revision": 0,
+        "pose_revision": 1,
+        "status": "candidate_pending_review",
+        "promoted_to_confirmed_experience": False,
+    }
+    candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    candidate["candidate_hash"] = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    with SessionLocal() as db:
+        stored_parent = db.get(BodyActionPlanRecord, parent["plan_id"])
+        stored_parent.status = "failed"
+        stored_parent.execution_result = {
+            "failure_checkpoint": checkpoint,
+            "failure_experience_candidate": candidate,
+            "failure_recovery_status": "awaiting_replan_review",
+        }
+        db.commit()
+
+    replanned = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 1,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Reduce the arm excitation after the previous safety rejection",
+        },
+    )
+    assert replanned.status_code == 200, replanned.text
+    result = replanned.json()
+    assert result["parent_plan_id"] == parent["plan_id"]
+    assert result["status"] == "pending"
+    assert result["approval_required"] is True
+    assert result["execution_started"] is False
+    assert result["plan"]["replan_lineage"]["parent_plan_hash"] == parent["plan_sha256"]
+    assert result["plan"]["replan_lineage"]["reapproval_required"] is True
+    assert result["plan"]["replan_lineage"]["automatic_execution"] is False
+    assert result["plan"]["excitations"] == {"arm_flexor": 0.15}
+
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": result["plan_sha256"], "note": "Replan reviewed"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["status"] == "approved"
+    assert reviewed.json()["execution_started"] is False
+    with SessionLocal() as db:
+        stored_replan = db.get(BodyActionPlanRecord, result["plan_id"])
+        assert stored_replan.status == "approved"
+        assert stored_replan.execution_step == 0
+        assert stored_replan.execution_result["approval_required"] is True
+        assert stored_replan.execution_result["execution_started"] is False
 
 
 def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch):
