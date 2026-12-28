@@ -552,8 +552,7 @@ def update_world_track(
         "frame_sequence": frame_sequence,
         "detection_state": detection_state,
         "confidence": float(confidence),
-        # Omitted timestamps are server-generated and must not break retry idempotency.
-        "observed_at": observed_utc.isoformat() if observed_at is not None else None,
+        "observed_at": observed_utc.isoformat(),
     }
     event_sha = hashlib.sha256(json.dumps(
         event_payload, sort_keys=True, separators=(",", ":"), allow_nan=False,

@@ -1475,6 +1475,12 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             .order_by(WorldObservationRecord.created_at.desc())
             .limit(50)
         ).all()
+        tracks = db.scalars(
+            select(WorldObjectTrackRecord)
+            .where(WorldObjectTrackRecord.simulation_id == simulation_id, WorldObjectTrackRecord.entity_id == entity_id)
+            .order_by(WorldObjectTrackRecord.updated_at.desc())
+            .limit(200)
+        ).all()
         ticks = db.scalars(
             select(SimulationTickRecord)
             .where(SimulationTickRecord.simulation_id == simulation_id, SimulationTickRecord.entity_id == entity_id)
@@ -1500,6 +1506,19 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
                 "subject_object_id": item.subject_object_id, "payload": item.payload,
                 "observed_at": item.observed_at,
             } for item in observations],
+            "tracks": [{
+                "track_record_id": item.track_record_id,
+                "object_id": item.object_id,
+                "source_id": item.source_id,
+                "track_id": item.track_id,
+                "status": item.status,
+                "last_frame_sequence": item.last_frame_sequence,
+                "consecutive_misses": item.consecutive_misses,
+                "confidence": item.confidence,
+                "last_seen_at": item.last_seen_at,
+                "last_observed_at": item.last_observed_at,
+                "updated_at": item.updated_at,
+            } for item in tracks],
             "ticks": [{
                 "tick_id": item.tick_id, "tick_index": item.tick_index,
                 "delta_seconds": item.delta_seconds, "object_updates": item.object_updates,

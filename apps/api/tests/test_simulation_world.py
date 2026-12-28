@@ -1166,12 +1166,23 @@ def test_world_track_identity_persists_and_requires_three_misses_before_lost():
     tracked_object = next(item for item in world["objects"] if item["object_id"] == obj["object_id"])
     assert tracked_object["is_visible"] is False
     assert tracked_object["revision"] == 2
+    lost_track = next(item for item in world["tracks"] if item["track_id"] == "detector-track-17")
+    assert lost_track["status"] == "lost"
+    assert lost_track["consecutive_misses"] == 3
+    assert lost_track["last_frame_sequence"] == 4
 
     recovered = client.post(endpoint, json={**base, "frame_sequence": 5, "detection_state": "visible"})
     assert recovered.status_code == 200
     assert recovered.json()["status"] == "visible"
     assert recovered.json()["world_visibility_changed"] is True
     assert recovered.json()["world_object_revision"] == 3
+    recovered_world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    ).json()
+    recovered_track = next(item for item in recovered_world["tracks"] if item["track_id"] == "detector-track-17")
+    assert recovered_track["status"] == "visible"
+    assert recovered_track["consecutive_misses"] == 0
+    assert recovered_track["last_frame_sequence"] == 5
 
 
 def test_world_track_rejects_reused_sequence_rebinding_and_out_of_order_frames():
