@@ -775,3 +775,171 @@ def test_simulation_event_cannot_claim_goal_progress_without_verified_plan_execu
         persisted_goal = db.get(GoalRecord, goal_id)
         assert persisted_goal.progress == 0.0
         assert persisted_goal.status == "active"
+
+
+def test_fresh_high_confidence_observation_updates_only_the_identified_world_object():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "evidence-linked-room", "seed": 51, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    created = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={
+            "kind": "prop", "name": "tracked-chair",
+            "position": {"x": 1.0, "y": 0.0, "z": 2.0},
+            "properties": {"semantic_label": "chair"},
+        },
+    )
+    assert created.status_code == 200
+    obj = created.json()
+    assert obj["revision"] == 1
+    assert obj["is_visible"] is True
+
+    observed = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": obj["object_id"],
+            "payload": {
+                "source": "camera_frame",
+                "world_update": {
+                    "expected_revision": 1,
+                    "confidence": 0.93,
+                    "position": {"x": 1.5, "z": 2.25},
+                    "is_visible": False,
+                },
+            },
+        },
+    )
+    assert observed.status_code == 200, observed.text
+    assert observed.json()["world_update"] == {
+        "requested": True,
+        "applied": True,
+        "reason": "applied",
+        "object_revision": 2,
+    }
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    tracked = next(item for item in world.json()["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked["revision"] == 2
+    assert tracked["position"] == {"x": 1.5, "y": 0.0, "z": 2.25}
+    assert tracked["is_visible"] is False
+    assert tracked["last_observation_confidence"] == pytest.approx(0.93)
+    assert tracked["last_observed_at"] is not None
+
+
+def test_low_confidence_or_stale_revision_observation_is_recorded_but_not_applied():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "observation-gates", "seed": 52, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "uncertain-object", "position": {"x": 4.0}},
+    ).json()
+
+    low_confidence = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": obj["object_id"],
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.79,
+                    "position": {"x": 99.0},
+                },
+            },
+        },
+    )
+    assert low_confidence.status_code == 200
+    assert low_confidence.json()["world_update"]["applied"] is False
+    assert low_confidence.json()["world_update"]["reason"] == "confidence_below_update_threshold"
+
+    first_update = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": obj["object_id"],
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.9,
+                    "position": {"x": 5.0},
+                },
+            },
+        },
+    )
+    assert first_update.status_code == 200
+    stale_update = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": obj["object_id"],
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 100.0},
+                },
+            },
+        },
+    )
+    assert stale_update.status_code == 200
+    assert stale_update.json()["world_update"]["applied"] is False
+    assert stale_update.json()["world_update"]["reason"] == "stale_object_revision"
+    assert stale_update.json()["world_update"]["object_revision"] == 2
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    tracked = next(item for item in world.json()["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked["position"]["x"] == pytest.approx(5.0)
+    assert tracked["revision"] == 2
+
+
+def test_world_update_requires_explicit_same_simulation_subject():
+    entity_id = create_life()
+    other_entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "subject-ownership", "seed": 53, "world_state": {}},
+    ).json()
+    other_simulation = client.post(
+        f"/api/v1/life/{other_entity_id}/simulations",
+        json={"scene_name": "other-owner", "seed": 54, "world_state": {}},
+    ).json()
+    foreign_object = client.post(
+        f"/api/v1/life/{other_entity_id}/simulations/{other_simulation['simulation_id']}/objects",
+        json={"kind": "prop", "name": "foreign-object"},
+    ).json()
+    no_subject = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/observations",
+        json={
+            "observation_type": "visual",
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 10.0},
+                },
+            },
+        },
+    )
+    assert no_subject.status_code == 422
+    foreign_subject = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation['simulation_id']}/observations",
+        json={
+            "observation_type": "visual",
+            "subject_object_id": foreign_object["object_id"],
+            "payload": {
+                "world_update": {
+                    "expected_revision": 1, "confidence": 0.99,
+                    "position": {"x": 10.0},
+                },
+            },
+        },
+    )
+    assert foreign_subject.status_code == 422
