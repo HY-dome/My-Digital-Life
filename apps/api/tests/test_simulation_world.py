@@ -859,6 +859,86 @@ def test_fresh_high_confidence_observation_updates_only_the_identified_world_obj
     assert context_object["last_observation_confidence"] == pytest.approx(0.93)
 
 
+def test_external_observation_id_is_idempotent_and_replays_original_result():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "idempotent-camera-frame", "seed": 57, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "idempotent-target", "position": {"x": 1.0}},
+    ).json()
+    payload = {
+        "observation_type": "visual",
+        "subject_object_id": obj["object_id"],
+        "external_observation_id": "camera-01/frame-000042",
+        "payload": {
+            "source": "camera-01",
+            "frame": 42,
+            "world_update": {
+                "expected_revision": 1,
+                "confidence": 0.96,
+                "position": {"x": 4.2},
+            },
+        },
+    }
+
+    first = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json=payload,
+    )
+    retry = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json=payload,
+    )
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200, retry.text
+    assert first.json()["duplicate"] is False
+    assert retry.json()["duplicate"] is True
+    assert retry.json()["observation_id"] == first.json()["observation_id"]
+    assert retry.json()["world_update"] == first.json()["world_update"]
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    tracked = next(item for item in world.json()["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked["revision"] == 2
+    assert tracked["position"]["x"] == pytest.approx(4.2)
+    assert len(world.json()["observations"]) == 1
+
+
+def test_external_observation_id_rejects_reuse_with_different_content():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "observation-id-conflict", "seed": 58, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    base = {
+        "observation_type": "visual",
+        "external_observation_id": "camera-02/frame-000007",
+        "payload": {"source": "camera-02", "frame": 7},
+    }
+    first = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json=base,
+    )
+    conflicting = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={**base, "payload": {"source": "camera-02", "frame": 8}},
+    )
+    assert first.status_code == 200, first.text
+    assert conflicting.status_code == 409
+    assert "different observation content" in conflicting.json()["detail"]
+
+    world = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    )
+    assert len(world.json()["observations"]) == 1
+
+
 def test_low_confidence_or_stale_revision_observation_is_recorded_but_not_applied():
     entity_id = create_life()
     simulation = client.post(
