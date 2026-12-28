@@ -1896,6 +1896,23 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
         current_world_revision = world_state.get("tick_index", 0)
         if isinstance(current_world_revision, bool) or not isinstance(current_world_revision, int) or current_world_revision < 0:
             current_world_revision = 0
+        parent_total_steps = parent.plan.get("steps") if isinstance(parent.plan, dict) else None
+        failed_step = checkpoint.get("failed_step")
+        completed_steps = checkpoint.get("completed_steps")
+        partial_checkpoints = checkpoint.get("partial_success_checkpoints", [])
+        if (
+            isinstance(parent_total_steps, bool) or not isinstance(parent_total_steps, int)
+            or parent_total_steps < 1
+            or isinstance(failed_step, bool) or not isinstance(failed_step, int)
+            or not 1 <= failed_step <= parent_total_steps
+            or not isinstance(completed_steps, list)
+            or completed_steps != list(range(1, failed_step))
+            or not isinstance(partial_checkpoints, list)
+        ):
+            raise HTTPException(status_code=409, detail="Failure checkpoint step lineage is inconsistent")
+        remaining_steps = parent_total_steps - len(completed_steps)
+        if payload.steps > remaining_steps:
+            raise HTTPException(status_code=422, detail="Replanned steps cannot exceed the remaining parent-plan steps")
         plan["replan_lineage"] = {
             "schema": "digital-life.body-action-replan-lineage.v1",
             "parent_plan_id": parent.plan_id,
@@ -1903,12 +1920,19 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             "replan_reason": payload.replan_reason.strip(),
             "failure_checkpoint_hash": checkpoint_hash,
             "failure_experience_candidate_hash": candidate_hash,
-            "failed_step": checkpoint.get("failed_step"),
+            "failed_step": failed_step,
+            "completed_steps": completed_steps,
+            "partial_success_checkpoints": partial_checkpoints,
+            "resume_from_step": failed_step,
+            "skip_completed_steps": True,
+            "original_total_steps": parent_total_steps,
+            "remaining_steps_at_failure": remaining_steps,
             "previous_world_revision": checkpoint.get("world_revision"),
             "current_world_revision": current_world_revision,
             "previous_pose_revision": checkpoint.get("pose_revision"),
             "current_pose_revision": pose.revision,
             "reapproval_required": True,
+            "approval_status": "pending_owner_approval",
             "automatic_execution": False,
         }
         unsigned_plan = {key: value for key, value in plan.items() if key != "plan_sha256"}
@@ -2394,8 +2418,10 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         "sandbox_only": True, "external_actuators_connected": False,
     }
     step_results = list(previous.get("step_results") or [])
+    replan_lineage = record.plan.get("replan_lineage") if isinstance(record.plan, dict) else None
+    ordinal_offset = replan_lineage.get("failed_step", 1) - 1 if isinstance(replan_lineage, dict) else 0
     step_results.append({
-        "ordinal": record.execution_step,
+        "ordinal": ordinal_offset + record.execution_step,
         "body_pose_revision": next_revision,
         "control_status": result["control_status"],
         "balance_stable": balance_result["stable"],
@@ -2457,11 +2483,22 @@ def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: 
     previous = dict(failed.execution_result or {})
     raw_step_results = previous.get("step_results")
     step_results = raw_step_results if isinstance(raw_step_results, list) else []
-    total_steps = failed.plan.get("steps", 20) if isinstance(failed.plan, dict) else 20
-    if isinstance(total_steps, bool) or not isinstance(total_steps, int) or total_steps < 1:
-        total_steps = 20
-    failed_step = min(max(failed.execution_step + 1, 1), total_steps)
+    plan_document = failed.plan if isinstance(failed.plan, dict) else {}
+    replan_lineage = plan_document.get("replan_lineage") if isinstance(plan_document.get("replan_lineage"), dict) else {}
+    original_total_steps = replan_lineage.get("original_total_steps", plan_document.get("steps", 20))
+    if isinstance(original_total_steps, bool) or not isinstance(original_total_steps, int) or original_total_steps < 1:
+        original_total_steps = 20
+    ordinal_offset = replan_lineage.get("failed_step", 1) - 1
+    if isinstance(ordinal_offset, bool) or not isinstance(ordinal_offset, int) or ordinal_offset < 0:
+        ordinal_offset = 0
+    failed_step = min(max(ordinal_offset + failed.execution_step + 1, 1), original_total_steps)
+    previous_completed = replan_lineage.get("completed_steps", [])
+    if not isinstance(previous_completed, list):
+        previous_completed = []
     completed_steps = sorted({
+        value for value in previous_completed
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value < failed_step
+    } | {
         item.get("ordinal")
         for item in step_results
         if isinstance(item, dict)
