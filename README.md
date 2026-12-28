@@ -215,3 +215,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MuJoCo 导出数据 → MHR 人工映射模板
 
 新增 `mujoco-mhr-mapping-template-adapter.ts`，可直接把 MuJoCo 导出 JSON 中的 `body_layout`、时间戳帧、固定模型身份和真实 MHR 静息 Rig 转成完整人工映射工作表。它校验模型级 body 清单与首帧拓扑完全一致，并提取源 body 关联 DOF 和首帧局部姿态；映射仍保持空白，禁止自动推断解剖对应。
+
+
+## 真实 MuJoCo / MHR 导出物审核工作表
+
+新增 `tools/build_mhr_mapping_review_bundle.py`，可将 MuJoCo 轨迹导出 JSON 与本机 MHR Runtime 的 127 关节静息 Rig 导出物合并为待审核工作表。工具校验源 body 拓扑、首帧姿态、MHR Rig 哈希和固定源模型 commit，保留输入文件 SHA-256 与初始化来源；映射列表始终为空，不会自动推断解剖对应。Windows 本地运行命令见《MS-Human-700到MHR映射设计与数据契约》。

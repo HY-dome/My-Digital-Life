@@ -242,3 +242,34 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 适配器先用现有 MuJoCo trajectory adapter 验证所有帧时间戳、body 数量、父子层级及拓扑，再逐项核对模型级 `body_layout` 与首帧，提取每个 body 的 joint_names 和首帧局部参考姿态，最后调用人工映射模板生成器。输出仍然是空映射清单，不会创建任何解剖对应。
 
 这使后续可以直接用真实导出文件和本机 MHR neutral rig 生成审核材料，而不需要人工重新抄写 80 个 body 的名称、父级和关节列表。该函数的合成测试通过只验证接口行为；实际模型文件导出和真实 MHR runtime 数据尚未在本轮执行。
+
+
+## 新增：真实导出物审核工作表生成器（2026-12-28）
+
+新增命令行工具：
+- `tools/build_mhr_mapping_review_bundle.py`
+- `tools/tests/test_build_mhr_mapping_review_bundle.py`
+
+该工具把两份真实本地导出物合并为一份待人工审核 JSON：
+1. MuJoCo `export_mujoco_trajectory.py` 导出的轨迹 JSON；
+2. MHR Runtime `export_mhr_retarget_reference.py` 导出的 `mhr-rest-rig.json` 和同次 `export-report.json`。
+
+工具检查 MuJoCo schema、body_layout、首帧 body-local pose、父级索引/名称、四元数顺序和归一化；检查 MHR 127 关节 Rig，并用 export-report 中登记的 SHA-256 校验 MHR Rig 文件未被替换。生成结果保留源模型固定 commit、MuJoCo 版本、初始化 keyframe、首帧时间、MHR 导出时间和两侧输入文件 SHA-256。源四元数从 MuJoCo WXYZ 转为 RigSkeleton XYZW。
+
+**生成结果的 mappings 始终为空。** 工具不会根据名称、顺序或位置自动建立解剖映射。首帧只作为源模型 keyframe/model-default 参考姿态，不能自动称为人体解剖中立姿态。
+
+### Windows 本地执行
+
+在项目根目录、MuJoCo 环境已安装且 MHR Runtime 正在本机运行的前提下：
+
+```powershell
+python tools/export_mujoco_trajectory.py "path\to\MS-Human-700.xml" --steps 10 --frame-stride 2 --output "artifacts\ms-human-700-trajectory.json"
+python tools/export_mhr_retarget_reference.py --base-url http://127.0.0.1:8892 --output-dir "artifacts\mhr-reference"
+python tools/build_mhr_mapping_review_bundle.py --trajectory "artifacts\ms-human-700-trajectory.json" --mhr-rig "artifacts\mhr-reference\mhr-rest-rig.json" --mhr-report "artifacts\mhr-reference\export-report.json" --source-commit 2d686957aefd5739cf4d2859a6acfd94c8f84400 --source-model-file "path\to\MS-Human-700.xml" --output "artifacts\MS-Human-700到MHR人工审核工作表.json"
+```
+
+导出步数/帧采样仅用于取得初始结构和姿态参考；零控制轨迹不代表自然动作或步态。若 MHR Runtime 未运行，第二条命令会失败，不能用 CI mock runtime 结果替代本机真实权重导出。
+
+### 验收输出
+
+工作表必须包含实际源 body 数量、127 个目标关节、空映射列表、源模型 commit 与 SHA-256、MHR Rig SHA-256、首帧初始化方式和输入文件哈希。生成后仍须逐项人工审核每个源 body；没有映射审核证据和独立姿态验证前，不能把任何映射标记为 ready。
