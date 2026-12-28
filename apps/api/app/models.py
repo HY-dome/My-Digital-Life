@@ -882,6 +882,7 @@ class BodyActionExperienceCandidateRecord(Base):
         CheckConstraint("failed_step >= 1", name="ck_body_action_experience_candidate_failed_step"),
         UniqueConstraint("entity_id", "candidate_sha256", name="uq_body_action_experience_candidate_hash"),
         UniqueConstraint("plan_id", name="uq_body_action_experience_candidate_plan"),
+        UniqueConstraint("promoted_memory_id", name="uq_body_action_experience_candidate_promoted_memory"),
         Index("ix_body_action_experience_candidates_entity_status", "entity_id", "status"),
         Index("ix_body_action_experience_candidates_created", "entity_id", "created_at"),
     )
@@ -900,4 +901,8 @@ class BodyActionExperienceCandidateRecord(Base):
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    promoted_memory_id: Mapped[str | None] = mapped_column(
+        ForeignKey("memory_records.memory_id", ondelete="SET NULL"), nullable=True,
+    )
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
