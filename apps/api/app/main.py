@@ -2290,6 +2290,88 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
     }
 
 
+def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: str) -> dict:
+    """在动作事务回滚后持久化失败证据；不会把部分执行提升为成功。"""
+    previous = dict(failed.execution_result or {})
+    raw_step_results = previous.get("step_results")
+    step_results = raw_step_results if isinstance(raw_step_results, list) else []
+    total_steps = failed.plan.get("steps", 20) if isinstance(failed.plan, dict) else 20
+    if isinstance(total_steps, bool) or not isinstance(total_steps, int) or total_steps < 1:
+        total_steps = 20
+    failed_step = min(max(failed.execution_step + 1, 1), total_steps)
+    completed_steps = sorted({
+        item.get("ordinal")
+        for item in step_results
+        if isinstance(item, dict)
+        and isinstance(item.get("ordinal"), int)
+        and not isinstance(item.get("ordinal"), bool)
+        and 1 <= item.get("ordinal") < failed_step
+    })
+    pose_revision = failed.resulting_pose_revision
+    latest_pose_revision = db.scalar(
+        select(BodyPoseRecord.revision)
+        .where(
+            BodyPoseRecord.rig_id == failed.rig_id,
+            BodyPoseRecord.simulation_id == failed.simulation_id,
+            BodyPoseRecord.entity_id == failed.entity_id,
+        )
+        .order_by(BodyPoseRecord.revision.desc())
+        .limit(1)
+    )
+    if isinstance(latest_pose_revision, int) and not isinstance(latest_pose_revision, bool):
+        pose_revision = latest_pose_revision
+    if not isinstance(pose_revision, int) or isinstance(pose_revision, bool) or pose_revision < 0:
+        pose_revision = failed.source_pose_revision
+    simulation = db.get(SimulationSessionRecord, failed.simulation_id)
+    world_state = simulation.world_state if simulation is not None and isinstance(simulation.world_state, dict) else {}
+    world_revision = world_state.get("tick_index", 0)
+    if isinstance(world_revision, bool) or not isinstance(world_revision, int) or world_revision < 0:
+        world_revision = 0
+
+    checkpoint = {
+        "schema": "digital-life.body-action-failure-checkpoint.v1",
+        "parent_plan_hash": failed.plan_sha256,
+        "failed_step": failed_step,
+        "failure_reason": str(error)[:2000],
+        "completed_steps": completed_steps,
+        "partial_success_checkpoints": [],
+        "world_revision": world_revision,
+        "pose_revision": pose_revision,
+        "observed_outcome": {"status": "failed", "interruption": interruption},
+        "overall_status": "failed",
+        "full_success": False,
+    }
+    canonical = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    checkpoint["failure_checkpoint_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    candidate = {
+        "schema": "digital-life.body-action-failure-experience-candidate.v1",
+        "source_type": "body_action_failure",
+        "parent_plan_hash": failed.plan_sha256,
+        "failure_checkpoint_hash": checkpoint["failure_checkpoint_hash"],
+        "failed_step": failed_step,
+        "failure_reason": checkpoint["failure_reason"],
+        "completed_steps": completed_steps,
+        "world_revision": world_revision,
+        "pose_revision": pose_revision,
+        "status": "candidate_pending_review",
+        "promoted_to_confirmed_experience": False,
+    }
+    candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    candidate["candidate_hash"] = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+
+    previous.setdefault("schema", "digital-life.body-action-result.v1")
+    previous.setdefault("steps_completed", len(completed_steps))
+    previous.setdefault("steps_total", total_steps)
+    previous.setdefault("step_results", step_results)
+    previous["final_pose_revision"] = pose_revision
+    previous["failure"] = str(error)[:2000]
+    previous["interruption"] = interruption
+    previous["failure_checkpoint"] = checkpoint
+    previous["failure_experience_candidate"] = candidate
+    previous["failure_recovery_status"] = "awaiting_replan_review"
+    return previous
+
+
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute")
 def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanExecute):
     owner_id = current_user_id.get()
@@ -2362,10 +2444,9 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
             ).with_for_update())
             if failed is not None and failed.status in {"approved", "running"}:
                 failed.status = "failed"
-                previous = failed.execution_result or {}
-                previous["failure"] = str(exc)
-                previous["interruption"] = "safety_or_execution_failure"
-                failed.execution_result = previous
+                failed.execution_result = _persist_body_action_failure_checkpoint(
+                    db, failed=failed, error=exc, interruption="safety_or_execution_failure",
+                )
                 db.commit()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return response
@@ -2418,10 +2499,9 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
             ).with_for_update())
             if failed is not None and failed.status == "running":
                 failed.status = "failed"
-                previous = failed.execution_result or {}
-                previous["failure"] = str(exc)
-                previous["interruption"] = "safety_or_execution_failure"
-                failed.execution_result = previous
+                failed.execution_result = _persist_body_action_failure_checkpoint(
+                    db, failed=failed, error=exc, interruption="safety_or_execution_failure",
+                )
                 db.commit()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return response
