@@ -195,3 +195,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 新增 `mujoco-mhr-body-pose-retargeter.ts`，对通过完整审核的显式 body-pose 映射执行局部姿态增量重定向。每条映射使用独立 source-to-target basis；旋转增量经四元数基变换后应用于 MHR 静息姿态，平移仅在明确允许时应用。未映射目标关节保持静息姿态，源/目标父子关系不闭合时拒绝执行。
 
 当前仅通过合成骨架测试，尚无真实 MS-Human-700→MHR 解剖映射，也未接入浏览器 MHR runtime。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。
+
+
+## MuJoCo → MHR 时间戳轨迹桥接
+
+新增 `mujoco-mhr-trajectory-adapter.ts`：在 body-pose 审核通过后，将 MuJoCo 导出轨迹逐帧重定向成 MHR 原生 127 关节 `TimestampedRigFrame[]`，可作为现有 MHR 连续回放控制器的输入。映射现在分别声明源关节局部旋转基和源父级局部平移基，避免把不同坐标系误当成同一基。该桥接及其合成测试尚不代表真实解剖映射已建立或真实动作质量已验证。
