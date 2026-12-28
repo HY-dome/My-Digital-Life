@@ -393,3 +393,10 @@ python tools/export_mhr_rig_inventory.py --base-url http://127.0.0.1:8892 --outp
 提交 `b47bd669057a322a1ef2ede9eb1648931bb3467a` 的 GitHub Actions Run `52316301666` 已 9/9 jobs 成功。API 481 项测试、Web 102 个测试文件/554 项测试、人体资产工具 156 项测试全部通过；Docker 镜像构建、Compose、服务启动、API/Web Smoke Test 和隔离 MHR mock 同源代理成功。
 
 CI 的 127 关节数据是合成骨架，容器中的 MHR 服务为隔离测试环境。真实 MHR 权重本地导出、网格形变和人体动作质量仍须单独验收。
+
+
+## 204 维姿态参数真实响应批量导出
+
+新增 `tools/export_mhr_pose_sensitivity.py`，调用 Runtime 的 `POST /api/v1/pose-sensitivity`，按参数逐项执行单变量有限差分。工具先检查 `/health=ready`，读取完整 204 项资产参数元数据，以身份/表情零值和按 min/max 裁剪后的姿态零值构建基线；对有边界且可安全扰动的参数选择仍在边界内的方向和幅度，默认最大绝对扰动 0.05。无资产边界、区间过窄的参数记为 skipped，不进行猜测性扰动。
+
+输出完整 JSON 和 CSV，记录参数索引/名称、扰动值、受影响关节、127 关节变换差异、网格顶点 RMS/最大位移及失败原因。单参数实验不能推导肌肉作用、解剖因果、动作正确性或医学安全。只有在用户本机真实 MHR Runtime ready 时运行，CI 合成模型仅用于验证导出器逻辑。
