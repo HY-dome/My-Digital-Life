@@ -821,6 +821,16 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
     assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
 
+    with SessionLocal() as db:
+        assert db.query(MemoryRecord).filter_by(
+            entity_id=entity_id, source="body_action_failure_candidate",
+        ).count() == 0
+    missing_confirmation = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+        json={},
+    )
+    assert missing_confirmation.status_code == 422
     promoted = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
         headers=headers,
