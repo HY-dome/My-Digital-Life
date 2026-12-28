@@ -517,6 +517,11 @@ class BodyActionPlanCreate(BaseModel):
         return value
 
 
+class BodyActionPlanReplanCreate(BodyActionPlanCreate):
+    """基于失败检查点创建新计划；新计划仍必须独立审核。"""
+    replan_reason: str = Field(min_length=8, max_length=2000)
+
+
 class BodyActionPlanReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1792,6 +1797,163 @@ def create_body_action_plan(
             "source_pose_revision": record.source_pose_revision,
             "plan_sha256": record.plan_sha256, "status": record.status,
             "plan": record.plan, "safety_review": record.safety_review, "execution_started": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/replan")
+def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionPlanReplanCreate):
+    """从失败证据生成新的待审核计划；绝不自动批准或执行。"""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may replan body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+
+        parent = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Parent body action plan not found")
+        if parent.status != "failed":
+            raise HTTPException(status_code=409, detail="Only a failed body action plan can be replanned")
+        execution_result = parent.execution_result if isinstance(parent.execution_result, dict) else {}
+        checkpoint = execution_result.get("failure_checkpoint")
+        candidate = execution_result.get("failure_experience_candidate")
+        if not isinstance(checkpoint, dict) or not isinstance(candidate, dict):
+            raise HTTPException(status_code=409, detail="A persisted failure checkpoint and experience candidate are required")
+
+        checkpoint_hash = checkpoint.get("failure_checkpoint_hash")
+        checkpoint_unsigned = {key: value for key, value in checkpoint.items() if key != "failure_checkpoint_hash"}
+        checkpoint_canonical = json.dumps(checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+        candidate_hash = candidate.get("candidate_hash")
+        candidate_unsigned = {key: value for key, value in candidate.items() if key != "candidate_hash"}
+        candidate_canonical = json.dumps(candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        if checkpoint_hash != actual_checkpoint_hash or candidate_hash != actual_candidate_hash:
+            raise HTTPException(status_code=409, detail="Failure evidence integrity check failed")
+        if checkpoint.get("parent_plan_hash") != parent.plan_sha256 or candidate.get("parent_plan_hash") != parent.plan_sha256:
+            raise HTTPException(status_code=409, detail="Failure evidence does not belong to this parent plan")
+        if candidate.get("status") != "candidate_pending_review" or candidate.get("promoted_to_confirmed_experience") is not False:
+            raise HTTPException(status_code=409, detail="Failure experience candidate is not eligible for review")
+
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == parent.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == parent.rig_id,
+            BodyRigRecord.simulation_id == parent.simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == parent.rig_id,
+            BodyPoseRecord.simulation_id == parent.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or simulation.status != "running" or rig is None or pose is None:
+            raise HTTPException(status_code=409, detail="Current simulation, rig and pose must be available")
+        if payload.expected_pose_revision != pose.revision:
+            raise HTTPException(status_code=409, detail="Replan pose revision is stale; refresh the current body pose")
+        linked_goal = None
+        if payload.goal_id is not None:
+            linked_goal = db.scalar(select(GoalRecord).where(
+                GoalRecord.goal_id == payload.goal_id,
+                GoalRecord.entity_id == entity_id,
+            ).with_for_update())
+            if linked_goal is None:
+                raise HTTPException(status_code=404, detail="Goal not found for this life")
+            if linked_goal.status != "active" or linked_goal.progress >= 1.0:
+                raise HTTPException(status_code=409, detail="Only an active, incomplete goal can be linked to a replanned action")
+        elif payload.goal_progress_delta is not None:
+            raise HTTPException(status_code=422, detail="goal_id is required when goal_progress_delta is supplied")
+
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.rig_id == parent.rig_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ).order_by(MuscleProfileRecord.name).limit(256)).all()
+        try:
+            plan = build_body_action_plan(
+                entity_id=entity_id, simulation_id=parent.simulation_id, rig_id=parent.rig_id,
+                muscle_profiles=[{"name": item.name} for item in profiles],
+                excitations=payload.excitations,
+                expected_pose_revision=payload.expected_pose_revision,
+                delta_seconds=payload.delta_seconds, steps=payload.steps,
+                source=payload.source,
+                goal_id=linked_goal.goal_id if linked_goal is not None else None,
+                expected_goal_progress=float(linked_goal.progress) if linked_goal is not None else None,
+                goal_progress_delta=payload.goal_progress_delta,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        world_state = simulation.world_state if isinstance(simulation.world_state, dict) else {}
+        current_world_revision = world_state.get("tick_index", 0)
+        if isinstance(current_world_revision, bool) or not isinstance(current_world_revision, int) or current_world_revision < 0:
+            current_world_revision = 0
+        plan["replan_lineage"] = {
+            "schema": "digital-life.body-action-replan-lineage.v1",
+            "parent_plan_id": parent.plan_id,
+            "parent_plan_hash": parent.plan_sha256,
+            "replan_reason": payload.replan_reason.strip(),
+            "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_hash": candidate_hash,
+            "failed_step": checkpoint.get("failed_step"),
+            "previous_world_revision": checkpoint.get("world_revision"),
+            "current_world_revision": current_world_revision,
+            "previous_pose_revision": checkpoint.get("pose_revision"),
+            "current_pose_revision": pose.revision,
+            "reapproval_required": True,
+            "automatic_execution": False,
+        }
+        unsigned_plan = {key: value for key, value in plan.items() if key != "plan_sha256"}
+        canonical_plan = json.dumps(unsigned_plan, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        plan["plan_sha256"] = hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest()
+
+        duplicate = db.scalar(select(BodyActionPlanRecord.plan_id).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+            BodyActionPlanRecord.plan_sha256 == plan["plan_sha256"],
+        ))
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="An identical body action plan already exists")
+        safety_report = _body_action_safety_report(
+            db, plan=plan, life=life, simulation=simulation, pose=pose, rig_id=parent.rig_id,
+        )
+        record = BodyActionPlanRecord(
+            plan_id=str(uuid4()), entity_id=entity_id,
+            simulation_id=parent.simulation_id, rig_id=parent.rig_id,
+            goal_id=linked_goal.goal_id if linked_goal is not None else None,
+            source_pose_revision=pose.revision,
+            plan_sha256=plan["plan_sha256"], plan=plan,
+            status="pending" if safety_report["decision"] == "cleared_for_owner_review" else "blocked",
+            safety_review=safety_report, created_by=owner_id, created_at=utc_now(),
+            execution_result={
+                "schema": "digital-life.body-action-replan-record.v1",
+                "parent_plan_id": parent.plan_id,
+                "parent_plan_hash": parent.plan_sha256,
+                "failure_checkpoint_hash": checkpoint_hash,
+                "failure_experience_candidate_hash": candidate_hash,
+                "replan_reason": payload.replan_reason.strip(),
+                "approval_required": True,
+                "execution_started": False,
+            },
+        )
+        db.add(record)
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "parent_plan_id": parent.plan_id,
+            "entity_id": entity_id, "simulation_id": parent.simulation_id,
+            "rig_id": parent.rig_id, "source_pose_revision": record.source_pose_revision,
+            "plan_sha256": record.plan_sha256, "status": record.status,
+            "plan": record.plan, "safety_review": record.safety_review,
+            "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_hash": candidate_hash,
+            "approval_required": True, "execution_started": False,
         }
 
 
