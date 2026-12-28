@@ -46,7 +46,7 @@ def test_force_is_zero_when_activation_or_force_length_factor_is_zero():
     ) == 0.0
 
 
-def test_torque_is_force_times_moment_arm_and_scales_linearly():
+def test_torque_is_force_times_signed_moment_arm_and_scales_linearly():
     assert _muscle_torque_nm(500.0, 0.04) == pytest.approx(20.0)
     assert _muscle_torque_nm(1000.0, 0.04) == pytest.approx(40.0)
     assert _muscle_torque_nm(500.0, 0.08) == pytest.approx(40.0)
@@ -87,3 +87,4 @@ def test_geometric_scale_moment_arm_above_fixed_profile_limit_remains_supported(
     # A geometric arm is derived from the current rig's coordinate scale;
     # this checks the numeric bridge only, not anatomical plausibility.
     assert _muscle_torque_nm(10.0, 0.5) == pytest.approx(5.0)
+    assert _muscle_torque_nm(10.0, -0.5) == pytest.approx(-5.0)

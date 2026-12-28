@@ -418,7 +418,7 @@ def _muscle_torque_nm(force_n: float, moment_arm_m: float) -> float:
     force = _bounded_number(force_n, "force_n", 0.0, 20000.0)
     # Geometric arms are derived from the current rig scale and can exceed
     # the configured fixed-arm profile bound; retain a finite 2 m safety cap.
-    moment_arm = _bounded_number(moment_arm_m, "moment_arm_m", 0.0, 2.0)
+    moment_arm = _bounded_number(moment_arm_m, "moment_arm_m", -2.0, 2.0)
     torque = force * moment_arm
     if not math.isfinite(torque):
         raise MuscleDynamicsError("Computed muscle torque must be finite")
