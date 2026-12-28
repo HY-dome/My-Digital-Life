@@ -74,6 +74,19 @@ class MappingReviewBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(MappingBundleError, "归一化"):
             build_bundle(self.trajectory_path, self.rig_path, self.report_path, "2d686957aefd5739cf4d2859a6acfd94c8f84400")
 
+    def test_accepts_valid_mhr_hierarchy_when_parent_index_follows_child(self):
+        payload = json.loads(self.rig_path.read_text(encoding="utf-8"))
+        payload["joints"][1]["parentIndex"] = 2
+        payload["joints"][2]["parentIndex"] = 0
+        write_json(self.rig_path, payload)
+        self.report_path = write_json(self.root / "export-report.json", {
+            "files_sha256": {"mhr-rest-rig.json": hashlib.sha256(self.rig_path.read_bytes()).hexdigest()},
+            "exported_at_utc": "2026-12-28T00:00:00+00:00", "joint_count": 127,
+        })
+        result = build_bundle(self.trajectory_path, self.rig_path, self.report_path,
+                              "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+        self.assertEqual(result["target_rig"]["joints"][1]["parent_index"], 2)
+
     def test_rejects_invalid_source_commit(self):
         with self.assertRaisesRegex(MappingBundleError, "40 位"):
             build_bundle(self.trajectory_path, self.rig_path, self.report_path, "bad")
