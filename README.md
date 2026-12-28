@@ -328,3 +328,10 @@ API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依
 - `requirements-development-linux-py311.lock` 锁定开发/测试环境依赖，供 Linux Python 3.11 CI 安装。
 - CI 使用 pip-tools 7.7.0，以锁文件约束重新解析并通过 diff 检查锁文件是否漂移；同时分别审计运行时和开发依赖。
 - 当前锁文件固定传递依赖版本，尚未启用每个发行文件的哈希校验；Windows 原生环境需要单独生成对应平台锁文件，推荐使用 Docker 保持 API 环境一致。
+
+
+## MHR 204 维姿态参数敏感性扫描
+
+项目提供 `tools/export_mhr_pose_sensitivity.py`，可连接本地真实 MHR Runtime，对资产声明有界的姿态参数逐项执行有限差分推理，并导出 JSON/CSV，记录 127 关节差异、网格顶点位移及 Runtime 元数据摘要。可使用 `--parameter-index` 定向试跑，或不带参数执行完整扫描。详细前置条件、PowerShell 命令、输出字段与证据边界见[《MHR 姿态参数敏感性扫描说明》](documentation/MHR姿态参数敏感性扫描说明.md)。
+
+扫描结果仅属于真实模型数值响应，不是解剖学或生物力学验证。无资产边界的参数会跳过；CI 模拟测试不替代用户本地真实权重扫描。
