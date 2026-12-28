@@ -312,6 +312,11 @@ class WorldObjectRecord(Base):
     __table_args__ = (
         Index("ix_world_objects_simulation_kind", "simulation_id", "kind"),
         CheckConstraint("kind IN ('agent', 'prop', 'hazard', 'location', 'resource')", name="ck_world_object_kind"),
+        CheckConstraint("revision >= 1", name="ck_world_object_revision_positive"),
+        CheckConstraint(
+            "last_observation_confidence IS NULL OR (last_observation_confidence >= 0 AND last_observation_confidence <= 1)",
+            name="ck_world_object_observation_confidence",
+        ),
     )
 
     object_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -322,6 +327,10 @@ class WorldObjectRecord(Base):
     properties: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     position: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observation_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
