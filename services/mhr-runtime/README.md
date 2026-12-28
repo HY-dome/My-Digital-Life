@@ -130,3 +130,6 @@ python tools/export_mhr_pose_sensitivity.py --base-url http://127.0.0.1:8892
 ### CI 回归状态（2026-12-28）
 
 批量敏感性工具提交及 Runtime 路由测试已通过 GitHub Actions Run `52319208177`（9/9 jobs）。Docker 构建内 Runtime app 测试 26 项全部通过，其中包括敏感性接口的成功、无边界拒绝（422）和模型未就绪拒绝（503）场景；工具侧 160 项测试通过。CI 只使用合成模型与隔离代理，真实资产全参数扫描仍需在本机 Runtime ready 后运行。
+
+
+CSV 汇总同时保留 Runtime 原始的 `affected_joint_metadata` 与实际差分产生的 `joint_deltas`，并计算最大关节平移幅值、最大旋转变化、最大缩放变化及顶点数量。前者是上游线性变换元数据，后者是两次实际模型推理的输出差异，两者必须分开解释。

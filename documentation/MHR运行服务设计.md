@@ -410,3 +410,6 @@ GitHub Actions Run `52319208177` 已 9/9 jobs 成功。Runtime Docker 构建实�
 - Runtime 加载失败/未 ready 时返回 503。
 
 工具侧人体资产审计 160 项测试通过，批量敏感性 CLI 检查通过。这里的“真实接口处理逻辑”指 API 路由连接真实 MHRInference 类的执行路径；CI 测试模型仍是 FakeMHR，不能误读为加载了真实 MHR 权重。
+
+
+批量导出 CSV 字段已与 Runtime 返回契约对齐：`affected_joint_metadata` 记录线性影响元数据，`joint_deltas` 记录真实模型两次推理间的 127 关节全局变换差分；另汇总最大平移幅值、旋转角度、缩放差异及顶点数量。两类关节信息不可混为一谈。
