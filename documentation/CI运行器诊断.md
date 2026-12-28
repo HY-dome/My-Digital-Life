@@ -4,9 +4,9 @@
 
 区分源码测试失败与 GitHub Actions 作业在 Runner 分配前失败。只有作业真正开始执行步骤并产生可读日志，才能判断测试命令是否通过。
 
-## 当前已知现象
+## 历史记录：2026-12-26 Runner 启动失败
 
-最新相关运行编号为 `51920810314`。五个作业均未获得可用 Runner，`runner_id=0`、Runner 名称为空、`steps=0`，没有执行源码测试、构建或迁移命令。
+当时最新相关运行编号为 `51920810314`。五个作业均未获得可用 Runner，`runner_id=0`、Runner 名称为空、`steps=0`，没有执行源码测试、构建或迁移命令。
 
 **结论：测试结果未知。** 不能将这种情况报告为源码测试失败，也不能报告为测试通过。
 
@@ -100,7 +100,7 @@
 - 六个作业全部成功：`api`、`web`、`containers`、`human-asset-audit`、`mhr-contract`、`python-dependency-audit`。
 - API、Web、容器和专项作业均已实际执行步骤，不属于 Runner ID 为 0 或 steps 为 0 的启动前失败。
 - 该运行验证了最新肌肉路径表面审计提交。合成几何测试通过不代表真实人体资产或解剖路径验收。
-- 这是当前最新验证状态；此前 Runner 分配失败记录仅作为历史故障保留。
+- 这是截至 2026-12-27 当时的验证状态，已被 2026-12-28 后续 CI 运行取代；此前 Runner 分配失败记录仅作为历史故障保留。
 
 
 ## 2026-12-28 — 当前 Runner、历史失败与 Actions 运行环境更新
@@ -126,8 +126,15 @@
 
 ## 2026-12-28 — Web 锁文件与 Pillow 依赖安全复核
 
-- 最新 Run 52251525516 对应 develop 提交 7b5568b33a54888c5ecc874f15811df80a7de1f3，九个 jobs 全部成功。
-- Web 锁文件由独立 web-lockfile 作业生成，仅该作业在 develop push 上获得 contents:write；PR/Web 测试作业保持只读。锁文件 commit 2024c52455c4e9b85ed93d051390e588863c6072，lockfileVersion 3，CI 使用 npm ci；100 个测试文件、540 项测试通过，npm audit 未发现漏洞。
+- Run 52251525516 对应 develop 提交 7b5568b33a54888c5ecc874f15811df80a7de1f3，九个 jobs 全部成功；该运行是锁文件写入作业的临时验证。
+- Web 锁文件 commit 2024c52455c4e9b85ed93d051390e588863c6072，lockfileVersion 3。生成后已移除自动写入作业及 contents:write 权限，最终 CI 仅执行 npm ci；100 个测试文件、540 项测试通过，npm audit 未发现漏洞。
 - Pillow 13.1.0 虽在上游安全公告中标记为修复版本，但截至 2026-12-28，CI PyPI 索引仅列出至 13.0.0。固定 13.1.0 的试验运行 52250809086 在 API 安装和 pip-audit 阶段失败，原因是包版本尚不可安装；已撤回该不可安装固定。
 - 当前保留 Pillow 13.0.0 与单项 CVE-2026-137940 精确例外，新增 AST 静态测试禁止 API 应用调用 PIL.ImageMath。此为临时风险缓解而非补丁，计划 2027-01-15 复查，或在 13.1.0 可安装时立即升级并删除例外。
 - 最新 API 测试 438 passed / 1 warning；人体工具 150 项；Web 540 项；MHR 契约 44 项；MuJoCo 两组测试 3 项和 4 项；容器镜像构建、Compose 启动、路由和 Nginx mock 代理均通过。
+
+
+## 2026-12-28 — 最小权限工作流最终复验
+
+- 已移除临时 web-lockfile 自动写入作业，避免常规 CI 持有仓库写权限；Web 作业只需读取仓库中的 package-lock.json 并运行 npm ci。
+- 最终工作流 Run 52252296789 对应 develop 提交 a79a1e6524e2b88cedb566b054d57216f2fa06d2，八个作业全部 success。
+- API 438 passed / 1 warning；Web 100 个测试文件、540 项通过，npm audit 0 vulnerabilities；人体工具 150 项；MHR 契约 44 项；MuJoCo 两组测试 3 项和 4 项；Python 依赖审计除 Pillow 单项精确例外外无已知漏洞；容器构建、Compose 启动、Web/API smoke 和 Nginx mock 代理均通过。
