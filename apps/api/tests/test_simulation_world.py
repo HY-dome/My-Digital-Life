@@ -11,7 +11,7 @@ from app.ai.simulation_world import (
 )
 from app.database import SessionLocal
 from app.main import app
-from app.models import DriveStateRecord, SimulationEventRecord, WorldObservationRecord
+from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord
 
 
 client = TestClient(app, headers={
