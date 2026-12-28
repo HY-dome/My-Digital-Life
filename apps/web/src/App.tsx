@@ -4,6 +4,7 @@ import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
 import CognitionPanel from "./CognitionPanel";
 import SimulationWorldPanel from "./SimulationWorldPanel";
+import MuscleControlPanel from "./MuscleControlPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import {
@@ -70,6 +71,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [life, setLife] = useState<LifeState | null>(null);
   const [skeletonSyncKey, setSkeletonSyncKey] = useState<string | null>(null);
+  const [mhrRigId, setMhrRigId] = useState<string | null>(null);
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
@@ -140,6 +142,7 @@ export default function App() {
       setPassword("");
       setLife(null);
       setSkeletonSyncKey(null);
+      setMhrRigId(null);
       setSkeletonAudit(null);
       trajectoryControllerRef.current?.stop();
       trajectoryControllerRef.current = null;
@@ -298,6 +301,7 @@ export default function App() {
             throw new Error(registered.detail ?? "MHR 骨骼注册失败");
           }
           context.rigId = registered.rig_id as string;
+          setMhrRigId(context.rigId);
         }
         const frameResponse = await apiFetch(
           `/api/v1/life/${context.entityId}/simulations/${context.simulationId}/mhr-rigs/${context.rigId}/frames`,
@@ -550,6 +554,7 @@ export default function App() {
 
   async function initializeSandboxForLife(entityId: string) {
     setSkeletonAudit(null);
+    setMhrRigId(null);
     const simulationResponse = await apiFetch(`/api/v1/life/${entityId}/simulations`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -897,6 +902,7 @@ export default function App() {
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
       {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
+      {life && <MuscleControlPanel entityId={life.entity_id} simulationId={skeletonSyncKey} rigId={mhrRigId} apiFetch={apiFetch} />}
 
       <section className="lower-grid">
         <div className="panel controls">

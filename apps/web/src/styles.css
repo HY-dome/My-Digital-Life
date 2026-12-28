@@ -381,3 +381,26 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .simulation-world-details small{color:#829fb2;font-size:9px;line-height:1.55;overflow-wrap:anywhere}
 .simulation-world-message{min-height:1.5em}
 @media(max-width:720px){.simulation-world-details{grid-template-columns:1fr}.simulation-world-stage{min-height:190px}.simulation-world-toolbar>*{flex:1 1 100%}.simulation-world-actions>*{flex:1 1 42%}}
+
+
+/* 沙盒肌肉控制：参数来源、激励输入与非驱动性力矩提案分层显示。 */
+.muscle-control-panel{display:grid;gap:12px;margin:18px 0}
+.muscle-control-tag{color:#e0b878;font-size:9px;letter-spacing:.08em}
+.muscle-control-note,.muscle-control-message{margin:0;color:#91adbf;font-size:10px;line-height:1.7;overflow-wrap:anywhere}
+.muscle-profile-editor,.muscle-activation-editor,.muscle-activation-result{display:grid;gap:10px;padding:12px;border:1px solid rgba(75,190,220,.16);border-radius:8px;background:rgba(5,20,34,.42)}
+.muscle-profile-editor h3,.muscle-activation-head strong,.muscle-activation-result>strong{margin:0;color:#a9e8f4;font-size:11px}
+.muscle-profile-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.muscle-profile-grid label,.muscle-activation-head label{display:grid;gap:5px;min-width:0;color:#91adbf;font-size:9px}
+.muscle-profile-grid input,.muscle-profile-grid select,.muscle-activation-head input{width:100%;min-width:0;box-sizing:border-box;border:1px solid rgba(100,180,220,.24);border-radius:6px;padding:8px;background:#071827;color:#d7efff;font:11px 'IBM Plex Mono',monospace}
+.muscle-activation-head{display:flex;align-items:end;justify-content:space-between;gap:12px}
+.muscle-activation-head label{width:140px}
+.muscle-activation-row{display:grid;grid-template-columns:minmax(120px,1fr) minmax(120px,1.3fr) minmax(130px,.8fr);align-items:center;gap:12px;padding:9px;border-bottom:1px solid rgba(100,180,220,.12)}
+.muscle-activation-row>div{display:grid;gap:4px;min-width:0}
+.muscle-activation-row strong{color:#d7efff;font-size:10px;overflow-wrap:anywhere}
+.muscle-activation-row small,.muscle-activation-result small{color:#829fb2;font-size:9px;line-height:1.6;overflow-wrap:anywhere}
+.muscle-activation-row label{display:grid;grid-template-columns:36px 1fr;align-items:center;gap:7px;color:#a9e8f4;font:10px 'IBM Plex Mono',monospace}
+.muscle-activation-row input[type=range]{width:100%;min-width:0;accent-color:#58d8d0}
+.muscle-activation-result{background:rgba(8,27,42,.58)}
+.muscle-result-row{display:grid;grid-template-columns:1.1fr 1fr 1fr 1fr;gap:8px;color:#b9d8e6;font-size:9px;overflow-wrap:anywhere}
+@media(max-width:760px){.muscle-profile-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.muscle-activation-row{grid-template-columns:1fr 1.2fr}.muscle-activation-row>small{grid-column:1/-1}.muscle-result-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.muscle-profile-grid{grid-template-columns:1fr}.muscle-activation-head{align-items:stretch;flex-direction:column}.muscle-activation-head label{width:100%}.muscle-activation-row{grid-template-columns:1fr}.muscle-activation-row>small{grid-column:auto}.muscle-result-row{grid-template-columns:1fr 1fr}}
