@@ -85,8 +85,7 @@ def apply_simulated_experience(
     ):
         raise ExperienceFeedbackError("Evidence must include 1 to 10 unique observation_ids")
 
-    is_goal_step = event_type == "goal_step_completed"
-    if is_goal_step:
+    if event_type == "goal_step_completed":
         raise ExperienceFeedbackError(
             "Goal progress requires an independently verified plan-execution result; "
             "simulation observations and internal event calls are insufficient"
@@ -106,14 +105,8 @@ def apply_simulated_experience(
         same_payload = (
             existing.event_type == event_type
             and existing.evidence == normalized_evidence
-            and existing.goal_id == goal_id
-            and existing.goal_progress_delta == float(progress_delta)
-            and existing.goal_progress_after is not None
-            and is_goal_step
-        ) if is_goal_step else (
-            existing.event_type == event_type
-            and existing.evidence == normalized_evidence
             and existing.goal_id is None
+            and existing.goal_progress_delta is None
         )
         if not same_payload:
             raise ExperienceFeedbackError("external_event_id was already used for a different event")
@@ -134,21 +127,6 @@ def apply_simulated_experience(
             "duplicate": True,
         }
 
-    goal = None
-    goal_before = None
-    goal_after = None
-    if is_goal_step:
-        goal = db.scalar(select(GoalRecord).where(
-            GoalRecord.goal_id == goal_id,
-            GoalRecord.entity_id == entity_id,
-        ).with_for_update())
-        if goal is None:
-            raise ExperienceFeedbackError("Goal not found for this life entity")
-        if goal.status != "active":
-            raise ExperienceFeedbackError("Only active goals can receive simulated progress")
-        goal_before = round(float(goal.progress), 6)
-        goal_after = round(min(1.0, goal_before + float(progress_delta)), 6)
-
     drives = db.scalar(select(DriveStateRecord).where(
         DriveStateRecord.entity_id == entity_id,
     ).with_for_update())
@@ -168,12 +146,6 @@ def apply_simulated_experience(
     drives.updated_at = datetime.now(timezone.utc)
     after = _snapshot(drives)
 
-    if goal is not None:
-        goal.progress = goal_after
-        if goal.progress >= 1.0:
-            goal.status = "completed"
-        goal.updated_at = datetime.now(timezone.utc)
-
     created_at = datetime.now(timezone.utc)
     feedback = ExperienceFeedbackRecord(
         feedback_id=str(uuid4()),
@@ -181,13 +153,13 @@ def apply_simulated_experience(
         external_event_id=external_event_id,
         event_type=event_type,
         source="simulation",
-        goal_id=goal_id,
+        goal_id=None,
         evidence=normalized_evidence,
         drive_before=before,
         drive_after=after,
-        goal_progress_before=goal_before,
-        goal_progress_after=goal_after,
-        goal_progress_delta=float(progress_delta) if is_goal_step else None,
+        goal_progress_before=None,
+        goal_progress_after=None,
+        goal_progress_delta=None,
         rules_applied=applied,
         created_at=created_at,
     )
@@ -212,10 +184,10 @@ def apply_simulated_experience(
         "source": "simulation",
         "drive_before": before,
         "drive_after": after,
-        "goal_id": goal_id,
-        "goal_progress_before": goal_before,
-        "goal_progress_after": goal_after,
-        "goal_progress_delta": float(progress_delta) if is_goal_step else None,
+        "goal_id": None,
+        "goal_progress_before": None,
+        "goal_progress_after": None,
+        "goal_progress_delta": None,
         "rules_applied": applied,
         "created_at": feedback.created_at,
         "duplicate": False,
