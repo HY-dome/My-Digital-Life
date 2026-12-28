@@ -1877,6 +1877,10 @@ def complete_simulation_camera_clock_sync(
         server_sent_at = record.pending_server_sent_at
         if server_received_at is None or server_sent_at is None:
             raise HTTPException(status_code=409, detail="Clock sync exchange has no server timestamps")
+        if server_received_at.tzinfo is None or server_received_at.utcoffset() is None:
+            server_received_at = server_received_at.replace(tzinfo=timezone.utc)
+        if server_sent_at.tzinfo is None or server_sent_at.utcoffset() is None:
+            server_sent_at = server_sent_at.replace(tzinfo=timezone.utc)
         now = utc_now()
         received_utc = payload.client_received_at.astimezone(timezone.utc)
         sent_utc = payload.client_sent_at.astimezone(timezone.utc)
@@ -1936,13 +1940,20 @@ def update_simulation_world_track(
                     CameraSourceHeartbeatRecord.entity_id == entity_id,
                     CameraSourceHeartbeatRecord.source_id == payload.source_id.strip(),
                 ).with_for_update())
+                sync_age_seconds = None
+                if clock_record is not None and clock_record.clock_synced_at is not None:
+                    measured_at = clock_record.clock_synced_at
+                    if measured_at.tzinfo is None or measured_at.utcoffset() is None:
+                        measured_at = measured_at.replace(tzinfo=timezone.utc)
+                    sync_age_seconds = (utc_now() - measured_at.astimezone(timezone.utc)).total_seconds()
                 if (
                     clock_record is None
                     or clock_record.last_sync_id != payload.clock_sync_id
                     or clock_record.clock_offset_ms is None
                     or clock_record.clock_round_trip_ms is None
-                    or clock_record.clock_synced_at is None
-                    or (utc_now() - clock_record.clock_synced_at).total_seconds() > 60
+                    or sync_age_seconds is None
+                    or sync_age_seconds < -5
+                    or sync_age_seconds > 60
                     or clock_record.clock_round_trip_ms > 2000
                 ):
                     raise HTTPException(status_code=409, detail="A recent valid clock synchronization is required")
