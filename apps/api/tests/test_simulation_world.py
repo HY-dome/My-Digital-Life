@@ -1243,11 +1243,12 @@ def test_world_track_requires_valid_confidence_and_timezone_aware_time():
 
 
 def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():
+    identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     entity_id=create_life()
     simulation=make_simulation(entity_id)
     sid=simulation["simulation_id"]
     endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
-    payload={"source_id":"camera-front","expected_revision":0,"image_width":1280,"image_height":720,"intrinsics":{"fx":800,"fy":800,"cx":640,"cy":360},"camera_to_world":I}
+    payload={"source_id":"camera-front","expected_revision":0,"image_width":1280,"image_height":720,"intrinsics":{"fx":800,"fy":800,"cx":640,"cy":360},"camera_to_world":identity}
     created=client.post(endpoint,json=payload)
     assert created.status_code==200,created.text
     assert created.json()["revision"]==1 and created.json()["physical_calibration_verified"] is False
@@ -1263,7 +1264,7 @@ def test_camera_calibration_rejects_reflection_bad_distortion_and_unknown_fields
     entity_id=create_life()
     sid=make_simulation(entity_id)["simulation_id"]
     endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
-    base={"source_id":"camera-invalid","expected_revision":0,"image_width":640,"image_height":480,"intrinsics":{"fx":500,"fy":500,"cx":320,"cy":240},"camera_to_world":I}
+    base={"source_id":"camera-invalid","expected_revision":0,"image_width":640,"image_height":480,"intrinsics":{"fx":500,"fy":500,"cx":320,"cy":240},"camera_to_world":identity}
     assert client.post(endpoint,json={**base,"camera_to_world":[[-1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}).status_code==422
     assert client.post(endpoint,json={**base,"distortion_model":"brown_conrady","distortion_coefficients":[0.1]}).status_code==422
     assert client.post(endpoint,json={**base,"execute_command":"walk"}).status_code==422
