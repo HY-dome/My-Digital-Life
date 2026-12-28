@@ -10,6 +10,7 @@ from app.ai.context import build_cognition_context
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.joint_dynamics import configure_joint_dynamics
 from app.ai.body_balance import configure_body_balance, evaluate_body_balance
+from app.ai.memory_retrieval import retrieve_hybrid_memories
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
@@ -871,6 +872,16 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         assert memory_record is not None
         assert memory_record.context["candidate_sha256"] == candidate_hash
         assert candidate_record.promoted_memory_id == memory_record.memory_id
+        retrieved = retrieve_hybrid_memories(
+            db, entity_id=entity_id, objective="沙盒身体动作失败事件", limit=8,
+        )
+        assert any(item["memory_id"] == memory_record.memory_id for item in retrieved["memories"])
+    promoted_candidates = client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates?status=approved",
+        headers=headers,
+    )
+    assert promoted_candidates.status_code == 200
+    assert promoted_candidates.json()[0]["promoted_memory_id"] == promoted_body["memory"]["memory_id"]
     # Malformed persisted evidence must return a controlled conflict, not a server error.
     with SessionLocal() as db:
         parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
