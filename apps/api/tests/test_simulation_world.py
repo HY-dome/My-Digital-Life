@@ -1305,6 +1305,7 @@ def test_world_point_projection_rejects_unknown_fields_and_unowned_simulation():
 
 
 def test_camera_quality_endpoint_is_revision_bound_and_read_only():
+    identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     entity_id=create_life()
     sid=make_simulation(entity_id)["simulation_id"]
     calibration=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
