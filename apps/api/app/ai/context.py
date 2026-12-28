@@ -435,6 +435,7 @@ def build_cognition_context(
             "body_perception_is_derived_from_persisted_frames": True,
             "body_perception_never_interprets_missing_frames_as_zero": True,
             "running_simulation_preferred_paused_fallback": True,
+            "active_simulation_only": active_simulation is None or active_simulation.status == "running",
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
         },
