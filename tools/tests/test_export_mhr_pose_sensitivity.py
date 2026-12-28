@@ -54,9 +54,16 @@ class PoseSensitivityExportTests(unittest.TestCase):
                 raise RuntimeError("HTTP 422: synthetic failure")
             return {
                 "verification": "model_response_only_not_anatomical_validation",
-                "parameter": {"index": 0, "joints": ["joint_0"]},
+                "parameter": {"index": 0, "affected_joint_metadata": ["joint_0"]},
                 "response": {
                     "changed_joint_count": 1,
+                    "joint_deltas": [{
+                        "joint_name": "joint_0",
+                        "translation_delta_m": [0.01, 0.0, 0.0],
+                        "rotation_delta_degrees": 2.0,
+                        "scale_delta": 0.01,
+                    }],
+                    "vertex_count": 100,
                     "vertex_displacement_rms_m": 0.01,
                     "vertex_displacement_max_m": 0.02,
                 },
@@ -78,9 +85,16 @@ class PoseSensitivityExportTests(unittest.TestCase):
                 "parameter_index": 0, "parameter_name": "pose_0", "status": "passed",
                 "baseline_value": 0.0, "delta": 0.05,
                 "response": {
-                    "parameter": {"joints": ["joint_0"]},
+                    "parameter": {"affected_joint_metadata": ["joint_0"]},
                     "response": {
                         "changed_joint_count": 1,
+                        "joint_deltas": [{
+                            "joint_name": "joint_0",
+                            "translation_delta_m": [0.01, 0.0, 0.0],
+                            "rotation_delta_degrees": 2.0,
+                            "scale_delta": 0.01,
+                        }],
+                        "vertex_count": 100,
                         "vertex_displacement_rms_m": 0.01,
                         "vertex_displacement_max_m": 0.02,
                     },
@@ -92,7 +106,11 @@ class PoseSensitivityExportTests(unittest.TestCase):
             self.assertTrue(json_path.exists())
             self.assertTrue(csv_path.exists())
             self.assertIn("pose_0", json_path.read_text(encoding="utf-8"))
-            self.assertIn("joint_0", csv_path.read_text(encoding="utf-8-sig"))
+            csv_text = csv_path.read_text(encoding="utf-8-sig")
+            self.assertIn("joint_0", csv_text)
+            self.assertIn("max_rotation_delta_degrees", csv_text)
+            self.assertIn("2.0", csv_text)
+            self.assertIn("vertex_count", csv_text)
 
 
 if __name__ == "__main__":
