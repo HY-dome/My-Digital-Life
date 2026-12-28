@@ -834,6 +834,33 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert reviewed_candidate.json()["status"] == "approved"
     assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
     assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
+    # Malformed persisted evidence must return a controlled conflict, not a server error.
+    with SessionLocal() as db:
+        parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
+        original_execution_result = dict(parent_record.execution_result)
+        malformed_result = dict(original_execution_result)
+        malformed_candidate = dict(malformed_result["failure_experience_candidate"])
+        malformed_candidate["non_finite_probe"] = float("nan")
+        malformed_result["failure_experience_candidate"] = malformed_candidate
+        parent_record.execution_result = malformed_result
+        db.commit()
+    malformed_replan = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 2,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Malformed evidence must fail closed",
+        },
+    )
+    assert malformed_replan.status_code == 409
+    with SessionLocal() as db:
+        parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
+        parent_record.execution_result = original_execution_result
+        db.commit()
     repeated_review = client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=headers,
