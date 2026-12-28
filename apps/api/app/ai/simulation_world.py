@@ -622,11 +622,18 @@ def update_world_track(
         track.confidence = float(confidence)
         track.last_observed_at = observed_utc
 
+    # A single camera losing a track is not proof that the world object disappeared.
+    # Aggregate every camera-local track bound to this object; keep the object visible
+    # while at least one source has not crossed its lost threshold.
+    db.flush()
+    object_tracks = db.scalars(select(WorldObjectTrackRecord).where(
+        WorldObjectTrackRecord.simulation_id == simulation_id,
+        WorldObjectTrackRecord.entity_id == entity_id,
+        WorldObjectTrackRecord.object_id == object_id,
+    ).with_for_update()).all()
+    active_tracks = [item for item in object_tracks if item.status != "lost"]
     previous_visibility = target.is_visible
-    if track.status == "lost":
-        target.is_visible = False
-    elif track.status == "visible":
-        target.is_visible = True
+    target.is_visible = bool(active_tracks)
     visibility_changed = target.is_visible != previous_visibility
     if visibility_changed:
         target.revision += 1
@@ -645,5 +652,7 @@ def update_world_track(
         "last_observed_at": track.last_observed_at,
         "duplicate": False,
         "world_visibility_changed": visibility_changed,
+        "active_track_count": len(active_tracks),
+        "visibility_evidence": "one_or_more_tracks_not_lost" if active_tracks else "all_tracks_lost",
         "world_object_revision": target.revision,
     }

@@ -1185,6 +1185,78 @@ def test_world_track_identity_persists_and_requires_three_misses_before_lost():
     assert recovered_track["last_frame_sequence"] == 5
 
 
+def test_world_object_visibility_aggregates_tracks_across_cameras():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "multi-camera-visibility", "seed": 74, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "shared-camera-target"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    east = {
+        "object_id": obj["object_id"], "source_id": "camera-east",
+        "track_id": "east-track-1", "confidence": 0.95,
+    }
+    west = {
+        "object_id": obj["object_id"], "source_id": "camera-west",
+        "track_id": "west-track-1", "confidence": 0.96,
+    }
+
+    east_seen = client.post(endpoint, json={**east, "frame_sequence": 1, "detection_state": "visible"})
+    west_seen = client.post(endpoint, json={**west, "frame_sequence": 1, "detection_state": "visible"})
+    assert east_seen.status_code == west_seen.status_code == 200
+    assert east_seen.json()["active_track_count"] == 1
+    assert west_seen.json()["active_track_count"] == 2
+
+    # East loses the object for three consecutive frames; west still sees it.
+    for sequence in (2, 3):
+        response = client.post(endpoint, json={**east, "frame_sequence": sequence, "detection_state": "missing"})
+        assert response.status_code == 200
+        assert response.json()["status"] == "occluded"
+        assert response.json()["world_visibility_changed"] is False
+    east_lost = client.post(endpoint, json={**east, "frame_sequence": 4, "detection_state": "missing"})
+    assert east_lost.status_code == 200
+    assert east_lost.json()["status"] == "lost"
+    assert east_lost.json()["active_track_count"] == 1
+    assert east_lost.json()["visibility_evidence"] == "one_or_more_tracks_not_lost"
+    assert east_lost.json()["world_visibility_changed"] is False
+
+    world = client.get(f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world").json()
+    tracked_object = next(item for item in world["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked_object["is_visible"] is True
+    assert tracked_object["revision"] == 1
+
+    # Only after the west camera also crosses its lost threshold may the object disappear.
+    for sequence in (2, 3):
+        response = client.post(endpoint, json={**west, "frame_sequence": sequence, "detection_state": "missing"})
+        assert response.status_code == 200
+        assert response.json()["status"] == "occluded"
+        assert response.json()["world_visibility_changed"] is False
+    west_lost = client.post(endpoint, json={**west, "frame_sequence": 4, "detection_state": "missing"})
+    assert west_lost.status_code == 200
+    assert west_lost.json()["status"] == "lost"
+    assert west_lost.json()["active_track_count"] == 0
+    assert west_lost.json()["visibility_evidence"] == "all_tracks_lost"
+    assert west_lost.json()["world_visibility_changed"] is True
+
+    world = client.get(f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world").json()
+    tracked_object = next(item for item in world["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked_object["is_visible"] is False
+    assert tracked_object["revision"] == 2
+
+    # A camera reacquisition restores global visibility exactly once.
+    recovered = client.post(endpoint, json={**east, "frame_sequence": 5, "detection_state": "visible"})
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "visible"
+    assert recovered.json()["active_track_count"] == 1
+    assert recovered.json()["world_visibility_changed"] is True
+    assert recovered.json()["world_object_revision"] == 3
+
+
 def test_world_track_rejects_reused_sequence_rebinding_and_out_of_order_frames():
     entity_id = create_life()
     simulation = client.post(
