@@ -20,6 +20,7 @@ from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan,
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
+from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
 from .ai.simulation_world import (
     SimulationWorldError,
@@ -522,6 +523,43 @@ class BodyActionPlanReview(BaseModel):
     decision: Literal["approved", "rejected"]
     approved_plan_sha256: str = Field(min_length=64, max_length=64)
     note: str = Field(default="", max_length=2000)
+
+
+class MuscleProfileCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    origin_joint: str = Field(min_length=1, max_length=120)
+    insertion_joint: str = Field(min_length=1, max_length=120)
+    target_joint: str = Field(min_length=1, max_length=120)
+    max_isometric_force_n: float = Field(gt=0.0, le=10000.0)
+    optimal_fiber_length_m: float = Field(gt=0.0, le=1.0)
+    tendon_slack_length_m: float = Field(ge=0.0, le=2.0)
+    pennation_angle_rad: float = Field(ge=0.0, lt=1.499)
+    moment_arm_m: float = Field(ge=0.001, le=0.2)
+    torque_axis_xyz: list
+    origin_offset_m: list | None = None
+    insertion_offset_m: list | None = None
+    activation_tau_s: float = Field(default=0.04, ge=0.01, le=2.0)
+    moment_arm_mode: Literal["fixed", "geometric"] = "fixed"
+    via_points: list[dict] = Field(default_factory=list, max_length=30)
+    joint_contributions: list[dict] = Field(default_factory=list, max_length=16)
+    parameter_source_type: Literal["assumed", "literature", "measured"] = "assumed"
+    parameter_source_name: str | None = Field(default=None, max_length=240)
+    parameter_source_version: str | None = Field(default=None, max_length=120)
+    parameter_source_locator: str | None = Field(default=None, max_length=1000)
+    parameter_source_license: str | None = Field(default=None, max_length=240)
+    parameter_source_sha256: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
+
+    @field_validator(
+        "max_isometric_force_n", "optimal_fiber_length_m", "tendon_slack_length_m",
+        "pennation_angle_rad", "moment_arm_m", "activation_tau_s", mode="before",
+    )
+    @classmethod
+    def reject_boolean_muscle_parameters(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Muscle parameters must be numeric, not boolean")
+        return value
 
 
 class MuscleParameterReviewCreate(BaseModel):
@@ -1750,6 +1788,81 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
             "resulting_pose_revision": item.resulting_pose_revision,
             "execution_result": item.execution_result, "execution_step": item.execution_step, "safety_review": item.safety_review, "created_at": item.created_at,
         } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles")
+def list_muscle_profiles(entity_id: str, simulation_id: str, rig_id: str):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect muscle profiles")
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == rig_id,
+            BodyRigRecord.simulation_id == simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        if rig is None:
+            raise HTTPException(status_code=404, detail="Body rig not found")
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.entity_id == entity_id,
+            MuscleProfileRecord.rig_id == rig_id,
+        ).order_by(MuscleProfileRecord.name)).all()
+        return [{
+            "muscle_id": item.muscle_id,
+            "name": item.name,
+            "origin_joint": item.origin_joint,
+            "insertion_joint": item.insertion_joint,
+            "target_joint": item.target_joint,
+            "max_isometric_force_n": item.max_isometric_force_n,
+            "optimal_fiber_length_m": item.optimal_fiber_length_m,
+            "tendon_slack_length_m": item.tendon_slack_length_m,
+            "pennation_angle_rad": item.pennation_angle_rad,
+            "moment_arm_m": item.moment_arm_m,
+            "moment_arm_mode": item.moment_arm_mode,
+            "torque_axis_xyz": item.torque_axis_xyz,
+            "origin_offset_m": item.origin_offset_m,
+            "insertion_offset_m": item.insertion_offset_m,
+            "via_points": item.via_points,
+            "joint_contributions": item.joint_contributions,
+            "activation_tau_s": item.activation_tau_s,
+            "parameter_provenance": {
+                "source_type": item.parameter_source_type,
+                "source_name": item.parameter_source_name,
+                "source_version": item.parameter_source_version,
+                "source_locator": item.parameter_source_locator,
+                "source_license": item.parameter_source_license,
+                "source_sha256": item.parameter_source_sha256,
+                "calibration_status": item.calibration_status,
+            },
+            "actuator_eligibility": "sandbox_only_unverified_parameters",
+            "created_at": item.created_at,
+        } for item in profiles]
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles")
+def create_muscle_profile(
+    entity_id: str, simulation_id: str, rig_id: str, payload: MuscleProfileCreate,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may configure muscle profiles")
+        try:
+            return configure_muscle_profile(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                rig_id=rig_id,
+                **payload.model_dump(),
+            )
+        except MuscleDynamicsError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/review-events")

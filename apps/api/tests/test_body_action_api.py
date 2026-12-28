@@ -351,6 +351,72 @@ def test_goal_progress_link_requires_both_goal_and_delta(monkeypatch):
     assert response.status_code == 422
 
 
+
+def test_owner_can_create_and_list_explicitly_unverified_muscle_profiles(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("muscle-profile-owner")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    payload = {
+        "name": "arm_flexor",
+        "origin_joint": "root",
+        "insertion_joint": "arm",
+        "target_joint": "arm",
+        "max_isometric_force_n": 100,
+        "optimal_fiber_length_m": 1,
+        "tendon_slack_length_m": 0,
+        "pennation_angle_rad": 0,
+        "moment_arm_m": 0.05,
+        "torque_axis_xyz": [0, 0, 1],
+        "parameter_source_type": "assumed",
+    }
+    created = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles",
+        headers=headers, json=payload,
+    )
+    assert created.status_code == 200, created.text
+    result = created.json()
+    assert result["actuator_eligibility"] == "sandbox_only_unverified_parameters"
+    assert result["parameter_provenance"]["source_type"] == "assumed"
+    assert result["parameter_provenance"]["calibration_status"] == "not_calibrated"
+
+    listed = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles",
+        headers=headers,
+    )
+    assert listed.status_code == 200
+    assert len(listed.json()) == 1
+    assert listed.json()[0]["name"] == "arm_flexor"
+    assert listed.json()[0]["actuator_eligibility"] == "sandbox_only_unverified_parameters"
+
+
+def test_muscle_profile_api_enforces_owner_scope_and_source_provenance(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("muscle-profile-scope-owner")
+    foreign = owner_headers("muscle-profile-scope-foreign")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    path = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles"
+    payload = {
+        "name": "arm_flexor",
+        "origin_joint": "root",
+        "insertion_joint": "arm",
+        "target_joint": "arm",
+        "max_isometric_force_n": 100,
+        "optimal_fiber_length_m": 1,
+        "tendon_slack_length_m": 0,
+        "pennation_angle_rad": 0,
+        "moment_arm_m": 0.05,
+        "torque_axis_xyz": [0, 0, 1],
+    }
+    assert client.post(path, headers=foreign, json=payload).status_code == 403
+    incomplete_literature = {**payload, "parameter_source_type": "literature"}
+    response = client.post(path, headers=headers, json=incomplete_literature)
+    assert response.status_code == 422
+    unknown_joint = {**payload, "insertion_joint": "not-in-this-rig"}
+    response = client.post(path, headers=headers, json=unknown_joint)
+    assert response.status_code == 422
+    assert client.get(path, headers=foreign).status_code == 403
+
+
 def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):
     monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
     headers = owner_headers("body-action-owner-stale")
