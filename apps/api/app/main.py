@@ -20,6 +20,7 @@ from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan,
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
+from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -1772,28 +1773,7 @@ def create_muscle_parameter_review(entity_id: str, muscle_id: str, payload: Musc
         ).with_for_update())
         if profile is None:
             raise HTTPException(status_code=404, detail="Muscle profile not found")
-        snapshot = {
-            "muscle_id": profile.muscle_id,
-            "rig_id": profile.rig_id,
-            "name": profile.name,
-            "origin_joint": profile.origin_joint,
-            "insertion_joint": profile.insertion_joint,
-            "target_joint": profile.target_joint,
-            "max_isometric_force_n": profile.max_isometric_force_n,
-            "optimal_fiber_length_m": profile.optimal_fiber_length_m,
-            "tendon_slack_length_m": profile.tendon_slack_length_m,
-            "pennation_angle_rad": profile.pennation_angle_rad,
-            "moment_arm_m": profile.moment_arm_m,
-            "moment_arm_mode": profile.moment_arm_mode,
-            "parameter_source_type": profile.parameter_source_type,
-            "parameter_source_name": profile.parameter_source_name,
-            "parameter_source_version": profile.parameter_source_version,
-            "parameter_source_locator": profile.parameter_source_locator,
-            "parameter_source_license": profile.parameter_source_license,
-            "parameter_source_sha256": profile.parameter_source_sha256,
-            "calibration_status": profile.calibration_status,
-            "created_at": profile.created_at.isoformat(),
-        }
+        snapshot = muscle_parameter_evidence_snapshot(profile)
         evidence_sha256 = hashlib.sha256(
             json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ).hexdigest()
