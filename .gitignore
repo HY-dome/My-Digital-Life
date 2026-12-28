@@ -23,6 +23,7 @@ venv/
 secrets/
 
 # Runtime / local data
+.run/
 data/
 *.sqlite3
 *.db
