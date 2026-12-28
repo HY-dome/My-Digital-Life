@@ -732,3 +732,46 @@ def test_simulation_world_routes_enforce_entity_ownership_and_bounded_steps():
         json={"delta_seconds": 0.1},
     )
     assert missing_simulation.status_code == 404
+
+
+def test_simulation_event_cannot_claim_goal_progress_without_verified_plan_execution():
+    entity_id = create_life()
+    goal = client.post(
+        f"/api/v1/life/{entity_id}/goals",
+        json={"title": "Explore the test room", "category": "exploration"},
+    )
+    assert goal.status_code == 200
+    goal_id = goal.json()["goal_id"]
+    activated = client.patch(
+        f"/api/v1/life/{entity_id}/goals/{goal_id}",
+        json={"status": "active"},
+    )
+    assert activated.status_code == 200
+
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "unverified-goal-progress", "seed": 41, "world_state": {}},
+    )
+    simulation_id = simulation.json()["simulation_id"]
+    observation = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/observations",
+        json={"observation_type": "system", "payload": {"claimed": "goal step completed"}},
+    )
+    assert observation.status_code == 200
+
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/events",
+        json={
+            "external_event_id": "unverified-goal-step-001",
+            "event_type": "goal_step_completed",
+            "observation_ids": [observation.json()["observation_id"]],
+            "payload": {"goal_id": goal_id, "progress_delta": 0.25},
+        },
+    )
+    assert response.status_code == 422
+    assert "independently verified plan-execution result" in response.json()["detail"]
+
+    with SessionLocal() as db:
+        persisted_goal = db.get(GoalRecord, goal_id)
+        assert persisted_goal.progress == 0.0
+        assert persisted_goal.status == "active"

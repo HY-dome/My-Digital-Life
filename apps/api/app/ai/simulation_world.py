@@ -145,6 +145,11 @@ def record_simulation_event(
         raise SimulationWorldError("external_event_id must contain 1 to 128 characters")
     if event_type not in EVENT_RULES:
         raise SimulationWorldError("Unsupported simulation event type")
+    if event_type == "goal_step_completed":
+        raise SimulationWorldError(
+            "Goal progress requires an independently verified plan-execution result; "
+            "generic simulation observations are insufficient"
+        )
     if not isinstance(observation_ids, list) or not 1 <= len(observation_ids) <= 10:
         raise SimulationWorldError("One to ten observation IDs are required")
     if any(not isinstance(value, str) or not value for value in observation_ids) or len(set(observation_ids)) != len(observation_ids):
