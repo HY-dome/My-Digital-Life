@@ -517,6 +517,7 @@ class BodyActionPlanExecute(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     approved_plan_sha256: str = Field(min_length=64, max_length=64)
+    expected_execution_step: int | None = Field(default=None, ge=0, strict=True)
 
 
 class PlanStepResultCreate(BaseModel):
@@ -1907,6 +1908,8 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
             raise HTTPException(status_code=404, detail="Body action plan not found")
         if record.status != "running" or record.reviewed_by != owner_id:
             raise HTTPException(status_code=409, detail="Only an active owner-approved body action can continue")
+        if payload.expected_execution_step is None or payload.expected_execution_step != record.execution_step:
+            raise HTTPException(status_code=409, detail="Body action checkpoint is stale; refresh the current execution step before continuing")
         if payload.approved_plan_sha256 != record.plan_sha256:
             raise HTTPException(status_code=409, detail="Continuation hash does not match the approved plan")
         simulation = db.scalar(select(SimulationSessionRecord).where(
@@ -1987,6 +1990,8 @@ def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
             raise HTTPException(status_code=404, detail="Body action plan not found")
         if record.status != "paused" or record.reviewed_by != owner_id:
             raise HTTPException(status_code=409, detail="Only a paused owner-approved action can resume")
+        if payload.expected_execution_step is None or payload.expected_execution_step != record.execution_step:
+            raise HTTPException(status_code=409, detail="Body action checkpoint is stale; refresh the current execution step before resuming")
         if payload.approved_plan_sha256 != record.plan_sha256:
             raise HTTPException(status_code=409, detail="Resume hash does not match the approved plan")
         simulation = db.scalar(select(SimulationSessionRecord).where(

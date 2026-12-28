@@ -134,13 +134,24 @@ def test_owner_reviews_and_executes_a_body_action_once(monkeypatch):
 
     continued = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": body["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": body["plan_sha256"]},
     )
     assert continued.status_code == 200
     assert continued.json()["status"] == "running"
+    duplicate_checkpoint = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/continue",
+        headers=headers,
+        json={"approved_plan_sha256": body["plan_sha256"], "expected_execution_step": 1},
+    )
+    assert duplicate_checkpoint.status_code == 409
+    with SessionLocal() as db:
+        checkpoint_record = db.query(BodyActionPlanRecord).filter_by(plan_id=body["plan_id"]).one()
+        checkpoint_poses = db.query(BodyPoseRecord).filter_by(rig_id=rig_id).order_by(BodyPoseRecord.revision).all()
+    assert checkpoint_record.execution_step == 2
+    assert [pose.revision for pose in checkpoint_poses] == [1, 2, 3]
     finished = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{body['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": body["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 2, "approved_plan_sha256": body["plan_sha256"]},
     )
     assert finished.status_code == 200
     result = finished.json()
@@ -301,7 +312,7 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     continued = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
         headers=headers,
-        json={"approved_plan_sha256": plan["plan_sha256"]},
+        json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert continued.status_code == 409
     with SessionLocal() as db:
@@ -343,13 +354,13 @@ def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch
 
     blocked_continue = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert blocked_continue.status_code == 409
 
     resumed = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/resume",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert resumed.status_code == 200
     assert resumed.json()["status"] == "running"
@@ -357,7 +368,7 @@ def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch
 
     continued = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert continued.status_code == 200
     assert continued.json()["execution_step"] == 2
@@ -372,7 +383,7 @@ def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch
 
     after_cancel = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 2, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert after_cancel.status_code == 409
 
@@ -406,7 +417,7 @@ def test_resume_rejects_pose_changed_while_paused(monkeypatch):
         )
     resumed = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/resume",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert resumed.status_code == 409
     with SessionLocal() as db:
@@ -440,7 +451,7 @@ def test_life_pause_interlock_blocks_checkpoint_continuation(monkeypatch):
     assert paused_life.status_code == 200
     blocked = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
-        headers=headers, json={"approved_plan_sha256": plan["plan_sha256"]},
+        headers=headers, json={"expected_execution_step": 1, "approved_plan_sha256": plan["plan_sha256"]},
     )
     assert blocked.status_code == 409
     with SessionLocal() as db:
