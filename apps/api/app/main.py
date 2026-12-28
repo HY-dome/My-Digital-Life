@@ -31,6 +31,8 @@ from .ai.simulation_world import (
     record_observation as record_simulation_observation,
     record_simulation_event,
     update_world_track,
+    reconcile_world_object_track_visibility,
+    world_track_evidence_snapshot,
     set_simulation_status,
     step_simulation,
 )
@@ -1545,6 +1547,17 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             .order_by(WorldObjectTrackRecord.updated_at.desc())
             .limit(200)
         ).all()
+        # GET performs an idempotent reconciliation: stale camera evidence must not
+        # keep an object visible forever when a camera has disconnected silently.
+        reconciled = False
+        for tracked_object_id in {item.object_id for item in tracks}:
+            result = reconcile_world_object_track_visibility(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                object_id=tracked_object_id,
+            )
+            reconciled = reconciled or result["visibility_changed"]
+        if reconciled:
+            db.commit()
         cameras = db.scalars(
             select(CameraCalibrationRecord)
             .where(CameraCalibrationRecord.simulation_id == simulation_id, CameraCalibrationRecord.entity_id == entity_id)
@@ -1597,6 +1610,7 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
                 "confidence": item.confidence,
                 "last_seen_at": item.last_seen_at,
                 "last_observed_at": item.last_observed_at,
+                **world_track_evidence_snapshot(item),
                 "updated_at": item.updated_at,
             } for item in tracks],
             "ticks": [{

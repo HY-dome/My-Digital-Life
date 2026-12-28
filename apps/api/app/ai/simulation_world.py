@@ -495,6 +495,98 @@ _TRACK_LOST_AFTER_MISSES = 3
 _TRACK_UPDATE_MIN_CONFIDENCE = 0.6
 _TRACK_VISIBLE_MIN_CONFIDENCE = 0.8
 
+# A live tracker is expected to refresh at video-frame cadence. Five seconds
+# tolerates short network jitter while preventing a disconnected camera from
+# keeping an object visible indefinitely.
+_TRACK_EVIDENCE_TTL_SECONDS = 5.0
+
+
+def _track_evidence_age_seconds(track: WorldObjectTrackRecord, now: datetime) -> float | None:
+    observed = track.last_observed_at
+    if not isinstance(observed, datetime):
+        return None
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    try:
+        return (now - observed.astimezone(timezone.utc)).total_seconds()
+    except (OverflowError, ValueError):
+        return None
+
+
+def reconcile_world_object_track_visibility(
+    db: Session, *, entity_id: str, simulation_id: str, object_id: str,
+    now: datetime | None = None,
+) -> dict:
+    """Expire stale camera evidence and reconcile the aggregate object visibility."""
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise SimulationWorldError("Reconciliation time must be timezone-aware")
+    current = current.astimezone(timezone.utc)
+    target = db.scalar(select(WorldObjectRecord).where(
+        WorldObjectRecord.object_id == object_id,
+        WorldObjectRecord.simulation_id == simulation_id,
+        WorldObjectRecord.entity_id == entity_id,
+        WorldObjectRecord.is_active.is_(True),
+    ).with_for_update())
+    if target is None:
+        raise SimulationWorldError("Track object must be active in this simulation")
+    tracks = db.scalars(select(WorldObjectTrackRecord).where(
+        WorldObjectTrackRecord.simulation_id == simulation_id,
+        WorldObjectTrackRecord.entity_id == entity_id,
+        WorldObjectTrackRecord.object_id == object_id,
+    ).with_for_update()).all()
+    fresh_tracks = []
+    expired_tracks = []
+    for item in tracks:
+        age = _track_evidence_age_seconds(item, current)
+        fresh = (
+            item.status != "lost"
+            and age is not None
+            and -60.0 <= age <= _TRACK_EVIDENCE_TTL_SECONDS
+        )
+        if fresh:
+            fresh_tracks.append(item)
+        elif item.status != "lost":
+            expired_tracks.append(item)
+    previous_visibility = target.is_visible
+    # Do not overwrite an object's initial visibility until it has at least one
+    # tracker record. Once tracked, visibility is derived from fresh evidence.
+    if tracks:
+        target.is_visible = bool(fresh_tracks)
+        if target.is_visible != previous_visibility:
+            target.revision += 1
+    return {
+        "is_visible": target.is_visible,
+        "visibility_changed": target.is_visible != previous_visibility,
+        "active_track_count": len(fresh_tracks),
+        "expired_track_count": len(expired_tracks),
+        "visibility_evidence": (
+            "one_or_more_fresh_tracks" if fresh_tracks
+            else "all_tracks_lost_or_expired" if tracks
+            else "no_track_evidence"
+        ),
+        "object_revision": target.revision,
+    }
+
+
+def world_track_evidence_snapshot(track: WorldObjectTrackRecord, *, now: datetime | None = None) -> dict:
+    """Return a read-only freshness projection without rewriting track history."""
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() is None:
+        current = current.replace(tzinfo=timezone.utc)
+    age = _track_evidence_age_seconds(track, current.astimezone(timezone.utc))
+    fresh = (
+        track.status != "lost"
+        and age is not None
+        and -60.0 <= age <= _TRACK_EVIDENCE_TTL_SECONDS
+    )
+    return {
+        "evidence_status": "lost" if track.status == "lost" else "fresh" if fresh else "expired",
+        "evidence_fresh": fresh,
+        "evidence_age_seconds": round(age, 6) if age is not None else None,
+        "evidence_ttl_seconds": _TRACK_EVIDENCE_TTL_SECONDS,
+    }
+
 
 def update_world_track(
     db: Session, *, entity_id: str, simulation_id: str, object_id: str,
@@ -622,21 +714,15 @@ def update_world_track(
         track.confidence = float(confidence)
         track.last_observed_at = observed_utc
 
-    # A single camera losing a track is not proof that the world object disappeared.
-    # Aggregate every camera-local track bound to this object; keep the object visible
-    # while at least one source has not crossed its lost threshold.
+    # Aggregate fresh evidence across cameras; disconnected sources expire after
+    # the bounded evidence TTL even when no further frame arrives.
     db.flush()
-    object_tracks = db.scalars(select(WorldObjectTrackRecord).where(
-        WorldObjectTrackRecord.simulation_id == simulation_id,
-        WorldObjectTrackRecord.entity_id == entity_id,
-        WorldObjectTrackRecord.object_id == object_id,
-    ).with_for_update()).all()
-    active_tracks = [item for item in object_tracks if item.status != "lost"]
-    previous_visibility = target.is_visible
-    target.is_visible = bool(active_tracks)
-    visibility_changed = target.is_visible != previous_visibility
-    if visibility_changed:
-        target.revision += 1
+    visibility = reconcile_world_object_track_visibility(
+        db, entity_id=entity_id, simulation_id=simulation_id,
+        object_id=object_id, now=now_utc,
+    )
+    active_tracks = visibility["active_track_count"]
+    visibility_changed = visibility["visibility_changed"]
     db.commit()
     db.refresh(track)
     return {
@@ -652,7 +738,8 @@ def update_world_track(
         "last_observed_at": track.last_observed_at,
         "duplicate": False,
         "world_visibility_changed": visibility_changed,
-        "active_track_count": len(active_tracks),
-        "visibility_evidence": "one_or_more_tracks_not_lost" if active_tracks else "all_tracks_lost",
+        "active_track_count": active_tracks,
+        "expired_track_count": visibility["expired_track_count"],
+        "visibility_evidence": visibility["visibility_evidence"],
         "world_object_revision": target.revision,
     }

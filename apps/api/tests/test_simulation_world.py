@@ -1,5 +1,7 @@
 import pytest
+from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.ai.simulation_world import (
     SimulationWorldError,
@@ -11,7 +13,7 @@ from app.ai.simulation_world import (
 )
 from app.database import SessionLocal
 from app.main import app
-from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord
+from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord, WorldObjectTrackRecord
 
 
 client = TestClient(app, headers={
@@ -1255,6 +1257,90 @@ def test_world_object_visibility_aggregates_tracks_across_cameras():
     assert recovered.json()["active_track_count"] == 1
     assert recovered.json()["world_visibility_changed"] is True
     assert recovered.json()["world_object_revision"] == 3
+
+
+def test_stale_camera_track_expires_on_world_read_and_revision_changes_once():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "track-expiry", "seed": 75, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "expiring-target"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    created = client.post(endpoint, json={
+        "object_id": obj["object_id"], "source_id": "camera-expiring",
+        "track_id": "track-expiring", "frame_sequence": 1,
+        "detection_state": "visible", "confidence": 0.95,
+    })
+    assert created.status_code == 200
+    assert created.json()["active_track_count"] == 1
+
+    # Simulate a silent camera disconnect without sending further frames.
+    with SessionLocal() as db:
+        track = db.scalar(select(WorldObjectTrackRecord).where(
+            WorldObjectTrackRecord.simulation_id == simulation_id,
+            WorldObjectTrackRecord.source_id == "camera-expiring",
+        ))
+        track.last_observed_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+        db.commit()
+
+    world_url = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world"
+    first_read = client.get(world_url)
+    assert first_read.status_code == 200
+    tracked_object = next(item for item in first_read.json()["objects"] if item["object_id"] == obj["object_id"])
+    track_state = next(item for item in first_read.json()["tracks"] if item["track_id"] == "track-expiring")
+    assert tracked_object["is_visible"] is False
+    assert tracked_object["revision"] == 2
+    assert track_state["evidence_status"] == "expired"
+    assert track_state["evidence_fresh"] is False
+    assert track_state["evidence_ttl_seconds"] == 5.0
+
+    # Reconciliation is idempotent and does not keep incrementing the revision.
+    second_read = client.get(world_url)
+    tracked_object = next(item for item in second_read.json()["objects"] if item["object_id"] == obj["object_id"])
+    assert tracked_object["is_visible"] is False
+    assert tracked_object["revision"] == 2
+
+
+def test_fresh_camera_evidence_survives_another_camera_track_expiring():
+    entity_id = create_life()
+    simulation = client.post(
+        f"/api/v1/life/{entity_id}/simulations",
+        json={"scene_name": "mixed-track-freshness", "seed": 76, "world_state": {}},
+    ).json()
+    simulation_id = simulation["simulation_id"]
+    obj = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/objects",
+        json={"kind": "prop", "name": "mixed-freshness-target"},
+    ).json()
+    endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks"
+    for source, track_id in (("camera-old", "old-track"), ("camera-live", "live-track")):
+        response = client.post(endpoint, json={
+            "object_id": obj["object_id"], "source_id": source,
+            "track_id": track_id, "frame_sequence": 1,
+            "detection_state": "visible", "confidence": 0.95,
+        })
+        assert response.status_code == 200
+
+    with SessionLocal() as db:
+        old_track = db.scalar(select(WorldObjectTrackRecord).where(
+            WorldObjectTrackRecord.simulation_id == simulation_id,
+            WorldObjectTrackRecord.source_id == "camera-old",
+        ))
+        old_track.last_observed_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+        db.commit()
+
+    snapshot = client.get(f"/api/v1/life/{entity_id}/simulations/{simulation_id}/world").json()
+    tracked_object = next(item for item in snapshot["objects"] if item["object_id"] == obj["object_id"])
+    track_states = {item["source_id"]: item for item in snapshot["tracks"]}
+    assert tracked_object["is_visible"] is True
+    assert tracked_object["revision"] == 1
+    assert track_states["camera-old"]["evidence_status"] == "expired"
+    assert track_states["camera-live"]["evidence_status"] == "fresh"
 
 
 def test_world_track_rejects_reused_sequence_rebinding_and_out_of_order_frames():
