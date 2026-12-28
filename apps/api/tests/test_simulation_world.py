@@ -1302,3 +1302,27 @@ def test_world_point_projection_rejects_unknown_fields_and_unowned_simulation():
     assert client.post(endpoint,json={"world_point":{"x":0,"y":0,"z":2},"execute_command":"walk"}).status_code==422
     other=create_life()
     assert client.post(f"/api/v1/life/{other}/simulations/{sid}/cameras/project-world-point",json={"world_point":{"x":0,"y":0,"z":2}}).status_code==404
+
+
+def test_camera_quality_endpoint_is_revision_bound_and_read_only():
+    entity_id=create_life()
+    sid=make_simulation(entity_id)["simulation_id"]
+    calibration=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
+    created=client.post(calibration,json={"source_id":"quality-cam","expected_revision":0,"image_width":100,"image_height":100,"intrinsics":{"fx":100,"fy":100,"cx":50,"cy":50},"camera_to_world":I})
+    assert created.status_code==200
+    samples=[
+        {"world_point":{"x":0,"y":0,"z":5},"observed_pixel":{"u":50,"v":50}},
+        {"world_point":{"x":1,"y":0,"z":5},"observed_pixel":{"u":70,"v":50}},
+        {"world_point":{"x":0,"y":1,"z":5},"observed_pixel":{"u":50,"v":70}},
+        {"world_point":{"x":-1,"y":0,"z":5},"observed_pixel":{"u":30,"v":50}},
+    ]
+    endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/quality-cam/quality"
+    result=client.post(endpoint,json={"source_id":"quality-cam","expected_revision":1,"samples":samples})
+    assert result.status_code==200,result.text
+    assert result.json()["quality_status"]=="pass"
+    assert result.json()["physical_calibration_verified"] is False
+    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":0,"samples":samples}).status_code==409
+    assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":1,"samples":samples,"unknown":True}).status_code==422
+    world=client.get(f"/api/v1/life/{entity_id}/simulations/{sid}/world").json()
+    camera=next(item for item in world["cameras"] if item["source_id"]=="quality-cam")
+    assert camera["revision"]==1 and camera["calibration_status"]=="geometry_validated_unverified"

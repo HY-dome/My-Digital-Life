@@ -112,3 +112,59 @@ def project_world_point_to_camera_pixel(
         distortion_model=distortion_model,
         distortion_coefficients=distortion_coefficients,
     )
+
+
+def evaluate_reprojection_quality(
+    *, samples, intrinsics, camera_to_world,
+    distortion_model="none", distortion_coefficients=None,
+    max_rmse_px=2.0, max_p95_px=4.0,
+):
+    """Compare projected known world points with independently observed image points."""
+    max_rmse = _number(max_rmse_px, "max_rmse_px")
+    max_p95 = _number(max_p95_px, "max_p95_px")
+    if not 0 < max_rmse <= 50 or not 0 < max_p95 <= 100:
+        raise CameraGeometryError("Reprojection thresholds are outside permitted bounds")
+    if not isinstance(samples, list) or not 4 <= len(samples) <= 500:
+        raise CameraGeometryError("At least 4 and at most 500 reference samples are required")
+    errors = []
+    for index, sample in enumerate(samples):
+        if not isinstance(sample, dict) or set(sample) != {"world_point", "observed_pixel"}:
+            raise CameraGeometryError(f"sample {index} must contain exactly world_point and observed_pixel")
+        observed = sample["observed_pixel"]
+        if not isinstance(observed, dict) or set(observed) != {"u", "v"}:
+            raise CameraGeometryError(f"sample {index} observed_pixel must contain exactly u and v")
+        observed_u = _number(observed["u"], f"samples[{index}].observed_pixel.u")
+        observed_v = _number(observed["v"], f"samples[{index}].observed_pixel.v")
+        projected = project_world_point_to_camera_pixel(
+            sample["world_point"], intrinsics=intrinsics,
+            camera_to_world=camera_to_world,
+            distortion_model=distortion_model,
+            distortion_coefficients=distortion_coefficients,
+        )
+        error = math.hypot(projected["u"] - observed_u, projected["v"] - observed_v)
+        if not math.isfinite(error):
+            raise CameraGeometryError(f"sample {index} reprojection error is not finite")
+        errors.append(error)
+    ordered = sorted(errors)
+    count = len(errors)
+    rmse = math.sqrt(sum(error * error for error in errors) / count)
+    median = (ordered[(count - 1) // 2] + ordered[count // 2]) / 2
+    p95 = ordered[max(0, math.ceil(0.95 * count) - 1)]
+    maximum = ordered[-1]
+    inliers = sum(error <= max_rmse for error in errors)
+    passed = rmse <= max_rmse and p95 <= max_p95
+    return {
+        "sample_count": count,
+        "rmse_px": rmse,
+        "median_error_px": median,
+        "p95_error_px": p95,
+        "max_error_px": maximum,
+        "inlier_threshold_px": max_rmse,
+        "inlier_count": inliers,
+        "inlier_ratio": inliers / count,
+        "max_rmse_threshold_px": max_rmse,
+        "max_p95_threshold_px": max_p95,
+        "quality_status": "pass" if passed else "fail",
+        "quality_scope": "external_reference_reprojection_check",
+        "physical_calibration_verified": False,
+    }

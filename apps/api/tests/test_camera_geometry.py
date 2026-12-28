@@ -48,3 +48,30 @@ def test_world_point_behind_camera_is_rejected():
     from app.ai.camera_geometry import transform_world_point_to_camera
     with pytest.raises(CameraGeometryError,match="behind the camera"):
         transform_world_point_to_camera({"x":0,"y":0,"z":-1},I)
+
+
+def test_reprojection_quality_reports_metrics_and_threshold_status():
+    from app.ai.camera_geometry import evaluate_reprojection_quality
+    samples=[
+        {"world_point":{"x":0,"y":0,"z":5},"observed_pixel":{"u":50,"v":50}},
+        {"world_point":{"x":1,"y":0,"z":5},"observed_pixel":{"u":70,"v":50}},
+        {"world_point":{"x":0,"y":1,"z":5},"observed_pixel":{"u":50,"v":70}},
+        {"world_point":{"x":-1,"y":0,"z":5},"observed_pixel":{"u":30.5,"v":50}},
+    ]
+    report=evaluate_reprojection_quality(samples=samples,intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=I)
+    assert report["sample_count"]==4
+    assert report["rmse_px"]==pytest.approx(0.25)
+    assert report["quality_status"]=="pass"
+    assert report["physical_calibration_verified"] is False
+    failed=evaluate_reprojection_quality(samples=[*samples[:-1],{**samples[-1],"observed_pixel":{"u":40,"v":50}}],intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=I)
+    assert failed["quality_status"]=="fail"
+
+
+def test_reprojection_quality_rejects_insufficient_and_malformed_samples():
+    from app.ai.camera_geometry import evaluate_reprojection_quality
+    with pytest.raises(CameraGeometryError,match="At least 4"):
+        evaluate_reprojection_quality(samples=[],intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=I)
+    samples=[{"world_point":{"x":0,"y":0,"z":5},"observed_pixel":{"u":50,"v":50}}]*4
+    samples[0]["observed_pixel"]["u"]=float("nan")
+    with pytest.raises(CameraGeometryError):
+        evaluate_reprojection_quality(samples=samples,intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=I)

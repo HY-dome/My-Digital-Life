@@ -23,7 +23,7 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
-from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel)
+from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality)
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -451,6 +451,38 @@ class WorldTrackUpdateRequest(BaseModel):
     def require_timezone_aware_track_time(cls, value):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Track timestamps must include a timezone")
+        return value
+
+
+class CameraCalibrationQualityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=1, strict=True)
+    samples: list[dict] = Field(min_length=4, max_length=500)
+    max_rmse_px: float = Field(default=2.0, gt=0, le=50)
+    max_p95_px: float = Field(default=4.0, gt=0, le=100)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_quality_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("samples")
+    @classmethod
+    def validate_quality_samples(cls, value):
+        for index, sample in enumerate(value):
+            if not isinstance(sample, dict) or set(sample) != {"world_point", "observed_pixel"}:
+                raise ValueError(f"Sample {index} must contain world_point and observed_pixel")
+            point, pixel = sample["world_point"], sample["observed_pixel"]
+            if not isinstance(point, dict) or set(point) != {"x", "y", "z"}:
+                raise ValueError(f"Sample {index} world_point must contain x, y and z")
+            if not isinstance(pixel, dict) or set(pixel) != {"u", "v"}:
+                raise ValueError(f"Sample {index} observed_pixel must contain u and v")
+            for number in [*point.values(), *pixel.values()]:
+                if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
+                    raise ValueError(f"Sample {index} contains a non-finite or non-numeric coordinate")
         return value
 
 
@@ -1744,6 +1776,46 @@ def save_simulation_camera_calibration(entity_id: str, simulation_id: str, paylo
             "distortion_coefficients": record.distortion_coefficients,
             "calibration_status": record.calibration_status,
             "physical_calibration_verified": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/{source_id}/quality")
+def evaluate_simulation_camera_quality(entity_id: str, simulation_id: str, source_id: str, payload: CameraCalibrationQualityRequest):
+    """使用外部参考世界点和图像测量点计算重投影误差；不修改标定或认证物理真实性。"""
+    if source_id != payload.source_id:
+        raise HTTPException(status_code=422, detail="Path source_id must match payload source_id")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        camera = db.scalar(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+            CameraCalibrationRecord.source_id == source_id,
+        ))
+        if camera is None:
+            raise HTTPException(status_code=404, detail="Camera calibration not found")
+        if payload.expected_revision != camera.revision:
+            raise HTTPException(status_code=409, detail="Camera calibration revision conflict")
+        try:
+            report = evaluate_reprojection_quality(
+                samples=payload.samples, intrinsics=camera.intrinsics,
+                camera_to_world=camera.camera_to_world,
+                distortion_model=camera.distortion_model,
+                distortion_coefficients=camera.distortion_coefficients,
+                max_rmse_px=payload.max_rmse_px,
+                max_p95_px=payload.max_p95_px,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "source_id": camera.source_id,
+            "calibration_revision": camera.revision,
+            **report,
         }
 
 
