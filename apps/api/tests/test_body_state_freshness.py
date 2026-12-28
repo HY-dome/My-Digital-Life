@@ -93,3 +93,9 @@ def test_invalid_ttl_override_does_not_fall_back_to_default():
     )
     assert report["states"]["balance"]["status"] == "invalid_policy"
     assert report["states"]["balance"]["fresh"] is False
+
+
+def test_report_with_no_observations_is_not_reported_as_fresh():
+    report = build_body_state_freshness_report({})
+    assert report["observed_state_count"] == 0
+    assert report["all_observed_states_fresh"] is False
