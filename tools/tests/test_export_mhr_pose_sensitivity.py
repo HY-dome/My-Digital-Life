@@ -1,0 +1,99 @@
+"""MHR 204 维姿态参数敏感性导出工具测试。"""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.export_mhr_pose_sensitivity import (
+    build_neutral_baseline,
+    choose_delta,
+    run_sweep,
+    write_reports,
+)
+
+
+def metadata():
+    parameters = []
+    for index in range(204):
+        bounded = index < 3
+        parameters.append({
+            "index": index,
+            "name": f"pose_{index}",
+            "bounded": bounded,
+            "min": -1.0 if bounded else None,
+            "max": 1.0 if bounded else None,
+        })
+    parameters[0]["min"] = 0.2
+    parameters[0]["max"] = 0.8
+    parameters[1]["min"] = -0.8
+    parameters[1]["max"] = -0.2
+    parameters[2]["min"] = 0.0
+    parameters[2]["max"] = 0.0
+    return {"model_family": "MHR v1.2.2", "pose_parameters": parameters}
+
+
+class PoseSensitivityExportTests(unittest.TestCase):
+    def test_builds_neutral_baseline_clamped_to_asset_limits(self):
+        baseline = build_neutral_baseline(metadata())
+        self.assertEqual(len(baseline["identity_coeffs"]), 45)
+        self.assertEqual(len(baseline["model_parameters"]), 204)
+        self.assertEqual(len(baseline["face_expr_coeffs"]), 72)
+        self.assertEqual(baseline["model_parameters"][:4], [0.2, -0.2, 0.0, 0.0])
+
+    def test_delta_uses_larger_safe_direction_and_never_exceeds_maximum(self):
+        meta = metadata()["pose_parameters"]
+        self.assertAlmostEqual(choose_delta(meta[0], 0.2, 0.05), 0.05)
+        self.assertAlmostEqual(choose_delta(meta[1], -0.2, 0.05), -0.05)
+        self.assertIsNone(choose_delta(meta[2], 0.0, 0.05))
+        self.assertIsNone(choose_delta(meta[3], 0.0, 0.05))
+
+    @patch("tools.export_mhr_pose_sensitivity.request_json")
+    def test_sweep_records_passed_skipped_and_failed_parameters(self, request):
+        def fake_request(_url, payload, _timeout):
+            if payload["parameter_index"] == 1:
+                raise RuntimeError("HTTP 422: synthetic failure")
+            return {
+                "verification": "model_response_only_not_anatomical_validation",
+                "parameter": {"index": 0, "joints": ["joint_0"]},
+                "response": {
+                    "changed_joint_count": 1,
+                    "vertex_displacement_rms_m": 0.01,
+                    "vertex_displacement_max_m": 0.02,
+                },
+            }
+        request.side_effect = fake_request
+        report = run_sweep("http://runtime", metadata(), maximum_delta=0.05)
+        self.assertEqual(report["summary"], {
+            "parameter_count": 204, "passed": 1, "skipped": 202, "failed": 1,
+        })
+        self.assertEqual(report["results"][0]["status"], "passed")
+        self.assertEqual(report["results"][1]["status"], "failed")
+        self.assertEqual(report["results"][3]["status"], "skipped")
+        self.assertEqual(request.call_count, 2)
+
+    def test_writes_machine_readable_json_and_utf8_csv(self):
+        report = {
+            "summary": {"parameter_count": 1, "passed": 1, "skipped": 0, "failed": 0},
+            "results": [{
+                "parameter_index": 0, "parameter_name": "pose_0", "status": "passed",
+                "baseline_value": 0.0, "delta": 0.05,
+                "response": {
+                    "parameter": {"joints": ["joint_0"]},
+                    "response": {
+                        "changed_joint_count": 1,
+                        "vertex_displacement_rms_m": 0.01,
+                        "vertex_displacement_max_m": 0.02,
+                    },
+                },
+            }],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            json_path, csv_path = write_reports(report, Path(directory))
+            self.assertTrue(json_path.exists())
+            self.assertTrue(csv_path.exists())
+            self.assertIn("pose_0", json_path.read_text(encoding="utf-8"))
+            self.assertIn("joint_0", csv_path.read_text(encoding="utf-8-sig"))
+
+
+if __name__ == "__main__":
+    unittest.main()
