@@ -11,7 +11,12 @@ import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { MhrPoseRoundTripMetrics, MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
-import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
+import {
+  applyMhrSimulationPoseToSurface,
+  MhrMeshRollbackError,
+  MhrPoseFitRejectedError,
+  type MhrMeshTransactionReport
+} from "./mhr-simulation-pose-bridge";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
@@ -76,11 +81,24 @@ const NEUTRAL_REQUEST = {
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
+export type MhrSimulationPoseQuality = {
+  parameterFitStatus: string;
+  readbackStatus: string;
+  meshStatus: string;
+  transactionStatus: MhrMeshTransactionReport["status"] | "not_run";
+  rejectionReasons: string[];
+  calibrated: false;
+  displacementRmsM: number | null;
+  displacementMaxM: number | null;
+  staleOrCancelled: boolean;
+};
+
 export type MhrSimulationPoseResult = {
   requestId: string;
   status: "applied" | "failed";
   solve?: MhrPoseSolveResult;
   roundTrip?: MhrPoseRoundTripMetrics;
+  quality?: MhrSimulationPoseQuality;
   detail?: string;
 };
 export type MhrNativeViewportProps = {
@@ -179,6 +197,10 @@ export default function MhrNativeViewport({
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
   const [applyingIdentity, setApplyingIdentity] = useState(false);
+  const [requireMeshEvidence, setRequireMeshEvidence] = useState(false);
+  const requireMeshEvidenceRef = useRef(false);
+  requireMeshEvidenceRef.current = requireMeshEvidence;
+  const [simulationQuality, setSimulationQuality] = useState<MhrSimulationPoseQuality | null>(null);
   const [motionFrames, setMotionFrames] = useState<MhrMotionFrame[]>([{
     timeMs: 0,
     identityCoeffs: Array(45).fill(0),
@@ -233,6 +255,8 @@ export default function MhrNativeViewport({
     const controller = new AbortController();
     simulationPoseAbortRef.current?.abort();
     simulationPoseAbortRef.current = controller;
+    const meshBaseline = surface.snapshotVertexPositions();
+    setSimulationQuality(null);
     setApplyingPose(true);
     void (async () => {
       try {
@@ -244,22 +268,85 @@ export default function MhrNativeViewport({
           identityCoefficients: identityCoefficientsRef.current,
           expressionCoefficients: expressionCoefficientsRef.current,
           signal: controller.signal,
-          deform: (deformRequest, options) => surface.deform(deformRequest, options)
+          baselineVertices: meshBaseline,
+          requireMeshDeformationEvidence: requireMeshEvidenceRef.current,
+          isStale: () => controller.signal.aborted || simulationPoseAbortRef.current !== controller,
+          meshTransaction: {
+            captureSnapshot: () => {
+              if (!meshBaseline) throw new Error("缺少可恢复的 MHR 网格位置快照，已阻止变形");
+              return meshBaseline;
+            },
+            applyCandidate: (deformResponse) => surface.applyDeformedVertices(deformResponse),
+            rollbackCandidate: (snapshot) => {
+              if (!(snapshot instanceof Float32Array)) throw new Error("缺少可恢复的 Float32 网格快照");
+              surface.restoreVertexPositions(snapshot);
+            }
+          },
+          deform: (deformRequest, options) =>
+            surface.deform(deformRequest, { ...options, commit: false })
         });
-        if (controller.signal.aborted) return;
-        const { solve, roundTrip, response } = bridge;
+        if (controller.signal.aborted || simulationPoseAbortRef.current !== controller) return;
+        const { solve, roundTrip, response, readbackFit, meshDeformation, meshTransaction } = bridge;
+        const quality: MhrSimulationPoseQuality = {
+          parameterFitStatus: "fit_accepted",
+          readbackStatus: readbackFit.verdict,
+          meshStatus: meshDeformation.status,
+          transactionStatus: meshTransaction.status,
+          rejectionReasons: [],
+          calibrated: false,
+          displacementRmsM: meshDeformation.displacement_rms_m,
+          displacementMaxM: meshDeformation.displacement_max_m,
+          staleOrCancelled: false
+        };
+        setSimulationQuality(quality);
         publishSkeletonFrame(response.skeleton);
         setPoseCoefficients(solve.model_parameters);
         setPoseValue(solve.model_parameters[selectedPoseIndex] ?? 0);
         setError("");
-        setStatus(`模拟姿态已应用到 MHR · 参数通道拟合 RMS ${solve.residual_rms.toFixed(5)} · 回读位置 RMS ${roundTrip.position_rms_m.toFixed(5)} m · 旋转最大误差 ${roundTrip.rotation_max_degrees.toFixed(2)}°`);
-        publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip });
+        setStatus(`模拟姿态已通过回读门禁 · 参数拟合 RMS ${solve.residual_rms.toFixed(5)} · 网格证据 ${meshDeformation.status} · 事务 ${meshTransaction.status}`);
+        publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip, quality });
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        const severeRollback = cause instanceof MhrMeshRollbackError;
+        if (controller.signal.aborted && !severeRollback) {
+          setSimulationQuality({
+            parameterFitStatus: "cancelled",
+            readbackStatus: "not_performed",
+            meshStatus: "rolled_back_or_not_committed",
+            transactionStatus: "rolled_back",
+            rejectionReasons: ["request_aborted"],
+            calibrated: false,
+            displacementRmsM: null,
+            displacementMaxM: null,
+            staleOrCancelled: true
+          });
+          return;
+        }
+        const rejection = cause instanceof MhrPoseFitRejectedError ? cause : null;
+        const staleOrCancelled = rejection?.code === "stale_response_after_stop";
         const detail = cause instanceof Error ? cause.message : "模拟姿态映射到 MHR 失败";
-        setError(detail);
-        setStatus("模拟姿态未能应用到 MHR");
-        publishResult({ requestId: request.requestId, status: "failed", detail });
+        const quality: MhrSimulationPoseQuality = {
+          parameterFitStatus: rejection?.code === "solve_fit_rejected"
+            ? "rejected"
+            : rejection?.solve ? "accepted" : "not_performed",
+          readbackStatus: rejection?.code === "readback_fit_rejected"
+            ? "rejected"
+            : rejection?.readback ? "measured" : "not_performed",
+          meshStatus: rejection?.reasons.find((reason) =>
+            ["baseline_missing", "not_deformed", "vertex_count_mismatch", "mesh_decode_failed"].includes(reason)
+          ) ?? (severeRollback ? "rollback_failed" : "rejected_or_not_verified"),
+          transactionStatus: rejection?.meshTransaction?.status ?? (severeRollback ? "rollback_failed" : "not_run"),
+          rejectionReasons: rejection?.reasons ?? [detail],
+          calibrated: false,
+          displacementRmsM: null,
+          displacementMaxM: null,
+          staleOrCancelled
+        };
+        setSimulationQuality(quality);
+        setError(severeRollback ? `严重网格事务错误：${detail}` : detail);
+        setStatus(severeRollback
+          ? "候选网格拒绝且回滚失败，禁止视为成功"
+          : "模拟姿态未通过安全门禁，候选网格已丢弃或回滚");
+        publishResult({ requestId: request.requestId, status: "failed", detail, quality });
       } finally {
         if (simulationPoseAbortRef.current === controller) {
           simulationPoseAbortRef.current = null;
@@ -1157,6 +1244,25 @@ export default function MhrNativeViewport({
         {status}
       </div>
       {error && <div className="model-hint">MHR: {error}. 请检查 MHR 服务健康状态，并安装已获许可的 LOD 1 运行资产。<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("正在重新连接 MHR 运行服务"); setRetryRevision((value) => value + 1); }}>重试连接</button></div>}
+      {surfaceReady && <div className="mhr-motion-keyframe" style={{ position: "absolute", left: 12, bottom: 44, maxWidth: 360, zIndex: 4 }}>
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={requireMeshEvidence}
+            onChange={(event) => setRequireMeshEvidence(event.target.checked)}
+          />
+          网格证据缺失时拒绝提交
+        </label>
+        <small>顶点位移只证明网格发生可测量变化，不代表解剖形状、肌肉变形或医学验证通过。</small>
+        {simulationQuality && <>
+          <strong>最近一次模拟姿态事务：{simulationQuality.transactionStatus}</strong>
+          <small>参数拟合：{simulationQuality.parameterFitStatus} · 骨架回读：{simulationQuality.readbackStatus}</small>
+          <small>网格证据：{simulationQuality.meshStatus}{simulationQuality.displacementRmsM !== null ? ` · RMS ${(simulationQuality.displacementRmsM * 1000).toFixed(3)} mm / 最大 ${((simulationQuality.displacementMaxM ?? 0) * 1000).toFixed(3)} mm` : " · 未测量"}</small>
+          <small>未进行医学或生物力学标定；127 关节回读通过不等于完整人体网格变形通过。</small>
+          {simulationQuality.staleOrCancelled && <small role="status">请求已取消或被新请求取代，迟到结果不得提交。</small>}
+          {simulationQuality.rejectionReasons.length > 0 && <small role="alert">拒绝原因：{simulationQuality.rejectionReasons.join("、")}</small>}
+        </>}
+      </div>}
       {surfaceReady && expressions.length === 72 && <div className="mhr-controls">
         <section className="mhr-pose-control mhr-identity-control">
           <label htmlFor="mhr-identity">身份 / 体型系数</label>
