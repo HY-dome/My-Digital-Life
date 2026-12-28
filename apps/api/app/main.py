@@ -2750,17 +2750,23 @@ def start_plan_execution(entity_id: str, plan_id: str):
 
 @app.post("/api/v1/life/{entity_id}/plans/{plan_id}/executions/{execution_id}/step-result")
 def report_plan_step_result(entity_id: str, plan_id: str, execution_id: str, payload: PlanStepResultCreate):
-    """Accept one owner-scoped result and either advance exactly one step or terminate the plan."""
+    """Reject client-reported step outcomes until a trusted server executor owns the result path."""
     owner_id = current_user_id.get()
     if owner_id is None:
         raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    raise HTTPException(
+        status_code=409,
+        detail=(
+            "Client-reported plan step outcomes are disabled until the server-side action dispatcher "
+            "and independently verified execution-result pipeline are implemented. "
+            "No plan, step, execution, or life state was changed."
+        ),
+    )
 
     with SessionLocal() as db:
         life = _get_life(db, entity_id, lock=True)
         if life.owner_user_id != owner_id:
             raise HTTPException(status_code=403, detail="Only the owning account may report plan execution results")
-        if payload.status == "completed":
-            raise HTTPException(status_code=409, detail="Client-reported completion cannot advance a plan; a server-side action dispatcher and independently verified execution result are required.")
         plan = db.scalar(
             select(PlanRecord).options(selectinload(PlanRecord.steps))
             .where(PlanRecord.plan_id == plan_id, PlanRecord.entity_id == entity_id)
