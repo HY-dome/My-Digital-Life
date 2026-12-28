@@ -303,6 +303,10 @@ def test_cognition_context_includes_latest_entity_scoped_body_pose():
     assert perception["source"] == "persisted_sandbox_body_state"
     assert perception["observation_status"] == "available"
     assert perception["pose_revision"] == 1
+    pose_freshness = perception["state_freshness"]["states"]["skeleton_pose"]
+    assert pose_freshness["time_basis"] == "server_recorded"
+    assert pose_freshness["observed_at"] is None
+    assert pose_freshness["recorded_at"] is not None
     assert perception["joint_transforms"][0]["name"] == "root"
     assert perception["muscle_observation"]["status"] == "not_configured"
     assert perception["muscle_observation"]["mean_activation"] is None

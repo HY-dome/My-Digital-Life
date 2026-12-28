@@ -117,3 +117,35 @@ def test_future_skew_tolerance_overflow_fails_closed():
     )
     assert report["status"] == "invalid_policy"
     assert report["fresh"] is False
+
+
+def test_recorded_at_is_distinguished_from_sensor_observed_at():
+    now = datetime(2026, 12, 29, 12, 0, 10, tzinfo=timezone.utc)
+    recorded = now - timedelta(seconds=2)
+    report = build_body_state_freshness_report(
+        {"skeleton_pose": {"recorded_at": recorded, "source": "persisted_sandbox_pose", "revision": 4}},
+        now=now,
+    )
+    state = report["states"]["skeleton_pose"]
+    assert state["fresh"] is True
+    assert state["time_basis"] == "server_recorded"
+    assert state["observed_at"] is None
+    assert state["recorded_at"] == recorded.isoformat()
+    assert state["freshness_timestamp"] == recorded.isoformat()
+
+
+def test_sensor_observation_timestamp_takes_precedence_over_recorded_at():
+    now = datetime(2026, 12, 29, 12, 0, 10, tzinfo=timezone.utc)
+    report = build_body_state_freshness_report(
+        {"balance": {
+            "observed_at": now - timedelta(seconds=30),
+            "recorded_at": now,
+            "source": "camera-derived-balance",
+        }},
+        now=now,
+        ttl_overrides={"balance": 5},
+    )
+    state = report["states"]["balance"]
+    assert state["fresh"] is False
+    assert state["time_basis"] == "sensor_observed"
+    assert state["recorded_at"] == now.isoformat()

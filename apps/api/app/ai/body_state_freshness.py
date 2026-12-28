@@ -152,14 +152,28 @@ def build_body_state_freshness_report(
         item = observations.get(state_name)
         item = item if isinstance(item, dict) else {}
         ttl = overrides.get(state_name, default_ttl)
-        states[state_name] = assess_body_state_freshness(
-            item.get("observed_at"),
+        observed_at = normalize_utc_datetime(item.get("observed_at"))
+        recorded_at = normalize_utc_datetime(item.get("recorded_at"))
+        freshness_timestamp = observed_at or recorded_at
+        state_report = assess_body_state_freshness(
+            freshness_timestamp,
             ttl_seconds=ttl,
             now=now,
             max_future_skew_seconds=max_future_skew_seconds,
             source=item.get("source"),
             revision=item.get("revision"),
         )
+        state_report["observed_at"] = observed_at.isoformat() if observed_at else None
+        state_report["recorded_at"] = recorded_at.isoformat() if recorded_at else None
+        state_report["freshness_timestamp"] = (
+            freshness_timestamp.isoformat() if freshness_timestamp else None
+        )
+        state_report["time_basis"] = (
+            "sensor_observed" if observed_at is not None
+            else "server_recorded" if recorded_at is not None
+            else "unavailable"
+        )
+        states[state_name] = state_report
     unknown = sorted(set(observations) - set(DEFAULT_BODY_STATE_TTLS_SECONDS))
     observed_states = [
         item for item in states.values()
@@ -167,7 +181,7 @@ def build_body_state_freshness_report(
     ]
     return {
         "schema": "digital-life.body-state-freshness.v1",
-        "time_basis": "server_utc",
+        "time_basis": "per_state",
         "states": states,
         "unknown_state_types": unknown,
         "observed_state_count": len(observed_states),

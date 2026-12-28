@@ -282,27 +282,27 @@ def build_cognition_context(
 
             freshness_report = build_body_state_freshness_report({
                 "muscle": {
-                    "observed_at": _latest_utc_timestamp(muscle_frame_timestamps),
+                    "recorded_at": _latest_utc_timestamp(muscle_frame_timestamps),
                     "revision": max(muscle_frame_revisions, default=None),
                     "source": "persisted_muscle_activation_frame",
                 },
                 "joint": {
-                    "observed_at": _latest_utc_timestamp(joint_frame_timestamps),
+                    "recorded_at": _latest_utc_timestamp(joint_frame_timestamps),
                     "revision": max(joint_frame_revisions, default=None),
                     "source": "persisted_joint_dynamics_frame",
                 },
                 "rigid_body": {
-                    "observed_at": rigid_frame.created_at if rigid_frame else None,
+                    "recorded_at": rigid_frame.created_at if rigid_frame else None,
                     "revision": rigid_frame.revision if rigid_frame else None,
                     "source": "persisted_rigid_body_frame",
                 },
                 "balance": {
-                    "observed_at": balance_frame.created_at if balance_frame else None,
+                    "recorded_at": balance_frame.created_at if balance_frame else None,
                     "revision": balance_frame.revision if balance_frame else None,
                     "source": "persisted_body_balance_frame",
                 },
                 "skeleton_pose": {
-                    "observed_at": latest_pose.created_at if latest_pose else None,
+                    "recorded_at": latest_pose.created_at if latest_pose else None,
                     "revision": latest_pose.revision if latest_pose else None,
                     "source": "persisted_body_pose",
                 },
