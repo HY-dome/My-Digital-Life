@@ -1852,16 +1852,23 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
 
         checkpoint_hash = checkpoint.get("failure_checkpoint_hash")
         checkpoint_unsigned = {key: value for key, value in checkpoint.items() if key != "failure_checkpoint_hash"}
-        checkpoint_canonical = json.dumps(checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
         candidate_hash = candidate.get("candidate_hash")
         candidate_id = candidate.get("candidate_id")
         candidate_unsigned = {
             key: value for key, value in candidate.items()
             if key not in {"candidate_hash", "candidate_id"}
         }
-        candidate_canonical = json.dumps(candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        try:
+            checkpoint_canonical = json.dumps(
+                checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=409, detail="Failure evidence contains invalid or non-serializable values")
         if checkpoint_hash != actual_checkpoint_hash or candidate_hash != actual_candidate_hash:
             raise HTTPException(status_code=409, detail="Failure evidence integrity check failed")
         if not isinstance(candidate_id, str) or not candidate_id:
