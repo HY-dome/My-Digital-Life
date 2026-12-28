@@ -80,8 +80,10 @@ async def require_api_bearer_token(request: Request, call_next):
     if (
         request.url.path.endswith("/simulations")
         or request.url.path.endswith("/objects")
-        or request.url.path.endswith("/observations")
-        or request.url.path.endswith("/events")
+        or (
+            "/simulations/" in request.url.path
+            and request.url.path.endswith(("/observations", "/events"))
+        )
     ):
         raw_length = request.headers.get("content-length")
         try:
