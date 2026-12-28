@@ -273,3 +273,20 @@ python tools/build_mhr_mapping_review_bundle.py --trajectory "artifacts\ms-human
 ### 验收输出
 
 工作表必须包含实际源 body 数量、127 个目标关节、空映射列表、源模型 commit 与 SHA-256、MHR Rig SHA-256、首帧初始化方式和输入文件哈希。生成后仍须逐项人工审核每个源 body；没有映射审核证据和独立姿态验证前，不能把任何映射标记为 ready。
+
+
+## 2026-12-28 审核工作表输入契约强化
+
+在首次 CI 运行中补充了此前模板生成工具未覆盖的真实数据边界，当前工具进一步校验：
+
+- MuJoCo `joint_layout` 必须存在；每个 joint 的索引、名称、所属 body index/name 均有效；
+- body 的 `joint_indices` 与 joint_layout 反向索引完全一致，`joint_names` 与对应 joint 名称顺序完全一致；
+- 不仅首帧，**每一帧**都必须具有完整 body-local pose；frame_index 连续，时间戳有限且严格递增；
+- 所有帧中的 body 名称、父索引和父名称必须与模型级 body_layout 一致；
+- MHR export-report 必须声明 127 joints，Rig 文件 SHA-256 必须与同次导出报告一致；
+- MHR 每个关节的局部 position、quaternion、scale 均须有限，四元数归一化，scale 三轴均大于零；
+- 输出目标 Rig 保留 `parentIndex`、`position`、`quaternion` 和 `scale`，避免丢失 RigSkeleton 所需的缩放语义；父级索引允许不按数组拓扑顺序排列，但必须无环。
+
+这次强化修复了两个容易被合成首帧测试遗漏的问题：轨迹后续帧拓扑漂移，以及目标 Rig 缩放数据丢失。新增测试覆盖时间戳不递增、joint/body 反向索引不一致、MHR scale 非法等情况。
+
+CI Run `52240527413` 对应代码提交 `f3d6966ef292e670f41519934c5b3742014bc379`，8/8 作业全部成功；人体工具审计运行 150 项测试。CI 仍使用合成审核工作表夹具验证工具逻辑；尚未代表本机真实 MHR 权重与真实 MS-Human-700 导出文件完成联机生成。

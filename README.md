@@ -209,7 +209,7 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 
 ## MuJoCo 真实 world 根节点序列化修正
 
-修复 MuJoCo 导出器将 world body 内部 parent id（0）直接输出、与 RigSkeleton 根节点约定（-1）冲突的问题。导出文件现在统一使用 `world`、`parent_index=-1`、`parent_name=null`；浏览器适配器同步校验该契约。该修复补齐了此前合成测试未覆盖的真实数据接口边界，CI 与真实资产端到端结果仍待验证。
+修复 MuJoCo 导出器将 world body 内部 parent id（0）直接输出、与 RigSkeleton 根节点约定（-1）冲突的问题。导出文件现在统一使用 `world`、`parent_index=-1`、`parent_name=null`；浏览器适配器同步校验该契约。该修复补齐了此前合成测试未覆盖的真实数据接口边界，后续 CI 已通过；本机真实资产端到端结果仍待验证。
 
 
 ## MuJoCo 导出数据 → MHR 人工映射模板
@@ -220,3 +220,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## 真实 MuJoCo / MHR 导出物审核工作表
 
 新增 `tools/build_mhr_mapping_review_bundle.py`，可将 MuJoCo 轨迹导出 JSON 与本机 MHR Runtime 的 127 关节静息 Rig 导出物合并为待审核工作表。工具校验源 body 拓扑、首帧姿态、MHR Rig 哈希和固定源模型 commit，保留输入文件 SHA-256 与初始化来源；映射列表始终为空，不会自动推断解剖对应。Windows 本地运行命令见《MS-Human-700到MHR映射设计与数据契约》。
+
+
+## 真实人体映射审核工作表输入校验强化
+
+审核工具现同时核对 MuJoCo body 与 joint 双向索引、所有轨迹帧的完整拓扑及严格递增时间戳，并校验 MHR 127 关节 Rig 的 position、quaternion、scale 和导出 SHA-256。输出保留 MHR Rig 的父级索引及 scale 字段，防止目标静息姿态信息丢失。CI Run `52240527413` 8/8 作业成功，人体工具审计 150 项测试通过。真实本机导出仍待执行。
