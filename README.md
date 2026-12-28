@@ -77,7 +77,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52252958529`，对应提交 `d5b19d080d6221b9f1baf0fe379ab3d9f94cef9e`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 438 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 当前包含 8 个作业：Web、API、容器、人体资产审计、Python 依赖审计、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本。最近一次完整通过的 CI 为 Run `52255029790`，对应提交 `43c2070be9f00e700b163c137e6992911463a4b4`，8/8 作业成功：人体工具审计 150 项通过；Web 100 个测试文件、540 项测试通过且生产构建成功，使用已提交的 `apps/web/package-lock.json` 执行 `npm ci`；API 439 项测试通过（1 条弃用警告）；MHR 契约 44 项通过；MuJoCo 模型验证两组测试分别 3 项和 4 项通过；容器构建、Compose 启动、健康检查与 Nginx 隔离 MHR mock 同源代理通过。Web npm audit 未发现漏洞；Python 依赖审计未发现其他已知漏洞，但 API Pillow 仍有 1 项精确忽略的 `CVE-2026-137940` 临时例外，不能将忽略等同于修复。修复版本 13.1.0 尚未出现在 CI 的 PyPI 索引中；应用源码静态测试禁止调用 ImageMath，复查日期为 2027-01-15。CI 的 MHR mock 不包含真实 MHR 权重推理；CI 全绿不代表真实人体资产的浏览器视觉/交互验收、OpenSim 官方运行时数值对照或完整生物力学生命模拟已经完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
 
 ## MHR 浏览器视口现状
 
@@ -284,3 +284,12 @@ MHR 连续轨迹请求超时保护代码提交 `f2f44ab6c90dae092f92d28332a535a1
 
 
 分支保护尚需仓库管理员启用，具体规则和必需 CI 检查名称见[GitHub 分支保护配置指南](documentation/GitHub分支保护配置指南.md)。
+
+
+## 部署安全与容器可复现性修复（2026-12-28）
+
+Web 生产镜像现复制已提交的 `package-lock.json` 并执行 `npm ci`，避免 Docker 构建继续使用 `npm install` 漂移依赖。API 容器使用专用 UID/GID 10001 非 root 用户运行迁移和服务进程。
+
+API 鉴权现在拒绝仓库 `.env.example` 中公开的默认密钥占位符；该占位符不能作为管理员 Bearer Token，也不能作为账户注册 bootstrap 凭据。新增回归测试覆盖受保护 API、账户注册和登录三个入口。部署时仍必须在私有 `.env` 中设置独立随机密钥，不能把示例值视为安全密钥。
+
+验证：代码提交 `812c7c3ead6f4cd3bc8e8488ba47e72c01451c1f` 的容器构建和 smoke test 已通过；安全修复提交 `43c2070be9f00e700b163c137e6992911463a4b4` 的 CI Run `52255029790` 为 8/8 成功，API 439 项通过、Web 540 项通过，容器镜像构建、Compose 启动、健康检查及 Nginx MHR mock 同源代理验证成功。Pillow CVE-2026-137940 仍是独立的临时审计例外，不能与本轮修复混为一谈。

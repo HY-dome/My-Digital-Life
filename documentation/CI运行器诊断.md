@@ -143,3 +143,13 @@
 ## 分支保护管理员操作项
 
 已新增 documentation/GitHub分支保护配置指南.md，按最新 Check Runs 列出 api、web、containers、windows-mhr-setup、mhr-contract、human-asset-audit、python-dependency-audit、mujoco-model-validation。当前连接没有仓库管理权限，无法启用规则；仓库管理员需按指南对 main 和 develop 应用 PR、required checks、禁止 force push/delete 和管理员绕过设置。
+
+
+
+## 2026-12-28 — Docker 与 API 鉴权安全复验
+
+- Docker 修复提交 812c7c3ead6f4cd3bc8e8488ba47e72c01451c1f：Web 镜像使用 package-lock.json + npm ci；API 容器使用 UID/GID 10001 非 root 用户。
+- API 默认密钥修复提交 43c2070be9f00e700b163c137e6992911463a4b4：拒绝 .env.example 的公开 API_AUTH_TOKEN 占位符；普通 API、注册、登录三个入口均在未配置真实密钥时返回 503。
+- 新增回归测试覆盖三个入口，API 439 项测试通过（1 条 Starlette/httpx 弃用警告）。
+- CI Run 52255029790：八个作业全部成功。Web 100 个测试文件、540 项通过，npm audit 0 vulnerabilities；人体工具 150 项、MHR 契约 44 项、MuJoCo 模型验证 3+4 项；容器构建、Compose 启动、健康检查和 Nginx MHR mock 代理全部成功。
+- Python 依赖审计的 API Pillow CVE-2026-137940 精确例外仍未解决，复查计划 2027-01-15 或修复版本进入可用索引时立即升级。
