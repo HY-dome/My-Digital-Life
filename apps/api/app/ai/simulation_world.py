@@ -136,6 +136,8 @@ def record_observation(
         "object_revision": None,
     }
     world_update = data.get("world_update")
+    if "world_update" in data and world_update is None:
+        raise SimulationWorldError("world_update must be an object")
     if world_update is not None:
         if not isinstance(world_update, dict):
             raise SimulationWorldError("world_update must be an object")
