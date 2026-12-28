@@ -176,3 +176,38 @@ OpenSim 的 StepFunction 将计算委托给 SimTK `Function::Step`。本项目�
 **许可证原文副本：** [third_party_licenses/MuJoCo-Apache-2.0.txt](third_party_licenses/MuJoCo-Apache-2.0.txt)
 
 本项目通过官方 Python 绑定调用 MuJoCo 编译 MJCF、初始化前向动力学并执行指定数量的数值步进；没有复制 MuJoCo 源代码或二进制文件。依赖版本固定在 `tools/mujoco-runtime-requirements.txt`，并纳入 Python 依赖安全审计。MuJoCo 仅作为独立工具/验证环境，不加入主 API 运行依赖。
+
+
+## HTTPX2 2.18.2（仅开发测试依赖）
+
+**上游项目：** Pydantic / HTTPX2  
+**上游仓库：** https://github.com/pydantic/httpx2  
+**发行版本：** `httpx2==2.18.2`  
+**原作者：** Tom Christie；**维护者：** Pydantic Services Inc.  
+**原版权声明：** Copyright © 2026 to present Pydantic Services Inc. and individual contributors. Copyright © 2019 Encode OSS Ltd.  
+**许可证：** BSD 3-Clause  
+**许可证原文副本：** `third_party_licenses/HTTPX2-BSD-3-Clause.txt`
+
+该包仅加入 API 开发/测试依赖，用于 Starlette TestClient 的测试传输后端；它不加入 API 生产运行时锁文件。HTTPX2 是 HTTPX 项目后续维护路径，项目保留其独立版权与 BSD-3-Clause 条款。
+
+## HTTPcore2 2.18.2（HTTPX2 的传递依赖）
+
+**上游项目：** Pydantic / HTTPX2 仓库中的 HTTPcore2 子项目  
+**上游源码：** https://github.com/pydantic/httpx2/tree/main/src/httpcore2  
+**发行版本：** `httpcore2==2.18.2`  
+**原版权声明：** Copyright © 2026 to present Pydantic Services Inc. and individual contributors. Copyright © 2020 Encode OSS Ltd.  
+**许可证：** BSD 3-Clause  
+**许可证原文副本：** `third_party_licenses/HTTPcore2-BSD-3-Clause.txt`
+
+该包是 HTTPX2 的底层 HTTP 传输实现，仅作为开发测试依赖的传递依赖；本项目不直接调用其 API。
+
+## Truststore 0.10.5（HTTPX2 / HTTPcore2 的传递依赖）
+
+**上游项目：** Seth Michael Larson / Truststore  
+**上游仓库：** https://github.com/sethmlarson/truststore  
+**发行版本：** `truststore==0.10.5`  
+**原作者/版权：** Seth Michael Larson；Copyright (c) 2022 Seth Michael Larson.  
+**许可证：** MIT  
+**许可证原文副本：** `third_party_licenses/Truststore-MIT.txt`
+
+该包为 HTTPX2 / HTTPcore2 使用的系统证书存储适配库，仅作为开发测试依赖的传递依赖；本项目不在应用代码中直接调用它。
