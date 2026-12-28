@@ -783,15 +783,16 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert listed_candidates.status_code == 200, listed_candidates.text
     assert listed_candidates.json()[0]["candidate_id"] == candidate_id
     other_headers = owner_headers("body-action-replan-other-owner")
+    # Life ownership is hidden behind 404 to avoid confirming another user's entity ID.
     assert client.get(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates",
         headers=other_headers,
-    ).status_code == 403
+    ).status_code == 404
     assert client.post(
         f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
         headers=other_headers,
         json={"decision": "approved"},
-    ).status_code == 403
+    ).status_code == 404
     with SessionLocal() as db:
         candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
         original_candidate_document = dict(candidate_record.candidate)
