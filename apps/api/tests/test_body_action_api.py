@@ -391,6 +391,15 @@ def test_owner_can_step_muscle_activation_and_receive_non_actuating_torque_propo
         ).all()
     assert len(frames) == 1
     assert frames[0].excitation == pytest.approx(0.8)
+    assert frames[0].body_pose_revision == 1
+    history = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-activation-frames",
+        headers=headers,
+    )
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    assert history.json()[0]["body_pose_revision"] == 1
+    assert history.json()[0]["revision"] == 1
     assert len(poses) == 1
     assert poses[0].revision == 1
 

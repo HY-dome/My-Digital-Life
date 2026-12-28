@@ -37,7 +37,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -1929,6 +1929,52 @@ def step_life_muscle_activation(
                 or "Body rig not found" in detail
             ) else 422
             raise HTTPException(status_code=status_code, detail=detail) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-activation-frames")
+def list_life_muscle_activation_frames(
+    entity_id: str, simulation_id: str, rig_id: str,
+    limit: int = Query(default=50, ge=1, le=200),
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect muscle activation frames")
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == rig_id,
+            BodyRigRecord.simulation_id == simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        if rig is None:
+            raise HTTPException(status_code=404, detail="Body rig not found")
+        records = db.scalars(select(MuscleActivationFrameRecord).where(
+            MuscleActivationFrameRecord.entity_id == entity_id,
+            MuscleActivationFrameRecord.simulation_id == simulation_id,
+            MuscleActivationFrameRecord.rig_id == rig_id,
+        ).order_by(
+            MuscleActivationFrameRecord.created_at.desc(),
+            MuscleActivationFrameRecord.revision.desc(),
+        ).limit(limit)).all()
+        return [{
+            "frame_id": item.frame_id,
+            "muscle_id": item.muscle_id,
+            "revision": item.revision,
+            "body_pose_revision": item.body_pose_revision,
+            "excitation": item.excitation,
+            "activation": item.activation,
+            "musculotendon_length_m": item.musculotendon_length_m,
+            "normalized_fiber_length": item.normalized_fiber_length,
+            "fiber_velocity_m_s": item.fiber_velocity_m_s,
+            "force_length_factor": item.force_length_factor,
+            "force_velocity_factor": item.force_velocity_factor,
+            "force_n": item.force_n,
+            "torque_nm": item.torque_nm,
+            "joint_torque_vectors_nm": item.joint_torque_vectors_nm,
+            "created_at": item.created_at,
+        } for item in records]
 
 
 @app.get("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/review-events")

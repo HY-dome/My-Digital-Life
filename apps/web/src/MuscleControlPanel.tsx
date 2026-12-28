@@ -37,6 +37,18 @@ type MuscleResult = {
   actuator_eligibility: string;
 };
 
+type ActivationFrame = {
+  frame_id: string;
+  muscle_id: string;
+  revision: number;
+  body_pose_revision: number | null;
+  excitation: number;
+  activation: number;
+  force_n: number;
+  torque_nm: number;
+  created_at: string;
+};
+
 type ActivationResult = {
   body_pose_revision: number;
   delta_seconds: number;
@@ -103,6 +115,7 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
   const [excitations, setExcitations] = useState<Record<string, number>>({});
   const [deltaSeconds, setDeltaSeconds] = useState("0.02");
   const [result, setResult] = useState<ActivationResult | null>(null);
+  const [history, setHistory] = useState<ActivationFrame[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("等待 MHR 身体 Rig 注册");
 
@@ -125,12 +138,14 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
 
   async function refresh() {
     if (!basePath) return;
-    const [items, pose] = await Promise.all([
+    const [items, pose, frames] = await Promise.all([
       requestJson(basePath + "/muscle-profiles") as Promise<MuscleProfile[]>,
       requestJson(basePath + "/pose") as Promise<RigPose>,
+      requestJson(basePath + "/muscle-activation-frames?limit=30") as Promise<ActivationFrame[]>,
     ]);
     setProfiles(items);
     setJointNames(pose.rig.hierarchy.map(item => item.name));
+    setHistory(frames);
     setExcitations(current => {
       const next: Record<string, number> = {};
       for (const item of items) next[item.name] = current[item.name] ?? 0;
@@ -151,13 +166,15 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
     }
     void (async () => {
       try {
-        const [items, pose] = await Promise.all([
+        const [items, pose, frames] = await Promise.all([
           requestJson(basePath + "/muscle-profiles") as Promise<MuscleProfile[]>,
           requestJson(basePath + "/pose") as Promise<RigPose>,
+          requestJson(basePath + "/muscle-activation-frames?limit=30") as Promise<ActivationFrame[]>,
         ]);
         if (!active) return;
         setProfiles(items);
         setJointNames(pose.rig.hierarchy.map(item => item.name));
+        setHistory(frames);
         setExcitations(current => {
           const next: Record<string, number> = {};
           for (const item of items) next[item.name] = current[item.name] ?? 0;
@@ -233,6 +250,8 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
         body: JSON.stringify({ excitations: payload, delta_seconds: dt }),
       }) as ActivationResult;
       setResult(next);
+      const frames = await requestJson(basePath + "/muscle-activation-frames?limit=30") as ActivationFrame[];
+      setHistory(frames);
       setMessage("已计算并保存肌肉激活帧；本次只生成力矩提案，未修改身体姿态。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "肌肉激活计算失败");
@@ -283,6 +302,17 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
           <button className="secondary" type="button" disabled={busy || profiles.length === 0} onClick={() => void stepActivation()}>{busy ? "正在计算…" : "计算一次肌肉激活与力矩提案"}</button>
         </div>
 
+        {history.length > 0 && <div className="muscle-activation-history">
+          <strong>持久化激活历史 · 最近 {history.length} 帧</strong>
+          {history.slice(0, 12).map(frame => <div className="muscle-history-row" key={frame.frame_id}>
+            <span>帧 {frame.revision}</span>
+            <span>姿态版本 {frame.body_pose_revision ?? "历史记录未绑定"}</span>
+            <span>激励 {frame.excitation.toFixed(2)}</span>
+            <span>激活 {frame.activation.toFixed(3)}</span>
+            <span>力 {frame.force_n.toFixed(2)} N</span>
+            <span>力矩 {frame.torque_nm.toFixed(3)} N·m</span>
+          </div>)}
+        </div>}
         {result && <div className="muscle-activation-result">
           <strong>最近一次服务端结果</strong>
           <small>姿态版本 {result.body_pose_revision} · 时间步 {result.delta_seconds}s · 姿态未修改 · 外部执行器未连接</small>

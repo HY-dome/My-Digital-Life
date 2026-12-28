@@ -791,6 +791,7 @@ def step_muscle_activation(
         frame = MuscleActivationFrameRecord(
             frame_id=str(uuid4()), muscle_id=profile.muscle_id, rig_id=rig_id,
             simulation_id=simulation_id, entity_id=entity_id, revision=revision,
+            body_pose_revision=latest_pose.revision,
             excitation=excitation, activation=activation,
             musculotendon_length_m=mt_length, normalized_fiber_length=normalized_length,
             fiber_velocity_m_s=fiber_velocity,

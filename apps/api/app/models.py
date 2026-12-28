@@ -658,6 +658,7 @@ class MuscleActivationFrameRecord(Base):
     simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    body_pose_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     excitation: Mapped[float] = mapped_column(Float, nullable=False)
     activation: Mapped[float] = mapped_column(Float, nullable=False)
     musculotendon_length_m: Mapped[float] = mapped_column(Float, nullable=False)
