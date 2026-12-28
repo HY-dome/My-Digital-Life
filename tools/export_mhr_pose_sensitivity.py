@@ -161,8 +161,11 @@ def write_reports(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path]
     temporary.replace(json_path)
     columns = [
         "parameter_index", "parameter_name", "status", "baseline_value", "delta",
-        "changed_joint_count", "vertex_displacement_rms_m",
-        "vertex_displacement_max_m", "affected_joints", "error",
+        "changed_joint_count", "changed_joint_names",
+        "affected_joint_metadata", "joint_deltas",
+        "max_translation_delta_m", "max_rotation_delta_degrees", "max_scale_delta",
+        "vertex_count", "vertex_displacement_rms_m",
+        "vertex_displacement_max_m", "error",
     ]
     with csv_path.open("w", encoding="utf-8-sig", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
@@ -171,6 +174,17 @@ def write_reports(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path]
             response = item.get("response", {})
             parameter = response.get("parameter", {})
             metrics = response.get("response", {})
+            joint_deltas = metrics.get("joint_deltas", [])
+            translation_magnitudes = [
+                math.sqrt(sum(float(axis) ** 2 for axis in joint.get("translation_delta_m", [])))
+                for joint in joint_deltas
+            ]
+            rotation_deltas = [
+                float(joint.get("rotation_delta_degrees", 0.0)) for joint in joint_deltas
+            ]
+            scale_deltas = [
+                abs(float(joint.get("scale_delta", 0.0))) for joint in joint_deltas
+            ]
             writer.writerow({
                 "parameter_index": item["parameter_index"],
                 "parameter_name": item["parameter_name"],
@@ -178,9 +192,19 @@ def write_reports(report: dict[str, Any], output_dir: Path) -> tuple[Path, Path]
                 "baseline_value": item.get("baseline_value"),
                 "delta": item.get("delta"),
                 "changed_joint_count": metrics.get("changed_joint_count"),
+                "changed_joint_names": json.dumps(
+                    [joint.get("joint_name") for joint in joint_deltas], ensure_ascii=False
+                ),
+                "affected_joint_metadata": json.dumps(
+                    parameter.get("affected_joint_metadata", []), ensure_ascii=False
+                ),
+                "joint_deltas": json.dumps(joint_deltas, ensure_ascii=False),
+                "max_translation_delta_m": max(translation_magnitudes, default=0.0),
+                "max_rotation_delta_degrees": max(rotation_deltas, default=0.0),
+                "max_scale_delta": max(scale_deltas, default=0.0),
+                "vertex_count": metrics.get("vertex_count"),
                 "vertex_displacement_rms_m": metrics.get("vertex_displacement_rms_m"),
                 "vertex_displacement_max_m": metrics.get("vertex_displacement_max_m"),
-                "affected_joints": json.dumps(parameter.get("joints", []), ensure_ascii=False),
                 "error": item.get("error", item.get("reason", "")),
             })
     return json_path, csv_path
