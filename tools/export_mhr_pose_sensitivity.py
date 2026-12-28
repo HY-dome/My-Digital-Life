@@ -120,15 +120,114 @@ def choose_delta(parameter: dict[str, Any], baseline: float, maximum: float) -> 
     return direction * magnitude
 
 
+def validate_sensitivity_response(
+    response: dict[str, Any],
+    parameter: dict[str, Any],
+    baseline_value: float,
+    delta: float,
+) -> dict[str, Any]:
+    if not isinstance(response, dict):
+        raise RuntimeError("Runtime 灵敏度响应必须是 JSON 对象")
+    if response.get("model_family") != EXPECTED_MODEL_FAMILY:
+        raise RuntimeError("Runtime 返回的模型版本不匹配")
+    if response.get("experiment") != "single_parameter_finite_difference":
+        raise RuntimeError("Runtime 返回的实验类型不匹配")
+    if response.get("verification") != "model_response_only_not_anatomical_validation":
+        raise RuntimeError("Runtime 返回的验证等级不符合预期")
+    reported = response.get("parameter")
+    metrics = response.get("response")
+    if not isinstance(reported, dict) or not isinstance(metrics, dict):
+        raise RuntimeError("Runtime 灵敏度响应缺少 parameter 或 response 对象")
+    if reported.get("index") != parameter["index"] or reported.get("name") != parameter["name"]:
+        raise RuntimeError("Runtime 返回了错误的参数索引或名称")
+    for field, expected in (
+        ("baseline_value", baseline_value),
+        ("delta", delta),
+        ("perturbed_value", baseline_value + delta),
+        ("asset_min", parameter["min"]),
+        ("asset_max", parameter["max"]),
+    ):
+        actual = _finite_number(reported.get(field), f"parameter.{field}")
+        if abs(actual - expected) > max(1e-8, abs(expected) * 1e-7):
+            raise RuntimeError(f"Runtime 返回的 {field} 与请求实验不一致")
+    changed_count = metrics.get("changed_joint_count")
+    joint_deltas = metrics.get("joint_deltas")
+    if isinstance(changed_count, bool) or not isinstance(changed_count, int) or not 0 <= changed_count <= 127:
+        raise RuntimeError("changed_joint_count 必须是 0 至 127 的整数")
+    if not isinstance(joint_deltas, list) or len(joint_deltas) != changed_count:
+        raise RuntimeError("关节响应数量与 changed_joint_count 不一致")
+    joint_indices: set[int] = set()
+    joint_names: set[str] = set()
+    for joint in joint_deltas:
+        if not isinstance(joint, dict):
+            raise RuntimeError("关节响应条目必须是对象")
+        index = joint.get("joint_index")
+        name = joint.get("joint_name")
+        if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < 127:
+            raise RuntimeError("关节响应索引必须位于 0 至 126")
+        if not isinstance(name, str) or not name.strip() or index in joint_indices or name in joint_names:
+            raise RuntimeError("关节响应名称为空或索引/名称重复")
+        joint_indices.add(index)
+        joint_names.add(name)
+        translation = joint.get("translation_delta_m")
+        translation_per_unit = joint.get("translation_delta_m_per_parameter_unit")
+        if not isinstance(translation, list) or len(translation) != 3:
+            raise RuntimeError("关节平移响应必须包含 XYZ 三个分量")
+        if not isinstance(translation_per_unit, list) or len(translation_per_unit) != 3:
+            raise RuntimeError("关节单位参数平移响应必须包含 XYZ 三个分量")
+        for axis, value in enumerate(translation):
+            _finite_number(value, f"joint[{index}].translation_delta_m[{axis}]")
+        for axis, value in enumerate(translation_per_unit):
+            _finite_number(value, f"joint[{index}].translation_delta_m_per_parameter_unit[{axis}]")
+        for field in ("rotation_delta_degrees", "scale_delta",
+                      "rotation_delta_degrees_per_parameter_unit", "scale_delta_per_parameter_unit"):
+            _finite_number(joint.get(field), f"joint[{index}].{field}")
+        if joint["rotation_delta_degrees"] < 0:
+            raise RuntimeError("关节旋转差值不能为负数")
+    vertex_count = metrics.get("vertex_count")
+    if isinstance(vertex_count, bool) or not isinstance(vertex_count, int) or vertex_count < 1:
+        raise RuntimeError("vertex_count 必须是正整数")
+    rms = _finite_number(metrics.get("vertex_displacement_rms_m"), "vertex_displacement_rms_m")
+    maximum = _finite_number(metrics.get("vertex_displacement_max_m"), "vertex_displacement_max_m")
+    _finite_number(metrics.get("vertex_displacement_rms_m_per_parameter_unit"), "vertex_displacement_rms_m_per_parameter_unit")
+    _finite_number(metrics.get("vertex_displacement_max_m_per_parameter_unit"), "vertex_displacement_max_m_per_parameter_unit")
+    if min(rms, maximum) < 0 or rms > maximum + 1e-9:
+        raise RuntimeError("网格位移指标无效或相互矛盾")
+    limitations = response.get("limitations")
+    if not isinstance(limitations, list) or not all(isinstance(item, str) for item in limitations):
+        raise RuntimeError("Runtime limitations 必须是字符串数组")
+    return response
+
+
 def run_sweep(
     base_url: str,
     metadata: dict[str, Any],
     timeout: float = 120.0,
     maximum_delta: float = 0.05,
+    parameter_indices: list[int] | None = None,
+    limit: int | None = None,
 ) -> dict[str, Any]:
+    parameters = validate_metadata(metadata)
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise RuntimeError("timeout 必须是正有限数值")
+    if not math.isfinite(maximum_delta) or not 0.0 < maximum_delta < 1.0:
+        raise RuntimeError("maximum_delta 必须大于 0 且小于 1")
+    if parameter_indices is not None:
+        if not parameter_indices or any(
+            isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < EXPECTED_PARAMETER_COUNT
+            for index in parameter_indices
+        ):
+            raise RuntimeError("parameter_indices 必须是 0 至 203 之间的非空整数列表")
+        selected = [parameters[index] for index in dict.fromkeys(parameter_indices)]
+    else:
+        selected = parameters
+    if limit is not None:
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise RuntimeError("limit 必须是正整数")
+        selected = selected[:limit]
     baseline = build_neutral_baseline(metadata)
     results: list[dict[str, Any]] = []
-    for parameter in metadata["pose_parameters"]:
+    for parameter in selected:
         index = int(parameter["index"])
         value = baseline["model_parameters"][index]
         delta = choose_delta(parameter, value, maximum_delta)
@@ -154,10 +253,7 @@ def run_sweep(
         }
         try:
             response = request_json(base_url.rstrip("/") + "/api/v1/pose-sensitivity", payload, timeout)
-            if response.get("verification") != "model_response_only_not_anatomical_validation":
-                raise RuntimeError("Runtime 返回的验证等级不符合预期")
-            if response.get("parameter", {}).get("index") != index:
-                raise RuntimeError("Runtime 返回了错误的参数索引")
+            validate_sensitivity_response(response, parameter, value, delta)
             results.append({
                 "parameter_index": index,
                 "parameter_name": parameter["name"],
@@ -181,6 +277,9 @@ def run_sweep(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "runtime": base_url.rstrip("/"),
         "model_family": metadata.get("model_family"),
+        "asset_metadata_sha256": hashlib.sha256(
+            json.dumps(metadata, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest(),
         "experiment": "204_pose_parameter_single_variable_finite_difference",
         "baseline_policy": "identity_zero_pose_zero_clamped_to_asset_bounds_expression_zero",
         "maximum_absolute_delta": maximum_delta,
@@ -270,6 +369,9 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--max-delta", type=float, default=0.05)
+    parser.add_argument("--limit", type=int, help="仅扫描前 N 个参数，用于小规模连通性试跑")
+    parser.add_argument("--parameter-index", type=int, action="append", dest="parameter_indices",
+                        help="只扫描指定参数索引；可重复传入，范围 0 至 203")
     args = parser.parse_args()
     if not 0.0 < args.max_delta < 1.0:
         parser.error("--max-delta 必须大于 0 且小于 1")
@@ -277,7 +379,10 @@ def main() -> int:
     if health.get("status") != "ready":
         raise SystemExit(f"MHR Runtime 尚未 ready：{health.get('status')}")
     metadata = request_json(args.base_url.rstrip("/") + "/api/v1/metadata", None, args.timeout)
-    report = run_sweep(args.base_url, metadata, args.timeout, args.max_delta)
+    report = run_sweep(
+        args.base_url, metadata, args.timeout, args.max_delta,
+        parameter_indices=args.parameter_indices, limit=args.limit,
+    )
     json_path, csv_path = write_reports(report, args.output_dir)
     print(json.dumps({
         "summary": report["summary"],
