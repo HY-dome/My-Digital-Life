@@ -1383,14 +1383,21 @@ def advance_life_simulation(entity_id: str, simulation_id: str, payload: Simulat
     """推进一个有界时间步，并持久化物体运动、碰撞和时间状态。"""
     with SessionLocal() as db:
         _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="Simulation must be running to advance a time step")
         try:
             return step_simulation(
                 db, entity_id=entity_id, simulation_id=simulation_id,
                 delta_seconds=payload.delta_seconds,
             )
         except SimulationWorldError as exc:
-            status_code = 404 if "owned by this life" in str(exc) else 409 if "running simulation" in str(exc) else 422
-            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.patch("/api/v1/life/{entity_id}/simulations/{simulation_id}/status")
