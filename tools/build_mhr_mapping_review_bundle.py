@@ -169,10 +169,17 @@ def validate_mhr(rig: dict[str, Any], report: dict[str, Any], rig_path: Path) ->
     joints = rig.get("joints")
     if not isinstance(joints, list) or len(joints) != 127:
         raise MappingBundleError("MHR rest rig 必须包含恰好 127 个关节")
-    expected_hash = report.get("files_sha256", {}).get("mhr-rest-rig.json")
+    file_hashes = report.get("files_sha256")
+    if not isinstance(file_hashes, dict):
+        raise MappingBundleError("MHR export-report.json 缺少 files_sha256 对象")
+    expected_hash = file_hashes.get("mhr-rest-rig.json")
     actual_hash = sha256_file(rig_path)
     if not isinstance(expected_hash, str) or actual_hash != expected_hash:
         raise MappingBundleError("MHR rest rig 文件 SHA-256 与 export-report.json 不一致")
+    if report.get("joint_count") != 127:
+        raise MappingBundleError("MHR export-report.json 的 joint_count 必须为 127")
+    if any(not isinstance(joint, dict) for joint in joints):
+        raise MappingBundleError("MHR rest rig 包含无效关节对象")
     names: set[str] = set()
     roots = 0
     normalized = []
@@ -187,13 +194,19 @@ def validate_mhr(rig: dict[str, Any], report: dict[str, Any], rig_path: Path) ->
             roots += 1
         position = finite_vector(joint.get("position"), 3, f"MHR {joint['name']}.position")
         quaternion = normalized_quaternion(joint.get("quaternion"), f"MHR {joint['name']}.quaternion")
+        scale = finite_vector(joint.get("scale"), 3, f"MHR {joint['name']}.scale")
+        if any(component <= 0 for component in scale):
+            raise MappingBundleError(f"MHR {joint['name']}.scale 必须全部大于零")
+        parent_name = None if parent == -1 else joints[parent].get("name")
         normalized.append({
             "index": index,
             "name": joint["name"],
+            "parentIndex": parent,
             "parent_index": parent,
-            "parent_name": None if parent == -1 else joints[parent].get("name"),
+            "parent_name": parent_name,
             "position": position,
             "quaternion": quaternion,
+            "scale": scale,
         })
     if roots != 1:
         raise MappingBundleError("MHR rest rig 必须且只能有一个根节点")

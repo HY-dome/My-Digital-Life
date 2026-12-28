@@ -53,6 +53,8 @@ class MappingReviewBundleTests(unittest.TestCase):
         self.assertEqual(result["source_body_count"], 3)
         self.assertEqual(result["target_rig"]["joint_count"], 127)
         self.assertEqual(len(result["target_rig"]["joints"]), 127)
+        self.assertEqual(result["target_rig"]["joints"][1]["parentIndex"], 0)
+        self.assertEqual(result["target_rig"]["joints"][1]["scale"], [1.0, 1.0, 1.0])
         self.assertEqual(result["mappings"], [])
         self.assertEqual(result["source_body_inventory"][1]["jointNames"], ["pelvis_tx", "pelvis_ty"])
         self.assertEqual(result["source_body_inventory"][1]["restLocalQuaternion"], [0, 0, 0, 1])
@@ -111,6 +113,18 @@ class MappingReviewBundleTests(unittest.TestCase):
         payload["joint_layout"][0]["body_name"] = "femur_r"
         write_json(self.trajectory_path, payload)
         with self.assertRaisesRegex(MappingBundleError, "joint_indices"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path,
+                         "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+
+    def test_rejects_invalid_mhr_scale(self):
+        payload = json.loads(self.rig_path.read_text(encoding="utf-8"))
+        payload["joints"][5]["scale"] = [1, 0, 1]
+        write_json(self.rig_path, payload)
+        self.report_path = write_json(self.root / "export-report.json", {
+            "files_sha256": {"mhr-rest-rig.json": hashlib.sha256(self.rig_path.read_bytes()).hexdigest()},
+            "exported_at_utc": "2026-12-28T00:00:00+00:00", "joint_count": 127,
+        })
+        with self.assertRaisesRegex(MappingBundleError, "scale"):
             build_bundle(self.trajectory_path, self.rig_path, self.report_path,
                          "2d686957aefd5739cf4d2859a6acfd94c8f84400")
 
