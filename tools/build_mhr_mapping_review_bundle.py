@@ -158,7 +158,7 @@ def validate_mhr(rig: dict[str, Any], report: dict[str, Any], rig_path: Path) ->
     return normalized
 
 
-def build_bundle(trajectory_path: Path, rig_path: Path, report_path: Path, source_commit: str, source_model_path: Path | None) -> dict[str, Any]:
+def build_bundle(trajectory_path: Path, rig_path: Path, report_path: Path, source_commit: str, source_model_path: Path | None = None) -> dict[str, Any]:
     trajectory = read_json(trajectory_path)
     rig = read_json(rig_path)
     report = read_json(report_path)
