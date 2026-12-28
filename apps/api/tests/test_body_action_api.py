@@ -357,7 +357,7 @@ def test_owner_can_create_and_list_explicitly_unverified_muscle_profiles(monkeyp
     headers = owner_headers("muscle-profile-owner")
     entity_id, simulation_id, rig_id = setup_body(headers)
     payload = {
-        "name": "arm_flexor",
+        "name": "api_arm_flexor",
         "origin_joint": "root",
         "insertion_joint": "arm",
         "target_joint": "arm",
@@ -396,7 +396,7 @@ def test_muscle_profile_api_enforces_owner_scope_and_source_provenance(monkeypat
     entity_id, simulation_id, rig_id = setup_body(headers)
     path = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-profiles"
     payload = {
-        "name": "arm_flexor",
+        "name": "api_arm_flexor",
         "origin_joint": "root",
         "insertion_joint": "arm",
         "target_joint": "arm",
@@ -407,14 +407,14 @@ def test_muscle_profile_api_enforces_owner_scope_and_source_provenance(monkeypat
         "moment_arm_m": 0.05,
         "torque_axis_xyz": [0, 0, 1],
     }
-    assert client.post(path, headers=foreign, json=payload).status_code == 403
+    assert client.post(path, headers=foreign, json=payload).status_code == 404
     incomplete_literature = {**payload, "parameter_source_type": "literature"}
     response = client.post(path, headers=headers, json=incomplete_literature)
     assert response.status_code == 422
     unknown_joint = {**payload, "insertion_joint": "not-in-this-rig"}
     response = client.post(path, headers=headers, json=unknown_joint)
     assert response.status_code == 422
-    assert client.get(path, headers=foreign).status_code == 403
+    assert client.get(path, headers=foreign).status_code == 404
 
 
 def test_body_action_plan_rejects_stale_pose_and_foreign_owner(monkeypatch):
