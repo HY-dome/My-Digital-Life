@@ -440,6 +440,7 @@ class WorldTrackUpdateRequest(BaseModel):
     detection_state: Literal["visible", "occluded", "missing"]
     confidence: float = Field(ge=0.0, le=1.0)
     observed_at: datetime | None = None
+    clock_sync_id: str | None = Field(default=None, min_length=1, max_length=36)
 
     @field_validator("confidence", mode="before")
     @classmethod
@@ -453,6 +454,40 @@ class WorldTrackUpdateRequest(BaseModel):
     def require_timezone_aware_track_time(cls, value):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Track timestamps must include a timezone")
+        return value
+
+
+class CameraClockSyncBeginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_clock_sync_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+
+class CameraClockSyncCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    sync_id: str = Field(min_length=1, max_length=36)
+    client_sent_at: datetime
+    client_received_at: datetime
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_clock_complete_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("client_sent_at", "client_received_at")
+    @classmethod
+    def require_timezone_aware_clock_times(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Clock synchronization timestamps must include a timezone")
         return value
 
 
@@ -1763,6 +1798,14 @@ def _camera_heartbeat_snapshot(record, *, now=None):
         "last_heartbeat_at": record.last_heartbeat_at,
         "heartbeat_age_seconds": round(age, 6),
         "offline_after_seconds": _CAMERA_HEARTBEAT_TTL_SECONDS,
+        "clock_sync": {
+            "status": "synchronized" if record.last_sync_id and record.clock_synced_at else "unsynchronized",
+            "sync_id": record.last_sync_id,
+            "offset_ms": record.clock_offset_ms,
+            "round_trip_ms": record.clock_round_trip_ms,
+            "measured_at": record.clock_synced_at,
+            "valid_for_seconds": 60.0,
+        },
     }
 
 
@@ -1786,6 +1829,91 @@ def heartbeat_simulation_camera_source(entity_id: str, simulation_id: str, paylo
         return _camera_heartbeat_snapshot(record)
 
 
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync/begin")
+def begin_simulation_camera_clock_sync(entity_id: str, simulation_id: str, payload: CameraClockSyncBeginRequest):
+    """启动双向时钟测量；客户端需记录请求发送和响应接收时间。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        source_id = payload.source_id.strip()
+        record = _touch_camera_source_heartbeat(
+            db, entity_id=entity_id, simulation_id=simulation_id, source_id=source_id,
+        )
+        server_received_at = utc_now()
+        server_sent_at = utc_now()
+        sync_id = str(uuid4())
+        record.pending_sync_id = sync_id
+        record.pending_server_received_at = server_received_at
+        record.pending_server_sent_at = server_sent_at
+        record.updated_at = server_sent_at
+        db.commit()
+        return {
+            "sync_id": sync_id, "source_id": source_id,
+            "server_received_at": server_received_at, "server_sent_at": server_sent_at,
+            "completion_window_seconds": 30.0, "measurement": "ntp_four_timestamp",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync/complete")
+def complete_simulation_camera_clock_sync(
+    entity_id: str, simulation_id: str, payload: CameraClockSyncCompleteRequest,
+):
+    """使用 NTP 四时间戳计算客户端时钟相对服务端的偏差和往返延迟。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+            CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+            CameraSourceHeartbeatRecord.entity_id == entity_id,
+            CameraSourceHeartbeatRecord.source_id == payload.source_id.strip(),
+        ).with_for_update())
+        if record is None or record.pending_sync_id != payload.sync_id:
+            raise HTTPException(status_code=409, detail="Clock sync exchange is missing, expired, or superseded")
+        server_received_at = record.pending_server_received_at
+        server_sent_at = record.pending_server_sent_at
+        if server_received_at is None or server_sent_at is None:
+            raise HTTPException(status_code=409, detail="Clock sync exchange has no server timestamps")
+        now = utc_now()
+        received_utc = payload.client_received_at.astimezone(timezone.utc)
+        sent_utc = payload.client_sent_at.astimezone(timezone.utc)
+        if (now - server_received_at).total_seconds() > 30:
+            raise HTTPException(status_code=409, detail="Clock sync exchange expired")
+        client_elapsed_ms = (received_utc - sent_utc).total_seconds() * 1000.0
+        server_processing_ms = (server_sent_at - server_received_at).total_seconds() * 1000.0
+        round_trip_ms = client_elapsed_ms - server_processing_ms
+        if client_elapsed_ms < 0 or client_elapsed_ms > 10000:
+            raise HTTPException(status_code=422, detail="Client clock exchange duration is invalid")
+        if not math.isfinite(round_trip_ms) or round_trip_ms < 0 or round_trip_ms > 2000:
+            raise HTTPException(status_code=422, detail="Clock sync network delay must be between 0 and 2000 ms")
+        offset_ms = (
+            (server_received_at - sent_utc).total_seconds()
+            + (server_sent_at - received_utc).total_seconds()
+        ) * 500.0
+        if not math.isfinite(offset_ms) or abs(offset_ms) > 300000:
+            raise HTTPException(status_code=422, detail="Measured camera clock offset exceeds five minutes")
+        record.last_sync_id = payload.sync_id
+        record.clock_offset_ms = round(offset_ms, 6)
+        record.clock_round_trip_ms = round(round_trip_ms, 6)
+        record.clock_synced_at = now
+        record.pending_sync_id = None
+        record.pending_server_received_at = None
+        record.pending_server_sent_at = None
+        record.last_heartbeat_at = now
+        record.updated_at = now
+        db.commit()
+        return {
+            "source_id": record.source_id, "sync_id": record.last_sync_id,
+            "status": "synchronized", "clock_offset_ms": record.clock_offset_ms,
+            "round_trip_ms": record.clock_round_trip_ms, "clock_synced_at": record.clock_synced_at,
+            "valid_for_seconds": 60.0,
+            "formula": "server_time = client_time + clock_offset_ms",
+        }
+
+
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks")
 def update_simulation_world_track(
     entity_id: str, simulation_id: str, payload: WorldTrackUpdateRequest,
@@ -1794,6 +1922,37 @@ def update_simulation_world_track(
     with SessionLocal() as db:
         _get_life(db, entity_id)
         try:
+            aligned_observed_at = payload.observed_at
+            timestamp_alignment = {
+                "status": "server_clock_assumed" if payload.clock_sync_id is None else "synchronized",
+                "clock_sync_id": payload.clock_sync_id,
+                "applied_offset_ms": 0.0,
+            }
+            if payload.clock_sync_id is not None:
+                if aligned_observed_at is None:
+                    raise HTTPException(status_code=422, detail="observed_at is required when clock_sync_id is supplied")
+                clock_record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+                    CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                    CameraSourceHeartbeatRecord.entity_id == entity_id,
+                    CameraSourceHeartbeatRecord.source_id == payload.source_id.strip(),
+                ).with_for_update())
+                if (
+                    clock_record is None
+                    or clock_record.last_sync_id != payload.clock_sync_id
+                    or clock_record.clock_offset_ms is None
+                    or clock_record.clock_round_trip_ms is None
+                    or clock_record.clock_synced_at is None
+                    or (utc_now() - clock_record.clock_synced_at).total_seconds() > 60
+                    or clock_record.clock_round_trip_ms > 2000
+                ):
+                    raise HTTPException(status_code=409, detail="A recent valid clock synchronization is required")
+                applied_offset = clock_record.clock_offset_ms
+                aligned_observed_at = aligned_observed_at.astimezone(timezone.utc) + timedelta(milliseconds=applied_offset)
+                timestamp_alignment = {
+                    "status": "synchronized", "clock_sync_id": payload.clock_sync_id,
+                    "applied_offset_ms": applied_offset,
+                    "round_trip_ms": clock_record.clock_round_trip_ms,
+                }
             result = update_world_track(
                 db,
                 entity_id=entity_id,
@@ -1804,8 +1963,9 @@ def update_simulation_world_track(
                 frame_sequence=payload.frame_sequence,
                 detection_state=payload.detection_state,
                 confidence=payload.confidence,
-                observed_at=payload.observed_at,
+                observed_at=aligned_observed_at,
             )
+            result["timestamp_alignment"] = timestamp_alignment
             _touch_camera_source_heartbeat(
                 db, entity_id=entity_id, simulation_id=simulation_id,
                 source_id=payload.source_id,

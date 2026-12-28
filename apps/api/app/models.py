@@ -405,6 +405,13 @@ class CameraSourceHeartbeatRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     source_id: Mapped[str] = mapped_column(String(128), nullable=False)
     last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pending_sync_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    pending_server_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pending_server_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    clock_offset_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    clock_round_trip_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    clock_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
