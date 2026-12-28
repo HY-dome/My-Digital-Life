@@ -39,7 +39,46 @@ def test_safety_gate_clears_bounded_plan_for_owner_review_only():
     assert report["decision"] == "cleared_for_owner_review"
     assert report["execution_authorized"] is False
     assert report["hardware_execution"] is False
+    assert report["safety_scope"] == "sandbox_only"
+    assert report["real_world_safety_clearance"] is False
+    assert "safety_report_is_sandbox_only_not_real_world_clearance" in report["warnings"]
+    assert report["muscle_parameter_evidence"]["unverified_muscle_names"] == [
+        "left_flexor", "right_flexor"
+    ]
     require_body_action_safety(report)
+
+
+def test_safety_gate_reports_source_classes_without_promoting_literature_to_calibrated():
+    plan, balance = safe_inputs()
+    report = review(
+        plan,
+        balance,
+        muscle_parameter_provenance={
+            "left_flexor": {"source_type": "literature", "calibration_status": "not_calibrated"},
+            "right_flexor": {"source_type": "measured", "calibration_status": "pending_review"},
+        },
+    )
+    evidence = report["muscle_parameter_evidence"]
+    assert evidence["source_type_counts"] == {
+        "assumed": 0, "literature": 1, "measured": 1, "unknown": 0
+    }
+    assert evidence["all_force_limits_independently_calibrated"] is False
+    assert evidence["unverified_muscle_names"] == ["left_flexor", "right_flexor"]
+
+
+def test_safety_gate_only_marks_independently_validated_parameter_status_as_verified():
+    plan, balance = safe_inputs()
+    report = review(
+        plan,
+        balance,
+        muscle_parameter_provenance={
+            "left_flexor": {"source_type": "measured", "calibration_status": "validated"},
+            "right_flexor": {"source_type": "literature", "calibration_status": "validated"},
+        },
+    )
+    assert report["muscle_parameter_evidence"]["unverified_muscle_names"] == []
+    assert report["muscle_parameter_evidence"]["all_force_limits_independently_calibrated"] is True
+    assert report["real_world_safety_clearance"] is False
 
 
 @pytest.mark.parametrize(

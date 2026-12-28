@@ -34,6 +34,7 @@ def evaluate_body_action_safety(
     current_pose_revision: int,
     balance_frame: dict[str, Any] | None,
     muscle_force_limits_n: dict[str, float],
+    muscle_parameter_provenance: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     reasons: list[str] = []
     warnings: list[str] = []
@@ -44,6 +45,27 @@ def evaluate_body_action_safety(
     if not isinstance(muscle_force_limits_n, dict):
         reasons.append("invalid_muscle_force_profiles")
         muscle_force_limits_n = {}
+    if muscle_parameter_provenance is None:
+        muscle_parameter_provenance = {}
+    if not isinstance(muscle_parameter_provenance, dict):
+        reasons.append("invalid_muscle_parameter_provenance")
+        muscle_parameter_provenance = {}
+    unverified_parameter_names = sorted(
+        name for name in muscle_force_limits_n
+        if not isinstance(muscle_parameter_provenance.get(name), dict)
+        or muscle_parameter_provenance[name].get("calibration_status") != "validated"
+    )
+    source_type_counts = {"assumed": 0, "literature": 0, "measured": 0, "unknown": 0}
+    for name in muscle_force_limits_n:
+        evidence = muscle_parameter_provenance.get(name)
+        source_type = evidence.get("source_type") if isinstance(evidence, dict) else None
+        if source_type not in {"assumed", "literature", "measured"}:
+            source_type_counts["unknown"] += 1
+        else:
+            source_type_counts[source_type] += 1
+    if unverified_parameter_names:
+        warnings.append("muscle_force_limits_include_unverified_parameters")
+    warnings.append("safety_report_is_sandbox_only_not_real_world_clearance")
 
     if life_status not in {"IDLE", "ACTING"}:
         reasons.append("life_not_in_active_state")
@@ -130,6 +152,13 @@ def evaluate_body_action_safety(
             "aggregate_excitation": round(total_excitation, 8) if math.isfinite(total_excitation) else None,
             "estimated_isometric_force_bound_n": round(estimated_force_bound_n, 6) if math.isfinite(estimated_force_bound_n) else None,
             "duration_seconds": duration,
+        },
+        "safety_scope": "sandbox_only",
+        "real_world_safety_clearance": False,
+        "muscle_parameter_evidence": {
+            "source_type_counts": source_type_counts,
+            "unverified_muscle_names": unverified_parameter_names,
+            "all_force_limits_independently_calibrated": not unverified_parameter_names,
         },
         "execution_authorized": False,
         "hardware_execution": False,

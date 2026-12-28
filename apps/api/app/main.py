@@ -1606,6 +1606,13 @@ def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
             "support_contacts": balance.support_contacts,
         } if balance is not None else None),
         muscle_force_limits_n={item.name: item.max_isometric_force_n for item in profiles},
+        muscle_parameter_provenance={
+            item.name: {
+                "source_type": item.parameter_source_type,
+                "calibration_status": item.calibration_status,
+            }
+            for item in profiles
+        },
     )
     return report
 
