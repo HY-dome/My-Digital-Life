@@ -213,3 +213,19 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 - 禁止自动猜测和审核门槛。
 
 该生成器故意不生成任何 source-body → MHR-joint 对应关系。合成测试只验证模板结构和拒绝条件；实际模板必须使用真实导出的 MS-Human-700 body layout 与本机 MHR runtime 导出的 neutral rig 才能成为可用审核材料。
+
+
+## 2026-12-28 真实 MuJoCo world 根节点契约修正
+
+检查实际导出器与浏览器适配器时发现，MuJoCo 的 world body 在模型内部 parent id 为 0；早期导出代码把该内部值原样输出，而 RigSkeleton 适配器要求唯一根节点使用 `parent_index=-1`。此前合成夹具使用 `-1`，因此未覆盖真实导出器的根节点序列化语义。
+
+现已修正 `tools/export_mujoco_trajectory.py`：
+- body index 0 统一命名为 `world`；
+- `body_layout[0].parent_index=-1`，`parent_name=null`；
+- 每帧 `body_local_poses[0]` 同样使用 `parent_index=-1`、`parent_name=null`；
+- world 局部姿态仍为单位位置和单位四元数；
+- 非根 body 保留实际父 body 索引与名称。
+
+浏览器 `MujocoExportedBodyLocalPose.parent_name` 现允许根节点为 null，并严格验证根/非根父级语义。Python 导出测试、TypeScript 格式适配测试及 MuJoCo→MHR 桥接测试均增加根节点契约断言。
+
+此修正消除了一个真实导出/消费契约不匹配，但 CI 尚未完成，且尚未在本机真实 MS-Human-700 导出文件上进行端到端验收。

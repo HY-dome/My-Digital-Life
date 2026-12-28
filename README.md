@@ -205,3 +205,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MHR 映射人工审核模板生成器
 
 新增 `mhr-body-pose-mapping-template.ts`，可把固定版本源模型的 body 清单和真实 MHR 127 关节静息 Rig 组织成审核工作表，记录源模型版本、body 父级、关联 DOF、参考局部姿态及全部 MHR 目标关节。生成结果保持 `mappings: []`，不会根据名称、索引或位置猜测解剖对应；每个源 body 均明确标记待人工审核。合成测试通过不代表真实映射已建立。
+
+
+## MuJoCo 真实 world 根节点序列化修正
+
+修复 MuJoCo 导出器将 world body 内部 parent id（0）直接输出、与 RigSkeleton 根节点约定（-1）冲突的问题。导出文件现在统一使用 `world`、`parent_index=-1`、`parent_name=null`；浏览器适配器同步校验该契约。该修复补齐了此前合成测试未覆盖的真实数据接口边界，CI 与真实资产端到端结果仍待验证。
