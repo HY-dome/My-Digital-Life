@@ -308,3 +308,49 @@ def test_cognition_context_includes_latest_entity_scoped_body_pose():
     assert perception["muscle_observation"]["mean_activation"] is None
     assert perception["balance_observation"]["status"] == "not_configured"
     assert "secret-root" not in str(context)
+
+
+def test_context_falls_back_to_latest_paused_simulation_when_no_running_scene_exists():
+    from app.ai.simulation_world import create_simulation, add_world_object, record_observation, set_simulation_status
+
+    entity_id = create_life()
+    with SessionLocal() as db:
+        sim = create_simulation(db, entity_id=entity_id, scene_name="paused-collision-room", seed=41)
+        obj = add_world_object(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            kind="agent", name="paused-agent",
+        )
+        record_observation(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"],
+            observation_type="collision", subject_object_id=obj["object_id"],
+            payload={"collision": True, "source": "paused-scene-regression"},
+        )
+        set_simulation_status(
+            db, entity_id=entity_id, simulation_id=sim["simulation_id"], status="paused",
+        )
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="Review the latest collision",
+        )
+
+    world = context["simulation_world"]
+    assert world["simulation_id"] == sim["simulation_id"]
+    assert world["recent_observations"][0]["payload"]["source"] == "paused-scene-regression"
+    assert world["objects"][0]["name"] == "paused-agent"
+    assert context["provenance"]["running_simulation_preferred_paused_fallback"] is True
+
+
+def test_context_prefers_running_scene_over_more_recent_paused_scene():
+    from app.ai.simulation_world import create_simulation, set_simulation_status
+
+    entity_id = create_life()
+    with SessionLocal() as db:
+        paused = create_simulation(db, entity_id=entity_id, scene_name="newer-paused", seed=42)
+        set_simulation_status(
+            db, entity_id=entity_id, simulation_id=paused["simulation_id"], status="paused",
+        )
+        running = create_simulation(db, entity_id=entity_id, scene_name="running-scene", seed=43)
+        context = build_cognition_context(
+            db, entity_id=entity_id, objective="Inspect the active environment",
+        )
+
+    assert context["simulation_world"]["simulation_id"] == running["simulation_id"]

@@ -65,12 +65,20 @@ def build_cognition_context(
             ExperienceFeedbackRecord.entity_id == entity_id,
         ).order_by(ExperienceFeedbackRecord.created_at.desc()).limit(8)
     ).all()
+    # 优先选择最近更新的运行中场景；没有运行中场景时，回退到最近更新的场景。
+    # 暂停场景仍包含有效的环境观察，不应因暂停而从认知上下文中消失。
     active_simulation = db.scalar(
         select(SimulationSessionRecord).where(
             SimulationSessionRecord.entity_id == entity_id,
             SimulationSessionRecord.status == "running",
-        ).order_by(SimulationSessionRecord.created_at.desc()).limit(1)
+        ).order_by(SimulationSessionRecord.updated_at.desc()).limit(1)
     )
+    if active_simulation is None:
+        active_simulation = db.scalar(
+            select(SimulationSessionRecord).where(
+                SimulationSessionRecord.entity_id == entity_id,
+            ).order_by(SimulationSessionRecord.updated_at.desc()).limit(1)
+        )
     world_objects = []
     world_observations = []
     world_events = []
@@ -426,7 +434,7 @@ def build_cognition_context(
             "articulated_body_limit": 5,
             "body_perception_is_derived_from_persisted_frames": True,
             "body_perception_never_interprets_missing_frames_as_zero": True,
-            "active_simulation_only": True,
+            "running_simulation_preferred_paused_fallback": True,
             "database_reads_only": True,
             "pending_memory_candidates_are_not_asserted_facts": True,
         },
