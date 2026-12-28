@@ -225,3 +225,14 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## 真实人体映射审核工作表输入校验强化
 
 审核工具现同时核对 MuJoCo body 与 joint 双向索引、所有轨迹帧的完整拓扑及严格递增时间戳，并校验 MHR 127 关节 Rig 的 position、quaternion、scale 和导出 SHA-256。输出保留 MHR Rig 的父级索引及 scale 字段，防止目标静息姿态信息丢失。CI Run `52240527413` 8/8 作业成功，人体工具审计 150 项测试通过。真实本机导出仍待执行。
+
+
+## Windows 一键生成真实人体映射审核材料
+
+新增 `tools/生成MHR映射审核材料.ps1`。在安装 MuJoCo Python 依赖、启动本机真实 MHR Runtime 并准备好固定版本 MS-Human-700 MJCF 文件后，可在仓库根目录执行：
+
+```powershell
+.\tools\生成MHR映射审核材料.ps1 -SourceModelFile "D:\模型目录\MS-Human-700.xml"
+```
+
+脚本自动导出 MuJoCo 轨迹、MHR 127 关节静息 Rig 并生成映射审核工作表，校验映射清单保持空白且源模型 SHA-256 已登记。详细前置条件与参数见《MS-Human-700到MHR映射设计与数据契约》。该脚本不会下载权重或自动推断解剖映射。

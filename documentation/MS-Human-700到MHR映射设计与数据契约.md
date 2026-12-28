@@ -290,3 +290,21 @@ python tools/build_mhr_mapping_review_bundle.py --trajectory "artifacts\ms-human
 这次强化修复了两个容易被合成首帧测试遗漏的问题：轨迹后续帧拓扑漂移，以及目标 Rig 缩放数据丢失。新增测试覆盖时间戳不递增、joint/body 反向索引不一致、MHR scale 非法等情况。
 
 CI Run `52240527413` 对应代码提交 `f3d6966ef292e670f41519934c5b3742014bc379`，8/8 作业全部成功；人体工具审计运行 150 项测试。CI 仍使用合成审核工作表夹具验证工具逻辑；尚未代表本机真实 MHR 权重与真实 MS-Human-700 导出文件完成联机生成。
+
+
+## Windows 一键生成审核工作表
+
+新增 `tools/生成MHR映射审核材料.ps1`，将三条 Python 命令封装成一次本机操作，并在执行前检查 MuJoCo Python 绑定和 MHR Runtime 健康接口。运行前需要：
+- 已安装项目固定版本 MuJoCo Python 依赖；
+- 已启动本机 MHR Runtime，并加载真实 MHR 权重；
+- 已取得固定版本 MS-Human-700 的主 MJCF 文件及其对应上游 commit。
+
+在项目根目录运行：
+
+```powershell
+.\tools\生成MHR映射审核材料.ps1 -SourceModelFile "D:\模型目录\MS-Human-700.xml"
+```
+
+可选参数包括 `-OutputDirectory`、`-MhrBaseUrl`、`-Steps`、`-FrameStride`、`-SourceCommit`。默认输出在 `artifacts\MS-Human-700映射审核`。脚本会依次导出 MuJoCo 轨迹、MHR neutral deform / 127 关节静息 Rig，再生成审核工作表；最后再次检查映射列表为空且源 MJCF SHA-256 已登记。
+
+该脚本不会安装依赖、下载权重或猜测解剖映射。若 MuJoCo 或 MHR Runtime 未准备好，会明确失败并提示原因。PowerShell 语法由 Windows CI 自动检查；本机端到端执行仍需用户电脑上的实际模型文件和真实 MHR Runtime。
