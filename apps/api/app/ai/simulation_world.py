@@ -1,11 +1,13 @@
 """持久化沙盒世界与经过来源校验的事件接收。"""
 
+import hashlib
 import json
 import math
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import (
@@ -95,16 +97,68 @@ def add_world_object(
     }
 
 
+def _observation_request_sha256(
+    *, observation_type: str, subject_object_id: str | None,
+    payload: dict, observed_at: datetime | None,
+) -> str:
+    identity = {
+        "observation_type": observation_type,
+        "subject_object_id": subject_object_id,
+        "payload": payload,
+        "observed_at": observed_at.astimezone(timezone.utc).isoformat() if observed_at is not None else None,
+    }
+    encoded = json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _observation_response(record: WorldObservationRecord, *, duplicate: bool) -> dict:
+    return {
+        "observation_id": record.observation_id,
+        "simulation_id": record.simulation_id,
+        "entity_id": record.entity_id,
+        "observation_type": record.observation_type,
+        "subject_object_id": record.subject_object_id,
+        "external_observation_id": record.external_observation_id,
+        "payload": record.payload,
+        "observed_at": record.observed_at,
+        "world_update": record.world_update_result or {
+            "requested": "world_update" in (record.payload or {}),
+            "applied": False,
+            "reason": "result_unavailable_for_legacy_observation",
+            "object_revision": None,
+        },
+        "duplicate": duplicate,
+    }
+
+
 def record_observation(
     db: Session, *, entity_id: str, simulation_id: str, observation_type: str,
     payload: dict, subject_object_id: str | None = None,
     observed_at: datetime | None = None,
+    external_observation_id: str | None = None,
 ) -> dict:
     allowed = {"visual", "proximity", "collision", "state_change", "interaction", "system"}
     if observation_type not in allowed:
         raise SimulationWorldError("Unsupported observation type")
     data = _json_object(payload, limit=4000, label="observation payload")
+    if external_observation_id is not None:
+        if (
+            not isinstance(external_observation_id, str)
+            or not external_observation_id.strip()
+            or len(external_observation_id) > 128
+        ):
+            raise SimulationWorldError("external_observation_id must contain 1 to 128 non-whitespace characters")
+        external_observation_id = external_observation_id.strip()
     timestamp = observed_at or datetime.now(timezone.utc)
+    request_sha256 = (
+        _observation_request_sha256(
+            observation_type=observation_type,
+            subject_object_id=subject_object_id,
+            payload=data,
+            observed_at=observed_at,
+        )
+        if external_observation_id is not None else None
+    )
     if timestamp.tzinfo is None or timestamp.utcoffset() is None:
         raise SimulationWorldError("observed_at must be timezone-aware")
     session = db.scalar(select(SimulationSessionRecord).where(
@@ -113,6 +167,17 @@ def record_observation(
     ))
     if session is None:
         raise SimulationWorldError("A running simulation owned by this life is required")
+    if external_observation_id is not None:
+        existing = db.scalar(select(WorldObservationRecord).where(
+            WorldObservationRecord.simulation_id == simulation_id,
+            WorldObservationRecord.external_observation_id == external_observation_id,
+        ))
+        if existing is not None:
+            if existing.request_sha256 != request_sha256:
+                raise SimulationWorldError(
+                    "external_observation_id was already used with different observation content"
+                )
+            return _observation_response(existing, duplicate=True)
     if session.status != "running":
         raise SimulationWorldError(f"Invalid simulation transition: {session.status} -> observation")
     if subject_object_id is not None:
@@ -127,6 +192,8 @@ def record_observation(
     record = WorldObservationRecord(
         observation_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
         subject_object_id=subject_object_id, observation_type=observation_type,
+        external_observation_id=external_observation_id,
+        request_sha256=request_sha256,
         payload=data, observed_at=timestamp, created_at=datetime.now(timezone.utc),
     )
     world_update_result = {
@@ -204,14 +271,26 @@ def record_observation(
                     "reason": "applied",
                     "object_revision": target.revision,
                 })
+    record.world_update_result = world_update_result
     db.add(record)
-    db.commit()
-    return {
-        "observation_id": record.observation_id, "simulation_id": simulation_id,
-        "entity_id": entity_id, "observation_type": observation_type,
-        "subject_object_id": subject_object_id, "payload": data,
-        "observed_at": record.observed_at, "world_update": world_update_result,
-    }
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if external_observation_id is None:
+            raise
+        existing = db.scalar(select(WorldObservationRecord).where(
+            WorldObservationRecord.simulation_id == simulation_id,
+            WorldObservationRecord.external_observation_id == external_observation_id,
+        ))
+        if existing is None:
+            raise
+        if existing.request_sha256 != request_sha256:
+            raise SimulationWorldError(
+                "external_observation_id was already used with different observation content"
+            )
+        return _observation_response(existing, duplicate=True)
+    return _observation_response(record, duplicate=False)
 
 
 def record_simulation_event(

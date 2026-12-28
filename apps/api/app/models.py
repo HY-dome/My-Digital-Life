@@ -340,6 +340,7 @@ class WorldObservationRecord(Base):
         Index("ix_world_observations_simulation_created", "simulation_id", "created_at"),
         Index("ix_world_observations_entity_type", "entity_id", "observation_type"),
         CheckConstraint("observation_type IN ('visual', 'proximity', 'collision', 'state_change', 'interaction', 'system')", name="ck_world_observation_type"),
+        UniqueConstraint("simulation_id", "external_observation_id", name="uq_world_observation_external_id"),
     )
 
     observation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -347,7 +348,10 @@ class WorldObservationRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     subject_object_id: Mapped[str | None] = mapped_column(ForeignKey("world_objects.object_id", ondelete="SET NULL"), nullable=True)
     observation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    external_observation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    world_update_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
