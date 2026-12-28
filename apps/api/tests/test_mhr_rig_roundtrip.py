@@ -111,6 +111,82 @@ def test_mhr_global_skeleton_round_trips_parent_rotation_and_scale():
 
 
 
+def test_127_joint_mhr_global_local_roundtrip_preserves_branching_transforms():
+    """验证服务端真实注册/正向运动学代码可往返 127 关节全局变换。"""
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    entity_id = response.json()["entity_id"]
+
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="mhr-127-global-local-roundtrip",
+            seed=127, world_state={},
+        )
+        agent = add_world_object(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            kind="agent", name="mhr-127-roundtrip-body",
+        )
+        joints = []
+        for index in range(127):
+            angle = index * 0.013
+            joints.append({
+                "index": index,
+                "name": f"mhr_joint_{index}",
+                "parent_index": -1 if index == 0 else (index - 1) // 2,
+                "global_position_m": [
+                    0.2 + index * 0.001,
+                    0.3 + (index.bit_length() - 1) * 0.017,
+                    -0.1 + index * 0.0007,
+                ],
+                "global_rotation_xyzw": [
+                    0.0, 0.0, math.sin(angle / 2.0), math.cos(angle / 2.0),
+                ],
+                "global_scale": 1.0 + index * 0.001,
+            })
+        skeleton = {
+            "space": "global",
+            "coordinate_units": "meters",
+            "quaternion_order": "xyzw",
+            "scale_semantics": "uniform_multiplicative",
+            "joint_count": 127,
+            "joints": joints,
+        }
+        rig = register_mhr_body_rig(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            object_id=agent["object_id"], skeleton=skeleton,
+        )
+        pose = apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation["simulation_id"],
+            rig_id=rig["rig_id"], rotations={},
+        )
+
+    assert pose["joint_count"] == 127
+    assert len(pose["global_transforms"]) == 127
+    assert [item["parent_index"] for item in pose["global_transforms"]] == [
+        item["parent_index"] for item in joints
+    ]
+    max_position_error = 0.0
+    max_rotation_error = 0.0
+    max_scale_error = 0.0
+    for expected, actual in zip(joints, pose["global_transforms"]):
+        position_error = math.sqrt(sum(
+            (expected["global_position_m"][axis] - actual["global_position_m"][axis]) ** 2
+            for axis in range(3)
+        ))
+        max_position_error = max(max_position_error, position_error)
+        expected_q = expected["global_rotation_xyzw"]
+        actual_q = actual["global_rotation_xyzw"]
+        dot = min(1.0, abs(sum(expected_q[axis] * actual_q[axis] for axis in range(4))))
+        max_rotation_error = max(max_rotation_error, 2.0 * math.acos(dot))
+        max_scale_error = max(
+            max_scale_error,
+            abs(expected["global_scale"] - actual["global_scale"]),
+        )
+    assert max_position_error <= 1e-5
+    assert max_rotation_error <= 1e-5
+    assert max_scale_error <= 1e-5
+
+
 def test_authenticated_mhr_frame_api_registers_and_revision_guards_pose():
     response = client.post("/api/v1/life")
     assert response.status_code == 200
