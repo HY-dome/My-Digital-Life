@@ -17,9 +17,9 @@ class MappingReviewBundleTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         bodies = [
-            {"index": 0, "name": "world", "parent_index": -1, "parent_name": None, "joint_names": []},
-            {"index": 1, "name": "pelvis", "parent_index": 0, "parent_name": "world", "joint_names": ["pelvis_tx", "pelvis_ty"]},
-            {"index": 2, "name": "femur_r", "parent_index": 1, "parent_name": "pelvis", "joint_names": ["hip_flexion_r"]},
+            {"index": 0, "name": "world", "parent_index": -1, "parent_name": None, "joint_indices": [], "joint_names": []},
+            {"index": 1, "name": "pelvis", "parent_index": 0, "parent_name": "world", "joint_indices": [0, 1], "joint_names": ["pelvis_tx", "pelvis_ty"]},
+            {"index": 2, "name": "femur_r", "parent_index": 1, "parent_name": "pelvis", "joint_indices": [2], "joint_names": ["hip_flexion_r"]},
         ]
         poses = [
             {"body_index": 0, "name": "world", "parent_index": -1, "parent_name": None, "position_m": [0, 0, 0], "orientation_wxyz": [1, 0, 0, 0]},
@@ -30,6 +30,11 @@ class MappingReviewBundleTests(unittest.TestCase):
             "schema_version": 1, "source_engine": "MuJoCo", "engine_version": "3.16.0",
             "source_model": "MS-Human-700.xml", "initialization": {"method": "first_keyframe", "keyframe_index": 0},
             "frame_count": 1, "body_layout": bodies,
+            "joint_layout": [
+                {"index": 0, "name": "pelvis_tx", "body_index": 1, "body_name": "pelvis"},
+                {"index": 1, "name": "pelvis_ty", "body_index": 1, "body_name": "pelvis"},
+                {"index": 2, "name": "hip_flexion_r", "body_index": 2, "body_name": "femur_r"},
+            ],
             "frames": [{"frame_index": 0, "time_seconds": 0.0, "body_local_poses": poses}],
         })
         rig_joints = [{"name": "root" if i == 0 else f"joint_{i}", "parentIndex": -1 if i == 0 else 0,
@@ -86,6 +91,28 @@ class MappingReviewBundleTests(unittest.TestCase):
         result = build_bundle(self.trajectory_path, self.rig_path, self.report_path,
                               "2d686957aefd5739cf4d2859a6acfd94c8f84400")
         self.assertEqual(result["target_rig"]["joints"][1]["parent_index"], 2)
+
+    def test_rejects_non_monotonic_timestamps(self):
+        payload = json.loads(self.trajectory_path.read_text(encoding="utf-8"))
+        payload["frames"].append({
+            "frame_index": 1,
+            "time_seconds": 0.0,
+            "body_local_poses": payload["frames"][0]["body_local_poses"],
+        })
+        payload["frame_count"] = 2
+        write_json(self.trajectory_path, payload)
+        with self.assertRaisesRegex(MappingBundleError, "严格递增"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path,
+                         "2d686957aefd5739cf4d2859a6acfd94c8f84400")
+
+    def test_rejects_joint_layout_body_mismatch(self):
+        payload = json.loads(self.trajectory_path.read_text(encoding="utf-8"))
+        payload["joint_layout"][0]["body_index"] = 2
+        payload["joint_layout"][0]["body_name"] = "femur_r"
+        write_json(self.trajectory_path, payload)
+        with self.assertRaisesRegex(MappingBundleError, "joint_indices"):
+            build_bundle(self.trajectory_path, self.rig_path, self.report_path,
+                         "2d686957aefd5739cf4d2859a6acfd94c8f84400")
 
     def test_rejects_invalid_source_commit(self):
         with self.assertRaisesRegex(MappingBundleError, "40 位"):

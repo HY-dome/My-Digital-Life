@@ -179,6 +179,8 @@ jobs:
         run: python tools/validate_mujoco_model.py --help
       - name: Check MuJoCo trajectory exporter CLI
         run: python tools/export_mujoco_trajectory.py --help
+      - name: Check MHR mapping review bundle CLI
+        run: python tools/build_mhr_mapping_review_bundle.py --help
       - name: Run human asset tooling unit tests
         run: python -m unittest discover -s tools/tests -p "test_*.py" -v
 

@@ -57,13 +57,17 @@ def validate_source(trajectory: dict[str, Any]) -> tuple[list[dict[str, Any]], d
         raise MappingBundleError("源轨迹必须是 schema_version=1 的 MuJoCo 导出文件")
     bodies = trajectory.get("body_layout")
     frames = trajectory.get("frames")
+    joint_layout = trajectory.get("joint_layout")
     if not isinstance(bodies, list) or len(bodies) < 2 or not isinstance(frames, list) or not frames:
         raise MappingBundleError("MuJoCo 导出文件必须包含 body_layout 和至少一帧轨迹")
     if trajectory.get("frame_count") != len(frames):
         raise MappingBundleError("MuJoCo frame_count 与 frames 数量不一致")
+    if not isinstance(joint_layout, list):
+        raise MappingBundleError("MuJoCo 导出文件缺少 joint_layout")
     names: set[str] = set()
     roots = 0
     source_bodies: list[dict[str, Any]] = []
+    body_joint_indices: list[list[int]] = []
     for index, body in enumerate(bodies):
         if not isinstance(body, dict) or body.get("index") != index:
             raise MappingBundleError(f"MuJoCo body_layout 第 {index} 项索引无效")
@@ -71,6 +75,7 @@ def validate_source(trajectory: dict[str, Any]) -> tuple[list[dict[str, Any]], d
         parent = body.get("parent_index")
         parent_name = body.get("parent_name")
         joint_names = body.get("joint_names")
+        joint_indices = body.get("joint_indices")
         if not isinstance(name, str) or not name.strip() or name in names:
             raise MappingBundleError(f"MuJoCo body 名称为空或重复：索引 {index}")
         names.add(name)
@@ -82,8 +87,11 @@ def validate_source(trajectory: dict[str, Any]) -> tuple[list[dict[str, Any]], d
                 raise MappingBundleError("MuJoCo 根 body 必须是索引 0 的 world，父索引 -1、父名称 null")
         elif parent >= index or bodies[parent].get("name") != parent_name:
             raise MappingBundleError(f"MuJoCo body {name} 的父级索引/名称不一致或父级尚未定义")
-        if not isinstance(joint_names, list) or any(not isinstance(item, str) or not item.strip() for item in joint_names):
-            raise MappingBundleError(f"MuJoCo body {name} 的 joint_names 无效")
+        if (not isinstance(joint_names, list) or any(not isinstance(item, str) or not item.strip() for item in joint_names)
+                or not isinstance(joint_indices, list) or len(joint_indices) != len(joint_names)
+                or any(isinstance(item, bool) or not isinstance(item, int) or item < 0 or item >= len(joint_layout) for item in joint_indices)):
+            raise MappingBundleError(f"MuJoCo body {name} 的 joint_names/joint_indices 无效")
+        body_joint_indices.append(list(joint_indices))
         source_bodies.append({
             "bodyName": name,
             "parentBodyName": parent_name,
@@ -94,20 +102,56 @@ def validate_source(trajectory: dict[str, Any]) -> tuple[list[dict[str, Any]], d
     if roots != 1:
         raise MappingBundleError("MuJoCo body_layout 必须且只能有一个 world 根节点")
 
-    first = frames[0]
-    if not isinstance(first, dict) or not isinstance(first.get("body_local_poses"), list):
-        raise MappingBundleError("MuJoCo 首帧缺少 body_local_poses")
-    poses = first["body_local_poses"]
-    if len(poses) != len(bodies):
-        raise MappingBundleError("MuJoCo 首帧 body 数量与 body_layout 不一致")
-    for index, (body, pose) in enumerate(zip(bodies, poses)):
-        if not isinstance(pose, dict) or pose.get("body_index") != index or pose.get("name") != body["name"] or pose.get("parent_index") != body["parent_index"] or pose.get("parent_name") != body["parent_name"]:
-            raise MappingBundleError(f"MuJoCo 首帧与 body_layout 的拓扑不一致：索引 {index}")
-        position = finite_vector(pose.get("position_m"), 3, f"{body['name']}.position_m")
-        rotation = normalized_quaternion(pose.get("orientation_wxyz"), f"{body['name']}.orientation_wxyz")
-        source_bodies[index]["restLocalPositionM"] = position
-        # 将 MuJoCo WXYZ 转为模板 RigSkeleton 使用的 XYZW。
-        source_bodies[index]["restLocalQuaternion"] = [rotation[1], rotation[2], rotation[3], rotation[0]]
+    expected_joint_indices: list[list[int]] = [[] for _ in bodies]
+    seen_joint_names: set[str] = set()
+    for index, joint in enumerate(joint_layout):
+        if not isinstance(joint, dict) or joint.get("index") != index:
+            raise MappingBundleError(f"MuJoCo joint_layout 第 {index} 项索引无效")
+        joint_name = joint.get("name")
+        body_index = joint.get("body_index")
+        if not isinstance(joint_name, str) or not joint_name.strip() or joint_name in seen_joint_names:
+            raise MappingBundleError(f"MuJoCo joint 名称为空或重复：索引 {index}")
+        seen_joint_names.add(joint_name)
+        if isinstance(body_index, bool) or not isinstance(body_index, int) or body_index < 0 or body_index >= len(bodies):
+            raise MappingBundleError(f"MuJoCo joint {joint_name} 的 body_index 无效")
+        if joint.get("body_name") != bodies[body_index]["name"]:
+            raise MappingBundleError(f"MuJoCo joint {joint_name} 的 body_name 与 body_index 不一致")
+        expected_joint_indices[body_index].append(index)
+    for index, body in enumerate(bodies):
+        if body_joint_indices[index] != expected_joint_indices[index]:
+            raise MappingBundleError(f"MuJoCo body {body['name']} 的 joint_indices 与 joint_layout 不一致")
+        expected_names = [joint_layout[joint_index]["name"] for joint_index in body_joint_indices[index]]
+        if body["joint_names"] != expected_names:
+            raise MappingBundleError(f"MuJoCo body {body['name']} 的 joint_names 与 joint_layout 不一致")
+
+    previous_time = -math.inf
+    first: dict[str, Any] | None = None
+    for frame_index, frame in enumerate(frames):
+        if not isinstance(frame, dict) or frame.get("frame_index") != frame_index:
+            raise MappingBundleError(f"MuJoCo 轨迹帧索引无效：{frame_index}")
+        timestamp = frame.get("time_seconds")
+        if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)) or not math.isfinite(timestamp):
+            raise MappingBundleError(f"MuJoCo 第 {frame_index} 帧时间戳无效")
+        if timestamp <= previous_time:
+            raise MappingBundleError("MuJoCo 轨迹时间戳必须严格递增")
+        previous_time = float(timestamp)
+        poses = frame.get("body_local_poses")
+        if not isinstance(poses, list) or len(poses) != len(bodies):
+            raise MappingBundleError(f"MuJoCo 第 {frame_index} 帧 body_local_poses 数量与 body_layout 不一致")
+        for index, (body, pose) in enumerate(zip(bodies, poses)):
+            if (not isinstance(pose, dict) or pose.get("body_index") != index
+                    or pose.get("name") != body["name"]
+                    or pose.get("parent_index") != body["parent_index"]
+                    or pose.get("parent_name") != body["parent_name"]):
+                raise MappingBundleError(f"MuJoCo 第 {frame_index} 帧与 body_layout 的拓扑不一致：索引 {index}")
+            position = finite_vector(pose.get("position_m"), 3, f"第 {frame_index} 帧 {body['name']}.position_m")
+            rotation = normalized_quaternion(pose.get("orientation_wxyz"), f"第 {frame_index} 帧 {body['name']}.orientation_wxyz")
+            if frame_index == 0:
+                source_bodies[index]["restLocalPositionM"] = position
+                # 将 MuJoCo WXYZ 转为模板 RigSkeleton 使用的 XYZW。
+                source_bodies[index]["restLocalQuaternion"] = [rotation[1], rotation[2], rotation[3], rotation[0]]
+        if frame_index == 0:
+            first = frame
 
     initialization = trajectory.get("initialization")
     if not isinstance(initialization, dict) or initialization.get("method") not in {"first_keyframe", "model_default"}:
