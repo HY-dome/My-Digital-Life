@@ -3,6 +3,7 @@ import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, Rotat
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
 import CognitionPanel from "./CognitionPanel";
+import SimulationWorldPanel from "./SimulationWorldPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import { mhrGlobalSkeletonToRigSkeleton, createMhrNativeSimulationPoseRequest } from "./mhr-native-simulation-rig";
@@ -822,6 +823,8 @@ export default function App() {
       </section>
 
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
+
+      {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
       <section className="lower-grid">
         <div className="panel controls">
