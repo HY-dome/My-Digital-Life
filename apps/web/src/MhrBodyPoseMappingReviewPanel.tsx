@@ -201,7 +201,7 @@ export default function MhrBodyPoseMappingReviewPanel({ disabled = false }: Prop
       </div>
       {fileName && <small>当前文件：{fileName}</small>}
       {error && <p className="mapping-review-error" role="alert">{error}</p>}
-      {validation && (
+      {validation && document && (
         <>
           <div className="mapping-review-result">
             <strong>{statusLabel[validation.audit.status]}</strong>
