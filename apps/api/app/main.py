@@ -1895,9 +1895,9 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             or persisted_candidate.get("candidate_id") != candidate_id
             or candidate_record.parent_plan_hash != parent.plan_sha256
             or candidate_record.failure_checkpoint_hash != checkpoint_hash
-            or candidate_record.status == "archived"
+            or candidate_record.status != "approved"
         ):
-            raise HTTPException(status_code=409, detail="Independent failure experience candidate record is missing or inconsistent")
+            raise HTTPException(status_code=409, detail="Failure experience candidate must pass owner approval before replanning")
         if checkpoint.get("parent_plan_hash") != parent.plan_sha256 or candidate.get("parent_plan_hash") != parent.plan_sha256:
             raise HTTPException(status_code=409, detail="Failure evidence does not belong to this parent plan")
         if candidate.get("status") != "candidate_pending_review" or candidate.get("promoted_to_confirmed_experience") is not False:
