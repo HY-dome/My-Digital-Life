@@ -239,17 +239,19 @@ describe("applyMhrSimulationPoseToSurface", () => {
     expect(Array.from(current)).toEqual(Array.from(original));
   });
 
-  it("reports a severe transaction error when rollback fails", async () => {
+  it("reports a severe transaction error when commit and rollback both fail", async () => {
     const target = rig();
     const rollbackFailure = new Error("geometry buffer is disposed");
+    const commitFailure = new Error("candidate commit failed");
     let caught: unknown;
     try {
       await applyMhrSimulationPoseToSurface({
-        ...baseInput(target, async () => responseFor(target, 0.05)),
+        ...baseInput(target, async () => responseFor(target)),
         baselineVertices: new Float32Array(3),
         meshTransaction: {
           captureSnapshot: () => new Float32Array(3),
           applyCandidate: async () => undefined,
+          commitCandidate: async () => { throw commitFailure; },
           rollbackCandidate: async () => { throw rollbackFailure; }
         }
       });
@@ -260,6 +262,7 @@ describe("applyMhrSimulationPoseToSurface", () => {
     const severe = caught as MhrMeshRollbackError;
     expect(severe.code).toBe("mesh_rollback_failed");
     expect(severe.rollbackError).toBe(rollbackFailure);
+    expect(severe.originalError).toMatchObject({ code: "mesh_apply_failed" });
     expect(severe.meshTransaction?.status).toBe("rollback_failed");
   });
 
