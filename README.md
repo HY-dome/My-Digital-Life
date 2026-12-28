@@ -183,3 +183,8 @@ CI 已对固定版本 MS-Human-700 主模型运行 10 步、每 2 步采样，�
 ## MHR body-pose 映射审核器
 
 已新增显式 body-pose 映射审核器：检查源 body 层级、每个 body 的多 DOF 关联、目标 MHR 127 关节父级、坐标基四元数、平移策略、来源证据和独立验证状态；每个源 body 必须有明确映射或未映射原因。当前只有合成测试，没有真实 MS-Human-700 → MHR 映射，也尚未实现最终 body-pose retarget 执行器。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。
+
+
+## MuJoCo 轨迹格式适配
+
+新增 `mujoco-trajectory-rig-adapter.ts`，可将 MuJoCo 导出器的 body-local pose 帧转换成项目 `RigSkeleton`，显式完成 WXYZ→XYZW 四元数顺序转换，并验证父子层级、时间戳递增和跨帧拓扑一致。它只建立源数据的 Rig 表示，不代表已完成 MuJoCo→MHR 解剖映射或坐标基校准。详见[映射设计与数据契约](documentation/MS-Human-700到MHR映射设计与数据契约.md)。

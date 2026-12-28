@@ -136,3 +136,17 @@ CI 当前使用零控制完成 10 步、采样 6 帧。它证明数据采集/序
 - 每个非 world 源 body 必须映射，或在未映射清单中给出明确原因。
 
 审核器只验证清单结构和证据门槛，不执行姿态重定向、不推断解剖对应，也不生成真实映射。测试使用合成骨架，不代表任何 MS-Human-700 与 MHR 关节已被审核通过。
+
+
+## 新增：MuJoCo 轨迹帧到 RigSkeleton 的格式适配器
+
+新增 `apps/web/src/mujoco-trajectory-rig-adapter.ts` 及测试。该适配器读取 `export_mujoco_trajectory.py` 输出的 `body_local_poses`：
+
+- 保留 body 数组顺序、名称、父索引及父名称；
+- 将 MuJoCo 四元数 `wxyz` 明确转换为浏览器 Rig 的 `xyzw`；
+- 将局部位置按米保留，scale 设为单位缩放；
+- 检查单根、父子引用、层级无环、姿态有限值、四元数归一化；
+- 多帧转换时检查 frame_index 和 time_seconds 严格递增，并验证全帧 body 拓扑一致；
+- 以轨迹首帧作为 sourceRest，保留每帧时间戳（毫秒）。
+
+**边界：** 这是格式和拓扑适配，不是 MuJoCo → MHR 的解剖重定向。没有做坐标轴基变换、静息姿态校准或真实 MHR 映射。MuJoCo 世界/局部坐标与 MHR glTF 坐标仍需独立验证；首帧也只是源模型 keyframe 参考姿态，不应自动视为人体解剖中立姿态。
