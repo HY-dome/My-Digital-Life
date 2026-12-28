@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import urllib.error
@@ -11,6 +12,49 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+EXPECTED_MODEL_FAMILY = "MHR v1.2.2"
+EXPECTED_PARAMETER_COUNT = 204
+MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+
+
+def _finite_number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RuntimeError(f"{label} 必须是有限数值")
+    result = float(value)
+    if not math.isfinite(result):
+        raise RuntimeError(f"{label} 必须是有限数值")
+    return result
+
+
+def validate_metadata(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    if not isinstance(metadata, dict) or metadata.get("pose_metadata_available") is not True:
+        raise RuntimeError("MHR Runtime 尚未提供真实模型姿态元数据")
+    if metadata.get("model_family") != EXPECTED_MODEL_FAMILY:
+        raise RuntimeError(f"仅支持 {EXPECTED_MODEL_FAMILY}，实际为 {metadata.get('model_family')!r}")
+    parameters = metadata.get("pose_parameters")
+    if not isinstance(parameters, list) or len(parameters) != EXPECTED_PARAMETER_COUNT:
+        raise RuntimeError("Runtime 必须提供完整的 204 项姿态参数元数据")
+    names: set[str] = set()
+    for index, parameter in enumerate(parameters):
+        if not isinstance(parameter, dict) or parameter.get("index") != index:
+            raise RuntimeError(f"姿态参数元数据索引或结构无效：{index}")
+        name = parameter.get("name")
+        if not isinstance(name, str) or not name.strip() or name in names:
+            raise RuntimeError(f"姿态参数 {index} 名称为空或重复")
+        names.add(name)
+        bounded = parameter.get("bounded")
+        if not isinstance(bounded, bool):
+            raise RuntimeError(f"姿态参数 {name} 缺少有效 bounded 标记")
+        lower, upper = parameter.get("min"), parameter.get("max")
+        if bounded:
+            lower = _finite_number(lower, f"{name}.min")
+            upper = _finite_number(upper, f"{name}.max")
+            if lower > upper:
+                raise RuntimeError(f"姿态参数 {name} 的资产边界顺序错误")
+        elif lower is not None or upper is not None:
+            raise RuntimeError(f"未设边界的参数 {name} 不得提供 min/max")
+    return parameters
 
 
 def request_json(url: str, payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
@@ -21,11 +65,14 @@ def request_json(url: str, payload: dict[str, Any] | None, timeout: float) -> di
     request = urllib.request.Request(url, data=data, headers=headers, method="GET" if data is None else "POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise RuntimeError(f"Runtime 响应超过 {MAX_RESPONSE_BYTES} 字节上限")
+            result = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"HTTP {exc.code}: {detail[:1000]}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise RuntimeError(f"Runtime 请求失败：{exc}") from exc
     if not isinstance(result, dict):
         raise RuntimeError("Runtime 返回值不是 JSON 对象")
@@ -33,19 +80,15 @@ def request_json(url: str, payload: dict[str, Any] | None, timeout: float) -> di
 
 
 def build_neutral_baseline(metadata: dict[str, Any]) -> dict[str, list[float]]:
-    parameters = metadata.get("pose_parameters")
-    if not isinstance(parameters, list) or len(parameters) != 204:
-        raise RuntimeError("Runtime 必须提供完整的 204 项姿态参数元数据")
+    parameters = validate_metadata(metadata)
     pose: list[float] = []
     for index, parameter in enumerate(parameters):
-        if not isinstance(parameter, dict) or parameter.get("index") != index:
-            raise RuntimeError(f"姿态参数元数据索引不连续：{index}")
         value = 0.0
         if parameter.get("bounded"):
             lower, upper = parameter.get("min"), parameter.get("max")
-            if not isinstance(lower, (int, float)) or not isinstance(upper, (int, float)):
-                raise RuntimeError(f"有界参数 {index} 缺少有效 min/max")
-            if not math.isfinite(float(lower)) or not math.isfinite(float(upper)) or lower > upper:
+            lower = _finite_number(lower, f"姿态参数 {index}.min")
+            upper = _finite_number(upper, f"姿态参数 {index}.max")
+            if lower > upper:
                 raise RuntimeError(f"有界参数 {index} 的 min/max 无效")
             value = min(max(value, float(lower)), float(upper))
         pose.append(float(value))
@@ -57,9 +100,16 @@ def build_neutral_baseline(metadata: dict[str, Any]) -> dict[str, list[float]]:
 
 
 def choose_delta(parameter: dict[str, Any], baseline: float, maximum: float) -> float | None:
+    maximum = _finite_number(maximum, "maximum_delta")
+    baseline = _finite_number(baseline, "baseline")
+    if not 0.0 < maximum < 1.0:
+        raise RuntimeError("maximum_delta 必须大于 0 且小于 1")
     if not parameter.get("bounded"):
         return None
-    lower, upper = float(parameter["min"]), float(parameter["max"])
+    lower = _finite_number(parameter.get("min"), "asset_min")
+    upper = _finite_number(parameter.get("max"), "asset_max")
+    if lower > upper or baseline < lower or baseline > upper:
+        raise RuntimeError("基线值超出有效资产边界")
     positive_room = max(0.0, upper - baseline)
     negative_room = max(0.0, baseline - lower)
     direction = 1.0 if positive_room >= negative_room else -1.0
