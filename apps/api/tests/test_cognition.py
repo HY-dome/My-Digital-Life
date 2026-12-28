@@ -1079,3 +1079,87 @@ def test_owner_bound_actions_reject_unknown_parameters_and_admin_controls():
 
     owner_reset = owner_client.post(f"/api/v1/life/{entity_id}/reset")
     assert owner_reset.status_code == 200
+
+
+def test_verified_simulation_event_flows_into_next_cognition_context(monkeypatch):
+    """环境事件经持久化观察与反馈处理后，应进入下一轮认知快照。"""
+    import json
+    from app.ai.contracts import ModelResponse
+    from app.ai.router import ModelRouter
+    from app.ai.simulation_world import create_simulation, record_observation, record_simulation_event
+
+    class Provider:
+        name = "simulation-cognition-closure-test"
+
+        async def complete(self, request):
+            role = request.model.removesuffix("-test")
+            return ModelResponse(
+                provider=self.name,
+                model=request.model,
+                content=json.dumps({
+                    "role": role,
+                    "summary": f"{role} reviewed persisted simulation evidence.",
+                    "findings": [],
+                    "relevant_goal_ids": [],
+                    "plan_steps": (
+                        [{"action": "OBSERVE", "description": "Inspect the next scene state.", "parameters": {}}]
+                        if role == "planner" else []
+                    ),
+                    "confidence": 0.8,
+                    "requires_human_review": True,
+                    "side_effects_allowed": False,
+                }),
+                request_id=f"closure-{role}",
+                finish_reason="stop",
+                usage={},
+            )
+
+    roles = ("perception", "memory", "planner", "safety", "reflection")
+    monkeypatch.setenv(
+        "AI_AGENT_MODELS_JSON",
+        json.dumps({role: f"{role}-test" for role in roles}),
+    )
+    router = ModelRouter(
+        providers={"test": Provider()},
+        task_routes={role: "test" for role in roles},
+    )
+    monkeypatch.setattr("app.main.build_router_from_environment", lambda: router)
+
+    entity_id = create_life()
+    with SessionLocal() as db:
+        simulation = create_simulation(
+            db, entity_id=entity_id, scene_name="cognition-feedback-room",
+            seed=23, world_state={"gravity": 9.81, "time_scale": 1.0},
+        )
+        simulation_id = simulation["simulation_id"]
+        observation = record_observation(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            observation_type="visual",
+            payload={"hazard": "none", "landmark": "blue-door"},
+        )
+        event = record_simulation_event(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            external_event_id="cognition-feedback-001",
+            event_type="exploration_completed",
+            observation_ids=[observation["observation_id"]],
+            payload={"result": "landmark recorded"},
+        )
+    assert event["status"] == "processed"
+
+    response = client.post(
+        f"/api/v1/life/{entity_id}/cognition/cycles",
+        json={
+            "objective": "Use the latest verified simulated exploration feedback",
+            "observations": {},
+            "outcome": {"status": "observed", "source": "simulation"},
+        },
+    )
+    assert response.status_code == 200
+    snapshot = response.json()["context_snapshot"]
+    assert snapshot["simulation_world"]["simulation_id"] == simulation_id
+    assert snapshot["simulation_world"]["recent_observations"][0]["observation_id"] == observation["observation_id"]
+    assert snapshot["simulation_world"]["recent_events"][0]["event_id"] == event["event_id"]
+    assert snapshot["simulation_world"]["recent_events"][0]["feedback_id"] == event["feedback_id"]
+    assert snapshot["recent_simulated_experiences"][0]["feedback_id"] == event["feedback_id"]
+    assert snapshot["recent_simulated_experiences"][0]["event_type"] == "exploration_completed"
+    assert response.json()["side_effects_performed"] is False
