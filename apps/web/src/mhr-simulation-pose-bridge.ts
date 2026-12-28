@@ -156,7 +156,9 @@ function resolveThresholds(override?: Partial<MhrPoseFitThresholds>): MhrPoseFit
 }
 
 function decodeMhrVertices(response: MhrDeformResponse): Float32Array {
-  if (!Number.isSafeInteger(response.vertex_count) || response.vertex_count <= 0 ||
+  if (response.coordinate_units !== "meters" || response.components_per_vertex !== 3 ||
+      response.encoding !== "base64-float32-little-endian" ||
+      !Number.isSafeInteger(response.vertex_count) || response.vertex_count <= 0 ||
       typeof response.vertices !== "string" || !response.vertices) {
     throw new Error("MHR mesh response has invalid vertex metadata");
   }
@@ -222,6 +224,9 @@ export function measureMhrMeshDeformation(input: {
     const dy = current[index + 1] - baseline[index + 1];
     const dz = current[index + 2] - baseline[index + 2];
     const squaredDistance = dx * dx + dy * dy + dz * dz;
+    if (!Number.isFinite(squaredDistance)) {
+      throw new Error("MHR mesh displacement calculation overflowed or became non-finite");
+    }
     squaredSum += squaredDistance;
     maximum = Math.max(maximum, Math.sqrt(squaredDistance));
   }
@@ -290,7 +295,8 @@ export async function applyMhrSimulationPoseToSurface(input: {
   const thresholds = resolveThresholds(input.thresholds);
   const transaction = input.meshTransaction;
   if (transaction?.applyCandidate &&
-      (!transaction.rollbackCandidate || (!transaction.captureSnapshot && !input.baselineVertices))) {
+      (!transaction.rollbackCandidate ||
+       (!transaction.captureSnapshot && (!input.baselineVertices || input.baselineVertices.length === 0)))) {
     throw new MhrPoseFitRejectedError(
       "mesh_snapshot_failed",
       "MHR 网格候选事务必须提供可用快照和回滚回调；已阻止变形请求。",
