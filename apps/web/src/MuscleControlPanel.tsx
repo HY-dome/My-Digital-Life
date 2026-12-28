@@ -358,6 +358,19 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
     }
   }
 
+  async function refreshPlanContext() {
+    if (actionPlanBusy) return;
+    setActionPlanBusy(true);
+    try {
+      await refresh();
+      setActionPlanMessage("已刷新当前姿态、active 目标与身体动作计划列表。");
+    } catch (error) {
+      setActionPlanMessage(error instanceof Error ? error.message : "目标与计划刷新失败");
+    } finally {
+      setActionPlanBusy(false);
+    }
+  }
+
   async function createBodyActionPlan() {
     if (!basePath || actionPlanBusy || profiles.length === 0) return;
     setActionPlanBusy(true);
@@ -556,6 +569,9 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
               <input type="number" min="0.001" max="0.05" step="0.001" value={actionDeltaSeconds} onChange={event => setActionDeltaSeconds(event.target.value)} />
             </label>
           </div>
+          <button className="secondary" type="button" disabled={actionPlanBusy} onClick={() => void refreshPlanContext()}>
+            {actionPlanBusy ? "正在处理…" : "刷新姿态、目标与计划"}
+          </button>
           <button className="secondary" type="button" disabled={actionPlanBusy || profiles.length === 0 || poseRevision < 1} onClick={() => void createBodyActionPlan()}>
             {actionPlanBusy ? "正在处理…" : "创建身体动作计划（不执行）"}
           </button>
@@ -573,6 +589,7 @@ export default function MuscleControlPanel({ entityId, simulationId, rigId, apiF
                   <small>目标：{goal?.title ?? (plan.goal_id ? "关联目标 " + plan.goal_id : "未关联")} · SHA-256 {plan.plan_sha256}</small>
                   {plan.plan && <small>审批摘要：{plan.plan.steps} 步 × {plan.plan.delta_seconds}s（总计 {plan.plan.duration_seconds}s） · 肌肉激励：{Object.entries(plan.plan.excitations).map(([name, value]) => name + " " + value.toFixed(2)).join("；")}</small>}
                   {plan.plan?.goal_progress && <small>目标进度契约：基线 {Math.round(plan.plan.goal_progress.expected_progress * 100)}% · 完成后增加 {Math.round(plan.plan.goal_progress.progress_delta * 100)}%</small>}
+                  {plan.safety_review?.decision && <small>独立安全门禁：{plan.safety_review.decision === "cleared_for_owner_review" ? "通过（仍需主人审核）" : plan.safety_review.decision}</small>}
                   {plan.safety_review?.reasons?.length ? <small>安全门禁拒绝原因：{plan.safety_review.reasons.join("；")}</small> : null}
                   {plan.safety_review?.warnings?.length ? <small>安全审查警告：{plan.safety_review.warnings.join("；")}</small> : null}
                   {plan.execution_result?.failure ? <small>失败原因：{plan.execution_result.failure}</small> : null}

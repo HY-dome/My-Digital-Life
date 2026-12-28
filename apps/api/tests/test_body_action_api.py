@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import apply_body_pose, register_body_rig
+from app.ai.context import build_cognition_context
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.joint_dynamics import configure_joint_dynamics
 from app.ai.body_balance import configure_body_balance, evaluate_body_balance
@@ -281,6 +282,21 @@ def test_goal_progress_advances_only_after_all_verified_body_action_steps(monkey
         assert stored_goal.status == "active"
         assert stored_plan.goal_id == stored_goal.goal_id
         assert stored_plan.execution_result["goal_progress"] == evidence
+        cognition_context = build_cognition_context(
+            db, entity_id=entity_id, objective="Review the result of the completed body action",
+        )
+
+    body = next(
+        item for item in cognition_context["simulation_world"]["articulated_bodies"]
+        if item["rig_id"] == rig_id
+    )
+    feedback = body["recent_action_feedback"]
+    assert feedback["source"] == "persisted_owner_reviewed_sandbox_action"
+    assert feedback["status"] == "executed"
+    assert feedback["plan_id"] == plan["plan_id"]
+    assert feedback["execution_result"]["goal_progress"]["evidence_status"] == "server_verified_sandbox_body_action"
+    assert feedback["execution_result"]["goal_progress"]["progress_after"] == 0.5
+    assert "not evidence of validated human movement" in feedback["interpretation_limit"]
 
     duplicate = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{plan['plan_id']}/continue",
