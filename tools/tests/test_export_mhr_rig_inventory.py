@@ -98,6 +98,12 @@ class MhrRigInventoryExportTests(unittest.TestCase):
                 self.assertIn("xl/worksheets/sheet3.xml", archive.namelist())
                 workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
                 self.assertEqual(len(workbook.findall(".//{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")), 3)
+                for worksheet_path in (
+                    "xl/worksheets/sheet1.xml",
+                    "xl/worksheets/sheet2.xml",
+                    "xl/worksheets/sheet3.xml",
+                ):
+                    ElementTree.fromstring(archive.read(worksheet_path))
             self.assertEqual(outputs["raw_json"].read_bytes(), raw)
             self.assertIn("解剖学语义和跨骨架映射：未验证", outputs["report"].read_text(encoding="utf-8"))
 

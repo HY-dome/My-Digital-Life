@@ -389,7 +389,7 @@ def main() -> int:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("My-Digital-Life-本地全面验收交付"),
+        default=Path("..") / "My-Digital-Life-本地全面验收交付",
         help="验收文件输出目录",
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP 超时秒数")

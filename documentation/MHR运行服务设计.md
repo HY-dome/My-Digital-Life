@@ -366,7 +366,7 @@ XPBD 距离约束的回归测试现已校正逆质量分配方向：当两个自
 当 MHR Runtime 已加载真实资产且 /health 返回 ready 后，可在仓库根目录执行：
 
 ```powershell
-python tools/export_mhr_rig_inventory.py --base-url http://127.0.0.1:8892 --output-dir "My-Digital-Life-本地全面验收交付"
+python tools/export_mhr_rig_inventory.py --base-url http://127.0.0.1:8892 --output-dir "..\\My-Digital-Life-本地全面验收交付"
 ```
 
 导出器从 /api/v1/metadata 读取 Runtime 实际提供的 127 个关节名称、索引、父子关系、深度和子树计数，并校验单根、名称唯一性、层级连通性及元数据内部一致性。它生成 127关节映射.csv、127关节映射.xlsx、127关节父子关系.csv、原始 JSON 和导出报告，不依赖 pandas 或 openpyxl。
