@@ -4,8 +4,8 @@ pydantic==2.10.4
 SQLAlchemy==2.0.36
 psycopg[binary]==3.2.3
 alembic==1.14.0
-# CVE-2026-137940：上游公告将 13.1.0 列为修复目标，但截至 2026-12-28 官方发布说明仍标记为未发布。
-# 13.1.0 稳定版进入 PyPI 后立即升级；当前保留单一 CVE 审计例外，应用不调用 PIL.ImageMath，且上传入口拒绝 TIFF。
+# CVE-2026-137940：截至 2026-12-28，GitHub 官方公告未列出任何已修复版本；不要将尚未发布或未经公告确认的版本视为修复。
+# 当前仅保留精确 CVE 审计例外；应用禁止调用 PIL.ImageMath，图片上传只接受 JPEG/PNG/WebP 并拒绝 TIFF。这些是临时缓解措施，不代表漏洞已修复。
 Pillow==13.0.0
 python-multipart==0.0.31
 httpx==0.28.1
