@@ -409,7 +409,10 @@ def build_cognition_context(
             "world_state": active_simulation.world_state if active_simulation else {},
             "objects": [
                 {"object_id": item.object_id, "kind": item.kind, "name": item.name,
-                 "properties": item.properties, "position": item.position}
+                 "properties": item.properties, "position": item.position,
+                 "revision": item.revision, "is_visible": item.is_visible,
+                 "last_observed_at": item.last_observed_at.isoformat() if item.last_observed_at else None,
+                 "last_observation_confidence": item.last_observation_confidence}
                 for item in world_objects
             ],
             "recent_observations": [
