@@ -1851,17 +1851,24 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             raise HTTPException(status_code=409, detail="A persisted failure checkpoint and experience candidate are required")
 
         checkpoint_hash = checkpoint.get("failure_checkpoint_hash")
-        checkpoint_unsigned = {key: value for key, value in checkpoint.items() if key != "failure_checkpoint_hash"}
-        checkpoint_canonical = json.dumps(checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
         candidate_hash = candidate.get("candidate_hash")
         candidate_id = candidate.get("candidate_id")
+        checkpoint_unsigned = {key: value for key, value in checkpoint.items() if key != "failure_checkpoint_hash"}
         candidate_unsigned = {
             key: value for key, value in candidate.items()
             if key not in {"candidate_hash", "candidate_id"}
         }
-        candidate_canonical = json.dumps(candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        try:
+            checkpoint_canonical = json.dumps(
+                checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+            actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(status_code=409, detail="Failure evidence contains invalid or non-finite data")
         if checkpoint_hash != actual_checkpoint_hash or candidate_hash != actual_candidate_hash:
             raise HTTPException(status_code=409, detail="Failure evidence integrity check failed")
         if not isinstance(candidate_id, str) or not candidate_id:
@@ -1896,6 +1903,7 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             or candidate_record.parent_plan_hash != parent.plan_sha256
             or candidate_record.failure_checkpoint_hash != checkpoint_hash
             or candidate_record.status != "approved"
+            or candidate_record.reviewed_by != owner_id
         ):
             raise HTTPException(status_code=409, detail="Failure experience candidate must pass owner approval before replanning")
         if checkpoint.get("parent_plan_hash") != parent.plan_sha256 or candidate.get("parent_plan_hash") != parent.plan_sha256:
