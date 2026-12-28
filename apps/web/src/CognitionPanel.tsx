@@ -276,7 +276,7 @@ export default function CognitionPanel({ entityId, apiFetch, onPlansChanged }: P
               <button type="button" className="secondary" disabled={busy} onClick={() => void reviewDraftPlan("rejected")}>拒绝计划</button>
             </div>
           )}
-          {draftPlan.status === "approved" && <small>计划已进入下方待执行计划列表。执行仍需主人再次明确启动。</small>}
+          {draftPlan.status === "approved" && <small>计划已获主人批准并进入待执行列表。但服务端动作分发器与独立执行验证尚未实现，当前暂不可执行；不会启动动作或伪造执行状态。</small>}
         </div>
       )}
     </section>
