@@ -1880,10 +1880,13 @@ def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionP
             key: value for key, value in persisted_candidate.items()
             if key not in {"candidate_hash", "candidate_id"}
         }
-        persisted_canonical = json.dumps(
-            persisted_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
-        )
-        persisted_hash = hashlib.sha256(persisted_canonical.encode("utf-8")).hexdigest()
+        try:
+            persisted_canonical = json.dumps(
+                persisted_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            persisted_hash = hashlib.sha256(persisted_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            persisted_hash = None
         if (
             candidate_record is None
             or candidate_record.candidate_sha256 != candidate_hash
@@ -2105,10 +2108,13 @@ def review_body_action_experience_candidate(
             key: value for key, value in candidate_document.items()
             if key not in {"candidate_hash", "candidate_id"}
         }
-        candidate_canonical = json.dumps(
-            candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
-        )
-        candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        try:
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            candidate_hash = None
         if (
             candidate_hash != record.candidate_sha256
             or candidate_document.get("candidate_hash") != record.candidate_sha256
