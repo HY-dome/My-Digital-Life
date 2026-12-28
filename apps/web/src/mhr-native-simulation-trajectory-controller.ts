@@ -32,6 +32,53 @@ export type MhrTrajectoryPlaybackOptions = {
   onError?: (error: Error) => void;
 };
 
+function validateNativeRig(rig: RigSkeleton, label: string): void {
+  if (!rig || !Array.isArray(rig.joints) || rig.joints.length !== 127) {
+    throw new Error(`MHR ${label} rig must contain 127 joints`);
+  }
+  const names = new Set<string>();
+  let roots = 0;
+  for (let index = 0; index < 127; index++) {
+    const joint = rig.joints[index];
+    if (!joint || typeof joint.name !== "string" || !joint.name.trim() || names.has(joint.name)) {
+      throw new Error(`MHR ${label} rig has an empty or duplicate joint name at index ${index}`);
+    }
+    names.add(joint.name);
+    if (!Number.isInteger(joint.parentIndex) || joint.parentIndex < -1 ||
+        joint.parentIndex >= 127 || joint.parentIndex === index) {
+      throw new Error(`MHR ${label} rig has an invalid parent index at joint ${joint.name}`);
+    }
+    if (joint.parentIndex === -1) roots++;
+    if (!Array.isArray(joint.position) || joint.position.length !== 3 ||
+        joint.position.some(value => !Number.isFinite(value))) {
+      throw new Error(`MHR ${label} rig has an invalid position at joint ${joint.name}`);
+    }
+    if (!Array.isArray(joint.quaternion) || joint.quaternion.length !== 4 ||
+        joint.quaternion.some(value => !Number.isFinite(value))) {
+      throw new Error(`MHR ${label} rig has an invalid quaternion at joint ${joint.name}`);
+    }
+    const norm = Math.hypot(...joint.quaternion);
+    if (norm < 1e-8 || Math.abs(norm - 1) > 1e-3) {
+      throw new Error(`MHR ${label} rig quaternion must be normalized at joint ${joint.name}`);
+    }
+    if (!Array.isArray(joint.scale) || joint.scale.length !== 3 ||
+        joint.scale.some(value => !Number.isFinite(value) || value <= 0)) {
+      throw new Error(`MHR ${label} rig has an invalid positive scale at joint ${joint.name}`);
+    }
+  }
+  if (roots !== 1) throw new Error(`MHR ${label} rig must contain exactly one root`);
+  const states = new Uint8Array(127);
+  const visit = (index: number): void => {
+    if (states[index] === 1) throw new Error(`MHR ${label} rig hierarchy contains a cycle`);
+    if (states[index] === 2) return;
+    states[index] = 1;
+    const parent = rig.joints[index].parentIndex;
+    if (parent >= 0) visit(parent);
+    states[index] = 2;
+  };
+  for (let index = 0; index < 127; index++) visit(index);
+}
+
 /**
  * Deterministic single-flight scheduler for timestamped frames in the native
  * 127-joint MHR rig. The host drives pump() with a monotonic clock and calls
@@ -66,10 +113,7 @@ export class MhrNativeSimulationTrajectoryController {
     if (!input || !Array.isArray(input.frames) || input.frames.length === 0) {
       throw new Error("MHR trajectory playback requires at least one frame");
     }
-    if (!input.targetRest || !Array.isArray(input.targetRest.joints) ||
-        input.targetRest.joints.length !== 127) {
-      throw new Error("MHR trajectory playback requires a reviewed 127-joint rest rig");
-    }
+    validateNativeRig(input.targetRest, "rest");
     if (!input.options || typeof input.options.onRequest !== "function") {
       throw new Error("MHR trajectory playback requires an onRequest callback");
     }
@@ -83,10 +127,7 @@ export class MhrNativeSimulationTrajectoryController {
       if (index > 0 && frame.timestampMs <= input.frames[index - 1].timestampMs) {
         throw new Error("MHR trajectory timestamps must be strictly increasing");
       }
-      if (!frame.skeleton || !Array.isArray(frame.skeleton.joints) ||
-          frame.skeleton.joints.length !== 127) {
-        throw new Error(`MHR trajectory frame ${index} must contain 127 joints`);
-      }
+      validateNativeRig(frame.skeleton, `trajectory frame ${index}`);
       for (let jointIndex = 0; jointIndex < 127; jointIndex++) {
         const rest = this.targetRest.joints[jointIndex];
         const current = frame.skeleton.joints[jointIndex];

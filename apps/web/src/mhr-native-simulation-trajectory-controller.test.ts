@@ -129,6 +129,29 @@ describe("MHR native simulation trajectory controller", () => {
     expect(() => setup([mismatched])).toThrow(/topology must exactly match/);
   });
 
+
+  it("rejects non-finite positions, non-normalized rotations and non-positive scales before playback", () => {
+    const badPosition = frames(1)[0];
+    badPosition.skeleton.joints[12].position[1] = Number.NaN;
+    expect(() => setup([badPosition])).toThrow(/invalid position/);
+
+    const badRotation = frames(1)[0];
+    badRotation.skeleton.joints[18].quaternion = [0, 0, 0, 0];
+    expect(() => setup([badRotation])).toThrow(/quaternion must be normalized/);
+
+    const badScale = frames(1)[0];
+    badScale.skeleton.joints[27].scale = [1, 0, 1];
+    expect(() => setup([badScale])).toThrow(/invalid positive scale/);
+  });
+
+  it("rejects malformed rest-rig hierarchy before creating a playback session", () => {
+    const badRest = rig();
+    badRest.joints[0].parentIndex = 1;
+    expect(() => new MhrNativeSimulationTrajectoryController({
+      frames: frames(1), targetRest: badRest, options: { onRequest: vi.fn() }
+    })).toThrow(/exactly one root|hierarchy contains a cycle/);
+  });
+
   it("rejects non-finite playback clock values", () => {
     const { controller } = setup();
     expect(() => controller.start(Number.NaN)).toThrow(/clock must be finite/);
