@@ -125,7 +125,7 @@ describe("applyMhrSimulationPoseToSurface", () => {
     expect(report.displacement_rms_m).toBeCloseTo(0.01, 8);
   });
 
-  it("rolls the visible mesh back when skeleton readback fails", async () => {
+  it("does not expose a candidate mesh before skeleton readback passes", async () => {
     const target = rig();
     const original = Float32Array.from([0.1, 0.2, 0.3]);
     let current = original.slice();
@@ -143,8 +143,8 @@ describe("applyMhrSimulationPoseToSurface", () => {
         rollbackCandidate
       }
     })).rejects.toMatchObject({ code: "readback_fit_rejected" });
-    expect(applyCandidate).toHaveBeenCalledOnce();
-    expect(rollbackCandidate).toHaveBeenCalledOnce();
+    expect(applyCandidate).not.toHaveBeenCalled();
+    expect(rollbackCandidate).not.toHaveBeenCalled();
     expect(Array.from(current)).toEqual(Array.from(original));
   });
 
