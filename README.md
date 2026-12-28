@@ -350,3 +350,6 @@ API 容器现在只安装 `apps/api/requirements-runtime.txt` 中的运行时依
 
 
 浏览器主控制台现已接入沙盒肌肉动力学工作台：可读取真实注册 Rig 的关节名称、创建明确标记为假设/未校准的肌肉配置、设置激励值并查看服务端计算的肌肉力与关节力矩提案。该工作台不会直接改变姿态或驱动外部设备。真实浏览器交互和本地 MHR 权重验收仍需在部署环境中完成。
+
+
+肌肉激活历史现已持久化，并将每一帧绑定到计算时的身体姿态 revision；可通过 `GET /api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/muscle-activation-frames` 查询最近记录。旧版本历史若无法确定对应姿态，会明确显示为“历史记录未绑定”，不会伪造版本。
