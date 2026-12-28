@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# 同一分支的新提交会自动取消过时运行，避免密集开发时旧提交占用 Runner。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -17,8 +22,8 @@ jobs:
       DATABASE_URL: sqlite:///./ci_migrations.db
       API_AUTH_TOKEN: ci-test-token-with-more-than-32-characters
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - run: pip install -r apps/api/requirements.txt
@@ -31,10 +36,10 @@ jobs:
   web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
       - run: npm install
         working-directory: apps/web
       - name: Audit web dependency vulnerabilities
@@ -48,8 +53,8 @@ jobs:
   python-dependency-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install Python dependency auditor
@@ -64,8 +69,8 @@ jobs:
   mujoco-model-validation:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install pinned MuJoCo runtime
@@ -111,8 +116,8 @@ jobs:
     env:
       API_AUTH_TOKEN: ci-test-token-with-more-than-32-characters
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
       - name: Build isolated MHR runtime image
         run: docker build -t my-digital-life-mhr-runtime:ci services/mhr-runtime
       - name: Validate Compose configuration
@@ -161,8 +166,8 @@ jobs:
   human-asset-audit:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
       - name: Check MHR export wrapper CLI
@@ -187,7 +192,7 @@ jobs:
   windows-mhr-setup:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate Windows MHR setup script syntax
         shell: pwsh
         run: |
@@ -213,8 +218,8 @@ jobs:
   mhr-contract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install lightweight MHR request-schema dependency
