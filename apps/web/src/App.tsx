@@ -666,7 +666,20 @@ export default function App() {
       const preflightResponse = await apiFetch("/api/v1/life/" + life.entity_id + "/plans/" + plan.plan_id + "/execution-preflight");
       const preflight = await preflightResponse.json();
       if (!preflightResponse.ok) throw new Error(preflight.detail ?? "执行前检查失败");
-      if (!preflight.ready) throw new Error("计划暂不可执行：" + (preflight.blockers as string[]).join("、"));
+      if (!preflight.ready) {
+        const labels: Record<string, string> = {
+          server_side_action_dispatcher_not_available: "服务端动作分发器尚未实现",
+          plan_not_owner_approved: "计划尚未获得主人批准",
+          owner_approval_audit_missing: "缺少有效的主人审批记录",
+          autonomy_must_remain_disabled: "必须保持自主执行关闭",
+          another_execution_is_active: "已有其他执行任务处于活动状态",
+          plan_has_no_steps: "计划没有可执行步骤"
+        };
+        const blockers = (preflight.blockers as string[]).map(item =>
+          labels[item] ?? (item.startsWith("step_") ? "步骤限制：" + item : item)
+        );
+        throw new Error("计划暂不可执行：" + blockers.join("；"));
+      }
       const response = await apiFetch("/api/v1/life/" + life.entity_id + "/plans/" + plan.plan_id + "/execute", { method: "POST" });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail ?? "计划启动失败");
