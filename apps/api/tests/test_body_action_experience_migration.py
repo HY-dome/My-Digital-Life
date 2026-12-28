@@ -35,6 +35,8 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
             "reviewed_by",
             "review_note",
             "reviewed_at",
+            "promoted_memory_id",
+            "promoted_at",
             "created_at",
         }.issubset(columns)
     finally:
