@@ -2168,21 +2168,6 @@ def promote_body_action_experience_candidate_to_memory(
         if record.status != "approved" or record.reviewed_by is None:
             raise HTTPException(status_code=409, detail="Only an owner-reviewed and approved experience candidate can be promoted")
 
-        if record.promoted_memory_id is not None:
-            existing_memory = db.get(MemoryRecord, record.promoted_memory_id)
-            if existing_memory is not None:
-                return {
-                    "candidate_id": record.candidate_id,
-                    "memory_id": existing_memory.memory_id,
-                    "status": "already_promoted",
-                    "memory_type": existing_memory.memory_type,
-                    "memory_tier": existing_memory.memory_tier,
-                    "confirmed_solution": False,
-                    "action_eligibility": "recall_only_no_execution",
-                }
-            record.promoted_memory_id = None
-            record.promoted_at = None
-
         candidate_document = record.candidate if isinstance(record.candidate, dict) else {}
         candidate_unsigned = {
             key: value for key, value in candidate_document.items()
@@ -2201,6 +2186,29 @@ def promote_body_action_experience_candidate_to_memory(
             or candidate_document.get("candidate_id") != record.candidate_id
         ):
             raise HTTPException(status_code=409, detail="Experience candidate integrity check failed")
+
+        if record.promoted_memory_id is not None:
+            existing_memory = db.get(MemoryRecord, record.promoted_memory_id)
+            if existing_memory is not None:
+                existing_context = existing_memory.context if isinstance(existing_memory.context, dict) else {}
+                if (
+                    existing_memory.entity_id != entity_id
+                    or existing_memory.source != "body_action_failure_candidate"
+                    or existing_context.get("candidate_id") != record.candidate_id
+                    or existing_context.get("candidate_sha256") != record.candidate_sha256
+                ):
+                    raise HTTPException(status_code=409, detail="Existing memory link does not match the reviewed candidate")
+                return {
+                    "candidate_id": record.candidate_id,
+                    "memory_id": existing_memory.memory_id,
+                    "status": "already_promoted",
+                    "memory_type": existing_memory.memory_type,
+                    "memory_tier": existing_memory.memory_tier,
+                    "confirmed_solution": False,
+                    "action_eligibility": "recall_only_no_execution",
+                }
+            record.promoted_memory_id = None
+            record.promoted_at = None
 
         failed_step = candidate_document.get("failed_step")
         completed_steps = candidate_document.get("completed_steps")
