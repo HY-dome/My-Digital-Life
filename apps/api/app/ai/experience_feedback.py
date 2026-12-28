@@ -60,7 +60,7 @@ def apply_simulated_experience(
     goal_id: str | None = None,
     progress_delta: float | None = None,
 ) -> dict:
-    """仅应用一次经过验证的模拟事件，并持久化完整审计记录。"""
+    """仅应用可用模拟反馈；目标进度在可信执行器接入前一律拒绝。"""
     if not isinstance(external_event_id, str) or not external_event_id.strip() or len(external_event_id) > 128:
         raise ExperienceFeedbackError("A stable external_event_id of 1 to 128 characters is required")
     if not isinstance(event_type, str) or event_type not in EVENT_RULES:
@@ -87,12 +87,12 @@ def apply_simulated_experience(
 
     is_goal_step = event_type == "goal_step_completed"
     if is_goal_step:
-        if not isinstance(goal_id, str) or not goal_id:
-            raise ExperienceFeedbackError("A goal_step_completed event requires a goal_id")
-        if isinstance(progress_delta, bool) or not isinstance(progress_delta, (int, float)) or not 0 < progress_delta <= 0.25:
-            raise ExperienceFeedbackError("Verified progress_delta must be greater than 0 and at most 0.25")
-    elif goal_id is not None or progress_delta is not None:
-        raise ExperienceFeedbackError("Only goal_step_completed may update goal progress")
+        raise ExperienceFeedbackError(
+            "Goal progress requires an independently verified plan-execution result; "
+            "simulation observations and internal event calls are insufficient"
+        )
+    if goal_id is not None or progress_delta is not None:
+        raise ExperienceFeedbackError("Goal progress fields are unavailable without verified plan execution")
 
     if db.get(LifeRecord, entity_id) is None:
         raise ExperienceFeedbackError("Digital life not found")
