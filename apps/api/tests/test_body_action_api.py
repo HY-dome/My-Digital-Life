@@ -1,5 +1,6 @@
 import hashlib
 import json
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +13,7 @@ from app.ai.body_balance import configure_body_balance, evaluate_body_balance
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
+from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -692,6 +693,14 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     candidate = stored.execution_result["failure_experience_candidate"]
     assert candidate["status"] == "candidate_pending_review"
     assert candidate["promoted_to_confirmed_experience"] is False
+    assert candidate["candidate_id"]
+    with SessionLocal() as db:
+        candidate_record = db.query(BodyActionExperienceCandidateRecord).filter_by(
+            candidate_id=candidate["candidate_id"]
+        ).one()
+    assert candidate_record.status == "pending_review"
+    assert candidate_record.candidate_sha256 == candidate["candidate_hash"]
+    assert candidate_record.parent_plan_hash == plan["plan_sha256"]
 
 
 
@@ -740,7 +749,10 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
         "promoted_to_confirmed_experience": False,
     }
     candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    candidate["candidate_hash"] = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate_id = str(uuid4())
+    candidate["candidate_id"] = candidate_id
+    candidate["candidate_hash"] = candidate_hash
     with SessionLocal() as db:
         stored_parent = db.get(BodyActionPlanRecord, parent["plan_id"])
         stored_parent.status = "failed"
@@ -749,7 +761,36 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
             "failure_experience_candidate": candidate,
             "failure_recovery_status": "awaiting_replan_review",
         }
+        db.add(BodyActionExperienceCandidateRecord(
+            candidate_id=candidate_id,
+            entity_id=entity_id,
+            plan_id=parent["plan_id"],
+            simulation_id=simulation_id,
+            parent_plan_hash=parent["plan_sha256"],
+            failure_checkpoint_hash=checkpoint["failure_checkpoint_hash"],
+            candidate_sha256=candidate_hash,
+            failed_step=2,
+            candidate=candidate,
+            status="pending_review",
+            created_by=stored_parent.created_by,
+        ))
         db.commit()
+
+    listed_candidates = client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates",
+        headers=headers,
+    )
+    assert listed_candidates.status_code == 200, listed_candidates.text
+    assert listed_candidates.json()[0]["candidate_id"] == candidate_id
+    reviewed_candidate = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "approved", "note": "Failure cause reviewed by owner"},
+    )
+    assert reviewed_candidate.status_code == 200, reviewed_candidate.text
+    assert reviewed_candidate.json()["status"] == "approved"
+    assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
+    assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
 
     replanned = client.post(
         f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
@@ -766,6 +807,7 @@ def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
     assert replanned.status_code == 200, replanned.text
     result = replanned.json()
     assert result["parent_plan_id"] == parent["plan_id"]
+    assert result["failure_experience_candidate_id"] == candidate_id
     assert result["status"] == "pending"
     assert result["approval_required"] is True
     assert result["execution_started"] is False
