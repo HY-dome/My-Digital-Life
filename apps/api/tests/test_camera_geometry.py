@@ -75,3 +75,37 @@ def test_reprojection_quality_rejects_insufficient_and_malformed_samples():
     samples[0]["observed_pixel"]["u"]=float("nan")
     with pytest.raises(CameraGeometryError):
         evaluate_reprojection_quality(samples=samples,intrinsics={"fx":100,"fy":100,"cx":50,"cy":50},camera_to_world=I)
+
+
+
+def test_triangulation_recovers_world_point_with_brown_conrady_distortion():
+    from app.ai.camera_geometry import project_world_point_to_camera_pixel, triangulate_camera_observations
+
+    point = {"x": 0.25, "y": -0.15, "z": 5.0}
+    intrinsics = {"fx": 900.0, "fy": 910.0, "cx": 640.0, "cy": 360.0}
+    distortion = [0.08, -0.01, 0.001, -0.002, 0.001]
+    transforms = [
+        [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    ]
+    observations = []
+    for index, transform in enumerate(transforms):
+        pixel = project_world_point_to_camera_pixel(
+            point, intrinsics=intrinsics, camera_to_world=transform,
+            distortion_model="brown_conrady", distortion_coefficients=distortion,
+        )
+        observations.append({
+            "source_id": f"distorted-camera-{index}",
+            "observed_pixel": {"u": pixel["u"], "v": pixel["v"]},
+            "calibration": {
+                "image_width": 1280, "image_height": 720,
+                "intrinsics": intrinsics, "camera_to_world": transform,
+                "distortion_model": "brown_conrady",
+                "distortion_coefficients": distortion,
+            },
+        })
+    result = triangulate_camera_observations(observations)
+    assert result["position_m"]["x"] == pytest.approx(point["x"], abs=1e-5)
+    assert result["position_m"]["y"] == pytest.approx(point["y"], abs=1e-5)
+    assert result["position_m"]["z"] == pytest.approx(point["z"], abs=1e-4)
+    assert result["max_reprojection_error_px"] < 1e-5

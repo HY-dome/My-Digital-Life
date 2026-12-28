@@ -1623,7 +1623,7 @@ def test_multi_camera_triangulation_estimates_synthetic_landmark_without_mutatin
         })
         assert calibration.status_code == 200, calibration.text
         _begin, complete = _complete_camera_clock_sync(
-            entity_id, simulation_id, source_id, client_offset_ms=250, network_delay_ms=20,
+            entity_id, simulation_id, source_id, client_offset_ms=250, network_delay_ms=10,
         )
         assert complete.status_code == 200, complete.text
         syncs[source_id] = complete.json()["sync_id"]
@@ -1670,7 +1670,7 @@ def test_multi_camera_triangulation_rejects_insufficient_parallax():
             "camera_to_world": matrix,
         })
         assert response.status_code == 200, response.text
-        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id)
+        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id, network_delay_ms=10)
         assert complete.status_code == 200, complete.text
         syncs[source_id] = complete.json()["sync_id"]
     observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)
@@ -1692,6 +1692,47 @@ def test_multi_camera_triangulation_rejects_insufficient_parallax():
     assert "parallax" in response.json()["detail"].lower()
 
 
+def test_multi_camera_triangulation_rejects_excessive_clock_uncertainty():
+    entity_id = create_life()
+    simulation_id = make_simulation(entity_id)["simulation_id"]
+    calibration_endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration"
+    sources = [
+        ("uncertainty-a", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 50.0, "v": 50.0}),
+        ("uncertainty-b", [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 30.0, "v": 50.0}),
+    ]
+    syncs = {}
+    for source_id, matrix, _pixel in sources:
+        response = client.post(calibration_endpoint, json={
+            "source_id": source_id, "expected_revision": 0,
+            "image_width": 100, "image_height": 100,
+            "intrinsics": {"fx": 100, "fy": 100, "cx": 50, "cy": 50},
+            "camera_to_world": matrix,
+        })
+        assert response.status_code == 200, response.text
+        _begin, complete = _complete_camera_clock_sync(
+            entity_id, simulation_id, source_id, client_offset_ms=250, network_delay_ms=80,
+        )
+        assert complete.status_code == 200, complete.text
+        syncs[source_id] = complete.json()["sync_id"]
+    observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate",
+        json={
+            "landmark_id": "left_knee",
+            "observations": [
+                {
+                    "source_id": source_id, "calibration_revision": 1,
+                    "clock_sync_id": syncs[source_id], "observed_at": observed_at.isoformat(),
+                    "observed_pixel": pixel,
+                }
+                for source_id, _matrix, pixel in sources
+            ],
+        },
+    )
+    assert response.status_code == 409
+    assert "clock uncertainty" in response.json()["detail"].lower()
+
+
 def test_multi_camera_triangulation_rejects_stale_calibration_revision():
     entity_id = create_life()
     simulation_id = make_simulation(entity_id)["simulation_id"]
@@ -1709,7 +1750,7 @@ def test_multi_camera_triangulation_rejects_stale_calibration_revision():
             "camera_to_world": matrix,
         })
         assert response.status_code == 200, response.text
-        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id)
+        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id, network_delay_ms=10)
         assert complete.status_code == 200, complete.text
         syncs[source_id] = complete.json()["sync_id"]
     observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)

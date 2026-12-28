@@ -2238,6 +2238,7 @@ def triangulate_simulation_camera_landmark(
         prepared = []
         aligned_times = []
         synchronization = []
+        round_trip_delays = []
         for observation in payload.observations:
             source_id = observation.source_id.strip()
             heartbeat = db.scalar(select(CameraSourceHeartbeatRecord).where(
@@ -2296,6 +2297,7 @@ def triangulate_simulation_camera_landmark(
                     "distortion_coefficients": calibration.distortion_coefficients,
                 },
             })
+            round_trip_delays.append(float(heartbeat.clock_round_trip_ms))
             synchronization.append({
                 "source_id": source_id,
                 "clock_sync_id": heartbeat.last_sync_id,
@@ -2306,10 +2308,22 @@ def triangulate_simulation_camera_landmark(
                 "aligned_observed_at": aligned_at,
             })
         skew_ms = (max(aligned_times) - min(aligned_times)).total_seconds() * 1000.0
-        if skew_ms > payload.max_time_skew_ms:
+        # A four-timestamp offset estimate has at least half-RTT uncertainty.
+        # Bound the pairwise camera-clock uncertainty before accepting a frame bundle.
+        clock_uncertainty_ms = max(
+            (round_trip_delays[left] + round_trip_delays[right]) / 2.0
+            for left in range(len(round_trip_delays))
+            for right in range(left + 1, len(round_trip_delays))
+        )
+        conservative_skew_ms = skew_ms + clock_uncertainty_ms
+        if conservative_skew_ms > payload.max_time_skew_ms:
             raise HTTPException(
                 status_code=409,
-                detail=f"Aligned camera frame time skew {skew_ms:.3f} ms exceeds {payload.max_time_skew_ms:.3f} ms",
+                detail=(
+                    f"Conservative aligned camera time skew {conservative_skew_ms:.3f} ms "
+                    f"(observed {skew_ms:.3f} ms plus clock uncertainty {clock_uncertainty_ms:.3f} ms) "
+                    f"exceeds {payload.max_time_skew_ms:.3f} ms"
+                ),
             )
         try:
             estimate = triangulate_camera_observations(
@@ -2330,6 +2344,8 @@ def triangulate_simulation_camera_landmark(
             "max_reprojection_error_px": estimate["max_reprojection_error_px"],
             "per_camera": estimate["per_camera"],
             "aligned_frame_time_skew_ms": skew_ms,
+            "clock_uncertainty_bound_ms": clock_uncertainty_ms,
+            "conservative_frame_time_skew_ms": conservative_skew_ms,
             "max_allowed_time_skew_ms": payload.max_time_skew_ms,
             "synchronization": synchronization,
             "triangulation_method": estimate["triangulation_method"],

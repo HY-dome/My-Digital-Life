@@ -178,6 +178,7 @@ def _undistort_normalized_pixel(x_distorted, y_distorted, *, distortion_model, d
     k1, k2, p1, p2 = coefficients[:4]
     k3 = coefficients[4] if len(coefficients) == 5 else 0.0
     x, y = x_distorted, y_distorted
+    converged = False
     for _ in range(30):
         r2 = x * x + y * y
         radial = 1.0 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2
@@ -192,7 +193,10 @@ def _undistort_normalized_pixel(x_distorted, y_distorted, *, distortion_model, d
         delta = max(abs(next_x - x), abs(next_y - y))
         x, y = next_x, next_y
         if delta < 1e-12:
+            converged = True
             break
+    if not converged:
+        raise CameraGeometryError("Camera distortion inversion did not converge")
     return x, y
 
 
