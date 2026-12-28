@@ -34,7 +34,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -511,6 +511,15 @@ class BodyActionPlanReview(BaseModel):
     decision: Literal["approved", "rejected"]
     approved_plan_sha256: str = Field(min_length=64, max_length=64)
     note: str = Field(default="", max_length=2000)
+
+
+class MuscleParameterReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["accept_for_external_validation", "reject"]
+    evidence_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
+    idempotency_key: str = Field(min_length=12, max_length=96, pattern=r"^[a-zA-Z0-9._:-]+$")
+    note: str = Field(min_length=8, max_length=2000)
 
 
 class BodyActionPlanExecute(BaseModel):
@@ -1713,6 +1722,126 @@ def list_body_action_plans(entity_id: str, limit: int = Query(default=20, ge=1, 
             "resulting_pose_revision": item.resulting_pose_revision,
             "execution_result": item.execution_result, "execution_step": item.execution_step, "safety_review": item.safety_review, "created_at": item.created_at,
         } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/review-events")
+def list_muscle_parameter_reviews(entity_id: str, muscle_id: str, limit: int = Query(default=50, ge=1, le=200)):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect muscle parameter reviews")
+        profile = db.scalar(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.muscle_id == muscle_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ))
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Muscle profile not found")
+        records = db.scalars(select(MuscleParameterReviewRecord).where(
+            MuscleParameterReviewRecord.entity_id == entity_id,
+            MuscleParameterReviewRecord.muscle_id == muscle_id,
+        ).order_by(MuscleParameterReviewRecord.created_at.desc()).limit(limit)).all()
+        return [{
+            "review_id": item.review_id,
+            "muscle_id": item.muscle_id,
+            "reviewer_user_id": item.reviewer_user_id,
+            "evidence_sha256": item.evidence_sha256,
+            "decision": item.decision,
+            "review_scope": item.review_scope,
+            "note": item.note,
+            "parameter_snapshot": item.parameter_snapshot,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/review-events")
+def create_muscle_parameter_review(entity_id: str, muscle_id: str, payload: MuscleParameterReviewCreate):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review muscle parameters")
+        profile = db.scalar(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.muscle_id == muscle_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ).with_for_update())
+        if profile is None:
+            raise HTTPException(status_code=404, detail="Muscle profile not found")
+        snapshot = {
+            "muscle_id": profile.muscle_id,
+            "rig_id": profile.rig_id,
+            "name": profile.name,
+            "origin_joint": profile.origin_joint,
+            "insertion_joint": profile.insertion_joint,
+            "target_joint": profile.target_joint,
+            "max_isometric_force_n": profile.max_isometric_force_n,
+            "optimal_fiber_length_m": profile.optimal_fiber_length_m,
+            "tendon_slack_length_m": profile.tendon_slack_length_m,
+            "pennation_angle_rad": profile.pennation_angle_rad,
+            "moment_arm_m": profile.moment_arm_m,
+            "moment_arm_mode": profile.moment_arm_mode,
+            "parameter_source_type": profile.parameter_source_type,
+            "parameter_source_name": profile.parameter_source_name,
+            "parameter_source_version": profile.parameter_source_version,
+            "parameter_source_locator": profile.parameter_source_locator,
+            "parameter_source_license": profile.parameter_source_license,
+            "parameter_source_sha256": profile.parameter_source_sha256,
+            "calibration_status": profile.calibration_status,
+            "created_at": profile.created_at.isoformat(),
+        }
+        evidence_sha256 = hashlib.sha256(
+            json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if payload.evidence_sha256.lower() != evidence_sha256:
+            raise HTTPException(status_code=409, detail="Muscle parameter evidence changed; refresh the snapshot before reviewing")
+        existing = db.scalar(select(MuscleParameterReviewRecord).where(
+            MuscleParameterReviewRecord.muscle_id == muscle_id,
+            MuscleParameterReviewRecord.idempotency_key == payload.idempotency_key,
+        ))
+        if existing is not None:
+            if (
+                existing.evidence_sha256 != evidence_sha256
+                or existing.decision != payload.decision
+                or existing.note != payload.note
+                or existing.reviewer_user_id != owner_id
+            ):
+                raise HTTPException(status_code=409, detail="Idempotency key was already used for a different review")
+            return {
+                "review_id": existing.review_id,
+                "evidence_sha256": existing.evidence_sha256,
+                "decision": existing.decision,
+                "review_scope": existing.review_scope,
+                "idempotent_replay": True,
+                "calibration_status": profile.calibration_status,
+                "real_world_clearance": False,
+            }
+        record = MuscleParameterReviewRecord(
+            review_id=str(uuid4()),
+            muscle_id=muscle_id,
+            entity_id=entity_id,
+            reviewer_user_id=owner_id,
+            idempotency_key=payload.idempotency_key,
+            evidence_sha256=evidence_sha256,
+            parameter_snapshot=snapshot,
+            decision=payload.decision,
+            review_scope="owner_screening_only",
+            note=payload.note,
+        )
+        db.add(record)
+        db.commit()
+        return {
+            "review_id": record.review_id,
+            "evidence_sha256": evidence_sha256,
+            "decision": record.decision,
+            "review_scope": record.review_scope,
+            "idempotent_replay": False,
+            "calibration_status": profile.calibration_status,
+            "real_world_clearance": False,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/review")

@@ -619,6 +619,29 @@ class MuscleProfileRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class MuscleParameterReviewRecord(Base):
+    """追加式审核事件；所有者初审不能授予独立校准或真实动作许可。"""
+    __tablename__ = "muscle_parameter_review_events"
+    __table_args__ = (
+        CheckConstraint("decision IN ('accept_for_external_validation', 'reject')", name="ck_muscle_review_decision"),
+        CheckConstraint("review_scope = 'owner_screening_only'", name="ck_muscle_review_scope"),
+        UniqueConstraint("muscle_id", "idempotency_key", name="uq_muscle_review_idempotency"),
+        Index("ix_muscle_reviews_entity_created", "entity_id", "created_at"),
+    )
+
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    muscle_id: Mapped[str] = mapped_column(ForeignKey("muscle_profiles.muscle_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    evidence_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    parameter_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    decision: Mapped[str] = mapped_column(String(40), nullable=False)
+    review_scope: Mapped[str] = mapped_column(String(32), nullable=False, default="owner_screening_only")
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class MuscleActivationFrameRecord(Base):
     __tablename__ = "muscle_activation_frames"
     __table_args__ = (
