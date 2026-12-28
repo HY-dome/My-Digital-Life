@@ -66,6 +66,25 @@ def test_all_migrations_create_independent_body_action_experience_candidates(tmp
             "external_observation_id", "request_sha256", "world_update_result",
         }.issubset(observation_columns)
         assert "world_object_tracks" in inspector.get_table_names()
+        assert "camera_calibrations" in inspector.get_table_names()
+        camera_columns={column["name"] for column in inspector.get_columns("camera_calibrations")}
+        assert {"camera_id","simulation_id","entity_id","source_id","revision","image_width","image_height","intrinsics","camera_to_world","distortion_model","distortion_coefficients","calibration_status","created_at","updated_at"}.issubset(camera_columns)
+        camera_uniques=inspector.get_unique_constraints("camera_calibrations")
+        assert any(item["name"]=="uq_camera_calibration_source" and item["column_names"]==["simulation_id","source_id"] for item in camera_uniques)
+        assert "camera_calibrations" in inspector.get_table_names()
+        camera_columns = {column["name"] for column in inspector.get_columns("camera_calibrations")}
+        assert {
+            "camera_id", "simulation_id", "entity_id", "source_id", "revision",
+            "image_width", "image_height", "intrinsics", "camera_to_world",
+            "distortion_model", "distortion_coefficients", "calibration_status",
+            "created_at", "updated_at",
+        }.issubset(camera_columns)
+        camera_uniques = inspector.get_unique_constraints("camera_calibrations")
+        assert any(
+            item["name"] == "uq_camera_calibration_source"
+            and item["column_names"] == ["simulation_id", "source_id"]
+            for item in camera_uniques
+        )
         track_columns = {
             column["name"] for column in inspector.get_columns("world_object_tracks")
         }

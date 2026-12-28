@@ -23,6 +23,7 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
+from .ai.camera_geometry import CameraGeometryError, validate_camera_calibration
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -39,7 +40,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -450,6 +451,32 @@ class WorldTrackUpdateRequest(BaseModel):
     def require_timezone_aware_track_time(cls, value):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Track timestamps must include a timezone")
+        return value
+
+
+class CameraCalibrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=0, strict=True)
+    image_width: int = Field(ge=1, le=16384, strict=True)
+    image_height: int = Field(ge=1, le=16384, strict=True)
+    intrinsics: dict
+    camera_to_world: list
+    distortion_model: Literal["none", "brown_conrady"] = "none"
+    distortion_coefficients: list[float] = Field(default_factory=list)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_camera_source_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("distortion_coefficients", mode="before")
+    @classmethod
+    def reject_boolean_distortion_coefficients(cls, value):
+        if not isinstance(value, list) or any(isinstance(item, bool) for item in value):
+            raise ValueError("Distortion coefficients must be a numeric list")
         return value
 
 
@@ -1481,6 +1508,11 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             .order_by(WorldObjectTrackRecord.updated_at.desc())
             .limit(200)
         ).all()
+        cameras = db.scalars(
+            select(CameraCalibrationRecord)
+            .where(CameraCalibrationRecord.simulation_id == simulation_id, CameraCalibrationRecord.entity_id == entity_id)
+            .order_by(CameraCalibrationRecord.source_id)
+        ).all()
         ticks = db.scalars(
             select(SimulationTickRecord)
             .where(SimulationTickRecord.simulation_id == simulation_id, SimulationTickRecord.entity_id == entity_id)
@@ -1506,6 +1538,17 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
                 "subject_object_id": item.subject_object_id, "payload": item.payload,
                 "observed_at": item.observed_at,
             } for item in observations],
+            "cameras": [{
+                "camera_id": item.camera_id, "source_id": item.source_id,
+                "revision": item.revision, "image_width": item.image_width,
+                "image_height": item.image_height, "intrinsics": item.intrinsics,
+                "camera_to_world": item.camera_to_world,
+                "distortion_model": item.distortion_model,
+                "distortion_coefficients": item.distortion_coefficients,
+                "calibration_status": item.calibration_status,
+                "physical_calibration_verified": False,
+                "updated_at": item.updated_at,
+            } for item in cameras],
             "tracks": [{
                 "track_record_id": item.track_record_id,
                 "object_id": item.object_id,
@@ -1636,6 +1679,68 @@ def update_simulation_world_track(
                 "Out-of-order", "first be established",
             )) else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration")
+def save_simulation_camera_calibration(entity_id: str, simulation_id: str, payload: CameraCalibrationRequest):
+    """保存显式相机标定；几何格式通过校验不代表物理标定真实准确。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        try:
+            normalized = validate_camera_calibration(
+                image_width=payload.image_width, image_height=payload.image_height,
+                intrinsics=payload.intrinsics, camera_to_world=payload.camera_to_world,
+                distortion_model=payload.distortion_model,
+                distortion_coefficients=payload.distortion_coefficients,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        record = db.scalar(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+            CameraCalibrationRecord.source_id == payload.source_id,
+        ))
+        revision = record.revision if record is not None else 0
+        if payload.expected_revision != revision:
+            raise HTTPException(status_code=409, detail="Camera calibration revision conflict")
+        if record is None:
+            record = CameraCalibrationRecord(
+                camera_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+                source_id=payload.source_id, revision=1,
+                image_width=payload.image_width, image_height=payload.image_height,
+                intrinsics=normalized["intrinsics"], camera_to_world=normalized["camera_to_world"],
+                distortion_model=normalized["distortion_model"],
+                distortion_coefficients=normalized["distortion_coefficients"],
+                calibration_status="geometry_validated_unverified",
+            )
+            db.add(record)
+        else:
+            record.revision += 1
+            record.image_width, record.image_height = payload.image_width, payload.image_height
+            record.intrinsics, record.camera_to_world = normalized["intrinsics"], normalized["camera_to_world"]
+            record.distortion_model = normalized["distortion_model"]
+            record.distortion_coefficients = normalized["distortion_coefficients"]
+            record.calibration_status = "geometry_validated_unverified"
+            record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return {
+            "camera_id": record.camera_id, "source_id": record.source_id,
+            "revision": record.revision, "image_width": record.image_width,
+            "image_height": record.image_height, "intrinsics": record.intrinsics,
+            "camera_to_world": record.camera_to_world,
+            "distortion_model": record.distortion_model,
+            "distortion_coefficients": record.distortion_coefficients,
+            "calibration_status": record.calibration_status,
+            "physical_calibration_verified": False,
+        }
+
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/events")
 def create_simulation_event(

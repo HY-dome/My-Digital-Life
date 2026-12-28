@@ -393,6 +393,32 @@ class WorldObjectTrackRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
+class CameraCalibrationRecord(Base):
+    __tablename__ = "camera_calibrations"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "source_id", name="uq_camera_calibration_source"),
+        CheckConstraint("revision >= 1", name="ck_camera_calibration_revision_positive"),
+        CheckConstraint("image_width >= 1 AND image_height >= 1", name="ck_camera_calibration_image_size_positive"),
+        CheckConstraint("distortion_model IN ('none', 'brown_conrady')", name="ck_camera_calibration_distortion_model"),
+        CheckConstraint("calibration_status = 'geometry_validated_unverified'", name="ck_camera_calibration_status"),
+        Index("ix_camera_calibrations_entity_simulation", "entity_id", "simulation_id"),
+    )
+    camera_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_width: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_height: Mapped[int] = mapped_column(Integer, nullable=False)
+    intrinsics: Mapped[dict] = mapped_column(JSON, nullable=False)
+    camera_to_world: Mapped[list] = mapped_column(JSON, nullable=False)
+    distortion_model: Mapped[str] = mapped_column(String(24), nullable=False, default="none")
+    distortion_coefficients: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    calibration_status: Mapped[str] = mapped_column(String(40), nullable=False, default="geometry_validated_unverified")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
 class SimulationTickRecord(Base):
     __tablename__ = "simulation_ticks"
     __table_args__ = (

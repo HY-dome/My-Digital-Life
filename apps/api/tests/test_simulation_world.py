@@ -1240,3 +1240,30 @@ def test_world_track_requires_valid_confidence_and_timezone_aware_time():
     assert boolean.status_code == 422
     naive = client.post(endpoint, json={**base, "confidence": 0.95, "observed_at": "2026-12-29T12:00:00"})
     assert naive.status_code == 422
+
+
+def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():
+    entity_id=create_life()
+    simulation=make_simulation(entity_id)
+    sid=simulation["simulation_id"]
+    endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
+    payload={"source_id":"camera-front","expected_revision":0,"image_width":1280,"image_height":720,"intrinsics":{"fx":800,"fy":800,"cx":640,"cy":360},"camera_to_world":I}
+    created=client.post(endpoint,json=payload)
+    assert created.status_code==200,created.text
+    assert created.json()["revision"]==1 and created.json()["physical_calibration_verified"] is False
+    assert client.post(endpoint,json=payload).status_code==409
+    updated=client.post(endpoint,json={**payload,"expected_revision":1,"camera_to_world":[[1,0,0,1],[0,1,0,0],[0,0,1,0],[0,0,0,1]]})
+    assert updated.status_code==200 and updated.json()["revision"]==2
+    world=client.get(f"/api/v1/life/{entity_id}/simulations/{sid}/world").json()
+    camera=next(item for item in world["cameras"] if item["source_id"]=="camera-front")
+    assert camera["revision"]==2 and camera["physical_calibration_verified"] is False
+
+
+def test_camera_calibration_rejects_reflection_bad_distortion_and_unknown_fields():
+    entity_id=create_life()
+    sid=make_simulation(entity_id)["simulation_id"]
+    endpoint=f"/api/v1/life/{entity_id}/simulations/{sid}/cameras/calibration"
+    base={"source_id":"camera-invalid","expected_revision":0,"image_width":640,"image_height":480,"intrinsics":{"fx":500,"fy":500,"cx":320,"cy":240},"camera_to_world":I}
+    assert client.post(endpoint,json={**base,"camera_to_world":[[-1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]}).status_code==422
+    assert client.post(endpoint,json={**base,"distortion_model":"brown_conrady","distortion_coefficients":[0.1]}).status_code==422
+    assert client.post(endpoint,json={**base,"execute_command":"walk"}).status_code==422
