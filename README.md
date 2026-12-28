@@ -54,6 +54,8 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+将生成值填入私有 `.env` 的 `API_AUTH_TOKEN`。数据库密码与 API 管理密钥必须不同。
+
 4. 在仓库根目录运行：
 
 ```bash
