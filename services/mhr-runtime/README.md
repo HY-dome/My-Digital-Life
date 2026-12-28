@@ -8,7 +8,7 @@
 
 ## 准备模型资产
 
-固定的 MHR 版本支持转换后的纯 PyTorch 资产，不需要 PyMomentum。使用 Python 3.12 环境，将 LOD 1 下载到主机挂载目录：
+LOD 1 资产采用转换后的 PyTorch 格式，但不能据此推断本项目运行适配器无需 PyMomentum：2026-12-27 的 Windows 11 实测中，当前固定版本的导入/推理路径需要 `pymomentum-core==0.1.117.post0` 原生组件。因此本项目的本地安装与容器依赖均固定安装 `mhr==1.2.2` 和 `pymomentum-core==0.1.117.post0`，并在启动前验证两者可导入。使用 Python 3.12 环境，将 LOD 1 下载到主机挂载目录：
 
 ```bash
 python -m venv .venv-mhr
