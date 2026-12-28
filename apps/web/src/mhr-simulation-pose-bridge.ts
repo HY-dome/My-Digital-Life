@@ -433,20 +433,6 @@ export async function applyMhrSimulationPoseToSurface(input: {
       );
     }
 
-    if (transaction?.applyCandidate) {
-      candidateApplyAttempted = true;
-      try {
-        await transaction.applyCandidate(response, snapshot);
-        transactionStatus = "candidate_applied";
-      } catch (error) {
-        throw new MhrPoseFitRejectedError(
-          "mesh_apply_failed",
-          `MHR 候选网格应用失败：${error instanceof Error ? error.message : String(error)}`,
-          solve, null, ["mesh_apply_failed"]
-        );
-      }
-    }
-
     if (input.signal?.aborted) throw abortError();
     if (input.isStale?.()) {
       throw new MhrPoseFitRejectedError("stale_response_after_stop",
@@ -471,6 +457,28 @@ export async function applyMhrSimulationPoseToSurface(input: {
         `MHR pose readback rejected: ${readbackFit.reasons.join(", ")}`,
         solve, roundTrip, readbackFit.reasons
       );
+    }
+
+    if (input.signal?.aborted) throw abortError();
+    if (input.isStale?.()) {
+      throw new MhrPoseFitRejectedError("stale_response_after_stop",
+        "MHR candidate became stale before commit and was discarded",
+        solve, roundTrip, ["stale_response_after_stop"]);
+    }
+
+    // Do not touch the visible surface until the independent skeleton readback gate passes.
+    if (transaction?.applyCandidate) {
+      candidateApplyAttempted = true;
+      try {
+        await transaction.applyCandidate(response, snapshot);
+        transactionStatus = "candidate_applied";
+      } catch (error) {
+        throw new MhrPoseFitRejectedError(
+          "mesh_apply_failed",
+          `MHR 候选网格应用失败：${error instanceof Error ? error.message : String(error)}`,
+          solve, roundTrip, ["mesh_apply_failed"]
+        );
+      }
     }
 
     if (input.signal?.aborted) throw abortError();
