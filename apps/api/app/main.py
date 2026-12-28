@@ -23,7 +23,7 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
-from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality)
+from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations)
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -538,6 +538,70 @@ class CameraCalibrationQualityRequest(BaseModel):
 class WorldPointProjectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     world_point: dict
+
+
+class CameraTriangulationObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    calibration_revision: int = Field(ge=1, strict=True)
+    clock_sync_id: str = Field(min_length=1, max_length=36)
+    observed_at: datetime
+    observed_pixel: dict
+
+    @field_validator("source_id", "clock_sync_id")
+    @classmethod
+    def validate_triangulation_identifiers(cls, value):
+        if not value.strip():
+            raise ValueError("Triangulation identifiers cannot be blank")
+        return value
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_triangulation_time(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Triangulation timestamps must include a timezone")
+        return value
+
+    @field_validator("observed_pixel")
+    @classmethod
+    def validate_triangulation_pixel(cls, value):
+        if not isinstance(value, dict) or set(value) != {"u", "v"}:
+            raise ValueError("observed_pixel must contain exactly u and v")
+        for key, number in value.items():
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
+                raise ValueError(f"observed_pixel.{key} must be finite numeric data")
+        return value
+
+
+class CameraTriangulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    landmark_id: str = Field(min_length=1, max_length=128)
+    observations: list[CameraTriangulationObservation] = Field(min_length=2, max_length=8)
+    max_time_skew_ms: float = Field(default=20.0, gt=0, le=100)
+    max_reprojection_error_px: float = Field(default=3.0, gt=0, le=20)
+    min_parallax_angle_deg: float = Field(default=1.0, ge=0.1, le=30)
+
+    @field_validator("landmark_id")
+    @classmethod
+    def validate_landmark_id(cls, value):
+        if not value.strip():
+            raise ValueError("landmark_id cannot be blank")
+        return value
+
+    @field_validator("observations")
+    @classmethod
+    def validate_unique_triangulation_sources(cls, value):
+        source_ids = [item.source_id.strip() for item in value]
+        if len(source_ids) != len(set(source_ids)):
+            raise ValueError("Triangulation observations must use distinct camera sources")
+        return value
+
+    @field_validator("max_time_skew_ms", "max_reprojection_error_px", "min_parallax_angle_deg", mode="before")
+    @classmethod
+    def reject_boolean_triangulation_thresholds(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Triangulation thresholds must be numeric, not boolean")
+        return value
 
 
 class CameraCalibrationRequest(BaseModel):
@@ -2152,6 +2216,131 @@ def project_world_point_across_cameras(entity_id: str, simulation_id: str, paylo
             "projections": projections,
             "triangulation_performed": False,
             "physical_calibration_verified": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate")
+def triangulate_simulation_camera_landmark(
+    entity_id: str, simulation_id: str, payload: CameraTriangulationRequest,
+):
+    """以同步后的多相机同名关键点估计三维位置；结果不直接写入世界状态。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation is required for camera triangulation")
+        now = utc_now()
+        prepared = []
+        aligned_times = []
+        synchronization = []
+        for observation in payload.observations:
+            source_id = observation.source_id.strip()
+            heartbeat = db.scalar(select(CameraSourceHeartbeatRecord).where(
+                CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                CameraSourceHeartbeatRecord.entity_id == entity_id,
+                CameraSourceHeartbeatRecord.source_id == source_id,
+            ).with_for_update())
+            if heartbeat is None:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} has no heartbeat or clock synchronization")
+            heartbeat_status = _camera_heartbeat_snapshot(heartbeat, now=now)
+            if not heartbeat_status["is_online"]:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} is offline")
+            measured_at = heartbeat.clock_synced_at
+            if measured_at is not None and (measured_at.tzinfo is None or measured_at.utcoffset() is None):
+                measured_at = measured_at.replace(tzinfo=timezone.utc)
+            sync_age = (now - measured_at.astimezone(timezone.utc)).total_seconds() if measured_at is not None else None
+            if (
+                heartbeat.last_sync_id != observation.clock_sync_id
+                or heartbeat.clock_offset_ms is None
+                or heartbeat.clock_round_trip_ms is None
+                or sync_age is None
+                or sync_age < -5
+                or sync_age > 60
+                or not math.isfinite(heartbeat.clock_round_trip_ms)
+                or heartbeat.clock_round_trip_ms < 0
+                or heartbeat.clock_round_trip_ms > 2000
+            ):
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} clock synchronization is missing, stale, or invalid")
+            calibration = db.scalar(select(CameraCalibrationRecord).where(
+                CameraCalibrationRecord.simulation_id == simulation_id,
+                CameraCalibrationRecord.entity_id == entity_id,
+                CameraCalibrationRecord.source_id == source_id,
+            ))
+            if calibration is None:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} has no calibration")
+            if calibration.revision != observation.calibration_revision:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} calibration revision is stale")
+            if calibration.calibration_status != "geometry_validated_unverified":
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} calibration status is not eligible")
+            aligned_at = observation.observed_at.astimezone(timezone.utc) + timedelta(
+                milliseconds=heartbeat.clock_offset_ms,
+            )
+            age_seconds = (now - aligned_at).total_seconds()
+            if age_seconds < -60 or age_seconds > 300:
+                raise HTTPException(status_code=422, detail=f"Camera source {source_id} frame timestamp is outside the accepted window")
+            aligned_times.append(aligned_at)
+            prepared.append({
+                "source_id": source_id,
+                "observed_pixel": observation.observed_pixel,
+                "calibration": {
+                    "image_width": calibration.image_width,
+                    "image_height": calibration.image_height,
+                    "intrinsics": calibration.intrinsics,
+                    "camera_to_world": calibration.camera_to_world,
+                    "distortion_model": calibration.distortion_model,
+                    "distortion_coefficients": calibration.distortion_coefficients,
+                },
+            })
+            synchronization.append({
+                "source_id": source_id,
+                "clock_sync_id": heartbeat.last_sync_id,
+                "clock_offset_ms": heartbeat.clock_offset_ms,
+                "round_trip_ms": heartbeat.clock_round_trip_ms,
+                "clock_sync_age_seconds": round(sync_age, 6),
+                "calibration_revision": calibration.revision,
+                "aligned_observed_at": aligned_at,
+            })
+        skew_ms = (max(aligned_times) - min(aligned_times)).total_seconds() * 1000.0
+        if skew_ms > payload.max_time_skew_ms:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Aligned camera frame time skew {skew_ms:.3f} ms exceeds {payload.max_time_skew_ms:.3f} ms",
+            )
+        try:
+            estimate = triangulate_camera_observations(
+                prepared,
+                max_reprojection_error_px=payload.max_reprojection_error_px,
+                min_parallax_angle_deg=payload.min_parallax_angle_deg,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "schema": "digital-life.camera-triangulation.v1",
+            "landmark_id": payload.landmark_id,
+            "status": "estimated_unverified",
+            "triangulated_point": estimate["position_m"],
+            "camera_count": estimate["camera_count"],
+            "max_parallax_angle_deg": estimate["max_parallax_angle_deg"],
+            "mean_reprojection_error_px": estimate["mean_reprojection_error_px"],
+            "max_reprojection_error_px": estimate["max_reprojection_error_px"],
+            "per_camera": estimate["per_camera"],
+            "aligned_frame_time_skew_ms": skew_ms,
+            "max_allowed_time_skew_ms": payload.max_time_skew_ms,
+            "synchronization": synchronization,
+            "triangulation_method": estimate["triangulation_method"],
+            "triangulation_performed": True,
+            "physical_calibration_verified": False,
+            "world_state_updated": False,
+            "limitations": [
+                "同名关键点跨相机的语义对应关系由外部检测/匹配器提供，服务端不会自行识别。",
+                "相机标定仅通过几何格式校验，尚未通过真实标定板和独立物理验证。",
+                "结果是未认证的几何估计，不会自动更新世界对象或人体骨架。",
+            ],
         }
 
 

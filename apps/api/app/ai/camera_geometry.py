@@ -168,3 +168,182 @@ def evaluate_reprojection_quality(
         "quality_scope": "external_reference_reprojection_check",
         "physical_calibration_verified": False,
     }
+
+
+def _undistort_normalized_pixel(x_distorted, y_distorted, *, distortion_model, distortion_coefficients):
+    """Invert Brown–Conrady distortion with bounded fixed-point iterations."""
+    if distortion_model == "none":
+        return x_distorted, y_distorted
+    coefficients = distortion_coefficients or []
+    k1, k2, p1, p2 = coefficients[:4]
+    k3 = coefficients[4] if len(coefficients) == 5 else 0.0
+    x, y = x_distorted, y_distorted
+    for _ in range(30):
+        r2 = x * x + y * y
+        radial = 1.0 + k1 * r2 + k2 * r2 * r2 + k3 * r2 * r2 * r2
+        if not math.isfinite(radial) or abs(radial) < 1e-9:
+            raise CameraGeometryError("Camera distortion inversion is numerically unstable")
+        tangential_x = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
+        tangential_y = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
+        next_x = (x_distorted - tangential_x) / radial
+        next_y = (y_distorted - tangential_y) / radial
+        if not math.isfinite(next_x) or not math.isfinite(next_y) or abs(next_x) > 1e4 or abs(next_y) > 1e4:
+            raise CameraGeometryError("Camera distortion inversion diverged")
+        delta = max(abs(next_x - x), abs(next_y - y))
+        x, y = next_x, next_y
+        if delta < 1e-12:
+            break
+    return x, y
+
+
+def _solve_three_by_three(matrix, vector):
+    """Solve a bounded 3x3 linear system using pivoted Gaussian elimination."""
+    augmented = [list(matrix[row]) + [vector[row]] for row in range(3)]
+    for column in range(3):
+        pivot = max(range(column, 3), key=lambda row: abs(augmented[row][column]))
+        if abs(augmented[pivot][column]) < 1e-12:
+            raise CameraGeometryError("Camera rays do not provide a stable 3D intersection")
+        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
+        scale = augmented[column][column]
+        augmented[column] = [value / scale for value in augmented[column]]
+        for row in range(3):
+            if row == column:
+                continue
+            factor = augmented[row][column]
+            augmented[row] = [
+                augmented[row][index] - factor * augmented[column][index]
+                for index in range(4)
+            ]
+    result = [augmented[index][3] for index in range(3)]
+    if any(not math.isfinite(value) or abs(value) > 1e6 for value in result):
+        raise CameraGeometryError("Triangulated world position is outside permitted bounds")
+    return result
+
+
+def triangulate_camera_observations(
+    observations, *, max_reprojection_error_px=3.0, min_parallax_angle_deg=1.0,
+):
+    """Estimate one 3D point from matched calibrated camera pixels.
+
+    Calibration is only geometry-validated, not physically certified. This
+    function returns an unverified estimate and never mutates world state.
+    """
+    if not isinstance(observations, list) or not 2 <= len(observations) <= 8:
+        raise CameraGeometryError("Triangulation requires observations from 2 to 8 cameras")
+    max_error = _number(max_reprojection_error_px, "max_reprojection_error_px")
+    min_parallax = _number(min_parallax_angle_deg, "min_parallax_angle_deg")
+    if not 0 < max_error <= 20 or not 0.1 <= min_parallax <= 30:
+        raise CameraGeometryError("Triangulation quality thresholds are outside permitted bounds")
+
+    rays = []
+    normalized_observations = []
+    source_ids = set()
+    for index, item in enumerate(observations):
+        if not isinstance(item, dict):
+            raise CameraGeometryError(f"Observation {index} must be an object")
+        source_id = item.get("source_id")
+        if not isinstance(source_id, str) or not source_id.strip() or source_id.strip() in source_ids:
+            raise CameraGeometryError("Triangulation source IDs must be unique non-empty strings")
+        source_ids.add(source_id.strip())
+        calibration = item.get("calibration")
+        pixel = item.get("observed_pixel")
+        if not isinstance(calibration, dict) or not isinstance(pixel, dict) or set(pixel) != {"u", "v"}:
+            raise CameraGeometryError(f"Observation {index} requires calibration and a u/v pixel")
+        validated = validate_camera_calibration(
+            image_width=calibration.get("image_width"),
+            image_height=calibration.get("image_height"),
+            intrinsics=calibration.get("intrinsics"),
+            camera_to_world=calibration.get("camera_to_world"),
+            distortion_model=calibration.get("distortion_model", "none"),
+            distortion_coefficients=calibration.get("distortion_coefficients"),
+        )
+        u = _number(pixel["u"], f"observations[{index}].observed_pixel.u")
+        v = _number(pixel["v"], f"observations[{index}].observed_pixel.v")
+        if not 0 <= u < calibration["image_width"] or not 0 <= v < calibration["image_height"]:
+            raise CameraGeometryError(f"Observation {index} pixel is outside the calibrated image")
+        intrinsics = validated["intrinsics"]
+        xd = (u - intrinsics["cx"]) / intrinsics["fx"]
+        yd = (v - intrinsics["cy"]) / intrinsics["fy"]
+        x, y = _undistort_normalized_pixel(
+            xd, yd, distortion_model=validated["distortion_model"],
+            distortion_coefficients=validated["distortion_coefficients"],
+        )
+        direction_camera = [x, y, 1.0]
+        norm = math.sqrt(sum(value * value for value in direction_camera))
+        direction_camera = [value / norm for value in direction_camera]
+        transform = validated["camera_to_world"]
+        direction_world = [
+            sum(transform[row][column] * direction_camera[column] for column in range(3))
+            for row in range(3)
+        ]
+        direction_norm = math.sqrt(sum(value * value for value in direction_world))
+        direction_world = [value / direction_norm for value in direction_world]
+        origin = [transform[row][3] for row in range(3)]
+        rays.append((origin, direction_world))
+        normalized_observations.append({
+            "source_id": source_id.strip(),
+            "observed_pixel": {"u": u, "v": v},
+            "calibration": validated,
+        })
+
+    max_parallax = 0.0
+    for left in range(len(rays)):
+        for right in range(left + 1, len(rays)):
+            dot = abs(sum(rays[left][1][axis] * rays[right][1][axis] for axis in range(3)))
+            angle = math.degrees(math.acos(max(-1.0, min(1.0, dot))))
+            max_parallax = max(max_parallax, angle)
+    if max_parallax < min_parallax:
+        raise CameraGeometryError(
+            f"Camera ray parallax {max_parallax:.6f} degrees is below the {min_parallax:.6f} degree minimum"
+        )
+
+    normal = [[0.0] * 3 for _ in range(3)]
+    rhs = [0.0] * 3
+    for origin, direction in rays:
+        projector = [
+            [(1.0 if row == column else 0.0) - direction[row] * direction[column] for column in range(3)]
+            for row in range(3)
+        ]
+        for row in range(3):
+            rhs[row] += sum(projector[row][column] * origin[column] for column in range(3))
+            for column in range(3):
+                normal[row][column] += projector[row][column]
+    point = _solve_three_by_three(normal, rhs)
+    world_point = {"x": point[0], "y": point[1], "z": point[2]}
+
+    per_camera = []
+    errors = []
+    for item in normalized_observations:
+        calibration = item["calibration"]
+        camera_point = transform_world_point_to_camera(world_point, calibration["camera_to_world"])
+        projected = project_camera_point_to_pixel(
+            camera_point, intrinsics=calibration["intrinsics"],
+            distortion_model=calibration["distortion_model"],
+            distortion_coefficients=calibration["distortion_coefficients"],
+        )
+        observed = item["observed_pixel"]
+        error = math.hypot(projected["u"] - observed["u"], projected["v"] - observed["v"])
+        errors.append(error)
+        per_camera.append({
+            "source_id": item["source_id"],
+            "observed_pixel": observed,
+            "reprojected_pixel": {"u": projected["u"], "v": projected["v"]},
+            "depth_m": projected["depth"],
+            "reprojection_error_px": error,
+        })
+    maximum_error = max(errors)
+    if not math.isfinite(maximum_error) or maximum_error > max_error:
+        raise CameraGeometryError(
+            f"Triangulation reprojection error {maximum_error:.6f} px exceeds {max_error:.6f} px"
+        )
+    return {
+        "position_m": world_point,
+        "camera_count": len(rays),
+        "max_parallax_angle_deg": max_parallax,
+        "mean_reprojection_error_px": sum(errors) / len(errors),
+        "max_reprojection_error_px": maximum_error,
+        "per_camera": per_camera,
+        "triangulation_method": "closest_point_between_calibrated_camera_rays",
+        "physical_calibration_verified": False,
+        "world_state_updated": False,
+    }

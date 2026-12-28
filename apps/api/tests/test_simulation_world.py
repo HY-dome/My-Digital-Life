@@ -1604,6 +1604,133 @@ def test_camera_clock_sync_rejects_excessive_network_delay():
     assert "network delay" in response.json()["detail"]
 
 
+def test_multi_camera_triangulation_estimates_synthetic_landmark_without_mutating_world():
+    entity_id = create_life()
+    simulation = make_simulation(entity_id)
+    simulation_id = simulation["simulation_id"]
+    calibration_endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration"
+    sources = [
+        ("tri-front", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 50.0, "v": 50.0}),
+        ("tri-side", [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 30.0, "v": 50.0}),
+    ]
+    syncs = {}
+    for source_id, camera_to_world, _pixel in sources:
+        calibration = client.post(calibration_endpoint, json={
+            "source_id": source_id, "expected_revision": 0,
+            "image_width": 100, "image_height": 100,
+            "intrinsics": {"fx": 100, "fy": 100, "cx": 50, "cy": 50},
+            "camera_to_world": camera_to_world,
+        })
+        assert calibration.status_code == 200, calibration.text
+        _begin, complete = _complete_camera_clock_sync(
+            entity_id, simulation_id, source_id, client_offset_ms=250, network_delay_ms=20,
+        )
+        assert complete.status_code == 200, complete.text
+        syncs[source_id] = complete.json()["sync_id"]
+    observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate",
+        json={
+            "landmark_id": "left_shoulder",
+            "observations": [
+                {
+                    "source_id": source_id, "calibration_revision": 1,
+                    "clock_sync_id": syncs[source_id], "observed_at": observed_at.isoformat(),
+                    "observed_pixel": pixel,
+                }
+                for source_id, _matrix, pixel in sources
+            ],
+        },
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "estimated_unverified"
+    assert result["triangulated_point"]["x"] == pytest.approx(0.0, abs=1e-5)
+    assert result["triangulated_point"]["y"] == pytest.approx(0.0, abs=1e-5)
+    assert result["triangulated_point"]["z"] == pytest.approx(5.0, abs=1e-4)
+    assert result["triangulation_performed"] is True
+    assert result["physical_calibration_verified"] is False
+    assert result["world_state_updated"] is False
+
+
+def test_multi_camera_triangulation_rejects_insufficient_parallax():
+    entity_id = create_life()
+    simulation_id = make_simulation(entity_id)["simulation_id"]
+    calibration_endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration"
+    sources = [
+        ("parallel-a", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 50.0, "v": 50.0}),
+        ("parallel-b", [[1, 0, 0, 0.001], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], {"u": 49.98, "v": 50.0}),
+    ]
+    syncs = {}
+    for source_id, matrix, _pixel in sources:
+        response = client.post(calibration_endpoint, json={
+            "source_id": source_id, "expected_revision": 0,
+            "image_width": 100, "image_height": 100,
+            "intrinsics": {"fx": 100, "fy": 100, "cx": 50, "cy": 50},
+            "camera_to_world": matrix,
+        })
+        assert response.status_code == 200, response.text
+        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id)
+        assert complete.status_code == 200, complete.text
+        syncs[source_id] = complete.json()["sync_id"]
+    observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate",
+        json={
+            "landmark_id": "nose",
+            "observations": [
+                {
+                    "source_id": source_id, "calibration_revision": 1,
+                    "clock_sync_id": syncs[source_id], "observed_at": observed_at.isoformat(),
+                    "observed_pixel": pixel,
+                }
+                for source_id, _matrix, pixel in sources
+            ],
+        },
+    )
+    assert response.status_code == 422
+    assert "parallax" in response.json()["detail"].lower()
+
+
+def test_multi_camera_triangulation_rejects_stale_calibration_revision():
+    entity_id = create_life()
+    simulation_id = make_simulation(entity_id)["simulation_id"]
+    calibration_endpoint = f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration"
+    sources = [
+        ("revision-a", [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+        ("revision-b", [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+    ]
+    syncs = {}
+    for source_id, matrix in sources:
+        response = client.post(calibration_endpoint, json={
+            "source_id": source_id, "expected_revision": 0,
+            "image_width": 100, "image_height": 100,
+            "intrinsics": {"fx": 100, "fy": 100, "cx": 50, "cy": 50},
+            "camera_to_world": matrix,
+        })
+        assert response.status_code == 200, response.text
+        _begin, complete = _complete_camera_clock_sync(entity_id, simulation_id, source_id)
+        assert complete.status_code == 200, complete.text
+        syncs[source_id] = complete.json()["sync_id"]
+    observed_at = datetime.now(timezone.utc) + timedelta(milliseconds=250)
+    response = client.post(
+        f"/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate",
+        json={
+            "landmark_id": "right_hip",
+            "observations": [
+                {
+                    "source_id": source_id, "calibration_revision": 99 if index == 0 else 1,
+                    "clock_sync_id": syncs[source_id], "observed_at": observed_at.isoformat(),
+                    "observed_pixel": {"u": 50 if index == 0 else 30, "v": 50},
+                }
+                for index, (source_id, _matrix) in enumerate(sources)
+            ],
+        },
+    )
+    assert response.status_code == 409
+    assert "calibration revision" in response.json()["detail"]
+
+
 def test_camera_calibration_is_versioned_and_exposed_in_world_snapshot():
     identity=[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     entity_id=create_life()
