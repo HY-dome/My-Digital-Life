@@ -148,12 +148,18 @@ describe("applyMhrSimulationPoseToSurface", () => {
     expect(Array.from(current)).toEqual(Array.from(original));
   });
 
-  it("does not apply an unchanged mesh when mesh evidence is required", async () => {
+  it("does not apply an unchanged mesh when a non-neutral pose requires mesh evidence", async () => {
     const target = rig();
+    const targetCurrent: RigSkeleton = {
+      joints: target.joints.map((joint, index) => index === 1
+        ? { ...joint, position: [joint.position[0] + 0.02, joint.position[1], joint.position[2]] }
+        : joint)
+    };
     const applyCandidate = vi.fn();
     const rollbackCandidate = vi.fn();
     await expect(applyMhrSimulationPoseToSurface({
       ...baseInput(target, async () => responseFor(target)),
+      targetCurrent,
       baselineVertices: new Float32Array(3),
       requireMeshDeformationEvidence: true,
       meshTransaction: {
