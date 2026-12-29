@@ -24,6 +24,7 @@ import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-p
 import { auditMhrPoseRotationCoordinates } from "./mhr-pose-rotation-coordinate-audit";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
 import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
+import { analyzeMhrMotionRigProjection } from "./mhr-motion-rig-projection";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -1258,6 +1259,19 @@ export default function MhrNativeViewport({
     }
   }, [motionFrames, motionDurationMs, identityRange.min, identityRange.max, poseLimits]);
 
+  const rigMotionProjection = useMemo(() => {
+    if (motionFrames.length < 2 || poseParameters.length !== 204 || jointInspection.length !== 127) return null;
+    try {
+      return analyzeMhrMotionRigProjection({
+        clip: { version: 1, durationMs: motionDurationMs, keyframes: motionFrames },
+        parameters: poseParameters,
+        joints: jointInspection.map((joint) => ({ index: joint.index, name: joint.name }))
+      });
+    } catch {
+      return null;
+    }
+  }, [motionFrames, motionDurationMs, poseParameters, jointInspection]);
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
   const poseCoordinateAudit = poseParameters.length === 204
     ? auditMhrPoseRotationCoordinates(poseParameters)
@@ -1437,6 +1451,13 @@ export default function MhrNativeViewport({
             <small>姿态参数：RMS 变化 {motionAnalysis.pose.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.pose.maxAbsVelocityPerSecond.toFixed(4)}/秒{motionAnalysis.pose.peakParameterIndex === null ? "" : ` · 参数 #${motionAnalysis.pose.peakParameterIndex + 1}`}</small>
             <small>面部表情：RMS 变化 {motionAnalysis.faceExpression.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.faceExpression.maxAbsVelocityPerSecond.toFixed(4)}/秒</small>
             <small>身份系数最大变化 {motionAnalysis.identity.maxAbsDelta.toFixed(4)} · 采样覆盖 {(motionAnalysis.sampledDurationMs / 1000).toFixed(2)} 秒</small>
+            {rigMotionProjection && <>
+              <small>资产线性映射到 Rig 局部通道的估计 · 影响关节 {rigMotionProjection.affectedJointCount}/127 · 变化通道 {rigMotionProjection.affectedChannelCount} · 未经真实 Deform 回读验证</small>
+              {rigMotionProjection.topChannels.slice(0, 5).map((channel) => <small key={`${channel.jointIndex}:${channel.channel}`}>
+                {channel.jointName} · {channel.channel} · 峰值变化 {channel.maxAbsDelta.toFixed(5)} · 峰值速度 {channel.maxAbsVelocityPerSecond.toFixed(5)} {channel.unit === "meters" ? "米/秒" : channel.unit === "radians" ? "弧度/秒" : "log2 比例/秒"}
+              </small>)}
+              <small>该结果由资产提供的线性参数影响矩阵投影得到，描述 Rig 局部变换通道估计，不是模型实际全局骨架轨迹、关节角度或动作质量评分。</small>
+            </>}
             <small>这些数值只描述 MHR 系数空间的变化速度；没有标定参数到关节运动的关系前，不用于判断动作自然度或生物力学安全性。</small>
           </div>}
           <small>仅播放已采集且通过元数据校验的关键帧。未定义范围的姿态参数保持为零。</small>
