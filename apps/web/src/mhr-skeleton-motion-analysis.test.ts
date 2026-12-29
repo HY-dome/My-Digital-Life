@@ -108,12 +108,13 @@ describe("MHR observed global skeleton motion analysis", () => {
     const report = analyzeMhrSkeletonMotion([
       { timeMs: 0, skeleton: skeleton(0, 0) },
       { timeMs: 500, skeleton: skeleton(0.5, 0) },
-      { timeMs: 2000, skeleton: skeleton(2, 0) },
-      { timeMs: 3000, skeleton: skeleton(3, 0) }
+      { timeMs: 2000, skeleton: skeleton(3.5, 0) },
+      { timeMs: 3000, skeleton: skeleton(4.5, 0) }
     ]);
     const peak = report.peaks.translationVelocityMPerSecond;
     expect(peak.available).toBe(true);
-    expect(peak.peakTimeMs).toBe(2500);
+    expect(peak.peakTimeMs).toBe(1250);
+    expect(peak.peakSampleIndex).toBe(1);
     expect(report.samplingQuality.maxIntervalMs).toBe(1500);
     expect(report.samplingQuality.maxGapStartMs).toBe(500);
     expect(report.samplingQuality.maxGapEndMs).toBe(2000);
