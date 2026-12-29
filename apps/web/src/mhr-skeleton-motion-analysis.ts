@@ -9,6 +9,12 @@ export type MhrSkeletonJointContinuity = {
     accelerationMPerSecond2: MhrMotionMagnitudeStats;
     jerkMPerSecond3: MhrMotionMagnitudeStats;
   };
+  rootRelativeRotation: {
+    angularVelocityRadPerSecond: MhrMotionMagnitudeStats;
+    angularAccelerationRadPerSecond2: MhrMotionMagnitudeStats;
+    angularJerkRadPerSecond3: MhrMotionMagnitudeStats;
+    quaternionSignEquivalentTransitions: number;
+  };
   translation: {
     velocityMPerSecond: MhrMotionMagnitudeStats;
     accelerationMPerSecond2: MhrMotionMagnitudeStats;
@@ -34,6 +40,9 @@ export type MhrSkeletonMotionAnalysis = {
     rootRelativeVelocityMPerSecond: MhrSkeletonMotionPeak;
     rootRelativeAccelerationMPerSecond2: MhrSkeletonMotionPeak;
     rootRelativeJerkMPerSecond3: MhrSkeletonMotionPeak;
+    rootRelativeAngularVelocityRadPerSecond: MhrSkeletonMotionPeak;
+    rootRelativeAngularAccelerationRadPerSecond2: MhrSkeletonMotionPeak;
+    rootRelativeAngularJerkRadPerSecond3: MhrSkeletonMotionPeak;
     translationVelocityMPerSecond: MhrSkeletonMotionPeak;
     translationAccelerationMPerSecond2: MhrSkeletonMotionPeak;
     translationJerkMPerSecond3: MhrSkeletonMotionPeak;
@@ -99,6 +108,24 @@ function quaternionAngularVelocityVector(a: number[], b: number[], durationSecon
   const angle = 2 * Math.atan2(vectorNorm, Math.max(-1, Math.min(1, normalized[3])));
   return normalized.slice(0, 3).map((value) => value / vectorNorm * angle / durationSeconds);
 }
+function rootRelativeQuaternion(sample: MhrGlobalSkeleton, jointIndex: number, rootIndex: number): number[] {
+  const root = sample.joints[rootIndex].global_rotation_xyzw;
+  const joint = sample.joints[jointIndex].global_rotation_xyzw;
+  const rootNorm = magnitude(root), jointNorm = magnitude(joint);
+  if (!Number.isFinite(rootNorm) || rootNorm < 1e-8 ||
+      !Number.isFinite(jointNorm) || jointNorm < 1e-8) {
+    throw new Error("MHR root-relative rotation contains a degenerate quaternion");
+  }
+  const inverseRoot = root.map((value, index) => (index === 3 ? value : -value) / rootNorm);
+  const normalizedJoint = joint.map((value) => value / jointNorm);
+  const relative = quaternionMultiply(inverseRoot, normalizedJoint);
+  const relativeNorm = magnitude(relative);
+  if (!Number.isFinite(relativeNorm) || relativeNorm < 1e-8) {
+    throw new Error("MHR root-relative quaternion is degenerate");
+  }
+  return relative.map((value) => value / relativeNorm);
+}
+
 function rotateByInverseQuaternion(vector: number[], quaternion: number[]): number[] {
   const [x, y, z, w] = quaternion;
   const [vx, vy, vz] = vector;
@@ -168,6 +195,18 @@ export function analyzeMhrSkeletonMotion(
     const velocity = differentiateVectors(positions, times);
     const acceleration = differentiateVectors(velocity.values, velocity.times);
     const jerk = differentiateVectors(acceleration.values, acceleration.times);
+    const rootRelativeRotations = samples.map((sample) => rootRelativeQuaternion(sample.skeleton, jointIndex, rootJointIndex));
+    const rootRelativeAngularVelocityVectors: number[][] = [];
+    let rootRelativeSignTransitions = 0;
+    for (let i = 0; i < rootRelativeRotations.length - 1; i += 1) {
+      const dot = rootRelativeRotations[i].reduce((sum, value, axis) => sum + value * rootRelativeRotations[i + 1][axis], 0);
+      if (dot < 0) rootRelativeSignTransitions += 1;
+      rootRelativeAngularVelocityVectors.push(quaternionAngularVelocityVector(
+        rootRelativeRotations[i], rootRelativeRotations[i + 1], times[i + 1] - times[i]
+      ));
+    }
+    const rootRelativeAngularAcceleration = differentiateVectors(rootRelativeAngularVelocityVectors, velocity.times);
+    const rootRelativeAngularJerk = differentiateVectors(rootRelativeAngularAcceleration.values, rootRelativeAngularAcceleration.times);
     const angularVelocityVectors: number[][] = [];
     let signTransitions = 0;
     for (let i = 0; i < rotations.length - 1; i += 1) {
@@ -185,6 +224,12 @@ export function analyzeMhrSkeletonMotion(
         velocityMPerSecond: summarize(rootRelativeVelocity.values.map(magnitude), rootRelativeVelocity.times),
         accelerationMPerSecond2: summarize(rootRelativeAcceleration.values.map(magnitude), rootRelativeAcceleration.times),
         jerkMPerSecond3: summarize(rootRelativeJerk.values.map(magnitude), rootRelativeJerk.times)
+      },
+      rootRelativeRotation: {
+        angularVelocityRadPerSecond: summarize(rootRelativeAngularVelocityVectors.map(magnitude), velocity.times),
+        angularAccelerationRadPerSecond2: summarize(rootRelativeAngularAcceleration.values.map(magnitude), rootRelativeAngularAcceleration.times),
+        angularJerkRadPerSecond3: summarize(rootRelativeAngularJerk.values.map(magnitude), rootRelativeAngularJerk.times),
+        quaternionSignEquivalentTransitions: rootRelativeSignTransitions
       },
       translation: {
         velocityMPerSecond: summarize(velocity.values.map(magnitude), velocity.times),
@@ -215,6 +260,9 @@ export function analyzeMhrSkeletonMotion(
       rootRelativeVelocityMPerSecond: peak(perJoint, (j) => j.rootRelativeTranslation.velocityMPerSecond),
       rootRelativeAccelerationMPerSecond2: peak(perJoint, (j) => j.rootRelativeTranslation.accelerationMPerSecond2),
       rootRelativeJerkMPerSecond3: peak(perJoint, (j) => j.rootRelativeTranslation.jerkMPerSecond3),
+      rootRelativeAngularVelocityRadPerSecond: peak(perJoint, (j) => j.rootRelativeRotation.angularVelocityRadPerSecond),
+      rootRelativeAngularAccelerationRadPerSecond2: peak(perJoint, (j) => j.rootRelativeRotation.angularAccelerationRadPerSecond2),
+      rootRelativeAngularJerkRadPerSecond3: peak(perJoint, (j) => j.rootRelativeRotation.angularJerkRadPerSecond3),
       translationVelocityMPerSecond: peak(perJoint, (j) => j.translation.velocityMPerSecond),
       translationAccelerationMPerSecond2: peak(perJoint, (j) => j.translation.accelerationMPerSecond2),
       translationJerkMPerSecond3: peak(perJoint, (j) => j.translation.jerkMPerSecond3),
@@ -228,6 +276,8 @@ export function analyzeMhrSkeletonMotion(
       ...(options.samplesDecimated ? ["Long-action memory protection decimated retained observations; short temporal details may be omitted."] : []),
       "Root-relative translation is expressed in the root joint coordinate frame after removing root translation, rotation, and uniform scale.",
       "Root-relative translation does not measure root locomotion; global translation metrics remain the separate measure of whole-body displacement.",
+      "Root-relative rotation is inverse(root global rotation) multiplied by joint global rotation, matching the project's parent-relative quaternion convention.",
+      "Root-relative rotation removes whole-body orientation changes; it does not measure world-space turning of the whole person.",
       "Derivatives are finite differences at playback sample times, not continuous-time kinematics.",
       "Angular rates use shortest quaternion geodesic distance and avoid Euler-angle decomposition.",
       "Metrics do not verify action semantics, balance, ground contact, muscle forces, safety, or naturalness."
