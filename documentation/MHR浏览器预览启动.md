@@ -179,3 +179,23 @@ python tools/verify_mhr_runtime_http.py --base-url http://127.0.0.1:8892 --json-
 - 浏览器面板同时展示根相对指标与全局指标；两者含义不同，不可互相替代。根相对指标不表示人体在场景中的行走位移，全局指标也不能单独代表肢体活动幅度。
 - 导出 JSON 诊断报告会完整包含根相对分析数据。仍然只基于真实 Runtime 成功返回的采样帧进行有限差分，长动作降采样会影响细节。
 - 根相对坐标按根关节全局坐标系归一化；该指标不直接验证关节力矩、肌肉驱动、足底接触、平衡、动作语义或自然度。
+
+
+## MHR 本机资产与中性姿态预检（独立复核）
+
+如果已经执行过《MHR 资产获取与校验记录》中的 Windows 一键准备脚本，该脚本本身会执行资产预检；此处提供独立复核命令，便于之后检查资产是否被替换或损坏。请在仓库根目录打开 PowerShell，并使用安装了 MHR Runtime 固定依赖的虚拟环境：
+
+```powershell
+Set-Location $HOME\mdl\My-Digital-Life
+.\.venv-mhr\Scripts\python.exe tools\verify_mhr_runtime_assets.py --assets runtime-assets\mhr\assets --max-vertices 1000000 --json-out runtime-assets\mhr-asset-preflight.json
+```
+
+参数说明：
+
+- `--assets`：真实资产目录，必须包含非空的 `rig.npz`、`lod1.npz`、`LICENSE.txt`；默认值为 `runtime-assets/mhr/assets`。
+- `--max-vertices`：Runtime 顶点数量上限，默认 `1000000`。
+- `--json-out`：可选的 JSON 报告输出路径；报告应保存在本机忽略目录，不要提交到 Git。
+
+该脚本会确认 Python 包精确版本为 `mhr==1.2.2`，加载仓库内的 MHR Runtime，使用身份 45 维、姿态 204 维和表情 72 维全零参数执行一次中性姿态推理，检查返回骨架为 127 个关节且顶点数量一致，并记录三个必需文件的大小和 SHA-256。它不会下载资产、修改资产、复制权重到仓库，也不会批准资产再分发；许可证文件哈希仅用于本地文件身份记录，不代表许可条款已经得到法律审查。
+
+若命令提示缺少包或版本不匹配，请先按《MHR 资产获取与校验记录》重新检查 `.venv-mhr` 和 `services/mhr-runtime/requirements.txt`，不要改用系统 Python 猜测运行。该预检通过后，仍应继续执行下一节的 Runtime HTTP 验收，以验证实际服务进程的接口链路；两者不可互相替代。
