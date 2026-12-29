@@ -213,8 +213,10 @@ describe("solveMhrPoseParametersFromRigPose", () => {
         channels: [{ channel: "translation_x", coefficient: 1e150 }]
       }]
     };
+    const baseline = Array(204).fill(0) as number[];
+    baseline[0] = 1e308;
     expect(() => solveMhrPoseParametersFromRigPose({
-      parameters: metadata, targetRest: rig(), targetCurrent: rig()
+      parameters: metadata, targetRest: rig(), targetCurrent: rig(), baseline
     })).toThrow(/finite numeric range/);
   });
 
