@@ -234,6 +234,14 @@ export default function MhrNativeViewport({
   const [bindingReviewer, setBindingReviewer] = useState("");
   const [bindingNotes, setBindingNotes] = useState("");
   const [bindingSemanticFeaturesJson, setBindingSemanticFeaturesJson] = useState("");
+  const [calibrationJointNames, setCalibrationJointNames] = useState<string[]>([]);
+  const [calibrationFeatureId, setCalibrationFeatureId] = useState("");
+  const [calibrationFeatureKind, setCalibrationFeatureKind] = useState<"relative_joint_axis_excursion_m" | "relative_joint_axis_path_length_m">("relative_joint_axis_excursion_m");
+  const [calibrationJointName, setCalibrationJointName] = useState("");
+  const [calibrationReferenceJointName, setCalibrationReferenceJointName] = useState("");
+  const [calibrationFeatureAxis, setCalibrationFeatureAxis] = useState<"x" | "y" | "z">("x");
+  const [calibrationExpectedMin, setCalibrationExpectedMin] = useState("");
+  const [calibrationExpectedMax, setCalibrationExpectedMax] = useState("");
   const [bindingLoop] = useState<"once">("once");
   const [activeExecution, setActiveExecution] = useState<MhrActionExecution | null>(null);
   const handledRequestRef = useRef<string | null>(null);
@@ -1113,6 +1121,9 @@ export default function MhrNativeViewport({
     finalPoseEvidenceRef.current = null;
     actionSkeletonSamplesRef.current = [];
     actionSkeletonSamplesDecimatedRef.current = false;
+    setCalibrationJointNames([]);
+    setCalibrationJointName("");
+    setCalibrationReferenceJointName("");
     publish(running);
     setError("");
     setPlaybackState("playing");
@@ -1169,6 +1180,8 @@ export default function MhrNativeViewport({
         },
         onComplete: () => {
           setPlaybackState("stopped");
+          const referenceSkeleton = actionSkeletonSamplesRef.current[0]?.skeleton;
+          setCalibrationJointNames(referenceSkeleton?.joints.map((joint) => joint.name) ?? []);
           const evidence = finalPoseEvidenceRef.current;
           let motionContinuity: MhrSkeletonMotionAnalysis | undefined;
           let semanticValidation: MhrActionSemanticValidation | undefined;
@@ -1287,6 +1300,42 @@ export default function MhrNativeViewport({
       { ...actionBindings, [bindingAction]: binding },
       `已登记动作片段 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`
     );
+  };
+
+  const addSemanticCalibrationFeature = () => {
+    try {
+      if (!calibrationFeatureId.trim() || !calibrationJointName || !calibrationReferenceJointName ||
+          calibrationJointName === calibrationReferenceJointName ||
+          !calibrationExpectedMin.trim() || !calibrationExpectedMax.trim()) {
+        throw new Error("请填写唯一特征 ID、两个不同的真实 Rig 关节和人工审核的范围。");
+      }
+      const expectedMin = Number(calibrationExpectedMin);
+      const expectedMax = Number(calibrationExpectedMax);
+      if (!Number.isFinite(expectedMin) || !Number.isFinite(expectedMax) || expectedMin > expectedMax) {
+        throw new Error("校准范围必须是有限数字，且最小值不能大于最大值。");
+      }
+      const current = bindingSemanticFeaturesJson.trim() ? JSON.parse(bindingSemanticFeaturesJson) : [];
+      if (!Array.isArray(current) || current.length >= 32) throw new Error("特征 JSON 必须是数组，且最多包含 32 项。");
+      if (current.some((feature) => feature && feature.id === calibrationFeatureId.trim())) {
+        throw new Error("特征 ID 必须唯一。");
+      }
+      const feature = {
+        id: calibrationFeatureId.trim(),
+        kind: calibrationFeatureKind,
+        joint: calibrationJointName,
+        referenceJoint: calibrationReferenceJointName,
+        axis: calibrationFeatureAxis,
+        expectedMin,
+        expectedMax
+      };
+      setBindingSemanticFeaturesJson(JSON.stringify([...current, feature], null, 2));
+      setCalibrationFeatureId("");
+      setCalibrationExpectedMin("");
+      setCalibrationExpectedMax("");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "校准特征添加失败");
+    }
   };
 
   const saveSemanticCalibrationProfile = async () => {
@@ -1520,6 +1569,29 @@ export default function MhrNativeViewport({
           <input aria-label="语义审核说明" placeholder="说明该片段为何符合所选动作名称" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
           <small>播放模式：单次播放。重复调度功能完成前不启用循环。</small>
           <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>登记已审核动作片段</button>
+          {calibrationJointNames.length > 0 && activeExecution?.action === bindingAction &&
+            activeExecution.clipId === actionBindings[bindingAction]?.clipId && <div className="mhr-motion-analysis">
+              <small>参考播放 Rig 已读取 {calibrationJointNames.length} 个真实关节名称；以下选择项直接来自当前 Runtime 元数据。</small>
+              <input aria-label="校准特征 ID" placeholder="唯一特征 ID" value={calibrationFeatureId} onChange={(event) => setCalibrationFeatureId(event.target.value)} />
+              <select aria-label="校准特征类型" value={calibrationFeatureKind} onChange={(event) => setCalibrationFeatureKind(event.target.value as typeof calibrationFeatureKind)}>
+                <option value="relative_joint_axis_excursion_m">相对关节轴向活动范围（米）</option>
+                <option value="relative_joint_axis_path_length_m">相对关节轴向往返路径长度（米）</option>
+              </select>
+              <select aria-label="目标关节" value={calibrationJointName} onChange={(event) => setCalibrationJointName(event.target.value)}>
+                <option value="">选择目标关节</option>
+                {calibrationJointNames.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+              <select aria-label="参考关节" value={calibrationReferenceJointName} onChange={(event) => setCalibrationReferenceJointName(event.target.value)}>
+                <option value="">选择参考关节</option>
+                {calibrationJointNames.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+              <select aria-label="全局坐标轴" value={calibrationFeatureAxis} onChange={(event) => setCalibrationFeatureAxis(event.target.value as "x" | "y" | "z")}>
+                <option value="x">X 轴</option><option value="y">Y 轴</option><option value="z">Z 轴</option>
+              </select>
+              <input aria-label="校准范围最小值（米）" type="number" step="any" placeholder="人工审核最小值（米）" value={calibrationExpectedMin} onChange={(event) => setCalibrationExpectedMin(event.target.value)} />
+              <input aria-label="校准范围最大值（米）" type="number" step="any" placeholder="人工审核最大值（米）" value={calibrationExpectedMax} onChange={(event) => setCalibrationExpectedMax(event.target.value)} />
+              <button type="button" onClick={addSemanticCalibrationFeature}>添加特征到 JSON</button>
+            </div>}
           <label>人工参考动作语义校准特征（JSON）</label>
           <textarea aria-label="人工语义校准特征 JSON" rows={5} value={bindingSemanticFeaturesJson} onChange={(event) => setBindingSemanticFeaturesJson(event.target.value)}
             placeholder={'[{"id":"relative-arm-motion","kind":"relative_joint_axis_excursion_m","joint":"实际 Runtime Rig 关节名","referenceJoint":"实际参考关节名","axis":"x","expectedMin":0,"expectedMax":1}]'} />
