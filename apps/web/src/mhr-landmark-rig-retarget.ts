@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { mhrGlobalSkeletonToLocal, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { RigSkeleton } from "./rig-retargeter";
+import { solveMhrPoseParametersFromRigPose, type MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
+import type { MhrPoseParameter } from "./mhr-pose-influence";
 
 export type MhrLandmarkPoseEstimate = {
   status: "estimated_unverified" | "not_ready";
@@ -254,4 +256,36 @@ export function createMhrLandmarkSimulationPoseRequest(input: {
     },
     retarget
   };
+}
+
+
+export type MhrLandmarkParameterPreview = {
+  retarget: MhrLandmarkRetargetResult;
+  solve: MhrPoseSolveResult;
+  baseline_source: "runtime_parameter_metadata_values";
+};
+
+/**
+ * Runs the existing 204-parameter inverse estimator on a reviewed landmark
+ * retarget candidate. This is a read-only estimate: it never invokes MHR deform.
+ */
+export function createMhrLandmarkParameterPreview(input: {
+  requestId: string;
+  estimate: MhrLandmarkPoseEstimate;
+  neutralMhrSkeleton: MhrGlobalSkeleton;
+  profile: MhrLandmarkRetargetProfile;
+  parameters: MhrPoseParameter[];
+}): MhrLandmarkParameterPreview {
+  if (!Array.isArray(input.parameters) || input.parameters.length !== 204) {
+    throw new Error("A complete runtime-derived set of 204 MHR pose parameters is required");
+  }
+  const retarget = createMhrLandmarkRigPose(input);
+  const baseline = input.parameters.map(parameter => parameter.value);
+  const solve = solveMhrPoseParametersFromRigPose({
+    parameters: input.parameters,
+    targetRest: retarget.targetRest,
+    targetCurrent: retarget.targetCurrent,
+    baseline
+  });
+  return { retarget, solve, baseline_source: "runtime_parameter_metadata_values" };
 }

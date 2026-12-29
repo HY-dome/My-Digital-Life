@@ -113,6 +113,7 @@ export type MhrNativeViewportProps = {
   };
   skeletonSyncKey?: string | null;
   onSkeletonFrame?: (skeleton: MhrGlobalSkeleton) => void;
+  onPoseParameters?: (parameters: MhrPoseParameter[]) => void;
 };
 
 export default function MhrNativeViewport({
@@ -122,6 +123,7 @@ export default function MhrNativeViewport({
   registrySync,
   skeletonSyncKey = null,
   onSkeletonFrame,
+  onPoseParameters,
   simulationPoseRequest = null,
   onSimulationPoseResult
 }: MhrNativeViewportProps) {
@@ -234,6 +236,7 @@ export default function MhrNativeViewport({
   const handledSimulationPoseRequestRef = useRef<string | null>(null);
   const simulationPoseAbortRef = useRef<AbortController | null>(null);
   const simulationPoseResultCallbackRef = useRef(onSimulationPoseResult);
+  useEffect(() => { onPoseParameters?.(poseParameters); }, [poseParameters, onPoseParameters]);
   simulationPoseResultCallbackRef.current = onSimulationPoseResult;
 
   useEffect(() => {

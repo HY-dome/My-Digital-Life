@@ -18,6 +18,7 @@ import { MhrNativeSimulationTrajectoryController, type MhrTrajectoryPlaybackStat
 import type { TimestampedRigFrame } from "./timestamped-rig-pose-buffer";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import type { MhrSimulationPoseResult } from "./MhrNativeViewport";
+import type { MhrPoseParameter } from "./mhr-pose-influence";
 import { auditMhrSkeleton, type MhrSkeletonAudit } from "./mhr-skeleton-audit";
 
 const MhrNativeViewport = lazy(() => import("./MhrNativeViewport"));
@@ -79,6 +80,7 @@ export default function App() {
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
   const [multiViewPoseEstimate, setMultiViewPoseEstimate] = useState<PoseSkeletonEstimate | null>(null);
+  const [mhrPoseParameters, setMhrPoseParameters] = useState<MhrPoseParameter[]>([]);
   const [serverPoseBusy, setServerPoseBusy] = useState(false);
   const serverPoseBridgeBusyRef = useRef(false);
   const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
@@ -150,6 +152,7 @@ export default function App() {
       setMhrRigId(null);
       setSkeletonAudit(null);
       setMultiViewPoseEstimate(null);
+      setMhrPoseParameters([]);
       trajectoryControllerRef.current?.stop();
       trajectoryControllerRef.current = null;
       trajectoryRecordingRef.current = false;
@@ -564,6 +567,7 @@ export default function App() {
     setSimulationObjectId(null);
     setSkeletonAudit(null);
     setMultiViewPoseEstimate(null);
+    setMhrPoseParameters([]);
     mhrRestSkeletonRef.current = null;
     mhrLatestSkeletonRef.current = null;
     setMhrRigId(null);
@@ -868,7 +872,7 @@ export default function App() {
         <div className="viewport panel">
           <div className="panel-head"><span><Activity size={15}/> 01 / 人体三维视口</span><span className="live-tag">模拟运行</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
-            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} simulationPoseRequest={simulationPoseRequest} onSimulationPoseResult={handleSimulationPoseResult} />
+            <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} onPoseParameters={setMhrPoseParameters} simulationPoseRequest={simulationPoseRequest} onSimulationPoseResult={handleSimulationPoseResult} />
           </Suspense>
           <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
@@ -915,7 +919,7 @@ export default function App() {
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
       {life && skeletonSyncKey && simulationObjectId && <LivePoseCapturePanel entityId={life.entity_id} simulationId={skeletonSyncKey} objectId={simulationObjectId} apiFetch={apiFetch} onPoseEstimate={setMultiViewPoseEstimate} />}
-      {life && <MhrLandmarkRetargetReviewPanel estimate={multiViewPoseEstimate} neutralMhrSkeleton={mhrRestSkeletonRef.current} />}
+      {life && <MhrLandmarkRetargetReviewPanel estimate={multiViewPoseEstimate} neutralMhrSkeleton={mhrRestSkeletonRef.current} poseParameters={mhrPoseParameters} />}
 
       {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
       {life && <MuscleControlPanel entityId={life.entity_id} simulationId={skeletonSyncKey} rigId={mhrRigId} apiFetch={apiFetch} />}

@@ -1,7 +1,8 @@
 import { describe,expect,it } from "vitest";
 import * as THREE from "three";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
-import { createMhrLandmarkRigPose,createMhrLandmarkSimulationPoseRequest,type MhrLandmarkRetargetProfile } from "./mhr-landmark-rig-retarget";
+import type { MhrPoseParameter } from "./mhr-pose-influence";
+import { createMhrLandmarkRigPose,createMhrLandmarkSimulationPoseRequest,createMhrLandmarkParameterPreview,type MhrLandmarkRetargetProfile } from "./mhr-landmark-rig-retarget";
 
 function neutralRig():MhrGlobalSkeleton{
   const joints:MhrGlobalSkeleton["joints"]=[];
@@ -150,6 +151,31 @@ describe("createMhrLandmarkRigPose",()=>{
     expect(()=>createMhrLandmarkRigPose({
       requestId:"pose-cycle",estimate,neutralMhrSkeleton:cycle,profile:profile()
     })).toThrow(/hierarchy is incomplete/);
+  });
+
+
+  it("runs the 204-parameter inverse estimator on a retarget candidate without executing deform",()=>{
+    const parameters:MhrPoseParameter[]=Array.from({length:204},(_,index)=>({
+      index,name:"pose_"+index,label:"姿态参数 "+index,category:"test",
+      min:index===0?-1:null,max:index===0?1:null,bounded:index===0,value:0,
+      joints:index===0?["joint_10"]:[],
+      joint_influences:index===0?[{joint:"joint_10",channels:[{channel:"rotation_euler_z",coefficient:1}]}]:[]
+    }));
+    const result=createMhrLandmarkParameterPreview({
+      requestId:"pose-204-preview",estimate,neutralMhrSkeleton:neutralRig(),
+      profile:profile(),parameters
+    });
+    expect(result.solve.model_parameters).toHaveLength(204);
+    expect(result.solve.execution).toBe("not_executed");
+    expect(result.solve.verification).toBe("requires_mhr_deform_round_trip");
+    expect(result.baseline_source).toBe("runtime_parameter_metadata_values");
+  });
+
+  it("rejects incomplete runtime parameter metadata before solving",()=>{
+    expect(()=>createMhrLandmarkParameterPreview({
+      requestId:"pose-204-incomplete",estimate,neutralMhrSkeleton:neutralRig(),
+      profile:profile(),parameters:[]
+    })).toThrow(/204 MHR pose parameters/);
   });
 
 });
