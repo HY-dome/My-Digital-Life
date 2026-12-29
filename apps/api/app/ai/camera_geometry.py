@@ -351,3 +351,166 @@ def triangulate_camera_observations(
         "physical_calibration_verified": False,
         "world_state_updated": False,
     }
+
+
+
+def select_synchronized_pose_landmark_bundle(
+    frames, camera_states, *, landmark_id, now,
+    max_time_skew_ms=20.0, min_visibility=0.35,
+    max_clock_sync_age_seconds=60.0,
+):
+    """Select the newest same-slot, same-landmark observations from distinct cameras.
+
+    Only browser frame capture timestamps are eligible for geometric fusion.
+    Presentation/processing timestamps remain useful for display and diagnostics,
+    but are not silently promoted to capture-time evidence.
+    """
+    if not isinstance(frames, list) or not isinstance(camera_states, dict):
+        raise CameraGeometryError("frames and camera_states must be a list and object")
+    if not isinstance(landmark_id, str) or not landmark_id.strip() or len(landmark_id) > 128:
+        raise CameraGeometryError("landmark_id must be a non-empty bounded string")
+    skew_limit = _number(max_time_skew_ms, "max_time_skew_ms")
+    sync_ttl = _number(max_clock_sync_age_seconds, "max_clock_sync_age_seconds")
+    visibility_limit = _number(min_visibility, "min_visibility")
+    if not 0 < skew_limit <= 100 or not 0 < sync_ttl <= 300 or not 0 <= visibility_limit <= 1:
+        raise CameraGeometryError("Pose bundle thresholds are outside permitted bounds")
+    if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
+        raise CameraGeometryError("now must be timezone-aware")
+
+    slots = {}
+    rejected = {"unsupported_timestamp_basis": 0, "missing_camera_state": 0,
+                "invalid_or_stale_clock": 0, "missing_or_stale_calibration": 0,
+                "landmark_not_visible": 0}
+    for frame in frames:
+        if not isinstance(frame, dict) or not isinstance(frame.get("payload"), dict):
+            continue
+        payload = frame["payload"]
+        if payload.get("schema") != "my-digital-life.pose-landmarks-2d.v1":
+            continue
+        source_id = payload.get("source_id")
+        slot = payload.get("capture_slot_ms")
+        sequence = payload.get("frame_sequence")
+        if not isinstance(source_id, str) or not source_id.strip():
+            continue
+        if isinstance(slot, bool) or not isinstance(slot, int) or slot < 0:
+            continue
+        if isinstance(sequence, bool) or not isinstance(sequence, int) or sequence < 1:
+            continue
+        if payload.get("frame_timestamp_basis") != "video_frame_capture_time":
+            rejected["unsupported_timestamp_basis"] += 1
+            continue
+        state = camera_states.get(source_id)
+        if not isinstance(state, dict):
+            rejected["missing_camera_state"] += 1
+            continue
+        sync_id = payload.get("clock_sync_id")
+        if not sync_id or sync_id != state.get("clock_sync_id") or state.get("is_online") is not True:
+            rejected["invalid_or_stale_clock"] += 1
+            continue
+        try:
+            offset = _number(state.get("offset_ms"), "camera clock offset")
+            round_trip = _number(state.get("round_trip_ms"), "camera round-trip time")
+            if round_trip < 0 or round_trip > 2000:
+                raise CameraGeometryError("Camera round-trip time is outside bounds")
+            synced_at = state.get("synced_at")
+            if not isinstance(synced_at, datetime) or synced_at.tzinfo is None or synced_at.utcoffset() is None:
+                raise CameraGeometryError("Camera clock sync time is invalid")
+            sync_age = (now.astimezone(timezone.utc) - synced_at.astimezone(timezone.utc)).total_seconds()
+            if sync_age < -5 or sync_age > sync_ttl:
+                raise CameraGeometryError("Camera clock synchronization is stale")
+            raw_time = datetime.fromisoformat(payload["source_clock_observed_at"].replace("Z", "+00:00"))
+            if raw_time.tzinfo is None or raw_time.utcoffset() is None:
+                raise CameraGeometryError("Source frame timestamp must include a timezone")
+            aligned_time = raw_time.astimezone(timezone.utc) + timedelta(milliseconds=offset)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            rejected["invalid_or_stale_clock"] += 1
+            continue
+        calibration = state.get("calibration")
+        calibration_updated_at = state.get("calibration_updated_at")
+        created_at = frame.get("created_at")
+        if not isinstance(calibration, dict) or not isinstance(created_at, datetime):
+            rejected["missing_or_stale_calibration"] += 1
+            continue
+        if calibration_updated_at is not None:
+            if not isinstance(calibration_updated_at, datetime) or calibration_updated_at.tzinfo is None or calibration_updated_at.utcoffset() is None:
+                rejected["missing_or_stale_calibration"] += 1
+                continue
+            if created_at.astimezone(timezone.utc) < calibration_updated_at.astimezone(timezone.utc):
+                rejected["missing_or_stale_calibration"] += 1
+                continue
+        try:
+            calibration = validate_camera_calibration(
+                image_width=calibration.get("image_width"),
+                image_height=calibration.get("image_height"),
+                intrinsics=calibration.get("intrinsics"),
+                camera_to_world=calibration.get("camera_to_world"),
+                distortion_model=calibration.get("distortion_model", "none"),
+                distortion_coefficients=calibration.get("distortion_coefficients"),
+            )
+        except (CameraGeometryError, TypeError):
+            rejected["missing_or_stale_calibration"] += 1
+            continue
+        landmarks = payload.get("landmarks")
+        if not isinstance(landmarks, list):
+            rejected["landmark_not_visible"] += 1
+            continue
+        point = next((item for item in landmarks if isinstance(item, dict) and item.get("key") == landmark_id.strip()), None)
+        if point is None:
+            rejected["landmark_not_visible"] += 1
+            continue
+        try:
+            u = _number(point.get("x_px"), "landmark.x_px")
+            v = _number(point.get("y_px"), "landmark.y_px")
+            visibility = _number(point.get("visibility"), "landmark.visibility")
+            if not 0 <= visibility <= 1 or visibility < visibility_limit:
+                raise CameraGeometryError("Landmark visibility is below threshold")
+            if not 0 <= u < calibration["image_width"] or not 0 <= v < calibration["image_height"]:
+                raise CameraGeometryError("Landmark pixel is outside calibrated image bounds")
+        except (CameraGeometryError, TypeError):
+            rejected["landmark_not_visible"] += 1
+            continue
+        slot_frames = slots.setdefault(slot, {})
+        candidate = {
+            "source_id": source_id.strip(), "frame_sequence": sequence,
+            "observed_pixel": {"u": u, "v": v}, "aligned_observed_at": aligned_time,
+            "clock_sync_id": sync_id, "clock_offset_ms": offset,
+            "round_trip_ms": round_trip, "clock_sync_age_seconds": sync_age,
+            "calibration": calibration, "calibration_revision": state.get("calibration_revision"),
+            "visibility": visibility, "timestamp_basis": payload["frame_timestamp_basis"],
+        }
+        previous = slot_frames.get(source_id)
+        if previous is None or sequence > previous["frame_sequence"]:
+            slot_frames[source_id] = candidate
+
+    if not slots:
+        return {"status": "not_ready", "reason": "no_eligible_same_slot_frames",
+                "landmark_id": landmark_id.strip(), "candidate_count": 0, "rejected": rejected}
+    newest_slot = max(slots)
+    selected = list(slots[newest_slot].values())
+    if len(selected) < 2:
+        return {"status": "not_ready", "reason": "fewer_than_two_calibrated_camera_sources",
+                "landmark_id": landmark_id.strip(), "capture_slot_ms": newest_slot,
+                "candidate_count": len(selected), "rejected": rejected}
+    times = [item["aligned_observed_at"] for item in selected]
+    observed_skew = (max(times) - min(times)).total_seconds() * 1000.0
+    round_trips = [item["round_trip_ms"] for item in selected]
+    uncertainty = max(
+        (round_trips[left] + round_trips[right]) / 2.0
+        for left in range(len(round_trips)) for right in range(left + 1, len(round_trips))
+    )
+    conservative_skew = observed_skew + uncertainty
+    selected.sort(key=lambda item: item["source_id"])
+    ready = conservative_skew <= skew_limit
+    return {
+        "status": "ready" if ready else "not_ready",
+        "reason": None if ready else "conservative_frame_time_skew_exceeds_limit",
+        "landmark_id": landmark_id.strip(), "capture_slot_ms": newest_slot,
+        "observations": selected, "camera_count": len(selected),
+        "aligned_frame_time_skew_ms": observed_skew,
+        "clock_uncertainty_bound_ms": uncertainty,
+        "conservative_frame_time_skew_ms": conservative_skew,
+        "max_allowed_time_skew_ms": skew_limit,
+        "rejected": rejected,
+        "physical_calibration_verified": False,
+        "triangulation_performed": False,
+    }
