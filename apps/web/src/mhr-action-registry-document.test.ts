@@ -70,6 +70,25 @@ describe("MHR action registry document", () => {
     expect(() => parseMhrActionRegistry(JSON.stringify(malformed), metadata)).toThrow(/Invalid WAVE action binding/);
   });
 
+  it("round-trips an optional calibrated semantic profile with the action binding", () => {
+    const first = {
+      space: "global" as const, coordinate_units: "meters" as const, quaternion_order: "xyzw" as const,
+      scale_semantics: "uniform_multiplicative" as const, joint_count: 127,
+      joints: Array.from({ length: 127 }, (_, index) => ({ index, name: "joint_" + index, parent_index: index === 0 ? -1 : 0,
+        global_position_m: [0, 0, 0] as [number, number, number], global_rotation_xyzw: [0, 0, 0, 1] as [number, number, number, number], global_scale: 1 }))
+    };
+    const canonical = first.joints.map((joint) => joint.index + ":" + joint.name + ":" + joint.parent_index).join("|");
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < canonical.length; i += 1) { hash ^= canonical.charCodeAt(i); hash = Math.imul(hash, 0x01000193); }
+    const fingerprint = (hash >>> 0).toString(16).padStart(8, "0");
+    const semanticProfile = { version: 1 as const, action: "WAVE" as const, modelFamily: metadata.modelFamily,
+      rigTopologyFingerprint: fingerprint, calibration: { referenceClipId: "ref-wave", reviewer: "reviewer",
+        reviewedAt: "2026-12-29T00:00:00.000Z", notes: "Human-calibrated test envelope." },
+      features: [{ id: "hand-excursion", kind: "joint_axis_excursion_m" as const, joint: "joint_5", axis: "x" as const, expectedMin: 0, expectedMax: 1 }] };
+    const profiledBinding = { ...binding, semanticProfile };
+    const source = serializeMhrActionRegistry({ WAVE: profiledBinding }, metadata);
+    expect(parseMhrActionRegistry(source, metadata)).toEqual({ WAVE: profiledBinding });
+  });
   it("rejects empty, malformed, and oversized documents", () => {
     expect(() => serializeMhrActionRegistry({}, metadata)).toThrow(/at least one binding/);
     expect(() => parseMhrActionRegistry("{", metadata)).toThrow(/valid JSON/);

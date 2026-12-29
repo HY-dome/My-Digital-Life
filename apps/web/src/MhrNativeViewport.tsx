@@ -26,6 +26,7 @@ import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-in
 import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
 import { analyzeMhrMotionRigProjection } from "./mhr-motion-rig-projection";
 import { analyzeMhrSkeletonMotion, type MhrSkeletonMotionAnalysis, type MhrSkeletonMotionSample } from "./mhr-skeleton-motion-analysis";
+import { analyzeMhrActionSemanticProfile, type MhrActionSemanticValidation } from "./mhr-action-semantic-validation";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -1147,7 +1148,9 @@ export default function MhrNativeViewport({
           setPlaybackState("stopped");
           const evidence = finalPoseEvidenceRef.current;
           let motionContinuity: MhrSkeletonMotionAnalysis | undefined;
+          let semanticValidation: MhrActionSemanticValidation | undefined;
           let continuityDetail = "";
+          let semanticDetail = "";
           try {
             motionContinuity = analyzeMhrSkeletonMotion(actionSkeletonSamplesRef.current, {
               samplesDecimated: actionSkeletonSamplesDecimatedRef.current
@@ -1155,19 +1158,29 @@ export default function MhrNativeViewport({
           } catch (cause) {
             continuityDetail = cause instanceof Error ? cause.message : "全局骨架轨迹连续性分析失败";
           }
+          try {
+            semanticValidation = analyzeMhrActionSemanticProfile(
+              resolution.binding.semanticProfile, action, modelFamily, actionSkeletonSamplesRef.current
+            );
+            semanticDetail = "动作语义校准包络：" + semanticValidation.status + "。";
+          } catch (cause) {
+            semanticDetail = "动作语义校准检查未完成：" + (cause instanceof Error ? cause.message : "未知错误") + "。";
+          }
           const detailParts = [
             evidence ? describeMhrActionPoseEvidence(evidence) : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。",
             motionContinuity
               ? "已采集 " + motionContinuity.sampleCount + " 个真实 Runtime 骨架样本，覆盖 " +
                 (motionContinuity.sampledDurationMs / 1000).toFixed(2) + " 秒；运动学连续性分析完成，动作质量仍未验证。"
-              : "全局骨架轨迹分析未完成：" + (continuityDetail || "有效样本不足") + "。"
+              : "全局骨架轨迹分析未完成：" + (continuityDetail || "有效样本不足") + "。",
+            semanticDetail
           ];
           const detail = detailParts.join(" ");
           setStatus("动作 " + (MHR_ACTION_LABELS[action] ?? action) + " 动画已完成 · 运动学已分析 · 自然度未验证");
           publish({
             ...transitionMhrActionExecution(running, "completed", detail),
             ...(evidence ? { poseEvidence: evidence } : {}),
-            ...(motionContinuity ? { motionContinuity } : {})
+            ...(motionContinuity ? { motionContinuity } : {}),
+            ...(semanticValidation ? { semanticValidation } : {})
           });
         }
       }
@@ -1440,6 +1453,13 @@ export default function MhrNativeViewport({
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {MHR_ACTION_LABELS[activeExecution.action] ?? activeExecution.action} · {MHR_EXECUTION_STATUS_LABELS[activeExecution.status] ?? activeExecution.status} · 版本 {activeExecution.revision}</small>}
+          {activeExecution?.semanticValidation && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>动作语义校准：{activeExecution.semanticValidation.status}</small>
+            {activeExecution.semanticValidation.featureResults.map((feature) => <small key={feature.id}>
+              {feature.id} · 实测 {feature.observed.toFixed(4)} 米 · 校准范围 [{feature.expectedMin.toFixed(4)}, {feature.expectedMax.toFixed(4)}] 米 · {feature.passed ? "范围内" : "超出范围"}
+            </small>)}
+            <small>{activeExecution.semanticValidation.detail} 该结果只表示符合人工校准的参考包络，不等同于动作语义正确、自然度或生物力学安全已通过。</small>
+          </div>}
           {activeExecution?.motionContinuity && <div className="mhr-motion-analysis" role="status" aria-live="polite">
             <small>真实 MHR 全局骨架轨迹 · {activeExecution.motionContinuity.sampleCount} 个 Runtime 样本 · {activeExecution.motionContinuity.jointCount} 个关节 · {(activeExecution.motionContinuity.sampledDurationMs / 1000).toFixed(2)} 秒</small>
             <small>最大关节平移速度：{activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.jointName} · {activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.value.toFixed(4)} 米/秒</small>
