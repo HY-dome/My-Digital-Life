@@ -269,7 +269,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   return (
     <section className="live-pose-capture panel" aria-label="实时人体姿态识别">
       <div className="panel-head"><span><Activity size={15}/> 07 / 实时人体姿态识别</span><span className="live-tag">{running ? "本地推理中" : "用户主动控制"}</span></div>
-      <p className="sensor-disclaimer">只有点击开启后才会申请摄像头权限。MediaPipe 在浏览器端执行单人 33 点人体姿态检测；本面板不上传视频、不写入世界状态。模型和 WASM 运行时从配置的资源地址加载，首次使用需要网络或自行部署这些资源。MediaPipe 隐私说明还提及性能/使用统计，请在部署前查看对应 SDK 版本的隐私条款。</p>
+      <p className="sensor-disclaimer">只有点击开启后才会申请摄像头权限。MediaPipe 在浏览器端执行单人 33 点人体姿态检测；视频帧不上传。本面板每秒最多约 2 次向仿真 API 发送 13 个重点关键点的二维坐标、可见度和时间同步元数据，用于保存视觉观察记录；不会自动修改世界对象位置，也不会直接驱动 MHR 骨架。模型和 WASM 运行时从配置的资源地址加载，首次使用需要网络或自行部署这些资源。MediaPipe 隐私说明还提及性能/使用统计，请在部署前查看对应 SDK 版本的隐私条款。</p>
       <div className="sensor-actions">
         {!running
           ? <button type="button" disabled={loading} onClick={startCapture}>{loading ? <LoaderCircle size={14} className="spin"/> : <Camera size={14}/>} {loading ? "正在启动…" : "开启实时人体识别"}</button>
