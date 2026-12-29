@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
@@ -1240,6 +1240,23 @@ export default function MhrNativeViewport({
     }
   };
 
+  const motionAnalysis = useMemo(() => {
+    if (motionFrames.length < 2) return null;
+    try {
+      return analyzeMhrMotionClip({
+        version: 1,
+        durationMs: motionDurationMs,
+        keyframes: motionFrames
+      }, {
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+    } catch {
+      return null;
+    }
+  }, [motionFrames, motionDurationMs, identityRange.min, identityRange.max, poseLimits]);
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
   const poseCoordinateAudit = poseParameters.length === 204
     ? auditMhrPoseRotationCoordinates(poseParameters)
@@ -1414,6 +1431,13 @@ export default function MhrNativeViewport({
             <button onClick={pauseMotion} disabled={playbackState !== "playing"}>暂停</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>停止</button>
           </div>
+          {motionAnalysis && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>关键帧系数轨迹诊断 · {motionAnalysis.intervalCount} 个时间区间 · 非动作质量评分</small>
+            <small>姿态参数：RMS 变化 {motionAnalysis.pose.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.pose.maxAbsVelocityPerSecond.toFixed(4)}/秒{motionAnalysis.pose.peakParameterIndex === null ? "" : ` · 参数 #${motionAnalysis.pose.peakParameterIndex + 1}`}</small>
+            <small>面部表情：RMS 变化 {motionAnalysis.faceExpression.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.faceExpression.maxAbsVelocityPerSecond.toFixed(4)}/秒</small>
+            <small>身份系数最大变化 {motionAnalysis.identity.maxAbsDelta.toFixed(4)} · 采样覆盖 {(motionAnalysis.sampledDurationMs / 1000).toFixed(2)} 秒</small>
+            <small>这些数值只描述 MHR 系数空间的变化速度；没有标定参数到关节运动的关系前，不用于判断动作自然度或生物力学安全性。</small>
+          </div>}
           <small>仅播放已采集且通过元数据校验的关键帧。未定义范围的姿态参数保持为零。</small>
         </section>}
         <section className="mhr-expression-control">
