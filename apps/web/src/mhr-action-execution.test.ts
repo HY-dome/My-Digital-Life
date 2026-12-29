@@ -62,6 +62,8 @@ describe("MHR action execution lifecycle", () => {
     const evidence = {
       sampleCount: 2, jointCount: 127 as const, sampledDurationMs: 1000,
       samplesDecimated: false,
+      samplingQuality: { intervalCount: 1, minIntervalMs: 1000, medianIntervalMs: 1000, maxIntervalMs: 1000, maxGapStartMs: 0, maxGapEndMs: 1000 },
+      warnings: ["至少需要 3 帧才能估计加速度；当前加速度和 jerk 不可用。"],
       timestampBasis: "playback-sample-time-ms" as const,
       derivativeMethod: "finite-difference-at-observed-sample-times" as const, perJoint: [],
       peaks: {
