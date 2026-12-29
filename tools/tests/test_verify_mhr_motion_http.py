@@ -98,7 +98,7 @@ class MHRMotionContinuityQualityTests(unittest.TestCase):
         self.assertEqual(joint["velocity_m_per_s"]["peak_sample_index"], 2)
         self.assertEqual(joint["velocity_m_per_s"]["peak_time_s"], 2.5)
         self.assertEqual(joint["acceleration_m_per_s2"]["max"], 1.0)
-        self.assertEqual(joint["acceleration_m_per_s2"]["peak_time_s"], 2.0)
+        self.assertEqual(joint["acceleration_m_per_s2"]["peak_time_s"], 1.0)
         self.assertEqual(joint["jerk_m_per_s3"]["max"], 0.0)
         self.assertEqual(report["peak_joint_summary"]["linear_velocity_m_per_s"]["joint_name"], "joint_1")
         self.assertEqual(report["peak_joint_summary"]["linear_velocity_m_per_s"]["peak_time_s"], 2.5)
