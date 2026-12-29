@@ -64,3 +64,80 @@ class MHRMotionSamplingQualityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def _fixture_rig_and_skeletons(positions_by_frame):
+    rig = [
+        {"index": index, "name": f"joint_{index}", "parent_index": -1 if index == 0 else 0}
+        for index in range(127)
+    ]
+    skeletons = []
+    for frame_positions in positions_by_frame:
+        joints = []
+        for index in range(127):
+            joints.append({
+                "index": index, "name": f"joint_{index}",
+                "parent_index": -1 if index == 0 else 0,
+                "global_position_m": frame_positions.get(index, [0.0, 0.0, 0.0]),
+                "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+            })
+        skeletons.append({"joints": joints})
+    return rig, skeletons
+
+
+class MHRMotionContinuityQualityTests(unittest.TestCase):
+    def test_reports_peak_joint_and_actual_peak_times_for_derivatives(self):
+        rig, skeletons = _fixture_rig_and_skeletons([
+            {1: [0.0, 0.0, 0.0]}, {1: [1.0, 0.0, 0.0]},
+            {1: [3.0, 0.0, 0.0]}, {1: [6.0, 0.0, 0.0]},
+        ])
+        report = MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000, 2000, 3000], rig)
+        joint = report["per_joint"][1]["global_translation"]
+        self.assertEqual(joint["velocity_m_per_s"]["max"], 3.0)
+        self.assertEqual(joint["velocity_m_per_s"]["peak_sample_index"], 2)
+        self.assertEqual(joint["velocity_m_per_s"]["peak_time_s"], 2.5)
+        self.assertEqual(joint["acceleration_m_per_s2"]["max"], 1.0)
+        self.assertEqual(joint["acceleration_m_per_s2"]["peak_time_s"], 1.0)
+        self.assertEqual(joint["jerk_m_per_s3"]["max"], 0.0)
+        self.assertEqual(report["peak_joint_summary"]["linear_velocity_m_per_s"]["joint_name"], "joint_1")
+        self.assertEqual(report["peak_joint_summary"]["linear_velocity_m_per_s"]["peak_time_s"], 2.5)
+        self.assertTrue(report["derivative_availability"]["jerk"])
+
+    def test_marks_unavailable_derivatives_as_null_instead_of_zero(self):
+        rig, skeletons = _fixture_rig_and_skeletons([
+            {1: [0.0, 0.0, 0.0]}, {1: [1.0, 0.0, 0.0]},
+        ])
+        report = MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000], rig)
+        metrics = report["per_joint"][1]["global_translation"]
+        self.assertEqual(metrics["velocity_m_per_s"]["max"], 1.0)
+        self.assertFalse(metrics["acceleration_m_per_s2"]["available"])
+        self.assertIsNone(metrics["acceleration_m_per_s2"]["max"])
+        self.assertFalse(metrics["jerk_m_per_s3"]["available"])
+        self.assertFalse(report["derivative_availability"]["acceleration"])
+        self.assertTrue(any("At least 3 frames" in warning for warning in report["warnings"]))
+
+    def test_rejects_parent_topology_drift_between_rig_and_observed_skeleton(self):
+        rig, skeletons = _fixture_rig_and_skeletons([
+            {1: [0.0, 0.0, 0.0]}, {1: [1.0, 0.0, 0.0]},
+        ])
+        skeletons[1]["joints"][1]["parent_index"] = 2
+        with self.assertRaisesRegex(ValueError, "parent-child topology"):
+            MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000], rig)
+        skeletons[1]["joints"][1]["parent_index"] = False
+        with self.assertRaisesRegex(ValueError, "parent-child topology"):
+            MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000], rig)
+
+    def test_rejects_boolean_timestamps(self):
+        rig, skeletons = _fixture_rig_and_skeletons([
+            {1: [0.0, 0.0, 0.0]}, {1: [1.0, 0.0, 0.0]},
+        ])
+        with self.assertRaisesRegex(ValueError, "finite numbers"):
+            MODULE.analyze_global_skeleton_continuity(skeletons, [0, True], rig)
+
+    def test_rejects_non_finite_derivative_overflow(self):
+        rig, skeletons = _fixture_rig_and_skeletons([
+            {1: [0.0, 0.0, 0.0]}, {1: [1.0e38, 0.0, 0.0]},
+        ])
+        with self.assertRaisesRegex(ValueError, "derivative overflowed"):
+            MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1.0e-300], rig)
