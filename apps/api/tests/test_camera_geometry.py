@@ -121,6 +121,7 @@ def _pose_frame(source_id, sequence, slot, observed_at, *, basis="video_frame_ca
             "source_id": source_id, "frame_sequence": sequence,
             "capture_slot_ms": slot, "clock_sync_id": f"sync-{source_id}",
             "source_clock_observed_at": observed_at,
+            "image_width": 1280, "image_height": 720,
             "frame_timestamp_basis": basis,
             "landmarks": [{"key": landmark, "x_px": 640.0, "y_px": 360.0, "visibility": visibility}],
         },
@@ -169,7 +170,7 @@ def test_pose_bundle_rejects_estimated_frame_timestamps_for_geometry():
     states = {"cam-a": _pose_camera_state("cam-a"), "cam-b": _pose_camera_state("cam-b")}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "not_ready"
-    assert result["reason"] == "fewer_than_two_calibrated_camera_sources"
+    assert result["reason"] == "no_eligible_same_slot_frames"
     assert result["rejected"]["unsupported_timestamp_basis"] == 1
 
 
@@ -195,7 +196,7 @@ def test_pose_bundle_enforces_clock_uncertainty_not_just_nominal_skew():
         _pose_frame("cam-a", 4, 1798538400000, "2026-12-29T10:00:00.000+00:00"),
         _pose_frame("cam-b", 7, 1798538400000, "2026-12-29T10:00:00.001+00:00"),
     ]
-    states = {"cam-a": _pose_camera_state("cam-a", round_trip=15), "cam-b": _pose_camera_state("cam-b", round_trip=15)}
+    states = {"cam-a": _pose_camera_state("cam-a", round_trip=25), "cam-b": _pose_camera_state("cam-b", round_trip=25)}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "not_ready"
-    assert result["conservative_frame_time_skew_ms"] == pytest.approx(16.001)
+    assert result["conservative_frame_time_skew_ms"] == pytest.approx(26.001)
