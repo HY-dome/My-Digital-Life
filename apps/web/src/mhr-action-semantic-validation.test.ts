@@ -57,6 +57,40 @@ describe("MHR calibrated action semantic profile", () => {
     expect(path?.observed).toBeCloseTo(2, 8);
     expect(path?.passed).toBe(false);
   });
+  it("uses elapsed-time weighting for mean features when playback samples are irregular", () => {
+    const timeWeightedProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [
+        { id: "relative-time-mean", kind: "relative_joint_axis_mean_m", joint: "joint_5", referenceJoint: "joint_0",
+          axis: "x", expectedMin: 9.4, expectedMax: 9.6 },
+        { id: "pair-distance-time-mean", kind: "joint_pair_distance_mean_m", jointA: "joint_5", jointB: "joint_0",
+          expectedMin: 9.4, expectedMax: 9.6 }
+      ]
+    };
+    const report = analyzeMhrActionSemanticProfile(timeWeightedProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0) },
+      { timeMs: 100, skeleton: skeleton(10) },
+      { timeMs: 1000, skeleton: skeleton(10) }
+    ]);
+    expect(report.featureResults.map((item) => item.observed)).toEqual([9.5, 9.5]);
+    expect(report.featureResults.every((item) => item.passed)).toBe(true);
+  });
+  it("rejects non-finite derived measurements and excessive sample counts", () => {
+    const overflowProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{ id: "overflow", kind: "relative_joint_axis_excursion_m", joint: "joint_5",
+        referenceJoint: "joint_0", axis: "x", expectedMin: 0, expectedMax: 1 }]
+    };
+    expect(() => analyzeMhrActionSemanticProfile(overflowProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(1e308) },
+      { timeMs: 1000, skeleton: skeleton(-1e308) }
+    ])).toThrow(/non-finite/);
+    const excessive = Array.from({ length: 4097 }, (_, index) => ({
+      timeMs: index, skeleton: first
+    }));
+    expect(() => analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", excessive))
+      .toThrow(/no more than 4096/);
+  });
   it("rejects a changed runtime rig topology", () => {
     const changed = skeleton(1); changed.joints[6].parent_index = 5;
     const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [

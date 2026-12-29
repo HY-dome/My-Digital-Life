@@ -82,6 +82,27 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
   }
   return value as unknown as MhrActionSemanticProfile;
 }
+function finiteMeasurement(value: number, label: string): number {
+  if (!Number.isFinite(value)) throw new Error("MHR semantic measurement is non-finite: " + label);
+  return value;
+}
+function timeWeightedMean(values: number[], timesMs: number[]): number {
+  if (values.length < 2 || values.length !== timesMs.length) {
+    throw new Error("MHR semantic time-weighted mean requires matching sample values and timestamps");
+  }
+  const duration = timesMs[timesMs.length - 1] - timesMs[0];
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error("MHR semantic time-weighted mean requires a finite positive duration");
+  }
+  let mean = 0;
+  for (let index = 0; index < values.length - 1; index += 1) {
+    const interval = timesMs[index + 1] - timesMs[index];
+    const fraction = interval / duration;
+    const intervalMean = values[index] / 2 + values[index + 1] / 2;
+    mean = finiteMeasurement(mean + intervalMean * fraction, "time-weighted mean");
+  }
+  return mean;
+}
 function notConfigured(detail: string): MhrActionSemanticValidation {
   return { status: "not_configured", rigTopologyFingerprint: null, featureResults: [], interpretation: INTERPRETATION, detail };
 }
@@ -99,6 +120,9 @@ export function analyzeMhrActionSemanticProfile(
   if (!Array.isArray(samples) || samples.length < 2) {
     return { status: "insufficient_samples", rigTopologyFingerprint: null, featureResults: [],
       interpretation: INTERPRETATION, detail: "At least two successful real MHR runtime skeleton observations are required." };
+  }
+  if (samples.length > 4096) {
+    throw new Error("MHR semantic validation requires no more than 4096 observed samples");
   }
   let previousTime = -Infinity, actualFingerprint = "";
   for (const sample of samples) {
@@ -126,31 +150,42 @@ export function analyzeMhrActionSemanticProfile(
   const featureResults = validated.features.map((feature) => {
     let observed: number;
     if (feature.kind === "joint_axis_excursion_m") {
-      const values = samples.map((sample) => findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]]);
-      observed = Math.max(...values) - Math.min(...values);
+      const values = samples.map((sample) => finiteMeasurement(
+        findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]], feature.id
+      ));
+      const minimum = values.reduce((selected, value) => Math.min(selected, value), Infinity);
+      const maximum = values.reduce((selected, value) => Math.max(selected, value), -Infinity);
+      observed = finiteMeasurement(maximum - minimum, feature.id);
     } else if (feature.kind === "relative_joint_axis_excursion_m") {
-      const values = samples.map((sample) =>
+      const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
-        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]]);
-      observed = Math.max(...values) - Math.min(...values);
+        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]], feature.id
+      ));
+      const minimum = values.reduce((selected, value) => Math.min(selected, value), Infinity);
+      const maximum = values.reduce((selected, value) => Math.max(selected, value), -Infinity);
+      observed = finiteMeasurement(maximum - minimum, feature.id);
     } else if (feature.kind === "relative_joint_axis_path_length_m") {
-      const values = samples.map((sample) =>
+      const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
-        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]]);
-      observed = values.slice(1).reduce((sum, value, index) => sum + Math.abs(value - values[index]), 0);
+        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]], feature.id
+      ));
+      observed = values.slice(1).reduce((sum, value, index) =>
+        finiteMeasurement(sum + Math.abs(value - values[index]), feature.id), 0);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
-      const values = samples.map((sample) =>
+      const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
-        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]]);
-      observed = values.reduce((sum, value) => sum + value, 0) / values.length;
+        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]], feature.id
+      ));
+      observed = timeWeightedMean(values, samples.map((sample) => sample.timeMs));
     } else {
       const values = samples.map((sample) => {
         const a = findJoint(sample.skeleton, feature.jointA).global_position_m;
         const b = findJoint(sample.skeleton, feature.jointB).global_position_m;
-        return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+        return finiteMeasurement(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]), feature.id);
       });
-      observed = values.reduce((sum, value) => sum + value, 0) / values.length;
+      observed = timeWeightedMean(values, samples.map((sample) => sample.timeMs));
     }
+    finiteMeasurement(observed, feature.id);
     return { id: feature.id, kind: feature.kind, observed, expectedMin: feature.expectedMin,
       expectedMax: feature.expectedMax, unit: "meters" as const,
       passed: observed >= feature.expectedMin && observed <= feature.expectedMax };
