@@ -1,7 +1,7 @@
 import { validateMhrGlobalSkeleton, type MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 
 export type MhrSkeletonMotionSample = { timeMs: number; skeleton: MhrGlobalSkeleton };
-export type MhrMotionMagnitudeStats = { sampleCount: number; rms: number; max: number };
+export type MhrMotionMagnitudeStats = { sampleCount: number; available: boolean; rms: number | null; max: number | null; peakSampleIndex: number | null; peakTimeMs: number | null };
 export type MhrSkeletonJointContinuity = {
   jointIndex: number; jointName: string;
   translation: {
@@ -16,9 +16,11 @@ export type MhrSkeletonJointContinuity = {
     quaternionSignEquivalentTransitions: number;
   };
 };
-export type MhrSkeletonMotionPeak = { jointIndex: number; jointName: string; value: number };
+export type MhrSkeletonMotionPeak = { available: boolean; jointIndex: number | null; jointName: string | null; value: number | null; peakSampleIndex: number | null; peakTimeMs: number | null };
+export type MhrMotionSamplingQuality = { intervalCount: number; minIntervalMs: number; medianIntervalMs: number; maxIntervalMs: number; maxGapStartMs: number; maxGapEndMs: number };
 export type MhrSkeletonMotionAnalysis = {
   sampleCount: number; jointCount: 127; sampledDurationMs: number; samplesDecimated: boolean;
+  samplingQuality: MhrMotionSamplingQuality; warnings: string[];
   timestampBasis: "playback-sample-time-ms";
   derivativeMethod: "finite-difference-at-observed-sample-times";
   perJoint: MhrSkeletonJointContinuity[];
@@ -37,21 +39,34 @@ export type MhrSkeletonMotionAnalysis = {
 function magnitude(values: number[]): number {
   return Math.hypot(...values);
 }
-function summarize(values: number[]): MhrMotionMagnitudeStats {
-  if (values.length === 0) return { sampleCount: 0, rms: 0, max: 0 };
-  return { sampleCount: values.length,
-    rms: Math.hypot(...values) / Math.sqrt(values.length),
-    max: Math.max(...values) };
+function summarize(values: number[], times: number[]): MhrMotionMagnitudeStats {
+  if (values.length === 0) return { sampleCount: 0, available: false, rms: null, max: null, peakSampleIndex: null, peakTimeMs: null };
+  if (values.length !== times.length || values.some((value) => !Number.isFinite(value) || value < 0)) throw new Error("MHR motion derivative magnitudes or timestamps are invalid");
+  const peakSampleIndex = values.reduce((selected, value, index) => value > values[selected] ? index : selected, 0);
+  return { sampleCount: values.length, available: true, rms: Math.hypot(...values) / Math.sqrt(values.length), max: values[peakSampleIndex], peakSampleIndex, peakTimeMs: times[peakSampleIndex] * 1000 };
 }
 function differentiateVectors(samples: number[][], times: number[]): { values: number[][]; times: number[] } {
   const values: number[][] = [], midpoints: number[] = [];
   for (let i = 0; i < samples.length - 1; i += 1) {
     const dt = times[i + 1] - times[i];
     if (!Number.isFinite(dt) || dt <= 0) throw new Error("MHR skeleton sample times must be strictly increasing");
-    values.push(samples[i].map((value, axis) => (samples[i + 1][axis] - value) / dt));
-    midpoints.push((times[i] + times[i + 1]) / 2);
+    const derivative = samples[i].map((value, axis) => (samples[i + 1][axis] - value) / dt);
+    if (derivative.some((value) => !Number.isFinite(value))) throw new Error("MHR motion derivative overflowed or produced a non-finite value");
+    const midpoint = (times[i] + times[i + 1]) / 2;
+    if (!Number.isFinite(midpoint)) throw new Error("MHR motion derivative timestamp is not finite");
+    values.push(derivative);
+    midpoints.push(midpoint);
   }
   return { values, times: midpoints };
+}
+function summarizeSampling(timesMs: number[]): MhrMotionSamplingQuality {
+  const intervals = timesMs.slice(1).map((time, index) => time - timesMs[index]);
+  if (!intervals.length) throw new Error("MHR sampling quality requires at least two timestamps");
+  const sorted = [...intervals].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  const maxIndex = intervals.reduce((selected, value, index) => value > intervals[selected] ? index : selected, 0);
+  return { intervalCount: intervals.length, minIntervalMs: sorted[0], medianIntervalMs: median, maxIntervalMs: intervals[maxIndex], maxGapStartMs: timesMs[maxIndex], maxGapEndMs: timesMs[maxIndex + 1] };
 }
 
 function quaternionMultiply(a: number[], b: number[]): number[] {
@@ -75,13 +90,11 @@ function quaternionAngularVelocityVector(a: number[], b: number[], durationSecon
   const angle = 2 * Math.atan2(vectorNorm, Math.max(-1, Math.min(1, normalized[3])));
   return normalized.slice(0, 3).map((value) => value / vectorNorm * angle / durationSeconds);
 }
-function peak(joints: MhrSkeletonJointContinuity[], select: (joint: MhrSkeletonJointContinuity) => number): MhrSkeletonMotionPeak {
-  let selected = joints[0], value = select(joints[0]);
-  for (const joint of joints.slice(1)) {
-    const candidate = select(joint);
-    if (candidate > value) { selected = joint; value = candidate; }
-  }
-  return { jointIndex: selected.jointIndex, jointName: selected.jointName, value };
+function peak(joints: MhrSkeletonJointContinuity[], select: (joint: MhrSkeletonJointContinuity) => MhrMotionMagnitudeStats): MhrSkeletonMotionPeak {
+  const candidates = joints.map((joint) => ({ joint, stats: select(joint) })).filter((item) => item.stats.available);
+  if (!candidates.length) return { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null };
+  const selected = candidates.reduce((best, item) => item.stats.max! > best.stats.max! ? item : best);
+  return { available: true, jointIndex: selected.joint.jointIndex, jointName: selected.joint.jointName, value: selected.stats.max, peakSampleIndex: selected.stats.peakSampleIndex, peakTimeMs: selected.stats.peakTimeMs };
 }
 
 /** Measures observed global skeleton trajectories; it reports sampled kinematics, not action quality. */
@@ -136,32 +149,37 @@ export function analyzeMhrSkeletonMotion(
     perJoint.push({
       jointIndex, jointName: referenceNames?.[jointIndex] ?? ("joint_" + jointIndex),
       translation: {
-        velocityMPerSecond: summarize(velocity.values.map(magnitude)),
-        accelerationMPerSecond2: summarize(acceleration.values.map(magnitude)),
-        jerkMPerSecond3: summarize(jerk.values.map(magnitude))
+        velocityMPerSecond: summarize(velocity.values.map(magnitude), velocity.times),
+        accelerationMPerSecond2: summarize(acceleration.values.map(magnitude), acceleration.times),
+        jerkMPerSecond3: summarize(jerk.values.map(magnitude), jerk.times)
       },
       rotation: {
-        angularVelocityRadPerSecond: summarize(angularVelocityVectors.map(magnitude)),
-        angularAccelerationRadPerSecond2: summarize(angularAcceleration.values.map(magnitude)),
-        angularJerkRadPerSecond3: summarize(angularJerk.values.map(magnitude)),
+        angularVelocityRadPerSecond: summarize(angularVelocityVectors.map(magnitude), velocity.times),
+        angularAccelerationRadPerSecond2: summarize(angularAcceleration.values.map(magnitude), angularAcceleration.times),
+        angularJerkRadPerSecond3: summarize(angularJerk.values.map(magnitude), angularJerk.times),
         quaternionSignEquivalentTransitions: signTransitions
       }
     });
   }
+  const timestampsMs = samples.map((sample) => sample.timeMs);
+  const samplingQuality = summarizeSampling(timestampsMs);
+  const warnings = [...(options.samplesDecimated ? ["长动作样本已降采样，未观测到的中间运动不会被重建。"] : [])];
+  if (samples.length < 3) warnings.push("至少需要 3 帧才能估计加速度；当前加速度和 jerk 不可用。");
+  else if (samples.length < 4) warnings.push("至少需要 4 帧才能估计 jerk；当前 jerk 不可用。");
   return {
     sampleCount: samples.length, jointCount: 127,
     sampledDurationMs: samples[samples.length - 1].timeMs - samples[0].timeMs,
-    samplesDecimated: options.samplesDecimated === true,
+    samplesDecimated: options.samplesDecimated === true, samplingQuality, warnings,
     timestampBasis: "playback-sample-time-ms",
     derivativeMethod: "finite-difference-at-observed-sample-times",
     perJoint,
     peaks: {
-      translationVelocityMPerSecond: peak(perJoint, (j) => j.translation.velocityMPerSecond.max),
-      translationAccelerationMPerSecond2: peak(perJoint, (j) => j.translation.accelerationMPerSecond2.max),
-      translationJerkMPerSecond3: peak(perJoint, (j) => j.translation.jerkMPerSecond3.max),
-      angularVelocityRadPerSecond: peak(perJoint, (j) => j.rotation.angularVelocityRadPerSecond.max),
-      angularAccelerationRadPerSecond2: peak(perJoint, (j) => j.rotation.angularAccelerationRadPerSecond2.max),
-      angularJerkRadPerSecond3: peak(perJoint, (j) => j.rotation.angularJerkRadPerSecond3.max)
+      translationVelocityMPerSecond: peak(perJoint, (j) => j.translation.velocityMPerSecond),
+      translationAccelerationMPerSecond2: peak(perJoint, (j) => j.translation.accelerationMPerSecond2),
+      translationJerkMPerSecond3: peak(perJoint, (j) => j.translation.jerkMPerSecond3),
+      angularVelocityRadPerSecond: peak(perJoint, (j) => j.rotation.angularVelocityRadPerSecond),
+      angularAccelerationRadPerSecond2: peak(perJoint, (j) => j.rotation.angularAccelerationRadPerSecond2),
+      angularJerkRadPerSecond3: peak(perJoint, (j) => j.rotation.angularJerkRadPerSecond3)
     },
     interpretation: "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
     limitations: [
