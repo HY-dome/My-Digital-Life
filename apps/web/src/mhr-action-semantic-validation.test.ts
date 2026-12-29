@@ -65,7 +65,8 @@ describe("MHR calibrated action semantic profile", () => {
 
     const invalidParentProfile: MhrActionSemanticProfile = {
       ...parentChildProfile,
-      features: [{ ...parentChildProfile.features[0], parentJoint: "joint_6" }]
+      features: [{ id: "invalid-parent", kind: "parent_child_local_translation_excursion_m",
+        joint: "joint_5", parentJoint: "joint_6", expectedMin: 0, expectedMax: 1 }]
     };
     const mismatch = analyzeMhrActionSemanticProfile(invalidParentProfile, "WAVE", "fixture-model", [
       { timeMs: 0, skeleton: first }, { timeMs: 1000, skeleton: skeleton(1) }
