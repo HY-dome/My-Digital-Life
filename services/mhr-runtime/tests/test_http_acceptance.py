@@ -72,15 +72,6 @@ class MhrHttpAcceptanceTests(unittest.TestCase):
             validate_deform(payload, self.dimensions)
 
 
-import math
-import unittest
-
-from verify_mhr_motion_http import (
-    quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz,
-    skeleton_to_local_channels, wrap_angle, analyze_motion,
-)
-
-
 class MhrMotionHttpTests(unittest.TestCase):
     def test_quaternion_rotation_and_euler_conversion(self):
         half = math.sqrt(0.5)
@@ -125,12 +116,8 @@ class MhrMotionHttpTests(unittest.TestCase):
         ]
         report = analyze_motion(frames, metadata, joints, observed)
         self.assertEqual(report["verification"], "real_runtime_observation_completed")
-        self.assertAlmostEqual(report["overall_channel_rmse"], 0.0)
-        self.assertEqual(report["worst_channels"][0]["channel"], "translation_x")
-
-
-if __name__ == "__main__":
-    unittest.main()
+        self.assertAlmostEqual(report["unit_metrics"]["meters"]["rmse"], 0.0)
+        self.assertEqual(report["unit_metrics"]["meters"]["worst_channels"][0]["channel"], "translation_x")
 
 
 if __name__ == "__main__":

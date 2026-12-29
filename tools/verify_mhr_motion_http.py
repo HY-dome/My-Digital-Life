@@ -6,7 +6,6 @@ import argparse
 import json
 import math
 import sys
-from pathlib import Path
 from typing import Any
 
 from verify_mhr_runtime_http import _request_json, validate_deform, validate_health
@@ -48,6 +47,16 @@ def validate_motion_document(document: Any, metadata: dict[str, Any]) -> tuple[l
              0 < document["durationMs"] <= 600000, "Motion duration is outside the supported range")
     frames = document.get("keyframes")
     _require(isinstance(frames, list) and 2 <= len(frames) <= 500, "Motion must contain 2 to 500 keyframes")
+    identity_range = metadata.get("identity_coefficient_range")
+    expression_range = metadata.get("face_expression_range")
+    _require(isinstance(identity_range, dict) and isinstance(expression_range, dict),
+             "Runtime coefficient ranges are unavailable")
+    identity_min, identity_max = identity_range.get("min"), identity_range.get("max")
+    expression_min, expression_max = expression_range.get("min"), expression_range.get("max")
+    _require(all(isinstance(value, (int, float)) and math.isfinite(value)
+                 for value in (identity_min, identity_max, expression_min, expression_max)) and
+             identity_min <= identity_max and expression_min <= expression_max,
+             "Runtime coefficient ranges are invalid")
     previous = -1.0
     for index, frame in enumerate(frames):
         _require(isinstance(frame, dict), f"Keyframe {index} must be an object")
@@ -59,13 +68,22 @@ def validate_motion_document(document: Any, metadata: dict[str, Any]) -> tuple[l
         frame["identityCoeffs"] = _finite_vector(frame.get("identityCoeffs"), 45, f"keyframe {index} identityCoeffs")
         frame["modelParameters"] = _finite_vector(frame.get("modelParameters"), 204, f"keyframe {index} modelParameters")
         frame["faceExpressionCoeffs"] = _finite_vector(frame.get("faceExpressionCoeffs"), 72, f"keyframe {index} faceExpressionCoeffs")
-        _require(all(-3 <= x <= 3 for x in frame["identityCoeffs"]), f"Keyframe {index} identity coefficient is out of range")
-        _require(all(-1 <= x <= 1 for x in frame["faceExpressionCoeffs"]), f"Keyframe {index} expression coefficient is out of range")
+        _require(all(identity_min <= x <= identity_max for x in frame["identityCoeffs"]),
+                 f"Keyframe {index} identity coefficient is out of range")
+        _require(all(expression_min <= x <= expression_max for x in frame["faceExpressionCoeffs"]),
+                 f"Keyframe {index} expression coefficient is out of range")
     _require(frames[-1]["timeMs"] <= document["durationMs"], "Final keyframe exceeds motion duration")
     for index, parameter in enumerate(pose_parameters):
         _require(isinstance(parameter, dict) and parameter.get("index") == index and
                  isinstance(parameter.get("joint_influences"), list),
                  f"Runtime pose metadata is invalid at parameter {index}")
+        parameter_min, parameter_max = parameter.get("min"), parameter.get("max")
+        for frame_index, frame in enumerate(frames):
+            value = frame["modelParameters"][index]
+            _require(parameter_min is None or value >= parameter_min,
+                     f"Keyframe {frame_index} pose parameter {index} is below its asset limit")
+            _require(parameter_max is None or value <= parameter_max,
+                     f"Keyframe {frame_index} pose parameter {index} is above its asset limit")
         for influence in parameter["joint_influences"]:
             _require(isinstance(influence, dict) and isinstance(influence.get("joint"), str) and
                      isinstance(influence.get("channels"), list), f"Invalid influence metadata at parameter {index}")
@@ -209,17 +227,27 @@ def analyze_motion(frames: list[dict[str, Any]], pose_metadata: list[dict[str, A
                     "unit": "meters" if channel.startswith("translation_") else
                             "radians" if channel.startswith("rotation_euler_") else "log2-scale",
                 })
-    errors.sort(key=lambda item: (item["max_abs_error"], item["rmse"]), reverse=True)
-    total_values = sum(item["rmse"] ** 2 for item in errors)
+    unit_metrics: dict[str, dict[str, Any]] = {}
+    for unit in ("meters", "radians", "log2-scale"):
+        unit_errors = [item for item in errors if item["unit"] == unit]
+        if unit_errors:
+            unit_errors.sort(key=lambda item: (item["max_abs_error"], item["rmse"]), reverse=True)
+            unit_metrics[unit] = {
+                "compared_joint_channel_count": len(unit_errors),
+                "rmse": math.sqrt(sum(item["rmse"] ** 2 for item in unit_errors) / len(unit_errors)),
+                "max_abs_error": max(item["max_abs_error"] for item in unit_errors),
+                "worst_channels": unit_errors[:8],
+            }
     return {
         "frame_count": len(frames), "interval_count": len(frames) - 1,
         "duration_ms": frames[-1]["timeMs"] - frames[0]["timeMs"],
         "compared_joint_channel_count": len(errors),
-        "overall_channel_rmse": math.sqrt(total_values / len(errors)) if errors else 0.0,
-        "worst_channels": errors[:12],
+        "has_nonzero_motion_signal": bool(errors),
+        "unit_metrics": unit_metrics,
         "comparison": "asset_linear_projection_delta_vs_real_mhr_deform_local_transform_delta",
         "verification": "real_runtime_observation_completed",
         "limitations": [
+            "No aggregate RMSE is calculated across meters, radians, and log2-scale because those units are not directly comparable.",
             "This compares rig-local transform channels, not anatomical joint angles.",
             "Quaternion rotations are converted to XYZ Euler angles; Euler representation is non-unique and can be unstable near singularities.",
             "The linear projection is an asset-derived approximation; nonlinear correctives and global kinematic coupling are not modeled.",
@@ -249,13 +277,13 @@ def run_motion_acceptance(base_url: str, motion_path: Path, timeout: float) -> d
         observed.append(skeleton_to_local_channels(skeleton))
     report = analyze_motion(frames, pose_metadata, rig_joints, observed)
     report.update({
-        "result": "passed",
+        "result": "comparison_completed",
         "checked_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
         "base_url": base_url.rstrip("/"),
         "motion_file": motion_path.name,
         "model_family": metadata["model_family"],
         "rig_joint_count": len(rig_joints),
-        "meaning": "已对每个关键帧执行真实 MHR HTTP 推理，并将线性 Rig 局部通道估计与实际骨架局部变换进行对照；不代表动作自然度验收",
+        "meaning": "已对每个关键帧执行真实 MHR HTTP 推理并完成逐单位误差比较；不代表动作自然度验收",
     })
     return report
 
