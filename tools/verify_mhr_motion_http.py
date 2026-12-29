@@ -175,24 +175,55 @@ def skeleton_to_local_channels(skeleton: dict[str, Any]) -> list[dict[str, float
     return [joint for joint in result if joint is not None]
 
 
-def _summarize_magnitudes(values: list[float]) -> dict[str, Any]:
+def _summarize_magnitudes(
+    values: list[float], sample_times_s: list[float] | None = None
+) -> dict[str, Any]:
     if not values:
-        return {"sample_count": 0, "rms": 0.0, "max": 0.0}
+        return {
+            "available": False, "sample_count": 0, "rms": None, "max": None,
+            "peak_sample_index": None, "peak_time_s": None,
+        }
+    _require(all(math.isfinite(value) and value >= 0 for value in values),
+             "Motion derivative magnitudes must be finite and non-negative")
+    if sample_times_s is not None:
+        _require(len(sample_times_s) == len(values),
+                 "Motion derivative timestamps do not match derivative samples")
+    peak_index = max(range(len(values)), key=values.__getitem__)
     return {
-        "sample_count": len(values),
-        "rms": math.sqrt(sum(value * value for value in values) / len(values)),
-        "max": max(values),
+        "available": True, "sample_count": len(values),
+        "rms": math.hypot(*values) / math.sqrt(len(values)),
+        "max": values[peak_index], "peak_sample_index": peak_index,
+        "peak_time_s": sample_times_s[peak_index] if sample_times_s is not None else None,
+    }
+
+
+def _largest_joint_peak(per_joint: list[dict[str, Any]], group: str, metric: str) -> dict[str, Any]:
+    candidates = [joint for joint in per_joint if joint[group][metric]["available"]]
+    if not candidates:
+        return {"available": False, "joint_index": None, "joint_name": None, "peak": None}
+    joint = max(candidates, key=lambda item: item[group][metric]["max"])
+    result = joint[group][metric]
+    return {
+        "available": True, "joint_index": joint["joint_index"], "joint_name": joint["joint_name"],
+        "peak": result["max"], "peak_sample_index": result["peak_sample_index"],
+        "peak_time_s": result["peak_time_s"],
     }
 
 
 def _differentiate_vectors(samples: list[list[float]], times: list[float]) -> tuple[list[list[float]], list[float]]:
+    _require(len(samples) == len(times), "Motion sample values and timestamps must have equal lengths")
     derivatives: list[list[float]] = []
     midpoints: list[float] = []
     for index in range(len(samples) - 1):
         duration = times[index + 1] - times[index]
         _require(duration > 0 and math.isfinite(duration), "Motion sample timestamps must be strictly increasing")
-        derivatives.append([(b - a) / duration for a, b in zip(samples[index], samples[index + 1])])
-        midpoints.append((times[index] + times[index + 1]) / 2)
+        derivative = [(b - a) / duration for a, b in zip(samples[index], samples[index + 1])]
+        _require(all(math.isfinite(value) for value in derivative),
+                 "Motion derivative overflowed or produced a non-finite value")
+        derivatives.append(derivative)
+        midpoint = (times[index] + times[index + 1]) / 2
+        _require(math.isfinite(midpoint), "Motion derivative timestamp is not finite")
+        midpoints.append(midpoint)
     return derivatives, midpoints
 
 
@@ -287,9 +318,10 @@ def analyze_global_skeleton_continuity(
 ) -> dict[str, Any]:
     _require(len(skeletons) == len(timestamps_ms) and len(skeletons) >= 2,
              "Global skeleton continuity requires one skeleton per motion keyframe")
-    _require(all(math.isfinite(t) for t in timestamps_ms) and
+    _require(all(isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)
+                 for t in timestamps_ms) and
              all(timestamps_ms[i] < timestamps_ms[i + 1] for i in range(len(timestamps_ms) - 1)),
-             "Global skeleton timestamps must be finite and strictly increasing")
+             "Global skeleton timestamps must be finite numbers in strictly increasing order")
     _require(len(rig_joints) == 127, "Global skeleton continuity requires the 127-joint rig")
     times = [value / 1000.0 for value in timestamps_ms]
     per_joint: list[dict[str, Any]] = []
@@ -303,6 +335,12 @@ def analyze_global_skeleton_continuity(
             joint = joints[joint_index]
             _require(joint.get("index") == joint_index and joint.get("name") == rig_joint.get("name"),
                      f"Frame {frame_index} rig joint order differs at index {joint_index}")
+            expected_parent = rig_joint.get("parent_index")
+            _require(isinstance(expected_parent, int) and not isinstance(expected_parent, bool) and
+                     (expected_parent == -1 or 0 <= expected_parent < 127 and expected_parent != joint_index),
+                     f"Runtime rig parent index is invalid at joint {joint_index}")
+            _require(joint.get("parent_index") == expected_parent,
+                     f"Frame {frame_index} parent-child topology differs at joint {joint_index}")
             position = _finite_vector(joint.get("global_position_m"), 3,
                                        f"frame {frame_index} joint {joint_index} global position")
             rotation = _finite_vector(joint.get("global_rotation_xyzw"), 4,
@@ -314,7 +352,7 @@ def analyze_global_skeleton_continuity(
 
         linear_velocity, velocity_times = _differentiate_vectors(positions, times)
         linear_acceleration, acceleration_times = _differentiate_vectors(linear_velocity, velocity_times)
-        linear_jerk, _ = _differentiate_vectors(linear_acceleration, acceleration_times)
+        linear_jerk, jerk_times = _differentiate_vectors(linear_acceleration, acceleration_times)
         angular_velocity_vectors = [
             _quaternion_angular_velocity_vector(
                 rotations[index], rotations[index + 1], times[index + 1] - times[index]
@@ -324,7 +362,7 @@ def analyze_global_skeleton_continuity(
         angular_acceleration, angular_acceleration_times = _differentiate_vectors(
             angular_velocity_vectors, velocity_times
         )
-        angular_jerk, _ = _differentiate_vectors(angular_acceleration, angular_acceleration_times)
+        angular_jerk, angular_jerk_times = _differentiate_vectors(angular_acceleration, angular_acceleration_times)
         equivalent_sign_flips = sum(
             sum(a * b for a, b in zip(rotations[index], rotations[index + 1])) < 0
             for index in range(len(rotations) - 1)
@@ -333,30 +371,45 @@ def analyze_global_skeleton_continuity(
             "joint_index": joint_index,
             "joint_name": rig_joint["name"],
             "global_translation": {
-                "velocity_m_per_s": _summarize_magnitudes([
-                    math.sqrt(sum(value * value for value in vector)) for vector in linear_velocity
-                ]),
-                "acceleration_m_per_s2": _summarize_magnitudes([
-                    math.sqrt(sum(value * value for value in vector)) for vector in linear_acceleration
-                ]),
-                "jerk_m_per_s3": _summarize_magnitudes([
-                    math.sqrt(sum(value * value for value in vector)) for vector in linear_jerk
-                ]),
+                "velocity_m_per_s": _summarize_magnitudes([math.hypot(*vector) for vector in linear_velocity], velocity_times),
+                "acceleration_m_per_s2": _summarize_magnitudes([math.hypot(*vector) for vector in linear_acceleration], acceleration_times),
+                "jerk_m_per_s3": _summarize_magnitudes([math.hypot(*vector) for vector in linear_jerk], jerk_times),
             },
             "global_rotation": {
-                "angular_velocity_rad_per_s": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_velocity_vectors]),
-                "angular_acceleration_rad_per_s2": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_acceleration]),
-                "angular_jerk_rad_per_s3": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_jerk]),
+                "angular_velocity_rad_per_s": _summarize_magnitudes([math.hypot(*vector) for vector in angular_velocity_vectors], velocity_times),
+                "angular_acceleration_rad_per_s2": _summarize_magnitudes([math.hypot(*vector) for vector in angular_acceleration], angular_acceleration_times),
+                "angular_jerk_rad_per_s3": _summarize_magnitudes([math.hypot(*vector) for vector in angular_jerk], angular_jerk_times),
                 "quaternion_sign_equivalent_transitions": equivalent_sign_flips,
             },
         })
+    sampling_quality = analyze_motion_sampling_quality(timestamps_ms)
+    warnings = list(sampling_quality["warnings"])
+    if len(timestamps_ms) < 3:
+        warnings.append("At least 3 frames are required to estimate acceleration; acceleration and jerk are unavailable.")
+    elif len(timestamps_ms) < 4:
+        warnings.append("At least 4 frames are required to estimate jerk; jerk is unavailable.")
+    peak_summary = {
+        "linear_velocity_m_per_s": _largest_joint_peak(per_joint, "global_translation", "velocity_m_per_s"),
+        "linear_acceleration_m_per_s2": _largest_joint_peak(per_joint, "global_translation", "acceleration_m_per_s2"),
+        "linear_jerk_m_per_s3": _largest_joint_peak(per_joint, "global_translation", "jerk_m_per_s3"),
+        "angular_velocity_rad_per_s": _largest_joint_peak(per_joint, "global_rotation", "angular_velocity_rad_per_s"),
+        "angular_acceleration_rad_per_s2": _largest_joint_peak(per_joint, "global_rotation", "angular_acceleration_rad_per_s2"),
+        "angular_jerk_rad_per_s3": _largest_joint_peak(per_joint, "global_rotation", "angular_jerk_rad_per_s3"),
+    }
     return {
         "measurement_space": "real_mhr_global_skeleton_trajectory",
         "timestamp_basis": "exported_keyframe_time_ms",
         "derivative_method": "finite_difference_between_actual_sample_times",
         "joint_count": len(per_joint),
+        "sampling_quality": sampling_quality,
+        "derivative_availability": {
+            "velocity": len(timestamps_ms) >= 2, "acceleration": len(timestamps_ms) >= 3,
+            "jerk": len(timestamps_ms) >= 4, "minimum_frames_for_jerk": 4,
+        },
+        "peak_joint_summary": peak_summary,
+        "warnings": warnings,
         "per_joint": per_joint,
-        "sampling_quality": analyze_motion_sampling_quality(timestamps_ms),
+        "interpretation": "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
         "interpretation": "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
         "limitations": [
             "Velocities, accelerations and jerk are finite-difference estimates at sparse keyframes, not continuous-time motion.",
