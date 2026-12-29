@@ -414,8 +414,10 @@ def select_synchronized_pose_landmark_bundle(
             if round_trip < 0 or round_trip > 2000:
                 raise CameraGeometryError("Camera round-trip time is outside bounds")
             synced_at = state.get("synced_at")
-            if not isinstance(synced_at, datetime) or synced_at.tzinfo is None or synced_at.utcoffset() is None:
+            if not isinstance(synced_at, datetime):
                 raise CameraGeometryError("Camera clock sync time is invalid")
+            if synced_at.tzinfo is None or synced_at.utcoffset() is None:
+                synced_at = synced_at.replace(tzinfo=timezone.utc)
             sync_age = (now.astimezone(timezone.utc) - synced_at.astimezone(timezone.utc)).total_seconds()
             if sync_age < -5 or sync_age > sync_ttl:
                 raise CameraGeometryError("Camera clock synchronization is stale")
