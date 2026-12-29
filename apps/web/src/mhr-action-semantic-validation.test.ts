@@ -24,6 +24,7 @@ const profile: MhrActionSemanticProfile = {
   features: [
     { id: "landmark-excursion", kind: "joint_axis_excursion_m", joint: "joint_5", axis: "x", expectedMin: 10.9, expectedMax: 11.1 },
     { id: "root-relative-excursion", kind: "relative_joint_axis_excursion_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
+    { id: "root-relative-path", kind: "relative_joint_axis_path_length_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
     { id: "relative-position", kind: "relative_joint_axis_mean_m", joint: "joint_6", referenceJoint: "joint_0", axis: "y", expectedMin: 0.9, expectedMax: 1.1 },
     { id: "pair-distance", kind: "joint_pair_distance_mean_m", jointA: "joint_0", jointB: "joint_6", expectedMin: 0.9, expectedMax: 1.1 }
   ]
@@ -45,6 +46,16 @@ describe("MHR calibrated action semantic profile", () => {
     expect(relative?.observed).toBeCloseTo(1, 8);
     expect(relative?.passed).toBe(true);
     expect(report.featureResults.find((item) => item.id === "landmark-excursion")?.observed).toBeCloseTo(11, 8);
+  });
+  it("measures root-relative path length across reversals without counting whole-body translation", () => {
+    const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 500, skeleton: skeleton(1, 10) },
+      { timeMs: 1000, skeleton: skeleton(0, 20) }
+    ]);
+    const path = report.featureResults.find((item) => item.id === "root-relative-path");
+    expect(path?.observed).toBeCloseTo(2, 8);
+    expect(path?.passed).toBe(false);
   });
   it("rejects a changed runtime rig topology", () => {
     const changed = skeleton(1); changed.joints[6].parent_index = 5;
