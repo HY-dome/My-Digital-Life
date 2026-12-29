@@ -97,7 +97,13 @@ export function analyzeMhrActionSemanticProfile(
     validateMhrGlobalSkeleton(sample.skeleton);
     if (sample.skeleton.joint_count !== 127) throw new Error("Semantic validation requires the 127-joint runtime rig");
     const fingerprint = fingerprintMhrRigTopology(sample.skeleton);
-    if (actualFingerprint && actualFingerprint !== fingerprint) throw new Error("MHR rig topology changed during semantic validation");
+    if (actualFingerprint && actualFingerprint !== fingerprint) {
+      return {
+        status: "rig_mismatch", rigTopologyFingerprint: fingerprint, featureResults: [],
+        interpretation: INTERPRETATION,
+        detail: "The runtime rig topology changed between observed action samples."
+      };
+    }
     actualFingerprint = fingerprint;
   }
   if (actualFingerprint !== validated.rigTopologyFingerprint) {
