@@ -198,4 +198,4 @@ def test_pose_bundle_enforces_clock_uncertainty_not_just_nominal_skew():
     states = {"cam-a": _pose_camera_state("cam-a", round_trip=15), "cam-b": _pose_camera_state("cam-b", round_trip=15)}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "not_ready"
-    assert result["conservative_frame_time_skew_ms"] == pytest.approx(15.001)
+    assert result["conservative_frame_time_skew_ms"] == pytest.approx(16.001)

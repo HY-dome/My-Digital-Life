@@ -485,12 +485,14 @@ def select_synchronized_pose_landmark_bundle(
     if not slots:
         return {"status": "not_ready", "reason": "no_eligible_same_slot_frames",
                 "landmark_id": landmark_id.strip(), "candidate_count": 0, "rejected": rejected}
-    newest_slot = max(slots)
-    selected = list(slots[newest_slot].values())
-    if len(selected) < 2:
+    eligible_slots = [slot for slot, cameras in slots.items() if len(cameras) >= 2]
+    if not eligible_slots:
+        newest_slot = max(slots)
         return {"status": "not_ready", "reason": "fewer_than_two_calibrated_camera_sources",
                 "landmark_id": landmark_id.strip(), "capture_slot_ms": newest_slot,
-                "candidate_count": len(selected), "rejected": rejected}
+                "candidate_count": len(slots[newest_slot]), "rejected": rejected}
+    newest_slot = max(eligible_slots)
+    selected = list(slots[newest_slot].values())
     times = [item["aligned_observed_at"] for item in selected]
     observed_skew = (max(times) - min(times)).total_seconds() * 1000.0
     round_trips = [item["round_trip_ms"] for item in selected]
