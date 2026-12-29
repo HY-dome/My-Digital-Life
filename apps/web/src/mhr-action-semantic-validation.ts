@@ -123,9 +123,18 @@ function multiplyQuaternion(a: number[], b: number[]): number[] {
     a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
   ];
 }
+function normalizeQuaternion(values: number[]): number[] {
+  const norm = Math.hypot(...values);
+  if (!Number.isFinite(norm) || norm <= 1e-8) {
+    throw new Error("MHR semantic rotation measurement requires a finite non-zero quaternion");
+  }
+  return values.map((value) => value / norm);
+}
 function relativeJointOrientation(joint: number[], reference: number[]): number[] {
-  const inverseReference = [-reference[0], -reference[1], -reference[2], reference[3]];
-  return multiplyQuaternion(inverseReference, joint);
+  const normalizedJoint = normalizeQuaternion(joint);
+  const normalizedReference = normalizeQuaternion(reference);
+  const inverseReference = [-normalizedReference[0], -normalizedReference[1], -normalizedReference[2], normalizedReference[3]];
+  return multiplyQuaternion(inverseReference, normalizedJoint);
 }
 function quaternionAngularDistance(a: number[], b: number[]): number {
   const dot = Math.abs(a.reduce((sum, value, index) => sum + value * b[index], 0));

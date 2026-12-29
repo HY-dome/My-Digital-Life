@@ -67,6 +67,13 @@ describe("MHR calibrated action semantic profile", () => {
     expect(report.featureResults[0].observed).toBeCloseTo(Math.PI / 4, 8);
     expect(report.featureResults[0].unit).toBe("radians");
     expect(report.status).toBe("within_calibrated_envelope");
+    const scaledQuaternions = analyzeMhrActionSemanticProfile(rotationProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: withRotations(first, identity.map((value) => value * 2) as [number, number, number, number], identity) },
+      { timeMs: 1000, skeleton: withRotations(first,
+        root45.map((value) => value * 2) as [number, number, number, number],
+        joint90.map((value) => value * 3) as [number, number, number, number]) }
+    ]);
+    expect(scaledQuaternions.featureResults[0].observed).toBeCloseTo(Math.PI / 4, 8);
     const commonRotation = analyzeMhrActionSemanticProfile(rotationProfile, "WAVE", "fixture-model", [
       { timeMs: 0, skeleton: withRotations(first, identity, identity) },
       { timeMs: 1000, skeleton: withRotations(first, root45, root45) }
