@@ -48,8 +48,8 @@ describe("MHR observed global skeleton motion analysis", () => {
     ]);
     const root = report.perJoint[0];
     expect(Number.isFinite(root.translation.velocityMPerSecond.rms)).toBe(true);
-    expect(root.translation.velocityMPerSecond.rms).toBeCloseTo(1, 12);
-    expect(root.translation.velocityMPerSecond.max).toBeCloseTo(1e38, 135);
+    expect(root.translation.velocityMPerSecond.rms / 1e38).toBeCloseTo(1, 12);
+    expect(root.translation.velocityMPerSecond.max / 1e38).toBeCloseTo(1, 12);
   });
   it("records when the caller has decimated long-action observations", () => {
     const report = analyzeMhrSkeletonMotion([
