@@ -44,7 +44,7 @@ Set-Location .\services\mhr-runtime
 ..\..\.venv-mhr\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8892 --log-level info
 ```
 
-等待日志出现服务就绪信息。另开浏览器访问 `http://127.0.0.1:8892/health`，应返回 `status=ready`、127 个关节及模型顶点/三角面数量。
+等待日志出现服务就绪信息。另开浏览器访问 `http://127.0.0.1:8892/health`，应返回 `status=ready`、127 个关节及模型顶点/三角面数量。 浏览器预览页也会在请求拓扑和形变数据前先检查 `/mhr/health`；如果资产缺失或 PyMomentum 等运行依赖不可用，页面会直接显示服务端返回的诊断代码与说明，而不是只显示后续拓扑/推理请求失败。
 
 ## 第二个终端：启动 Web 开发服务器
 
