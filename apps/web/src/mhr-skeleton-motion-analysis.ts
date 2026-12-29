@@ -53,19 +53,27 @@ function differentiateVectors(samples: number[][], times: number[]): { values: n
   }
   return { values, times: midpoints };
 }
-function differentiateScalars(samples: number[], times: number[]): { values: number[]; times: number[] } {
-  const values: number[] = [], midpoints: number[] = [];
-  for (let i = 0; i < samples.length - 1; i += 1) {
-    const dt = times[i + 1] - times[i];
-    if (!Number.isFinite(dt) || dt <= 0) throw new Error("MHR skeleton derivative times must be strictly increasing");
-    values.push((samples[i + 1] - samples[i]) / dt);
-    midpoints.push((times[i] + times[i + 1]) / 2);
-  }
-  return { values, times: midpoints };
+
+function quaternionMultiply(a: number[], b: number[]): number[] {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+  ];
 }
-function quaternionAngle(a: number[], b: number[]): number {
-  const dot = Math.abs(a.reduce((sum, value, index) => sum + value * b[index], 0));
-  return 2 * Math.acos(Math.max(-1, Math.min(1, dot)));
+function quaternionAngularVelocityVector(a: number[], b: number[], durationSeconds: number): number[] {
+  const dot = a.reduce((sum, value, index) => sum + value * b[index], 0);
+  const shortestB = dot < 0 ? b.map((value) => -value) : b;
+  const inverseA = [-a[0], -a[1], -a[2], a[3]];
+  const delta = quaternionMultiply(shortestB, inverseA);
+  const norm = magnitude(delta);
+  if (!Number.isFinite(norm) || norm < 1e-8) throw new Error("MHR quaternion delta is degenerate");
+  const normalized = delta.map((value) => value / norm);
+  const vectorNorm = magnitude(normalized.slice(0, 3));
+  if (vectorNorm < 1e-12) return [0, 0, 0];
+  const angle = 2 * Math.atan2(vectorNorm, Math.max(-1, Math.min(1, normalized[3])));
+  return normalized.slice(0, 3).map((value) => value / vectorNorm * angle / durationSeconds);
 }
 function peak(joints: MhrSkeletonJointContinuity[], select: (joint: MhrSkeletonJointContinuity) => number): MhrSkeletonMotionPeak {
   let selected = joints[0], value = select(joints[0]);
@@ -114,15 +122,17 @@ export function analyzeMhrSkeletonMotion(
     const velocity = differentiateVectors(positions, times);
     const acceleration = differentiateVectors(velocity.values, velocity.times);
     const jerk = differentiateVectors(acceleration.values, acceleration.times);
-    const angularVelocity: number[] = [];
+    const angularVelocityVectors: number[][] = [];
     let signTransitions = 0;
     for (let i = 0; i < rotations.length - 1; i += 1) {
       const dot = rotations[i].reduce((sum, value, axis) => sum + value * rotations[i + 1][axis], 0);
       if (dot < 0) signTransitions += 1;
-      angularVelocity.push(quaternionAngle(rotations[i], rotations[i + 1]) / (times[i + 1] - times[i]));
+      angularVelocityVectors.push(quaternionAngularVelocityVector(
+        rotations[i], rotations[i + 1], times[i + 1] - times[i]
+      ));
     }
-    const angularAcceleration = differentiateScalars(angularVelocity, velocity.times);
-    const angularJerk = differentiateScalars(angularAcceleration.values, angularAcceleration.times);
+    const angularAcceleration = differentiateVectors(angularVelocityVectors, velocity.times);
+    const angularJerk = differentiateVectors(angularAcceleration.values, angularAcceleration.times);
     perJoint.push({
       jointIndex, jointName: referenceNames?.[jointIndex] ?? ("joint_" + jointIndex),
       translation: {
@@ -131,9 +141,9 @@ export function analyzeMhrSkeletonMotion(
         jerkMPerSecond3: summarize(jerk.values.map(magnitude))
       },
       rotation: {
-        angularVelocityRadPerSecond: summarize(angularVelocity),
-        angularAccelerationRadPerSecond2: summarize(angularAcceleration.values.map(Math.abs)),
-        angularJerkRadPerSecond3: summarize(angularJerk.values.map(Math.abs)),
+        angularVelocityRadPerSecond: summarize(angularVelocityVectors.map(magnitude)),
+        angularAccelerationRadPerSecond2: summarize(angularAcceleration.values.map(magnitude)),
+        angularJerkRadPerSecond3: summarize(angularJerk.values.map(magnitude)),
         quaternionSignEquivalentTransitions: signTransitions
       }
     });

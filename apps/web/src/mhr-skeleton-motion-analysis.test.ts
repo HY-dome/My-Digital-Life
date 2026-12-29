@@ -16,6 +16,12 @@ function skeleton(x: number, angle: number, negate = false): MhrGlobalSkeleton {
   };
 }
 
+function skeletonWithQuaternion(x: number, q: [number, number, number, number]): MhrGlobalSkeleton {
+  const value = skeleton(x, 0);
+  value.joints.forEach((joint) => { joint.global_rotation_xyzw = [...q]; });
+  return value;
+}
+
 describe("MHR observed global skeleton motion analysis", () => {
   it("uses uneven timestamps and shortest quaternion rotation", () => {
     const report = analyzeMhrSkeletonMotion([
@@ -41,6 +47,17 @@ describe("MHR observed global skeleton motion analysis", () => {
     ], { samplesDecimated: true });
     expect(report.samplesDecimated).toBe(true);
     expect(report.limitations.some((item) => item.includes("decimated"))).toBe(true);
+  });
+  it("detects angular acceleration when the rotation axis changes at constant angular speed", () => {
+    const half = Math.sqrt(0.5);
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
+      { timeMs: 1000, skeleton: skeletonWithQuaternion(0, [0, 0, half, half]) },
+      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [half, -half, half, half]) }
+    ]);
+    const rotation = report.perJoint[0].rotation;
+    expect(rotation.angularVelocityRadPerSecond.max).toBeCloseTo(Math.PI / 2);
+    expect(rotation.angularAccelerationRadPerSecond2.max).toBeGreaterThan(2.2);
   });
   it("rejects duplicate timestamps and changing rig hierarchies", () => {
     const first = skeleton(0, 0), second = skeleton(1, 0);

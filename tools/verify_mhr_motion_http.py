@@ -196,20 +196,19 @@ def _differentiate_vectors(samples: list[list[float]], times: list[float]) -> tu
     return derivatives, midpoints
 
 
-def _differentiate_scalars(samples: list[float], times: list[float]) -> tuple[list[float], list[float]]:
-    derivatives: list[float] = []
-    midpoints: list[float] = []
-    for index in range(len(samples) - 1):
-        duration = times[index + 1] - times[index]
-        _require(duration > 0 and math.isfinite(duration), "Motion sample timestamps must be strictly increasing")
-        derivatives.append((samples[index + 1] - samples[index]) / duration)
-        midpoints.append((times[index] + times[index + 1]) / 2)
-    return derivatives, midpoints
-
-
-def _quaternion_shortest_angle(a: list[float], b: list[float]) -> float:
-    dot = abs(sum(x * y for x, y in zip(a, b)))
-    return 2.0 * math.acos(max(-1.0, min(1.0, dot)))
+def _quaternion_angular_velocity_vector(a: list[float], b: list[float], duration_seconds: float) -> list[float]:
+    dot = sum(x * y for x, y in zip(a, b))
+    shortest_b = b if dot >= 0 else [-value for value in b]
+    inverse_a = [-a[0], -a[1], -a[2], a[3]]
+    delta = quaternion_multiply(shortest_b, inverse_a)
+    norm = math.sqrt(sum(value * value for value in delta))
+    _require(math.isfinite(norm) and norm > 1e-8, "Quaternion delta is degenerate")
+    delta = [value / norm for value in delta]
+    vector_norm = math.sqrt(sum(value * value for value in delta[:3]))
+    if vector_norm < 1e-12:
+        return [0.0, 0.0, 0.0]
+    angle = 2.0 * math.atan2(vector_norm, max(-1.0, min(1.0, delta[3])))
+    return [value / vector_norm * angle / duration_seconds for value in delta[:3]]
 
 
 def analyze_global_skeleton_continuity(
@@ -245,15 +244,16 @@ def analyze_global_skeleton_continuity(
         linear_velocity, velocity_times = _differentiate_vectors(positions, times)
         linear_acceleration, acceleration_times = _differentiate_vectors(linear_velocity, velocity_times)
         linear_jerk, _ = _differentiate_vectors(linear_acceleration, acceleration_times)
-        angular_velocity = [
-            _quaternion_shortest_angle(rotations[index], rotations[index + 1]) /
-            (times[index + 1] - times[index])
+        angular_velocity_vectors = [
+            _quaternion_angular_velocity_vector(
+                rotations[index], rotations[index + 1], times[index + 1] - times[index]
+            )
             for index in range(len(rotations) - 1)
         ]
-        angular_acceleration, angular_acceleration_times = _differentiate_scalars(
-            angular_velocity, velocity_times
+        angular_acceleration, angular_acceleration_times = _differentiate_vectors(
+            angular_velocity_vectors, velocity_times
         )
-        angular_jerk, _ = _differentiate_scalars(angular_acceleration, angular_acceleration_times)
+        angular_jerk, _ = _differentiate_vectors(angular_acceleration, angular_acceleration_times)
         equivalent_sign_flips = sum(
             sum(a * b for a, b in zip(rotations[index], rotations[index + 1])) < 0
             for index in range(len(rotations) - 1)
@@ -273,9 +273,9 @@ def analyze_global_skeleton_continuity(
                 ]),
             },
             "global_rotation": {
-                "angular_velocity_rad_per_s": _summarize_magnitudes(angular_velocity),
-                "angular_acceleration_rad_per_s2": _summarize_magnitudes(angular_acceleration),
-                "angular_jerk_rad_per_s3": _summarize_magnitudes(angular_jerk),
+                "angular_velocity_rad_per_s": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_velocity_vectors]),
+                "angular_acceleration_rad_per_s2": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_acceleration]),
+                "angular_jerk_rad_per_s3": _summarize_magnitudes([math.sqrt(sum(value * value for value in vector)) for vector in angular_jerk]),
                 "quaternion_sign_equivalent_transitions": equivalent_sign_flips,
             },
         })

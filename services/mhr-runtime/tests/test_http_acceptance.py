@@ -132,6 +132,23 @@ class MhrMotionHttpTests(unittest.TestCase):
         self.assertEqual(report["interpretation"],
                          "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation")
 
+    def test_global_angular_acceleration_detects_rotation_axis_change(self):
+        half = math.sqrt(0.5)
+        orientations = [
+            [0.0, 0.0, 0.0, 1.0],
+            [0.0, 0.0, half, half],
+            [half, -half, half, half],
+        ]
+        skeletons = [{"joints": [{
+            "index": joint_index, "name": f"joint_{joint_index}",
+            "global_position_m": [0.0, 0.0, 0.0],
+            "global_rotation_xyzw": orientation,
+        } for joint_index in range(127)]} for orientation in orientations]
+        rig = [{"index": index, "name": f"joint_{index}"} for index in range(127)]
+        report = analyze_global_skeleton_continuity(skeletons, [0, 1000, 2000], rig)
+        rotation = report["per_joint"][0]["global_rotation"]
+        self.assertAlmostEqual(rotation["angular_velocity_rad_per_s"]["max"], math.pi / 2)
+        self.assertGreater(rotation["angular_acceleration_rad_per_s2"]["max"], 2.2)
     def test_projection_is_compared_to_observed_local_deltas(self):
         frames = [
             {"timeMs": 0, "modelParameters": [0.0]},
