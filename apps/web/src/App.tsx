@@ -144,6 +144,7 @@ export default function App() {
       setPassword("");
       setLife(null);
       setSkeletonSyncKey(null);
+      setSimulationObjectId(null);
       setMhrRigId(null);
       setSkeletonAudit(null);
       trajectoryControllerRef.current?.stop();
@@ -532,6 +533,7 @@ export default function App() {
       setApiToken("");
       setLife(null);
       setSkeletonSyncKey(null);
+      setSimulationObjectId(null);
       setSkeletonAudit(null);
       trajectoryControllerRef.current?.stop();
       trajectoryControllerRef.current = null;

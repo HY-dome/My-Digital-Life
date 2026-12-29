@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
 import {createPoseObservationId,createPoseObservationPayload} from "./pose-observation";
+import type {PoseLandmark} from "./pose-landmark";
 describe("pose observation payload",()=>{
  const landmarks:PoseLandmark[]=Array.from({length:33},()=>({x:0.5,y:0.5,visibility:0.9}));
  const base={sourceId:"browser-camera-01",frameSequence:4,clockSyncId:"sync-123",observedAt:"2026-12-29T10:00:00.000Z",imageWidth:1280,imageHeight:720,landmarks};
