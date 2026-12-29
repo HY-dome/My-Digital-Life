@@ -1457,7 +1457,7 @@ export default function MhrNativeViewport({
           {activeExecution?.semanticValidation && <div className="mhr-motion-analysis" role="status" aria-live="polite">
             <small>动作语义校准：{activeExecution.semanticValidation.status}</small>
             {activeExecution.semanticValidation.featureResults.map((feature) => <small key={feature.id}>
-              {feature.id} · 实测 {feature.observed.toFixed(4)} 米 · 校准范围 [{feature.expectedMin.toFixed(4)}, {feature.expectedMax.toFixed(4)}] 米 · {feature.passed ? "范围内" : "超出范围"}
+              {feature.id} · 实测 {feature.observed.toFixed(4)} {feature.unit === "radians" ? "弧度" : "米"} · 校准范围 [{feature.expectedMin.toFixed(4)}, {feature.expectedMax.toFixed(4)}] {feature.unit === "radians" ? "弧度" : "米"} · {feature.passed ? "范围内" : "超出范围"}
             </small>)}
             <small>{activeExecution.semanticValidation.detail} 该结果只表示符合人工校准的参考包络，不等同于动作语义正确、自然度或生物力学安全已通过。</small>
           </div>}

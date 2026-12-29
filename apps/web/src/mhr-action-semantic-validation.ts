@@ -77,7 +77,7 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
       }
     } else if (raw.kind === "relative_joint_rotation_excursion_rad") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
-          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || raw.expectedMin < 0 || raw.expectedMax > Math.PI * 2) {
+          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || raw.expectedMin < 0 || raw.expectedMax > Math.PI) {
         throw new Error("MHR semantic relative-joint rotation feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
