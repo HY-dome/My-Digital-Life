@@ -211,3 +211,30 @@ OpenSim 的 StepFunction 将计算委托给 SimTK `Function::Step`。本项目�
 **许可证原文副本：** `third_party_licenses/Truststore-MIT.txt`
 
 该包为 HTTPX2 / HTTPcore2 使用的系统证书存储适配库，仅作为开发测试依赖的传递依赖；本项目不在应用代码中直接调用它。
+
+
+## MediaPipe Tasks Vision Web SDK 与 BlazePose GHUM 3D 姿态模型
+
+**上游 SDK：** Google AI Edge / MediaPipe Tasks Vision  
+**运行版本：** 1.5.0（通过固定版本的 jsDelivr ESM 地址加载；可用环境变量改为自托管地址）  
+**上游仓库：** https://github.com/google-ai-edge/mediapipe  
+**上游文档：** https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker  
+**许可证：** Apache License, Version 2.0  
+**许可证原文副本：** third_party_licenses/MediaPipe-Apache-2.0.txt
+
+**姿态模型：** BlazePose GHUM 3D / Pose Landmarker Lite  
+**模型资源：** https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task  
+**模型卡：** https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf  
+**模型作者：** Valentin Bazarevsky、Ivan Grishchenko、Eduard Gabriel Bazavan（Google）  
+**模型许可证：** Apache License, Version 2.0
+
+### 使用范围与限制
+
+本项目的 LivePoseCapturePanel 使用该模型在浏览器端进行单人 33 点姿态检测，读取二维图像坐标与可见度；当前不会把模型输出的单目 worldLandmarks 当作真实米制坐标，也不会直接写入数字人世界状态。模型卡明确列出单目深度不适用于要求度量级准确性的场景；本项目后续仍以多相机标定与三角测量作为三维坐标估计基础。
+
+本面板不把摄像头视频帧上传到本项目 API；SDK、WASM 和模型文件会从配置的资源地址加载。部署者应根据所采用 SDK 版本的隐私说明检查运行时网络请求，并可通过以下 Vite 环境变量改为自托管资源：
+- VITE_MEDIAPIPE_MODULE_URL
+- VITE_MEDIAPIPE_WASM_BASE
+- VITE_MEDIAPIPE_POSE_MODEL_URL
+
+该组件只有用户主动点击后才请求摄像头权限；停止或卸载组件时会停止媒体轨道并释放推理实例。

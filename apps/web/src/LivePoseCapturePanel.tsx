@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState } from "react";
+import { Activity, Camera, CircleStop, LoaderCircle } from "lucide-react";
+import { summarizePoseLandmarks, type PoseLandmark, type PoseLandmarkSummary } from "./pose-landmark";
+
+type PoseResult = { landmarks?: PoseLandmark[][] };
+type PoseLandmarkerHandle = {
+  detectForVideo: (video: HTMLVideoElement, timestampMs: number) => PoseResult;
+  close: () => void;
+};
+type MediaPipeModule = {
+  FilesetResolver: { forVisionTasks: (path: string) => Promise<unknown> };
+  PoseLandmarker: {
+    createFromOptions: (vision: unknown, options: Record<string, unknown>) => Promise<PoseLandmarkerHandle>;
+    POSE_CONNECTIONS: Array<{ start: number; end: number }>;
+  };
+};
+
+const MODULE_URL = import.meta.env.VITE_MEDIAPIPE_MODULE_URL
+  || "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
+const WASM_URL = import.meta.env.VITE_MEDIAPIPE_WASM_BASE
+  || "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+const MODEL_URL = import.meta.env.VITE_MEDIAPIPE_POSE_MODEL_URL
+  || "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+
+function stopMediaStream(stream: MediaStream | null) {
+  stream?.getTracks().forEach(track => track.stop());
+}
+
+export default function LivePoseCapturePanel() {
+  const [running, setRunning] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState("实时人体姿态识别待命 · 不会自动开启摄像头");
+  const [keypoints, setKeypoints] = useState<PoseLandmarkSummary[]>([]);
+  const [frameCount, setFrameCount] = useState(0);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const landmarkerRef = useRef<PoseLandmarkerHandle | null>(null);
+  const connectionsRef = useRef<Array<{ start: number; end: number }>>([]);
+  const animationRef = useRef<number | null>(null);
+  const lastVideoTimeRef = useRef(-1);
+  const lastUiUpdateRef = useRef(0);
+  const frameCountRef = useRef(0);
+  const runningRef = useRef(false);
+
+  function stopCapture(message = "实时人体识别已停止") {
+    runningRef.current = false;
+    if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+    animationRef.current = null;
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    const context = canvasRef.current?.getContext("2d");
+    if (context && canvasRef.current) context.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+    setRunning(false);
+    setKeypoints([]);
+    setStatus(message);
+  }
+
+  useEffect(() => () => {
+    runningRef.current = false;
+    if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+    landmarkerRef.current?.close();
+    landmarkerRef.current = null;
+  }, []);
+
+  async function loadLandmarker(): Promise<PoseLandmarkerHandle> {
+    if (landmarkerRef.current) return landmarkerRef.current;
+    setStatus("正在加载人体姿态模型与 WebAssembly 运行时…");
+    const moduleUrl = MODULE_URL;
+    const mediaPipe = await import(/* @vite-ignore */ moduleUrl) as unknown as MediaPipeModule;
+    const vision = await mediaPipe.FilesetResolver.forVisionTasks(WASM_URL);
+    const options = {
+      runningMode: "VIDEO",
+      numPoses: 1,
+      minPoseDetectionConfidence: 0.6,
+      minPosePresenceConfidence: 0.6,
+      minTrackingConfidence: 0.6,
+      outputSegmentationMasks: false,
+    };
+    let landmarker: PoseLandmarkerHandle;
+    try {
+      landmarker = await mediaPipe.PoseLandmarker.createFromOptions(vision, {
+        ...options, baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
+      });
+    } catch {
+      setStatus("GPU 姿态推理不可用，正在切换 CPU 模式…");
+      landmarker = await mediaPipe.PoseLandmarker.createFromOptions(vision, {
+        ...options, baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
+      });
+    }
+    landmarkerRef.current = landmarker;
+    connectionsRef.current = mediaPipe.PoseLandmarker.POSE_CONNECTIONS;
+    return landmarker;
+  }
+
+  function drawPose(landmarks: PoseLandmark[]) {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas || !video.videoWidth || !video.videoHeight) return;
+    if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    const pointIsVisible = (index: number) => {
+      const point = landmarks[index];
+      return !!point && Number.isFinite(point.x) && Number.isFinite(point.y)
+        && (point.visibility === undefined || point.visibility >= 0.35);
+    };
+    context.lineWidth = Math.max(2, canvas.width / 500);
+    context.strokeStyle = "rgba(70, 235, 220, 0.92)";
+    for (const edge of connectionsRef.current) {
+      if (!pointIsVisible(edge.start) || !pointIsVisible(edge.end)) continue;
+      const from = landmarks[edge.start];
+      const to = landmarks[edge.end];
+      context.beginPath();
+      context.moveTo(from.x * canvas.width, from.y * canvas.height);
+      context.lineTo(to.x * canvas.width, to.y * canvas.height);
+      context.stroke();
+    }
+    context.fillStyle = "rgba(255, 215, 120, 0.98)";
+    for (let index = 0; index < landmarks.length; index++) {
+      if (!pointIsVisible(index)) continue;
+      const point = landmarks[index];
+      context.beginPath();
+      context.arc(point.x * canvas.width, point.y * canvas.height, Math.max(2, canvas.width / 260), 0, Math.PI * 2);
+      context.fill();
+    }
+  }
+
+  function runFrameLoop() {
+    const render = () => {
+      if (!runningRef.current) return;
+      const video = videoRef.current;
+      const landmarker = landmarkerRef.current;
+      if (video && landmarker && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTimeRef.current) {
+        lastVideoTimeRef.current = video.currentTime;
+        try {
+          const result = landmarker.detectForVideo(video, performance.now());
+          const landmarks = result.landmarks?.[0];
+          if (landmarks) {
+            drawPose(landmarks);
+            frameCountRef.current += 1;
+            const now = performance.now();
+            if (now - lastUiUpdateRef.current >= 200) {
+              setKeypoints(summarizePoseLandmarks(landmarks, video.videoWidth, video.videoHeight));
+              setFrameCount(frameCountRef.current);
+              lastUiUpdateRef.current = now;
+            }
+          } else {
+            const context = canvasRef.current?.getContext("2d");
+            if (context && canvasRef.current) context.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
+            const now = performance.now();
+            if (now - lastUiUpdateRef.current >= 500) {
+              setKeypoints([]);
+              lastUiUpdateRef.current = now;
+            }
+          }
+        } catch (error) {
+          stopCapture(error instanceof Error ? "姿态识别停止：" + error.message : "姿态识别发生错误");
+          return;
+        }
+      }
+      animationRef.current = requestAnimationFrame(render);
+    };
+    animationRef.current = requestAnimationFrame(render);
+  }
+
+  async function startCapture() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatus("当前浏览器不支持摄像头采集；请使用 HTTPS 或本机地址。");
+      return;
+    }
+    setLoading(true);
+    try {
+      await loadLandmarker();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+      });
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) throw new Error("摄像头预览节点尚未就绪");
+      video.srcObject = stream;
+      await video.play();
+      lastVideoTimeRef.current = -1;
+      lastUiUpdateRef.current = 0;
+      frameCountRef.current = 0;
+      runningRef.current = true;
+      setRunning(true);
+      setStatus("人体关键点识别运行中 · 视频帧仅在当前浏览器本地推理，不会由此面板上传");
+      runFrameLoop();
+    } catch (error) {
+      stopMediaStream(streamRef.current);
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+      setRunning(false);
+      setStatus(error instanceof Error && error.name === "NotAllowedError"
+        ? "摄像头权限被拒绝。"
+        : error instanceof Error ? "无法启动实时识别：" + error.message : "无法启动实时识别");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const visibleCount = keypoints.filter(point => point.visible).length;
+  return (
+    <section className="live-pose-capture panel" aria-label="实时人体姿态识别">
+      <div className="panel-head"><span><Activity size={15}/> 07 / 实时人体姿态识别</span><span className="live-tag">{running ? "本地推理中" : "用户主动控制"}</span></div>
+      <p className="sensor-disclaimer">只有点击开启后才会申请摄像头权限。MediaPipe 在浏览器端执行单人 33 点人体姿态检测；本面板不上传视频、不写入世界状态。模型和 WASM 运行时从配置的资源地址加载，首次使用需要网络或自行部署这些资源。</p>
+      <div className="sensor-actions">
+        {!running
+          ? <button type="button" disabled={loading} onClick={startCapture}>{loading ? <LoaderCircle size={14} className="spin"/> : <Camera size={14}/>} {loading ? "正在启动…" : "开启实时人体识别"}</button>
+          : <button type="button" className="sensor-stop" onClick={() => stopCapture()}><CircleStop size={14}/> 停止识别</button>}
+      </div>
+      <div className={running ? "live-pose-stage visible" : "live-pose-stage"}>
+        <video ref={videoRef} className="live-pose-video" muted playsInline aria-label="实时人体视频预览"/>
+        <canvas ref={canvasRef} className="live-pose-overlay" aria-label="人体关键点骨架覆盖层"/>
+      </div>
+      <div className="live-pose-metrics">
+        <span>已处理帧数 <strong>{frameCount}</strong></span>
+        <span>关键点 <strong>{keypoints.length}/13</strong></span>
+        <span>有效关键点 <strong>{visibleCount}</strong></span>
+      </div>
+      {keypoints.length > 0 && <div className="live-pose-keypoints">
+        {keypoints.map(point => <div key={point.key} className={point.visible ? "live-pose-point" : "live-pose-point dim"}>
+          <strong>{point.label}</strong>
+          <small>{point.xPx.toFixed(1)}, {point.yPx.toFixed(1)} px</small>
+          <small>{point.visibility === null ? "置信度未提供" : "可见度 " + point.visibility.toFixed(2)}</small>
+        </div>)}
+      </div>}
+      <p className="sensor-status" role="status">{status}</p>
+    </section>
+  );
+}

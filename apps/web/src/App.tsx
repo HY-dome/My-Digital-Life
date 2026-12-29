@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "rea
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
+import LivePoseCapturePanel from "./LivePoseCapturePanel";
 import CognitionPanel from "./CognitionPanel";
 import SimulationWorldPanel from "./SimulationWorldPanel";
 import MuscleControlPanel from "./MuscleControlPanel";
@@ -900,6 +901,8 @@ export default function App() {
       </section>
 
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
+
+      {life && <LivePoseCapturePanel />}
 
       {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
       {life && <MuscleControlPanel entityId={life.entity_id} simulationId={skeletonSyncKey} rigId={mhrRigId} apiFetch={apiFetch} />}
