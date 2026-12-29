@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify_mhr_runtime_http import validate_deform, validate_health, validate_topology
+from verify_mhr_motion_http import analyze_motion, quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz, skeleton_to_local_channels, wrap_angle
 
 
 class MhrHttpAcceptanceTests(unittest.TestCase):
@@ -69,6 +70,67 @@ class MhrHttpAcceptanceTests(unittest.TestCase):
                    "vertices": base64.b64encode(raw).decode("ascii"), "skeleton": skeleton}
         with self.assertRaisesRegex(ValueError, "cycle"):
             validate_deform(payload, self.dimensions)
+
+
+import math
+import unittest
+
+from verify_mhr_motion_http import (
+    quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz,
+    skeleton_to_local_channels, wrap_angle, analyze_motion,
+)
+
+
+class MhrMotionHttpTests(unittest.TestCase):
+    def test_quaternion_rotation_and_euler_conversion(self):
+        half = math.sqrt(0.5)
+        q = [0.0, 0.0, half, half]
+        self.assertAlmostEqual(quaternion_rotate(q, [1.0, 0.0, 0.0])[0], 0.0, places=7)
+        self.assertAlmostEqual(quaternion_rotate(q, [1.0, 0.0, 0.0])[1], 1.0, places=7)
+        euler = quaternion_to_euler_xyz(q)
+        self.assertAlmostEqual(euler[2], math.pi / 2, places=7)
+        self.assertAlmostEqual(wrap_angle(-math.pi - 0.1), math.pi - 0.1, places=7)
+        self.assertEqual(quaternion_multiply(q, [0.0, 0.0, 0.0, 1.0]), q)
+
+    def test_global_skeleton_is_converted_to_parent_local_transforms(self):
+        half = math.sqrt(0.5)
+        skeleton = {
+            "joints": [
+                {"index": 0, "parent_index": -1, "global_position_m": [1, 0, 0],
+                 "global_rotation_xyzw": [0, 0, half, half], "global_scale": 2},
+                {"index": 1, "parent_index": 0, "global_position_m": [1, 2, 0],
+                 "global_rotation_xyzw": [0, 0, half, half], "global_scale": 4},
+            ]
+        }
+        local = skeleton_to_local_channels(skeleton)
+        self.assertAlmostEqual(local[1]["translation_x"], 1.0, places=7)
+        self.assertAlmostEqual(local[1]["translation_y"], 0.0, places=7)
+        self.assertAlmostEqual(local[1]["log2_scale"], 1.0, places=7)
+        self.assertAlmostEqual(local[1]["rotation_euler_z"], 0.0, places=7)
+
+    def test_projection_is_compared_to_observed_local_deltas(self):
+        frames = [
+            {"timeMs": 0, "modelParameters": [0.0]},
+            {"timeMs": 100, "modelParameters": [0.5]},
+        ]
+        metadata = [{"index": 0, "joint_influences": [{
+            "joint": "root", "channels": [{"channel": "translation_x", "coefficient": 2.0}]
+        }]}]
+        joints = [{"index": 0, "name": "root"}]
+        observed = [
+            [{"translation_x": 1.0, "translation_y": 0.0, "translation_z": 0.0,
+              "rotation_euler_x": 0.0, "rotation_euler_y": 0.0, "rotation_euler_z": 0.0, "log2_scale": 0.0}],
+            [{"translation_x": 2.0, "translation_y": 0.0, "translation_z": 0.0,
+              "rotation_euler_x": 0.0, "rotation_euler_y": 0.0, "rotation_euler_z": 0.0, "log2_scale": 0.0}],
+        ]
+        report = analyze_motion(frames, metadata, joints, observed)
+        self.assertEqual(report["verification"], "real_runtime_observation_completed")
+        self.assertAlmostEqual(report["overall_channel_rmse"], 0.0)
+        self.assertEqual(report["worst_channels"][0]["channel"], "translation_x")
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":
