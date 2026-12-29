@@ -35,12 +35,12 @@ export type MhrSkeletonMotionAnalysis = {
 };
 
 function magnitude(values: number[]): number {
-  return Math.sqrt(values.reduce((sum, value) => sum + value * value, 0));
+  return Math.hypot(...values);
 }
 function summarize(values: number[]): MhrMotionMagnitudeStats {
   if (values.length === 0) return { sampleCount: 0, rms: 0, max: 0 };
   return { sampleCount: values.length,
-    rms: Math.sqrt(values.reduce((sum, value) => sum + value * value, 0) / values.length),
+    rms: Math.hypot(...values) / Math.sqrt(values.length),
     max: Math.max(...values) };
 }
 function differentiateVectors(samples: number[][], times: number[]): { values: number[][]; times: number[] } {

@@ -40,6 +40,17 @@ describe("MHR observed global skeleton motion analysis", () => {
     expect(root.rotation.quaternionSignEquivalentTransitions).toBe(1);
   });
 
+  it("keeps finite RMS and vector magnitudes for large but finite trajectories", () => {
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(1e150, 0) },
+      { timeMs: 2000, skeleton: skeleton(2e150, 0) }
+    ]);
+    const root = report.perJoint[0];
+    expect(Number.isFinite(root.translation.velocityMPerSecond.rms)).toBe(true);
+    expect(root.translation.velocityMPerSecond.rms).toBeCloseTo(1e150, 135);
+    expect(root.translation.velocityMPerSecond.max).toBeCloseTo(1e150, 135);
+  });
   it("records when the caller has decimated long-action observations", () => {
     const report = analyzeMhrSkeletonMotion([
       { timeMs: 0, skeleton: skeleton(0, 0) },
