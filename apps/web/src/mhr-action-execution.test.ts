@@ -62,15 +62,17 @@ describe("MHR action execution lifecycle", () => {
     const evidence = {
       sampleCount: 2, jointCount: 127 as const, sampledDurationMs: 1000,
       samplesDecimated: false,
+      samplingQuality: { intervalCount: 1, minIntervalMs: 1000, medianIntervalMs: 1000, maxIntervalMs: 1000, maxGapStartMs: 0, maxGapEndMs: 1000 },
+      warnings: ["至少需要 3 帧才能估计加速度；当前加速度和 jerk 不可用。"],
       timestampBasis: "playback-sample-time-ms" as const,
       derivativeMethod: "finite-difference-at-observed-sample-times" as const, perJoint: [],
       peaks: {
-        translationVelocityMPerSecond: { jointIndex: 0, jointName: "root", value: 1 },
-        translationAccelerationMPerSecond2: { jointIndex: 0, jointName: "root", value: 0 },
-        translationJerkMPerSecond3: { jointIndex: 0, jointName: "root", value: 0 },
-        angularVelocityRadPerSecond: { jointIndex: 0, jointName: "root", value: 0 },
-        angularAccelerationRadPerSecond2: { jointIndex: 0, jointName: "root", value: 0 },
-        angularJerkRadPerSecond3: { jointIndex: 0, jointName: "root", value: 0 }
+        translationVelocityMPerSecond: { available: true, jointIndex: 0, jointName: "root", value: 1, peakSampleIndex: 0, peakTimeMs: 500 },
+        translationAccelerationMPerSecond2: { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null },
+        translationJerkMPerSecond3: { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null },
+        angularVelocityRadPerSecond: { available: true, jointIndex: 0, jointName: "root", value: 0, peakSampleIndex: 0, peakTimeMs: 500 },
+        angularAccelerationRadPerSecond2: { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null },
+        angularJerkRadPerSecond3: { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null }
       },
       interpretation: "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation" as const,
       limitations: []

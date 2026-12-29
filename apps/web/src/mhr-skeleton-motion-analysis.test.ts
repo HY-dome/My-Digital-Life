@@ -48,8 +48,8 @@ describe("MHR observed global skeleton motion analysis", () => {
     ]);
     const root = report.perJoint[0];
     expect(Number.isFinite(root.translation.velocityMPerSecond.rms)).toBe(true);
-    expect(root.translation.velocityMPerSecond.rms / 1e38).toBeCloseTo(1, 12);
-    expect(root.translation.velocityMPerSecond.max / 1e38).toBeCloseTo(1, 12);
+    expect(root.translation.velocityMPerSecond.rms! / 1e38).toBeCloseTo(1, 12);
+    expect(root.translation.velocityMPerSecond.max! / 1e38).toBeCloseTo(1, 12);
   });
   it("records when the caller has decimated long-action observations", () => {
     const report = analyzeMhrSkeletonMotion([
@@ -89,3 +89,41 @@ describe("MHR observed global skeleton motion analysis", () => {
     ])).toThrow();
   });
 });
+
+  it("marks acceleration and jerk unavailable instead of reporting false zero values", () => {
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(1, 0) }
+    ]);
+    const translation = report.perJoint[0].translation;
+    expect(translation.velocityMPerSecond.max).toBe(1);
+    expect(translation.accelerationMPerSecond2.available).toBe(false);
+    expect(translation.accelerationMPerSecond2.max).toBeNull();
+    expect(translation.jerkMPerSecond3.available).toBe(false);
+    expect(report.peaks.translationAccelerationMPerSecond2.available).toBe(false);
+    expect(report.warnings.some((warning) => warning.includes("至少需要 3 帧"))).toBe(true);
+  });
+
+  it("reports peak time and the maximum observed sampling gap", () => {
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 500, skeleton: skeleton(0.5, 0) },
+      { timeMs: 2000, skeleton: skeleton(3.5, 0) },
+      { timeMs: 3000, skeleton: skeleton(4.5, 0) }
+    ]);
+    const peak = report.peaks.translationVelocityMPerSecond;
+    expect(peak.available).toBe(true);
+    expect(peak.peakTimeMs).toBe(1250);
+    expect(peak.peakSampleIndex).toBe(1);
+    expect(report.samplingQuality.maxIntervalMs).toBe(1500);
+    expect(report.samplingQuality.maxGapStartMs).toBe(500);
+    expect(report.samplingQuality.maxGapEndMs).toBe(2000);
+    expect(report.perJoint[0].translation.jerkMPerSecond3.available).toBe(true);
+  });
+
+  it("rejects finite input trajectories whose finite differences overflow", () => {
+    expect(() => analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1e-300, skeleton: skeleton(1e38, 0) }
+    ])).toThrow(/derivative overflowed/);
+  });
