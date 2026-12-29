@@ -89,7 +89,7 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
       }
     } else if (raw.kind === "parent_child_local_translation_excursion_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.parentJoint !== "string" ||
-          !raw.parentJoint.trim() || raw.joint === raw.parentJoint) {
+          !raw.parentJoint.trim() || raw.joint === raw.parentJoint || raw.expectedMin < 0) {
         throw new Error("MHR semantic parent-child local translation feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
