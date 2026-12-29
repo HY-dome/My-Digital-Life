@@ -200,3 +200,122 @@ def test_pose_bundle_enforces_clock_uncertainty_not_just_nominal_skew():
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "not_ready"
     assert result["conservative_frame_time_skew_ms"] == pytest.approx(26.0)
+
+
+
+def test_synchronized_pose_skeleton_triangulates_multiple_landmarks_from_one_slot():
+    from app.ai.camera_geometry import project_world_point_to_camera_pixel, triangulate_synchronized_pose_skeleton
+    now = datetime.fromisoformat("2026-12-29T10:00:01+00:00")
+    slot = 1798538400000
+    intrinsics = {"fx": 900.0, "fy": 900.0, "cx": 640.0, "cy": 360.0}
+    transforms = [
+        [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    ]
+    points = {
+        "nose": {"x": 0.25, "y": -0.15, "z": 5.0},
+        "left_shoulder": {"x": -0.2, "y": -0.4, "z": 5.1},
+        "right_shoulder": {"x": 0.7, "y": -0.4, "z": 5.1},
+        "left_hip": {"x": -0.1, "y": 0.5, "z": 5.0},
+        "right_hip": {"x": 0.6, "y": 0.5, "z": 5.0},
+    }
+    frames = []
+    states = {}
+    for index, transform in enumerate(transforms):
+        source_id = f"cam-{index}"
+        states[source_id] = _pose_camera_state(source_id)
+        landmarks = []
+        for landmark_id, point in points.items():
+            pixel = project_world_point_to_camera_pixel(point, intrinsics=intrinsics, camera_to_world=transform)
+            landmarks.append({
+                "key": landmark_id, "x_px": pixel["u"], "y_px": pixel["v"],
+                "visibility": 0.99, "presence": 0.99,
+            })
+        frame = _pose_frame(source_id, 1, slot, "2026-12-29T10:00:00+00:00")
+        frame["payload"]["landmarks"] = landmarks
+        frames.append(frame)
+    result = triangulate_synchronized_pose_skeleton(
+        frames, states, landmark_ids=list(points), min_landmarks=4, now=now,
+    )
+    assert result["status"] == "estimated_unverified"
+    assert result["capture_slot_ms"] == slot
+    assert result["landmark_count"] == 5
+    assert result["world_state_updated"] is False
+    assert result["landmarks"]["nose"]["position_m"]["x"] == pytest.approx(0.25, abs=1e-4)
+
+
+
+def test_latest_camera_pose_skeleton_endpoint_returns_partial_3d_pose_without_world_mutation():
+    from app.ai.camera_geometry import project_world_point_to_camera_pixel
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    now = datetime.now(timezone.utc)
+    frame_time = now - timedelta(seconds=0.25)
+    slot_ms = int(frame_time.timestamp() * 1000) // 500 * 500
+    intrinsics = {"fx": 900.0, "fy": 900.0, "cx": 640.0, "cy": 360.0}
+    transforms = [
+        [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    ]
+    points = {
+        "nose": {"x": 0.25, "y": -0.15, "z": 5.0},
+        "left_shoulder": {"x": -0.2, "y": -0.4, "z": 5.1},
+        "right_shoulder": {"x": 0.7, "y": -0.4, "z": 5.1},
+        "left_hip": {"x": -0.1, "y": 0.5, "z": 5.0},
+        "right_hip": {"x": 0.6, "y": 0.5, "z": 5.0},
+    }
+    with SessionLocal() as db:
+        for index, transform in enumerate(transforms):
+            source_id, sync_id = f"skeleton-camera-{index}", f"skeleton-sync-{index}"
+            db.add(CameraSourceHeartbeatRecord(
+                heartbeat_id=f"skeleton-heartbeat-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                source_id=source_id, last_heartbeat_at=now,
+                last_sync_id=sync_id, clock_offset_ms=0.0,
+                clock_round_trip_ms=1.0, clock_synced_at=now,
+                created_at=now, updated_at=now,
+            ))
+            db.add(CameraCalibrationRecord(
+                camera_id=f"skeleton-calibration-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                source_id=source_id, revision=1,
+                image_width=1280, image_height=720, intrinsics=intrinsics,
+                camera_to_world=transform, distortion_model="none",
+                distortion_coefficients=[],
+                calibration_status="geometry_validated_unverified",
+                created_at=now - timedelta(minutes=1), updated_at=now - timedelta(minutes=1),
+            ))
+            landmarks = []
+            for landmark_id, point in points.items():
+                pixel = project_world_point_to_camera_pixel(point, intrinsics=intrinsics, camera_to_world=transform)
+                landmarks.append({
+                    "key": landmark_id, "x_px": pixel["u"], "y_px": pixel["v"],
+                    "visibility": 0.99, "presence": 0.99,
+                })
+            db.add(WorldObservationRecord(
+                observation_id=f"skeleton-observation-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                subject_object_id=None, observation_type="visual",
+                external_observation_id=f"{source_id}:1", request_sha256=None,
+                payload={
+                    "schema": "my-digital-life.pose-landmarks-2d.v1",
+                    "source_id": source_id, "frame_sequence": 1,
+                    "clock_sync_id": sync_id, "capture_slot_ms": slot_ms,
+                    "source_clock_observed_at": frame_time.isoformat(),
+                    "frame_timestamp_basis": "video_frame_capture_time",
+                    "image_width": 1280, "image_height": 720,
+                    "landmarks": landmarks,
+                },
+                world_update_result=None, observed_at=frame_time, created_at=now,
+            ))
+        db.commit()
+    response = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{sim['simulation_id']}/cameras/pose-skeleton/latest"
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "estimated_unverified"
+    assert result["landmark_count"] == 5
+    assert result["world_state_updated"] is False
+    assert result["landmarks"]["nose"]["position_m"]["x"] == pytest.approx(0.25, abs=1e-4)

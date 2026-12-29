@@ -23,7 +23,7 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
-from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle)
+from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle, triangulate_synchronized_pose_skeleton)
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
@@ -2479,6 +2479,98 @@ def triangulate_latest_camera_pose_landmark(
             "per_camera": estimate["per_camera"],
         })
         return response
+
+
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/pose-skeleton/latest")
+def triangulate_latest_camera_pose_skeleton(
+    entity_id: str, simulation_id: str,
+    min_landmarks: int = Query(default=4, ge=1, le=13),
+    max_time_skew_ms: float = Query(default=20.0, gt=0, le=100),
+):
+    """从同一采集时间槽的多路相机观察中生成部分三维人体关键点骨架。"""
+    landmark_ids = [
+        "nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+        "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee",
+        "right_knee", "left_ankle", "right_ankle",
+    ]
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation is required for camera triangulation")
+        now = utc_now()
+        records = db.scalars(
+            select(WorldObservationRecord).where(
+                WorldObservationRecord.simulation_id == simulation_id,
+                WorldObservationRecord.entity_id == entity_id,
+                WorldObservationRecord.observation_type == "visual",
+            ).order_by(WorldObservationRecord.created_at.desc()).limit(1000)
+        ).all()
+        pose_records = [
+            record for record in records
+            if isinstance(record.payload, dict)
+            and record.payload.get("schema") == "my-digital-life.pose-landmarks-2d.v1"
+        ]
+        sources = {record.payload["source_id"].strip() for record in pose_records
+                   if isinstance(record.payload.get("source_id"), str) and record.payload["source_id"].strip()}
+        heartbeats = {
+            item.source_id: item
+            for item in db.scalars(select(CameraSourceHeartbeatRecord).where(
+                CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                CameraSourceHeartbeatRecord.entity_id == entity_id,
+                CameraSourceHeartbeatRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        calibrations = {
+            item.source_id: item
+            for item in db.scalars(select(CameraCalibrationRecord).where(
+                CameraCalibrationRecord.simulation_id == simulation_id,
+                CameraCalibrationRecord.entity_id == entity_id,
+                CameraCalibrationRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        camera_states = {}
+        for source_id in sources:
+            heartbeat, calibration = heartbeats.get(source_id), calibrations.get(source_id)
+            if heartbeat is None or calibration is None:
+                continue
+            camera_states[source_id] = {
+                "is_online": _camera_heartbeat_snapshot(heartbeat, now=now)["is_online"],
+                "clock_sync_id": heartbeat.last_sync_id,
+                "offset_ms": heartbeat.clock_offset_ms,
+                "round_trip_ms": heartbeat.clock_round_trip_ms,
+                "synced_at": heartbeat.clock_synced_at,
+                "calibration_revision": calibration.revision,
+                "calibration_updated_at": calibration.updated_at,
+                "calibration": {
+                    "image_width": calibration.image_width,
+                    "image_height": calibration.image_height,
+                    "intrinsics": calibration.intrinsics,
+                    "camera_to_world": calibration.camera_to_world,
+                    "distortion_model": calibration.distortion_model,
+                    "distortion_coefficients": calibration.distortion_coefficients,
+                } if calibration.calibration_status == "geometry_validated_unverified" else None,
+            }
+        frames = [{"payload": record.payload, "created_at": record.created_at} for record in pose_records]
+        try:
+            result = triangulate_synchronized_pose_skeleton(
+                frames, camera_states, landmark_ids=landmark_ids, now=now,
+                min_landmarks=min_landmarks, max_time_skew_ms=max_time_skew_ms,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "schema": "my-digital-life.camera-pose-skeleton.v1",
+            "entity_id": entity_id, "simulation_id": simulation_id,
+            **result,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/events")

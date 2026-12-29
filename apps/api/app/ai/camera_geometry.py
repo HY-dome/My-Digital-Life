@@ -544,3 +544,102 @@ def select_synchronized_pose_landmark_bundle(
         "physical_calibration_verified": False,
         "triangulation_performed": False,
     }
+
+
+
+def triangulate_synchronized_pose_skeleton(
+    frames, camera_states, *, landmark_ids, now,
+    min_landmarks=4, max_time_skew_ms=20.0, min_visibility=0.35,
+):
+    """Triangulate a partial 3D pose from one shared capture slot.
+
+    Each landmark is triangulated independently, but every returned point
+    belongs to the same 500ms capture slot. Results remain unverified and
+    never mutate world state.
+    """
+    if not isinstance(landmark_ids, list) or not 1 <= len(landmark_ids) <= 32:
+        raise CameraGeometryError("landmark_ids must contain 1 to 32 entries")
+    if any(not isinstance(item, str) or not item.strip() or len(item) > 128 for item in landmark_ids):
+        raise CameraGeometryError("landmark_ids must contain non-empty bounded strings")
+    normalized_ids = [item.strip() for item in landmark_ids]
+    if len(set(normalized_ids)) != len(normalized_ids):
+        raise CameraGeometryError("landmark_ids must be unique")
+    if isinstance(min_landmarks, bool) or not isinstance(min_landmarks, int) or not 1 <= min_landmarks <= len(normalized_ids):
+        raise CameraGeometryError("min_landmarks must be between 1 and the number of requested landmarks")
+    slots = sorted({
+        frame["payload"]["capture_slot_ms"]
+        for frame in frames
+        if isinstance(frame, dict)
+        and isinstance(frame.get("payload"), dict)
+        and isinstance(frame["payload"].get("capture_slot_ms"), int)
+        and not isinstance(frame["payload"].get("capture_slot_ms"), bool)
+    }, reverse=True)
+    latest_attempt = None
+    for slot in slots:
+        slot_frames = [
+            frame for frame in frames
+            if isinstance(frame, dict)
+            and isinstance(frame.get("payload"), dict)
+            and frame["payload"].get("capture_slot_ms") == slot
+        ]
+        triangulated = {}
+        rejected = {}
+        conservative_skews = []
+        source_sets = {}
+        for landmark_id in normalized_ids:
+            bundle = select_synchronized_pose_landmark_bundle(
+                slot_frames, camera_states, landmark_id=landmark_id, now=now,
+                max_time_skew_ms=max_time_skew_ms, min_visibility=min_visibility,
+            )
+            if bundle.get("status") != "ready":
+                rejected[landmark_id] = bundle.get("reason", "not_ready")
+                continue
+            try:
+                estimate = triangulate_camera_observations([
+                    {key: item[key] for key in ("source_id", "observed_pixel", "calibration")}
+                    for item in bundle["observations"]
+                ])
+            except CameraGeometryError as exc:
+                rejected[landmark_id] = "triangulation_quality_gate_rejected"
+                continue
+            triangulated[landmark_id] = {
+                "position_m": estimate["position_m"],
+                "camera_count": estimate["camera_count"],
+                "source_ids": [item["source_id"] for item in bundle["observations"]],
+                "mean_reprojection_error_px": estimate["mean_reprojection_error_px"],
+                "max_reprojection_error_px": estimate["max_reprojection_error_px"],
+                "max_parallax_angle_deg": estimate["max_parallax_angle_deg"],
+            }
+            conservative_skews.append(bundle["conservative_frame_time_skew_ms"])
+            source_sets[landmark_id] = triangulated[landmark_id]["source_ids"]
+        latest_attempt = {
+            "capture_slot_ms": slot, "landmark_count": len(triangulated),
+            "requested_landmark_count": len(normalized_ids),
+            "rejected_landmarks": rejected,
+        }
+        if len(triangulated) >= min_landmarks:
+            return {
+                "status": "estimated_unverified",
+                "capture_slot_ms": slot,
+                "landmarks": triangulated,
+                "landmark_count": len(triangulated),
+                "requested_landmark_count": len(normalized_ids),
+                "minimum_landmarks_required": min_landmarks,
+                "max_conservative_frame_time_skew_ms": max(conservative_skews) if conservative_skews else None,
+                "camera_source_sets": source_sets,
+                "rejected_landmarks": rejected,
+                "triangulation_performed": True,
+                "physical_calibration_verified": False,
+                "world_state_updated": False,
+            }
+    return {
+        "status": "not_ready",
+        "reason": "insufficient_triangulated_landmarks_in_one_capture_slot",
+        **(latest_attempt or {"capture_slot_ms": None, "landmark_count": 0,
+                              "requested_landmark_count": len(normalized_ids),
+                              "rejected_landmarks": {}}),
+        "minimum_landmarks_required": min_landmarks,
+        "triangulation_performed": False,
+        "physical_calibration_verified": False,
+        "world_state_updated": False,
+    }
