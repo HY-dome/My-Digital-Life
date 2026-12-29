@@ -117,57 +117,43 @@ def wrap_angle(value: float) -> float:
 
 def skeleton_to_local_channels(skeleton: dict[str, Any]) -> list[dict[str, float]]:
     joints = skeleton["joints"]
-    result: list[dict[str, float]] = []
+    positions = [_finite_vector(joint.get("global_position_m"), 3, f"joint {index} position")
+                 for index, joint in enumerate(joints)]
+    rotations = []
+    scales = []
+    parents = []
     for index, joint in enumerate(joints):
-        position = _finite_vector(joint.get("global_position_m"), 3, f"joint {index} position")
         rotation = _finite_vector(joint.get("global_rotation_xyzw"), 4, f"joint {index} rotation")
         norm = math.sqrt(sum(x * x for x in rotation))
         _require(norm > 1e-8, f"Joint {index} has a zero quaternion")
-        rotation = [x / norm for x in rotation]
+        rotations.append([x / norm for x in rotation])
         scale = float(joint.get("global_scale", 0))
         _require(math.isfinite(scale) and scale > 0, f"Joint {index} has an invalid global scale")
+        scales.append(scale)
         parent = joint.get("parent_index")
+        _require(isinstance(parent, int) and not isinstance(parent, bool) and
+                 (parent == -1 or 0 <= parent < len(joints) and parent != index),
+                 f"Joint {index} has an invalid parent index")
+        parents.append(parent)
+
+    result: list[dict[str, float] | None] = [None] * len(joints)
+    for index, parent in enumerate(parents):
         if parent == -1:
-            local_position, local_rotation, local_scale = position, rotation, scale
+            local_position, local_rotation, local_scale = positions[index], rotations[index], scales[index]
         else:
-            _require(isinstance(parent, int) and 0 <= parent < index,
-                     f"Joint {index} parent must precede child for local transform conversion")
-            parent_joint = joints[parent]
-            parent_position = _finite_vector(parent_joint.get("global_position_m"), 3, f"parent {parent} position")
-            parent_rotation = _finite_vector(parent_joint.get("global_rotation_xyzw"), 4, f"parent {parent} rotation")
-            parent_norm = math.sqrt(sum(x * x for x in parent_rotation))
-            _require(parent_norm > 1e-8, f"Parent {parent} has a zero quaternion")
-            parent_rotation = [x / parent_norm for x in parent_rotation]
-            parent_scale = float(parent_joint.get("global_scale", 0))
-            _require(math.isfinite(parent_scale) and parent_scale > 0, f"Parent {parent} has invalid scale")
+            parent_rotation = rotations[parent]
             inverse = [-parent_rotation[0], -parent_rotation[1], -parent_rotation[2], parent_rotation[3]]
-            offset = [(position[i] - parent_position[i]) / parent_scale for i in range(3)]
+            offset = [(positions[index][axis] - positions[parent][axis]) / scales[parent] for axis in range(3)]
             local_position = quaternion_rotate(inverse, offset)
-            local_rotation = quaternion_multiply(inverse, rotation)
-            local_scale = scale / parent_scale
+            local_rotation = quaternion_multiply(inverse, rotations[index])
+            local_scale = scales[index] / scales[parent]
         euler = quaternion_to_euler_xyz(local_rotation)
-        result.append({
+        result[index] = {
             "translation_x": local_position[0], "translation_y": local_position[1], "translation_z": local_position[2],
             "rotation_euler_x": euler[0], "rotation_euler_y": euler[1], "rotation_euler_z": euler[2],
             "log2_scale": math.log2(local_scale),
-        })
-    return result
-
-
-def project_pose_to_rig(parameters: list[float], pose_metadata: list[dict[str, Any]]) -> list[dict[str, float]]:
-    channels = [dict.fromkeys((
-        "translation_x", "translation_y", "translation_z",
-        "rotation_euler_x", "rotation_euler_y", "rotation_euler_z", "log2_scale"
-    ), 0.0) for _ in range(127)]
-    joint_index = {influence["joint"]: index for index, influence in enumerate([])}
-    del joint_index
-    by_name: dict[str, int] = {}
-    for parameter in pose_metadata:
-        for influence in parameter["joint_influences"]:
-            by_name.setdefault(influence["joint"], -1)
-    # Runtime joint names are validated separately; the caller attaches the ordered name map.
-    return channels
-
+        }
+    return [joint for joint in result if joint is not None]
 
 def analyze_motion(frames: list[dict[str, Any]], pose_metadata: list[dict[str, Any]],
                    rig_joints: list[dict[str, Any]], observed: list[list[dict[str, float]]]) -> dict[str, Any]:
