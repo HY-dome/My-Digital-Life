@@ -61,6 +61,7 @@ describe("MHR action execution lifecycle", () => {
     const running = transitionMhrActionExecution(createMhrActionExecution("req-motion", "WALK", "clip-walk"), "running");
     const evidence = {
       sampleCount: 2, jointCount: 127 as const, sampledDurationMs: 1000,
+      samplesDecimated: false,
       timestampBasis: "playback-sample-time-ms" as const,
       derivativeMethod: "finite-difference-at-observed-sample-times" as const, perJoint: [],
       peaks: {
