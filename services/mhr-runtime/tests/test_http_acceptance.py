@@ -137,7 +137,7 @@ class MhrMotionHttpTests(unittest.TestCase):
         orientations = [
             [0.0, 0.0, 0.0, 1.0],
             [0.0, 0.0, half, half],
-            [half, -half, half, half],
+            [0.5, -0.5, 0.5, 0.5],
         ]
         skeletons = [{"joints": [{
             "index": joint_index, "name": f"joint_{joint_index}",

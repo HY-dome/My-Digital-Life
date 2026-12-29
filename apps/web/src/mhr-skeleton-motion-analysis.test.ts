@@ -53,7 +53,7 @@ describe("MHR observed global skeleton motion analysis", () => {
     const report = analyzeMhrSkeletonMotion([
       { timeMs: 0, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
       { timeMs: 1000, skeleton: skeletonWithQuaternion(0, [0, 0, half, half]) },
-      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [half, -half, half, half]) }
+      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [0.5, -0.5, 0.5, 0.5]) }
     ]);
     const rotation = report.perJoint[0].rotation;
     expect(rotation.angularVelocityRadPerSecond.max).toBeCloseTo(Math.PI / 2);
