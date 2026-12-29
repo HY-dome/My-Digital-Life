@@ -1,11 +1,20 @@
 """Readiness and startup-diagnostic contract tests for the MHR runtime."""
 import asyncio
 import os
+import sys
 import unittest
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-from app import create_app
+# Health-route contract tests do not execute inference. Keep this lightweight
+# job independent from the heavyweight PyTorch runtime dependency.
+try:
+    import torch  # noqa: F401
+except ModuleNotFoundError:
+    with patch.dict(sys.modules, {"torch": ModuleType("torch")}):
+        from app import create_app
+else:
+    from app import create_app
 
 
 def _health_route(application):
