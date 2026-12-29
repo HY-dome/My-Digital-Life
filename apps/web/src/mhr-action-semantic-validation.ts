@@ -272,7 +272,7 @@ export function analyzeMhrActionSemanticProfile(
     }
     finiteMeasurement(observed, feature.id);
     return { id: feature.id, kind: feature.kind, observed, expectedMin: feature.expectedMin,
-      expectedMax: feature.expectedMax, unit: feature.kind === "relative_joint_rotation_excursion_rad" ? "radians" as const : "meters" as const,
+      expectedMax: feature.expectedMax, unit: feature.kind === "relative_joint_rotation_excursion_rad" || feature.kind === "relative_joint_rotation_path_length_rad" ? "radians" as const : "meters" as const,
       passed: observed >= feature.expectedMin && observed <= feature.expectedMax };
   });
   const passed = featureResults.every((feature) => feature.passed);
