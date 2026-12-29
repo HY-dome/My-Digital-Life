@@ -4,6 +4,8 @@ import { summarizePoseLandmarks, type PoseLandmark, type PoseLandmarkSummary } f
 import { createPoseObservationId, createPoseObservationPayload } from "./pose-observation";
 
 type PoseResult = { landmarks?: PoseLandmark[][] };
+type VideoFrameMetadata = { mediaTime:number; expectedDisplayTime:number; captureTime?:number };
+type VideoFrameElement = HTMLVideoElement & { requestVideoFrameCallback?: (callback:(now:number,metadata:VideoFrameMetadata)=>void)=>number; cancelVideoFrameCallback?: (handle:number)=>void };
 type PoseLandmarkerHandle = {
   detectForVideo: (video: HTMLVideoElement, timestampMs: number) => PoseResult;
   close: () => void;
@@ -42,6 +44,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   const landmarkerRef = useRef<PoseLandmarkerHandle | null>(null);
   const connectionsRef = useRef<Array<{ start: number; end: number }>>([]);
   const animationRef = useRef<number | null>(null);
+  const videoFrameCallbackRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
   const lastUiUpdateRef = useRef(0);
   const frameCountRef = useRef(0);
@@ -55,6 +58,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
     runningRef.current = false;
     if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
     animationRef.current = null;
+    if(videoFrameCallbackRef.current!==null){(videoRef.current as VideoFrameElement|null)?.cancelVideoFrameCallback?.(videoFrameCallbackRef.current);videoFrameCallbackRef.current=null;}
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -68,6 +72,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   useEffect(() => () => {
     runningRef.current = false;
     if (animationRef.current !== null) cancelAnimationFrame(animationRef.current);
+    if(videoFrameCallbackRef.current!==null){(videoRef.current as VideoFrameElement|null)?.cancelVideoFrameCallback?.(videoFrameCallbackRef.current);videoFrameCallbackRef.current=null;}
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     landmarkerRef.current?.close();
@@ -104,12 +109,12 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
     return()=>{active=false;window.clearInterval(timer);clockSyncRef.current=null;};
   },[running,entityId,simulationId]);
 
-  async function persistPoseObservation(landmarks:PoseLandmark[],imageWidth:number,imageHeight:number){
+  async function persistPoseObservation(landmarks:PoseLandmark[],imageWidth:number,imageHeight:number,frameTimestampMs:number,timestampBasis:string){
     const clock=clockSyncRef.current;if(!clock||observationInFlightRef.current)return;
     observationInFlightRef.current=true;const sequence=++frameSequenceRef.current;
-    const observedAt=new Date(Date.now()+clock.offsetMs).toISOString();
+    const observedAt=new Date(frameTimestampMs+clock.offsetMs).toISOString();
     try{
-      const payload=createPoseObservationPayload({sourceId:sourceIdRef.current,frameSequence:sequence,clockSyncId:clock.syncId,observedAt,imageWidth,imageHeight,landmarks});
+      const payload=createPoseObservationPayload({sourceId:sourceIdRef.current,frameSequence:sequence,clockSyncId:clock.syncId,observedAt,timestampBasis,imageWidth,imageHeight,landmarks});
       const response=await apiFetchRef.current(`/api/v1/life/${encodeURIComponent(entityId)}/simulations/${encodeURIComponent(simulationId)}/observations`,{
         method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({observation_type:"visual",subject_object_id:objectId,external_observation_id:createPoseObservationId(sourceIdRef.current,sequence),observed_at:observedAt,payload}),
@@ -189,50 +194,59 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   }
 
   function runFrameLoop() {
-    const render = () => {
-      if (!runningRef.current) return;
-      const video = videoRef.current;
-      const landmarker = landmarkerRef.current;
-      if (video && landmarker && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTimeRef.current) {
-        lastVideoTimeRef.current = video.currentTime;
-        try {
-          const result = landmarker.detectForVideo(video, performance.now());
-          const landmarks = result.landmarks?.[0];
-          if (landmarks) {
-            drawPose(landmarks);
-            frameCountRef.current += 1;
-            const clock=clockSyncRef.current;
-            if(clock){
-              const serverAlignedNow=Date.now()+clock.offsetMs;
-              const observationBucket=Math.floor(serverAlignedNow/500);
-              if(observationBucket>lastObservationBucketRef.current){
-                lastObservationBucketRef.current=observationBucket;
-                void persistPoseObservation(landmarks,video.videoWidth,video.videoHeight);
+    const video=videoRef.current as VideoFrameElement|null;
+    if(!video)return;
+    const schedule=()=>{
+      if(!runningRef.current)return;
+      if(typeof video.requestVideoFrameCallback==="function"){
+        videoFrameCallbackRef.current=video.requestVideoFrameCallback((callbackNow,metadata)=>processFrame(callbackNow,metadata));
+      }else{
+        animationRef.current=requestAnimationFrame(now=>processFrame(now));
+      }
+    };
+    const processFrame=(callbackNow:number,metadata?:VideoFrameMetadata)=>{
+      if(!runningRef.current)return;
+      try{
+        if(video.readyState>=HTMLMediaElement.HAVE_CURRENT_DATA&&video.currentTime!==lastVideoTimeRef.current){
+          lastVideoTimeRef.current=video.currentTime;
+          const landmarker=landmarkerRef.current;
+          if(landmarker){
+            const result=landmarker.detectForVideo(video,metadata?.mediaTime!==undefined?metadata.mediaTime*1000:callbackNow);
+            const landmarks=result.landmarks?.[0];
+            if(landmarks){
+              drawPose(landmarks);frameCountRef.current+=1;
+              const clock=clockSyncRef.current;
+              if(clock){
+                const frameTime=Number.isFinite(metadata?.captureTime)?metadata!.captureTime!:
+                  Number.isFinite(metadata?.expectedDisplayTime)?metadata!.expectedDisplayTime:callbackNow;
+                const timestampBasis=Number.isFinite(metadata?.captureTime)?"video_frame_capture_time":
+                  Number.isFinite(metadata?.expectedDisplayTime)?"video_frame_presentation_time_estimate":"frame_callback_processing_time_estimate";
+                const frameTimestampMs=performance.timeOrigin+frameTime;
+                const bucket=Math.floor((frameTimestampMs+clock.offsetMs)/500);
+                if(bucket>lastObservationBucketRef.current){
+                  lastObservationBucketRef.current=bucket;
+                  void persistPoseObservation(landmarks,video.videoWidth,video.videoHeight,frameTimestampMs,timestampBasis);
+                }
               }
-            }
-            const now = performance.now();
-            if (now - lastUiUpdateRef.current >= 200) {
-              setKeypoints(summarizePoseLandmarks(landmarks, video.videoWidth, video.videoHeight));
-              setFrameCount(frameCountRef.current);
-              lastUiUpdateRef.current = now;
-            }
-          } else {
-            const context = canvasRef.current?.getContext("2d");
-            if (context && canvasRef.current) context.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-            const now = performance.now();
-            if (now - lastUiUpdateRef.current >= 500) {
-              setKeypoints([]);
-              lastUiUpdateRef.current = now;
+              const now=performance.now();
+              if(now-lastUiUpdateRef.current>=200){
+                setKeypoints(summarizePoseLandmarks(landmarks,video.videoWidth,video.videoHeight));
+                setFrameCount(frameCountRef.current);lastUiUpdateRef.current=now;
+              }
+            }else{
+              const context=canvasRef.current?.getContext("2d");
+              if(context&&canvasRef.current)context.clearRect(0,0,canvasRef.current.width,canvasRef.current.height);
+              const now=performance.now();
+              if(now-lastUiUpdateRef.current>=500){setKeypoints([]);lastUiUpdateRef.current=now;}
             }
           }
-        } catch (error) {
-          stopCapture(error instanceof Error ? "姿态识别停止：" + error.message : "姿态识别发生错误");
-          return;
         }
+      }catch(error){
+        stopCapture(error instanceof Error?"姿态识别停止："+error.message:"姿态识别发生错误");return;
       }
-      animationRef.current = requestAnimationFrame(render);
+      schedule();
     };
-    animationRef.current = requestAnimationFrame(render);
+    schedule();
   }
 
   async function startCapture() {
