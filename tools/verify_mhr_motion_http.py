@@ -339,7 +339,9 @@ def analyze_global_skeleton_continuity(
             _require(isinstance(expected_parent, int) and not isinstance(expected_parent, bool) and
                      (expected_parent == -1 or 0 <= expected_parent < 127 and expected_parent != joint_index),
                      f"Runtime rig parent index is invalid at joint {joint_index}")
-            _require(joint.get("parent_index") == expected_parent,
+            actual_parent = joint.get("parent_index")
+            _require(isinstance(actual_parent, int) and not isinstance(actual_parent, bool) and
+                     actual_parent == expected_parent,
                      f"Frame {frame_index} parent-child topology differs at joint {joint_index}")
             position = _finite_vector(joint.get("global_position_m"), 3,
                                        f"frame {frame_index} joint {joint_index} global position")

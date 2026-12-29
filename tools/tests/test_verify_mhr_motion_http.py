@@ -124,6 +124,9 @@ class MHRMotionContinuityQualityTests(unittest.TestCase):
         skeletons[1]["joints"][1]["parent_index"] = 2
         with self.assertRaisesRegex(ValueError, "parent-child topology"):
             MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000], rig)
+        skeletons[1]["joints"][1]["parent_index"] = False
+        with self.assertRaisesRegex(ValueError, "parent-child topology"):
+            MODULE.analyze_global_skeleton_continuity(skeletons, [0, 1000], rig)
 
     def test_rejects_boolean_timestamps(self):
         rig, skeletons = _fixture_rig_and_skeletons([

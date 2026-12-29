@@ -111,7 +111,8 @@ class MhrMotionHttpTests(unittest.TestCase):
 
     def test_global_skeleton_continuity_uses_real_timestamps_and_quaternion_shortest_path(self):
         half = math.sqrt(0.5)
-        joints = [{"index": index, "name": f"joint_{index}"} for index in range(127)]
+        joints = [{"index": index, "name": f"joint_{index}",
+                   "parent_index": -1 if index == 0 else index - 1} for index in range(127)]
         skeletons = []
         for index, (x, angle) in enumerate(((0.0, 0.0), (1.0, math.pi / 2), (2.0, math.pi))):
             rotation = [0.0, 0.0, math.sin(angle / 2), math.cos(angle / 2)]
@@ -120,6 +121,7 @@ class MhrMotionHttpTests(unittest.TestCase):
             skeletons.append({"joints": [{
                 "index": joint_index,
                 "name": f"joint_{joint_index}",
+                "parent_index": -1 if joint_index == 0 else joint_index - 1,
                 "global_position_m": [x, 0.0, 0.0],
                 "global_rotation_xyzw": rotation,
             } for joint_index in range(127)]})
@@ -141,10 +143,12 @@ class MhrMotionHttpTests(unittest.TestCase):
         ]
         skeletons = [{"joints": [{
             "index": joint_index, "name": f"joint_{joint_index}",
+            "parent_index": -1 if joint_index == 0 else joint_index - 1,
             "global_position_m": [0.0, 0.0, 0.0],
             "global_rotation_xyzw": orientation,
         } for joint_index in range(127)]} for orientation in orientations]
-        rig = [{"index": index, "name": f"joint_{index}"} for index in range(127)]
+        rig = [{"index": index, "name": f"joint_{index}",
+                "parent_index": -1 if index == 0 else index - 1} for index in range(127)]
         report = analyze_global_skeleton_continuity(skeletons, [0, 1000, 2000], rig)
         rotation = report["per_joint"][0]["global_rotation"]
         self.assertAlmostEqual(rotation["angular_velocity_rad_per_s"]["max"], math.pi / 2)
