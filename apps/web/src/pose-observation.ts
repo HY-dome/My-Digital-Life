@@ -21,7 +21,7 @@ export function createPoseObservationPayload(input:PoseObservationInput){
     return [{index,key,x:point.x,y:point.y,x_px:point.x*input.imageWidth,y_px:point.y*input.imageHeight,visibility:visibility??null,presence:presence??null}];
   });
   if(landmarks.length<4)throw new Error("有效人体关键点不足，至少需要 4 个点");
-  return {schema:"my-digital-life.pose-landmarks-2d.v1",source_id:input.sourceId,frame_sequence:input.frameSequence,clock_sync_id:input.clockSyncId,timestamp_basis:"client_timestamp_aligned_with_server_clock",image_width:input.imageWidth,image_height:input.imageHeight,landmarks,landmark_count:landmarks.length,coordinate_space:"normalized_image_xy_and_pixels",depth_semantics:"not_metric_depth"};
+  return {schema:"my-digital-life.pose-landmarks-2d.v1",source_id:input.sourceId,frame_sequence:input.frameSequence,clock_sync_id:input.clockSyncId,timestamp_basis:"client_timestamp_aligned_with_server_clock",image_width:input.imageWidth,image_height:input.imageHeight,landmarks,landmark_count:landmarks.length,capture_slot_ms:Math.floor(Date.parse(input.observedAt)/500)*500,coordinate_space:"normalized_image_xy_and_pixels",depth_semantics:"not_metric_depth"};
 }
 export function createPoseObservationId(sourceId:string,frameSequence:number){
   if(!sourceId.trim()||sourceId.length>100||!Number.isSafeInteger(frameSequence)||frameSequence<1)throw new Error("无法生成稳定的姿态观测标识");

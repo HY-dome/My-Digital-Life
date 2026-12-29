@@ -49,7 +49,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   const apiFetchRef=useRef(apiFetch); apiFetchRef.current=apiFetch;
   const sourceIdRef=useRef("browser-camera-"+crypto.randomUUID());
   const clockSyncRef=useRef<{syncId:string;offsetMs:number}|null>(null);
-  const observationInFlightRef=useRef(false),lastObservationPostAtRef=useRef(0),frameSequenceRef=useRef(0);
+  const observationInFlightRef=useRef(false),lastObservationBucketRef=useRef(-1),frameSequenceRef=useRef(0);
 
   function stopCapture(message = "实时人体识别已停止") {
     runningRef.current = false;
@@ -201,8 +201,15 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
           if (landmarks) {
             drawPose(landmarks);
             frameCountRef.current += 1;
-            const observationNow=performance.now();
-            if(observationNow-lastObservationPostAtRef.current>=500){lastObservationPostAtRef.current=observationNow;void persistPoseObservation(landmarks,video.videoWidth,video.videoHeight);}
+            const clock=clockSyncRef.current;
+            if(clock){
+              const serverAlignedNow=Date.now()+clock.offsetMs;
+              const observationBucket=Math.floor(serverAlignedNow/500);
+              if(observationBucket>lastObservationBucketRef.current){
+                lastObservationBucketRef.current=observationBucket;
+                void persistPoseObservation(landmarks,video.videoWidth,video.videoHeight);
+              }
+            }
             const now = performance.now();
             if (now - lastUiUpdateRef.current >= 200) {
               setKeypoints(summarizePoseLandmarks(landmarks, video.videoWidth, video.videoHeight));
@@ -248,7 +255,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       lastVideoTimeRef.current = -1;
       lastUiUpdateRef.current = 0;
       frameCountRef.current = 0;
-      lastObservationPostAtRef.current=0;setPersistedCount(0);
+      lastObservationBucketRef.current=-1;setPersistedCount(0);
       runningRef.current = true;
       setRunning(true);
       setStatus("人体关键点识别运行中 · 视频帧仅在当前浏览器本地推理，不会由此面板上传");
