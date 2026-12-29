@@ -447,8 +447,8 @@ export async function applyMhrSimulationPoseToSurface(input: {
         solve, null, ["mesh_decode_failed"]
       );
     }
-    const meshEvidenceRequired = input.requireMeshDeformationEvidence ??
-      targetRigHasMotion(input.targetRest, input.targetCurrent);
+    const meshEvidenceRequired = targetRigHasMotion(input.targetRest, input.targetCurrent) &&
+      input.requireMeshDeformationEvidence !== false;
     if (meshEvidenceRequired && meshDeformation.status !== "observed") {
       throw new MhrPoseFitRejectedError(
         "mesh_deformation_rejected",
