@@ -1,18 +1,27 @@
 """Offline contract tests for the MHR HTTP acceptance validator."""
 import base64
+import io
 import math
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify_mhr_runtime_http import validate_deform, validate_health, validate_topology
+import verify_mhr_motion_http as motion_http
 from verify_mhr_motion_http import analyze_motion, quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz, skeleton_to_local_channels, wrap_angle
 
 
 class MhrHttpAcceptanceTests(unittest.TestCase):
+    def test_motion_cli_resolves_path_argument_and_runs(self):
+        with patch.object(motion_http, "run_motion_acceptance", return_value={"result": "comparison_completed"}), \
+             patch("sys.argv", ["verify_mhr_motion_http.py", "--motion-file", "motion.json"]), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(motion_http.main(), 0)
+
     def setUp(self):
         self.dimensions = {"joint_count": 127, "vertex_count": 3, "triangle_count": 1}
 
