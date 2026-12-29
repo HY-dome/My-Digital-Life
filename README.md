@@ -85,7 +85,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 9 个作业：Web、API、容器、人体资产审计、Python 依赖审计、Python 锁一致性、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本语法检查。最新功能代码提交为 e91cdd212aecbd799821cf30719c776e2129eff8，对应 [Run 52288753744](https://github.com/HY-dome/My-Digital-Life/actions/runs/52288753744)，9/9 作业全部成功。该轮 API 451 项测试通过；Web 102 个测试文件、548 项测试通过，TypeScript 检查和 Vite 生产构建成功。人体资产工具测试共 155 项，148 项通过、7 项因缺少固定版本 MuJoCo Python 绑定而跳过；MHR 契约共运行 44 项，其中 24 项因轻量环境缺少完整 MHR/PyTorch 运行依赖而跳过，不能视为真实模型推理验收。容器 Job 成功构建隔离 MHR Runtime 镜像、验证 Compose 配置、启动服务、执行 Web/API 冒烟测试，并通过 CI 专用模拟服务验证 Nginx /mhr 同源代理。**CI 代理使用 mock，不包含用户本地模型权重；容器镜像构建成功不等于真实 MHR 资产已加载或完成推理。** Windows MHR Job 只检查 PowerShell 准备脚本语法，不代表 Windows 本机模型环境已安装或推理成功。Python 依赖审计仍对 Pillow CVE-2026-137940 保留 1 项精确忽略；这不代表漏洞已修复。真实人体资产的浏览器视觉/交互验收、Linux 容器真实权重推理、OpenSim 官方运行时数值对照和完整生物力学生命模拟仍未完成。请查看[CI 运行器诊断](documentation/CI运行器诊断.md)、[测试报告](测试报告.md)和[MHR 资产获取与校验记录](documentation/MHR资产获取与校验记录.md)。
+GitHub Actions 当前包含 9 个作业：Web、API、容器、人体资产审计、Python 依赖审计、Python 锁一致性、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本语法检查。最新已核验的集成提交为 `7a4593c02692277efeff54fdec24438e713fbca8`，对应 [Run 52538813999](https://github.com/HY-dome/My-Digital-Life/actions/runs/52538813999)，9/9 个作业全部成功；Web 测试与生产构建、API 测试、MHR 契约、容器冒烟、依赖审计及 Windows 脚本语法检查均通过。容器 CI 使用隔离 MHR mock 验证同源代理，不包含真实 MHR 权重；真实 MHR 资产加载、浏览器视觉/交互验收和自然动作质量仍未完成。MuJoCo 作业另行从固定上游提交获取 MS-Human-700，并在 MuJoCo 3.16.0 中验证主模型及 locomotion、manipulation 两种变体的编译和 10 步短时步进；这不代表模型已接入 MHR 或已产生自然动作。Windows MHR Job 只检查 PowerShell 准备脚本语法，不代表 Windows 本机模型环境已安装或推理成功。
 
 ## MHR 浏览器视口现状
 
