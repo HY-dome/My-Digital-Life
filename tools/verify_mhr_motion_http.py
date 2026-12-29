@@ -211,6 +211,77 @@ def _quaternion_angular_velocity_vector(a: list[float], b: list[float], duration
     return [value / vector_norm * angle / duration_seconds for value in delta[:3]]
 
 
+def _linear_percentile(values: list[float], percentile: float) -> float:
+    _require(bool(values) and 0.0 <= percentile <= 100.0, "Percentile requires values and a range from 0 to 100")
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * percentile / 100.0
+    lower = math.floor(position)
+    upper = math.ceil(position)
+    if lower == upper:
+        return ordered[lower]
+    fraction = position - lower
+    return ordered[lower] + (ordered[upper] - ordered[lower]) * fraction
+
+
+def analyze_motion_sampling_quality(timestamps_ms: list[float]) -> dict[str, Any]:
+    _require(isinstance(timestamps_ms, list) and len(timestamps_ms) >= 2,
+             "Motion sampling analysis requires at least two timestamps")
+    _require(all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+                 for value in timestamps_ms), "Motion sampling timestamps must be finite numbers")
+    _require(all(timestamps_ms[index] < timestamps_ms[index + 1]
+                 for index in range(len(timestamps_ms) - 1)),
+             "Motion sampling timestamps must be strictly increasing")
+    intervals = [float(timestamps_ms[index + 1] - timestamps_ms[index])
+                 for index in range(len(timestamps_ms) - 1)]
+    median_interval = float(__import__("statistics").median(intervals))
+    mean_interval = sum(intervals) / len(intervals)
+    interval_stddev = math.sqrt(sum((value - mean_interval) ** 2 for value in intervals) / len(intervals))
+    uniform = all(math.isclose(value, median_interval, rel_tol=1e-9, abs_tol=1e-9)
+                  for value in intervals)
+    long_gap_indices = [index for index, value in enumerate(intervals)
+                        if value > median_interval * 2.0]
+    largest_index = max(range(len(intervals)), key=intervals.__getitem__)
+    warnings = []
+    if not uniform:
+        warnings.append("Keyframe intervals are non-uniform; derivative estimates use actual timestamps.")
+    if long_gap_indices:
+        warnings.append("Intervals greater than 2x the median are potential undersampling gaps; this is a descriptive heuristic, not a pass/fail threshold.")
+    if len(intervals) == 1:
+        warnings.append("Only one interval is available; sampling variability cannot be assessed.")
+    return {
+        "sample_count": len(timestamps_ms),
+        "interval_count": len(intervals),
+        "duration_ms": float(timestamps_ms[-1] - timestamps_ms[0]),
+        "sampling_rate_mean_hz": 1000.0 / mean_interval,
+        "interval_ms": {
+            "minimum": min(intervals),
+            "median": median_interval,
+            "mean": mean_interval,
+            "p95": _linear_percentile(intervals, 95.0),
+            "maximum": max(intervals),
+            "coefficient_of_variation": interval_stddev / mean_interval,
+            "maximum_to_median_ratio": max(intervals) / median_interval,
+        },
+        "uniform_intervals": uniform,
+        "potential_undersampling_gap_indices": long_gap_indices,
+        "largest_gap": {
+            "interval_index": largest_index,
+            "from_frame": largest_index,
+            "to_frame": largest_index + 1,
+            "start_time_ms": float(timestamps_ms[largest_index]),
+            "end_time_ms": float(timestamps_ms[largest_index + 1]),
+            "duration_ms": intervals[largest_index],
+        },
+        "density_interpretation": "descriptive_only_no_universal_sampling_density_threshold",
+        "warnings": warnings,
+        "limitations": [
+            "The 2x-median gap flag is a transparent heuristic for review, not a validated motion-quality threshold.",
+            "No universal sample-rate threshold is inferred; required density depends on the motion and intended use.",
+            "Keyframe-only sampling can miss events between samples even when intervals are uniform.",
+        ],
+    }
+
+
 def analyze_global_skeleton_continuity(
     skeletons: list[dict[str, Any]], timestamps_ms: list[float], rig_joints: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -285,6 +356,7 @@ def analyze_global_skeleton_continuity(
         "derivative_method": "finite_difference_between_actual_sample_times",
         "joint_count": len(per_joint),
         "per_joint": per_joint,
+        "sampling_quality": analyze_motion_sampling_quality(timestamps_ms),
         "interpretation": "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
         "limitations": [
             "Velocities, accelerations and jerk are finite-difference estimates at sparse keyframes, not continuous-time motion.",
