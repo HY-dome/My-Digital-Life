@@ -1,5 +1,6 @@
 """相机标定数据校验与坐标几何；不执行图像识别或真实标定。"""
 import math
+from datetime import datetime, timedelta, timezone
 
 class CameraGeometryError(ValueError):
     """相机标定或坐标变换不满足有限数值和几何约束。"""
@@ -418,7 +419,10 @@ def select_synchronized_pose_landmark_bundle(
             sync_age = (now.astimezone(timezone.utc) - synced_at.astimezone(timezone.utc)).total_seconds()
             if sync_age < -5 or sync_age > sync_ttl:
                 raise CameraGeometryError("Camera clock synchronization is stale")
-            raw_time = datetime.fromisoformat(payload["source_clock_observed_at"].replace("Z", "+00:00"))
+            source_clock_timestamp = payload.get("source_clock_observed_at")
+            if not isinstance(source_clock_timestamp, str):
+                raise CameraGeometryError("Source frame timestamp must be an ISO datetime string")
+            raw_time = datetime.fromisoformat(source_clock_timestamp.replace("Z", "+00:00"))
             if raw_time.tzinfo is None or raw_time.utcoffset() is None:
                 raise CameraGeometryError("Source frame timestamp must include a timezone")
             aligned_time = raw_time.astimezone(timezone.utc) + timedelta(milliseconds=offset)
