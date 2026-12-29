@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { analyzeMhrSkeletonMotion } from "./mhr-skeleton-motion-analysis";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+
+function skeleton(x: number, angle: number, negate = false): MhrGlobalSkeleton {
+  let q: [number, number, number, number] = [0, 0, Math.sin(angle / 2), Math.cos(angle / 2)];
+  if (negate) q = q.map((value) => -value) as typeof q;
+  return {
+    space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
+    scale_semantics: "uniform_multiplicative", joint_count: 127,
+    joints: Array.from({ length: 127 }, (_, index) => ({
+      index, name: "joint_" + index, parent_index: index === 0 ? -1 : 0,
+      global_position_m: [x, 0, 0] as [number, number, number],
+      global_rotation_xyzw: q, global_scale: 1
+    }))
+  };
+}
+
+describe("MHR observed global skeleton motion analysis", () => {
+  it("uses uneven timestamps and shortest quaternion rotation", () => {
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 500, skeleton: skeleton(0.5, Math.PI / 4) },
+      { timeMs: 2000, skeleton: skeleton(2, Math.PI / 2, true) }
+    ]);
+    const root = report.perJoint[0];
+    expect(report.sampleCount).toBe(3);
+    expect(report.jointCount).toBe(127);
+    expect(report.sampledDurationMs).toBe(2000);
+    expect(root.translation.velocityMPerSecond.max).toBeCloseTo(1);
+    expect(root.translation.accelerationMPerSecond2.max).toBeCloseTo(0);
+    expect(root.rotation.angularVelocityRadPerSecond.max).toBeCloseTo(Math.PI / 2);
+    expect(root.rotation.quaternionSignEquivalentTransitions).toBe(1);
+  });
+
+  it("rejects duplicate timestamps and changing rig hierarchies", () => {
+    const first = skeleton(0, 0), second = skeleton(1, 0);
+    expect(() => analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: first }, { timeMs: 0, skeleton: second }
+    ])).toThrow(/strictly increasing/);
+    second.joints[8].parent_index = 7;
+    expect(() => analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: first }, { timeMs: 1000, skeleton: second }
+    ])).toThrow(/changed the rig joint order or hierarchy/);
+  });
+
+  it("requires complete 127-joint runtime observations", () => {
+    const incomplete = skeleton(0, 0);
+    incomplete.joints.pop(); incomplete.joint_count = 126;
+    expect(() => analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: incomplete }, { timeMs: 1000, skeleton: skeleton(1, 0) }
+    ])).toThrow();
+  });
+});
