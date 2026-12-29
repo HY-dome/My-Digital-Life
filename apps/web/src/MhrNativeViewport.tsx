@@ -5,6 +5,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrPoseSensitivityClient, type MhrPoseSensitivityResponse } from "./mhr-pose-sensitivity-client";
 import { resolveMhrApiBase } from "./mhr-api-url";
+import { assertMhrRuntimeReady } from "./mhr-runtime-health";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
@@ -442,6 +443,19 @@ export default function MhrNativeViewport({
 
     void (async () => {
       try {
+        const healthResponse = await fetch(`${MHR_API_BASE}/health`, {
+          signal: abort.signal,
+          headers: { Accept: "application/json" }
+        });
+        if (!healthResponse.ok) {
+          throw new Error(`MHR health request failed with HTTP ${healthResponse.status}`);
+        }
+        const health = await healthResponse.json() as {
+          status?: unknown;
+          ready?: unknown;
+          error?: { code?: unknown; message?: unknown };
+        };
+        assertMhrRuntimeReady(health);
         await surface.initialize({ signal: abort.signal });
         const [metadataResponse, response] = await Promise.all([
           fetch(`${MHR_API_BASE}/api/v1/metadata`, { signal: abort.signal, headers: { Accept: "application/json" } }),
