@@ -454,14 +454,25 @@ def select_synchronized_pose_landmark_bundle(
                 rejected["missing_or_stale_calibration"] += 1
                 continue
         try:
+            calibration_width = calibration.get("image_width")
+            calibration_height = calibration.get("image_height")
+            frame_width = payload.get("image_width")
+            frame_height = payload.get("image_height")
+            if (
+                isinstance(frame_width, bool) or isinstance(frame_height, bool)
+                or frame_width != calibration_width or frame_height != calibration_height
+            ):
+                raise CameraGeometryError("Pose frame dimensions do not match the active camera calibration")
             calibration = validate_camera_calibration(
-                image_width=calibration.get("image_width"),
-                image_height=calibration.get("image_height"),
+                image_width=calibration_width,
+                image_height=calibration_height,
                 intrinsics=calibration.get("intrinsics"),
                 camera_to_world=calibration.get("camera_to_world"),
                 distortion_model=calibration.get("distortion_model", "none"),
                 distortion_coefficients=calibration.get("distortion_coefficients"),
             )
+            calibration["image_width"] = calibration_width
+            calibration["image_height"] = calibration_height
         except (CameraGeometryError, TypeError):
             rejected["missing_or_stale_calibration"] += 1
             continue
