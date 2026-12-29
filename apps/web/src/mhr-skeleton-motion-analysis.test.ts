@@ -163,3 +163,45 @@ describe("MHR root-relative translation analysis", () => {
     expect(report.peaks.rootRelativeVelocityMPerSecond.value).toBeCloseTo(0);
   });
 });
+
+
+describe("MHR root-relative rotation analysis", () => {
+  it("removes whole-body rotation when all joints follow the root orientation", () => {
+    const samples = [
+      { timeMs: 0, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
+      { timeMs: 1000, skeleton: skeletonWithQuaternion(0, [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)]) },
+      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)]) }
+    ];
+    const report = analyzeMhrSkeletonMotion(samples);
+    expect(report.perJoint[1].rootRelativeRotation.angularVelocityRadPerSecond.max).toBeCloseTo(0);
+    expect(report.perJoint[1].rootRelativeRotation.angularAccelerationRadPerSecond2.max).toBeCloseTo(0);
+    expect(report.peaks.rootRelativeAngularVelocityRadPerSecond.value).toBeCloseTo(0);
+  });
+
+  it("detects rotation of a joint relative to a stationary root", () => {
+    const samples = [
+      { timeMs: 0, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
+      { timeMs: 1000, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
+      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) }
+    ];
+    samples[1].skeleton.joints[1].global_rotation_xyzw = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+    samples[2].skeleton.joints[1].global_rotation_xyzw = [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)];
+    const report = analyzeMhrSkeletonMotion(samples);
+    expect(report.perJoint[1].rootRelativeRotation.angularVelocityRadPerSecond.max).toBeCloseTo(Math.PI / 4);
+    expect(report.peaks.rootRelativeAngularVelocityRadPerSecond.jointName).toBe("joint_1");
+  });
+
+  it("handles quaternion sign-equivalent root-relative rotations", () => {
+    const samples = [
+      { timeMs: 0, skeleton: skeletonWithQuaternion(0, [0, 0, 0, 1]) },
+      { timeMs: 1000, skeleton: skeletonWithQuaternion(0, [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)]) },
+      { timeMs: 2000, skeleton: skeletonWithQuaternion(0, [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)]) }
+    ];
+    samples[2].skeleton.joints.forEach((joint) => {
+      joint.global_rotation_xyzw = joint.global_rotation_xyzw.map((value) => -value) as [number, number, number, number];
+    });
+    const report = analyzeMhrSkeletonMotion(samples);
+    expect(report.perJoint[1].rootRelativeRotation.angularVelocityRadPerSecond.max).toBeCloseTo(0);
+    expect(report.perJoint[1].rootRelativeRotation.quaternionSignEquivalentTransitions).toBe(0);
+  });
+});
