@@ -11,11 +11,14 @@ function completedExecution(withMotion = true): MhrActionExecution {
     ...completed,
     ...(withMotion ? {
       motionContinuity: {
-        sampleCount: 4, jointCount: 127, sampledDurationMs: 3000, samplesDecimated: false,
+        sampleCount: 4, jointCount: 127, rootJointIndex: 0, sampledDurationMs: 3000, samplesDecimated: false,
         samplingQuality: { intervalCount: 3, minIntervalMs: 500, medianIntervalMs: 1000, maxIntervalMs: 1500, maxGapStartMs: 500, maxGapEndMs: 2000 },
         warnings: [],
         timestampBasis: "playback-sample-time-ms", derivativeMethod: "finite-difference-at-observed-sample-times",
         perJoint: [], peaks: {
+          rootRelativeVelocityMPerSecond: { available: true, jointIndex: 1, jointName: "joint_1", value: 1, peakSampleIndex: 1, peakTimeMs: 1250 },
+          rootRelativeAccelerationMPerSecond2: { available: true, jointIndex: 1, jointName: "joint_1", value: 1, peakSampleIndex: 0, peakTimeMs: 1000 },
+          rootRelativeJerkMPerSecond3: { available: true, jointIndex: 1, jointName: "joint_1", value: 0, peakSampleIndex: 0, peakTimeMs: 1500 },
           translationVelocityMPerSecond: { available: true, jointIndex: 1, jointName: "joint_1", value: 2, peakSampleIndex: 1, peakTimeMs: 1250 },
           translationAccelerationMPerSecond2: { available: true, jointIndex: 1, jointName: "joint_1", value: 1, peakSampleIndex: 0, peakTimeMs: 1000 },
           translationJerkMPerSecond3: { available: true, jointIndex: 1, jointName: "joint_1", value: 0, peakSampleIndex: 0, peakTimeMs: 1500 },
