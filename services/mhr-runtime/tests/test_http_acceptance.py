@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 from verify_mhr_runtime_http import validate_deform, validate_health, validate_topology
 import verify_mhr_motion_http as motion_http
-from verify_mhr_motion_http import analyze_motion, quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz, skeleton_to_local_channels, wrap_angle
+from verify_mhr_motion_http import analyze_global_skeleton_continuity, analyze_motion, quaternion_multiply, quaternion_rotate, quaternion_to_euler_xyz, skeleton_to_local_channels, wrap_angle
 
 
 class MhrHttpAcceptanceTests(unittest.TestCase):
@@ -108,6 +108,29 @@ class MhrMotionHttpTests(unittest.TestCase):
         self.assertAlmostEqual(local[1]["translation_y"], 0.0, places=7)
         self.assertAlmostEqual(local[1]["log2_scale"], 1.0, places=7)
         self.assertAlmostEqual(local[1]["rotation_euler_z"], 0.0, places=7)
+
+    def test_global_skeleton_continuity_uses_real_timestamps_and_quaternion_shortest_path(self):
+        half = math.sqrt(0.5)
+        joints = [{"index": index, "name": f"joint_{index}"} for index in range(127)]
+        skeletons = []
+        for index, (x, angle) in enumerate(((0.0, 0.0), (1.0, math.pi / 2), (2.0, math.pi))):
+            rotation = [0.0, 0.0, math.sin(angle / 2), math.cos(angle / 2)]
+            if index == 1:
+                rotation = [-value for value in rotation]
+            skeletons.append({"joints": [{
+                "index": joint_index,
+                "name": f"joint_{joint_index}",
+                "global_position_m": [x, 0.0, 0.0],
+                "global_rotation_xyzw": rotation,
+            } for joint_index in range(127)]})
+        report = analyze_global_skeleton_continuity(skeletons, [0, 1000, 2000], joints)
+        root = report["per_joint"][0]
+        self.assertAlmostEqual(root["global_translation"]["velocity_m_per_s"]["rms"], 1.0)
+        self.assertAlmostEqual(root["global_translation"]["acceleration_m_per_s2"]["max"], 0.0)
+        self.assertAlmostEqual(root["global_rotation"]["angular_velocity_rad_per_s"]["rms"], math.pi / 2)
+        self.assertEqual(root["global_rotation"]["quaternion_sign_equivalent_transitions"], 1)
+        self.assertEqual(report["interpretation"],
+                         "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation")
 
     def test_projection_is_compared_to_observed_local_deltas(self):
         frames = [

@@ -174,6 +174,127 @@ def skeleton_to_local_channels(skeleton: dict[str, Any]) -> list[dict[str, float
         }
     return [joint for joint in result if joint is not None]
 
+
+def _summarize_magnitudes(values: list[float]) -> dict[str, Any]:
+    if not values:
+        return {"sample_count": 0, "rms": 0.0, "max": 0.0}
+    return {
+        "sample_count": len(values),
+        "rms": math.sqrt(sum(value * value for value in values) / len(values)),
+        "max": max(values),
+    }
+
+
+def _differentiate_vectors(samples: list[list[float]], times: list[float]) -> tuple[list[list[float]], list[float]]:
+    derivatives: list[list[float]] = []
+    midpoints: list[float] = []
+    for index in range(len(samples) - 1):
+        duration = times[index + 1] - times[index]
+        _require(duration > 0 and math.isfinite(duration), "Motion sample timestamps must be strictly increasing")
+        derivatives.append([(b - a) / duration for a, b in zip(samples[index], samples[index + 1])])
+        midpoints.append((times[index] + times[index + 1]) / 2)
+    return derivatives, midpoints
+
+
+def _differentiate_scalars(samples: list[float], times: list[float]) -> tuple[list[float], list[float]]:
+    derivatives: list[float] = []
+    midpoints: list[float] = []
+    for index in range(len(samples) - 1):
+        duration = times[index + 1] - times[index]
+        _require(duration > 0 and math.isfinite(duration), "Motion sample timestamps must be strictly increasing")
+        derivatives.append((samples[index + 1] - samples[index]) / duration)
+        midpoints.append((times[index] + times[index + 1]) / 2)
+    return derivatives, midpoints
+
+
+def _quaternion_shortest_angle(a: list[float], b: list[float]) -> float:
+    dot = abs(sum(x * y for x, y in zip(a, b)))
+    return 2.0 * math.acos(max(-1.0, min(1.0, dot)))
+
+
+def analyze_global_skeleton_continuity(
+    skeletons: list[dict[str, Any]], timestamps_ms: list[float], rig_joints: list[dict[str, Any]]
+) -> dict[str, Any]:
+    _require(len(skeletons) == len(timestamps_ms) and len(skeletons) >= 2,
+             "Global skeleton continuity requires one skeleton per motion keyframe")
+    _require(all(math.isfinite(t) for t in timestamps_ms) and
+             all(timestamps_ms[i] < timestamps_ms[i + 1] for i in range(len(timestamps_ms) - 1)),
+             "Global skeleton timestamps must be finite and strictly increasing")
+    _require(len(rig_joints) == 127, "Global skeleton continuity requires the 127-joint rig")
+    times = [value / 1000.0 for value in timestamps_ms]
+    per_joint: list[dict[str, Any]] = []
+    for joint_index, rig_joint in enumerate(rig_joints):
+        positions: list[list[float]] = []
+        rotations: list[list[float]] = []
+        for frame_index, skeleton in enumerate(skeletons):
+            joints = skeleton.get("joints") if isinstance(skeleton, dict) else None
+            _require(isinstance(joints, list) and len(joints) == 127,
+                     f"Frame {frame_index} does not contain 127 global joints")
+            joint = joints[joint_index]
+            _require(joint.get("index") == joint_index and joint.get("name") == rig_joint.get("name"),
+                     f"Frame {frame_index} rig joint order differs at index {joint_index}")
+            position = _finite_vector(joint.get("global_position_m"), 3,
+                                       f"frame {frame_index} joint {joint_index} global position")
+            rotation = _finite_vector(joint.get("global_rotation_xyzw"), 4,
+                                       f"frame {frame_index} joint {joint_index} global rotation")
+            norm = math.sqrt(sum(value * value for value in rotation))
+            _require(abs(norm - 1.0) <= 1e-3, f"Frame {frame_index} joint {joint_index} quaternion is not normalized")
+            positions.append(position)
+            rotations.append([value / norm for value in rotation])
+
+        linear_velocity, velocity_times = _differentiate_vectors(positions, times)
+        linear_acceleration, acceleration_times = _differentiate_vectors(linear_velocity, velocity_times)
+        linear_jerk, _ = _differentiate_vectors(linear_acceleration, acceleration_times)
+        angular_velocity = [
+            _quaternion_shortest_angle(rotations[index], rotations[index + 1]) /
+            (times[index + 1] - times[index])
+            for index in range(len(rotations) - 1)
+        ]
+        angular_acceleration, angular_acceleration_times = _differentiate_scalars(
+            angular_velocity, velocity_times
+        )
+        angular_jerk, _ = _differentiate_scalars(angular_acceleration, angular_acceleration_times)
+        equivalent_sign_flips = sum(
+            sum(a * b for a, b in zip(rotations[index], rotations[index + 1])) < 0
+            for index in range(len(rotations) - 1)
+        )
+        per_joint.append({
+            "joint_index": joint_index,
+            "joint_name": rig_joint["name"],
+            "global_translation": {
+                "velocity_m_per_s": _summarize_magnitudes([
+                    math.sqrt(sum(value * value for value in vector)) for vector in linear_velocity
+                ]),
+                "acceleration_m_per_s2": _summarize_magnitudes([
+                    math.sqrt(sum(value * value for value in vector)) for vector in linear_acceleration
+                ]),
+                "jerk_m_per_s3": _summarize_magnitudes([
+                    math.sqrt(sum(value * value for value in vector)) for vector in linear_jerk
+                ]),
+            },
+            "global_rotation": {
+                "angular_velocity_rad_per_s": _summarize_magnitudes(angular_velocity),
+                "angular_acceleration_rad_per_s2": _summarize_magnitudes(angular_acceleration),
+                "angular_jerk_rad_per_s3": _summarize_magnitudes(angular_jerk),
+                "quaternion_sign_equivalent_transitions": equivalent_sign_flips,
+            },
+        })
+    return {
+        "measurement_space": "real_mhr_global_skeleton_trajectory",
+        "timestamp_basis": "exported_keyframe_time_ms",
+        "derivative_method": "finite_difference_between_actual_sample_times",
+        "joint_count": len(per_joint),
+        "per_joint": per_joint,
+        "interpretation": "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
+        "limitations": [
+            "Velocities, accelerations and jerk are finite-difference estimates at sparse keyframes, not continuous-time motion.",
+            "Angular rates use shortest quaternion geodesic distance and avoid Euler-angle wrap discontinuities.",
+            "The metrics do not validate semantic action correctness, balance, ground contact, muscle forces, injury safety, or naturalness.",
+            "Sparse or uneven keyframes can hide motion between samples; increase sampling density before interpreting peaks."
+        ],
+    }
+
+
 def analyze_motion(frames: list[dict[str, Any]], pose_metadata: list[dict[str, Any]],
                    rig_joints: list[dict[str, Any]], observed: list[list[dict[str, float]]]) -> dict[str, Any]:
     joint_indices = {joint["name"]: joint["index"] for joint in rig_joints}
@@ -264,6 +385,7 @@ def run_motion_acceptance(base_url: str, motion_path: Path, timeout: float) -> d
     frames, pose_metadata = validate_motion_document(document, metadata)
     rig_joints = metadata["rig_joints"]
     observed = []
+    observed_skeletons = []
     dimensions = {"joint_count": 127, "vertex_count": None, "triangle_count": None}
     for index, frame in enumerate(frames):
         body = {
@@ -275,8 +397,12 @@ def run_motion_acceptance(base_url: str, motion_path: Path, timeout: float) -> d
         if dimensions["vertex_count"] is None:
             dimensions["vertex_count"] = payload.get("vertex_count")
         _, skeleton = validate_deform(payload, dimensions)
+        observed_skeletons.append(skeleton)
         observed.append(skeleton_to_local_channels(skeleton))
     report = analyze_motion(frames, pose_metadata, rig_joints, observed)
+    report["global_skeleton_continuity"] = analyze_global_skeleton_continuity(
+        observed_skeletons, [frame["timeMs"] for frame in frames], rig_joints
+    )
     report.update({
         "result": "comparison_completed",
         "checked_at_utc": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
