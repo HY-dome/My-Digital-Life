@@ -24,15 +24,15 @@ describe("MHR motion coefficient analysis", () => {
       keyframes: [
         frame(0),
         frame(400, 0.4, -0.4, 0.2),
-        frame(1200, 1.2, 0, 0.2)
+        frame(1200, 2.0, 0, 0.2)
       ]
     };
     const result = analyzeMhrMotionClip(clip, { poseLimits: limits });
     expect(result.frameCount).toBe(3);
     expect(result.intervalCount).toBe(2);
     expect(result.sampledDurationMs).toBe(1200);
-    expect(result.pose.maxAbsDelta).toBeCloseTo(0.8);
-    expect(result.pose.maxAbsVelocityPerSecond).toBeCloseTo(1);
+    expect(result.pose.maxAbsDelta).toBeCloseTo(1.6);
+    expect(result.pose.maxAbsVelocityPerSecond).toBeCloseTo(2);
     expect(result.pose.peakParameterIndex).toBe(7);
     expect(result.pose.peakIntervalIndex).toBe(1);
     expect(result.identity.maxAbsVelocityPerSecond).toBeCloseTo(0.5);
