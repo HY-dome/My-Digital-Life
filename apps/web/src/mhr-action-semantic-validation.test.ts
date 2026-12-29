@@ -4,13 +4,17 @@ import {
   validateMhrActionSemanticProfile, type MhrActionSemanticProfile
 } from "./mhr-action-semantic-validation";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
-function skeleton(offset: number, rootOffset = 0): MhrGlobalSkeleton {
+function skeleton(offset: number, rootOffset = 0, offsetY = 0, offsetZ = 0): MhrGlobalSkeleton {
   return {
     space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
     scale_semantics: "uniform_multiplicative", joint_count: 127,
     joints: Array.from({ length: 127 }, (_, index) => ({
       index, name: "joint_" + index, parent_index: index === 0 ? -1 : 0,
-      global_position_m: [rootOffset + (index === 5 ? offset : 0), index === 6 ? 1 : 0, 0] as [number, number, number],
+      global_position_m: [
+        rootOffset + (index === 5 ? offset : 0),
+        (index === 6 ? 1 : 0) + (index === 5 ? offsetY : 0),
+        index === 5 ? offsetZ : 0
+      ] as [number, number, number],
       global_rotation_xyzw: [0, 0, 0, 1], global_scale: 1
     }))
   };
@@ -56,6 +60,22 @@ describe("MHR calibrated action semantic profile", () => {
     const path = report.featureResults.find((item) => item.id === "root-relative-path");
     expect(path?.observed).toBeCloseTo(2, 8);
     expect(path?.passed).toBe(false);
+  });
+  it("measures three-dimensional root-relative path length across diagonal reversals", () => {
+    const threeDimensionalProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{
+        id: "root-relative-3d-path", kind: "relative_joint_path_length_3d_m",
+        joint: "joint_5", referenceJoint: "joint_0", expectedMin: 5.99, expectedMax: 6.01
+      }]
+    };
+    const report = analyzeMhrActionSemanticProfile(threeDimensionalProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0, 0, 0, 0) },
+      { timeMs: 500, skeleton: skeleton(1, 10, 2, 2) },
+      { timeMs: 1000, skeleton: skeleton(0, 20, 0, 0) }
+    ]);
+    expect(report.featureResults[0].observed).toBeCloseTo(6, 8);
+    expect(report.featureResults[0].passed).toBe(true);
   });
   it("uses elapsed-time weighting for mean features when playback samples are irregular", () => {
     const timeWeightedProfile: MhrActionSemanticProfile = {

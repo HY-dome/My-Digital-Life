@@ -7,6 +7,7 @@ export type MhrActionSemanticFeature =
   | { id: string; kind: "joint_axis_excursion_m"; joint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_excursion_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_path_length_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
+  | { id: string; kind: "relative_joint_path_length_3d_m"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_mean_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "joint_pair_distance_mean_m"; jointA: string; jointB: string; expectedMin: number; expectedMax: number };
 export type MhrActionSemanticProfile = {
@@ -67,6 +68,11 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
           !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || !["x", "y", "z"].includes(String(raw.axis))) {
         throw new Error("MHR semantic relative-joint path-length feature is malformed");
+      }
+    } else if (raw.kind === "relative_joint_path_length_3d_m") {
+      if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
+          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint) {
+        throw new Error("MHR semantic relative-joint 3D path-length feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
@@ -171,6 +177,21 @@ export function analyzeMhrActionSemanticProfile(
       ));
       observed = values.slice(1).reduce((sum, value, index) =>
         finiteMeasurement(sum + Math.abs(value - values[index]), feature.id), 0);
+    } else if (feature.kind === "relative_joint_path_length_3d_m") {
+      const values = samples.map((sample) => {
+        const joint = findJoint(sample.skeleton, feature.joint).global_position_m;
+        const reference = findJoint(sample.skeleton, feature.referenceJoint).global_position_m;
+        return [
+          finiteMeasurement(joint[0] - reference[0], feature.id),
+          finiteMeasurement(joint[1] - reference[1], feature.id),
+          finiteMeasurement(joint[2] - reference[2], feature.id)
+        ] as const;
+      });
+      observed = values.slice(1).reduce((sum, value, index) => {
+        const previous = values[index];
+        const distance = Math.hypot(value[0] - previous[0], value[1] - previous[1], value[2] - previous[2]);
+        return finiteMeasurement(sum + finiteMeasurement(distance, feature.id), feature.id);
+      }, 0);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
       const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
