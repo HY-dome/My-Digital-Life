@@ -13,7 +13,7 @@ from app.ai.simulation_world import (
 )
 from app.database import SessionLocal
 from app.main import app
-from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraSourceHeartbeatRecord
+from app.models import DriveStateRecord, GoalRecord, SimulationEventRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraSourceHeartbeatRecord, CameraCalibrationRecord
 
 
 client = TestClient(app, headers={
@@ -1861,3 +1861,82 @@ def test_camera_quality_endpoint_is_revision_bound_and_read_only():
     assert updated.status_code==200 and updated.json()["revision"]==2
     assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":1,"samples":samples}).status_code==409
     assert client.post(endpoint,json={"source_id":"quality-cam","expected_revision":2,"samples":samples,"unknown":True}).status_code==422
+
+
+
+def test_latest_camera_pose_landmark_endpoint_selects_and_triangulates_saved_frames():
+    from app.ai.camera_geometry import project_world_point_to_camera_pixel
+
+    entity_id = create_life()
+    sim = make_simulation(entity_id)
+    now = datetime.now(timezone.utc)
+    frame_time = now - timedelta(seconds=0.25)
+    slot_ms = int(frame_time.timestamp() * 1000) // 500 * 500
+    point = {"x": 0.25, "y": -0.15, "z": 5.0}
+    intrinsics = {"fx": 900.0, "fy": 900.0, "cx": 640.0, "cy": 360.0}
+    transforms = [
+        [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+        [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    ]
+    with SessionLocal() as db:
+        for index, transform in enumerate(transforms):
+            source_id = f"pose-camera-{index}"
+            sync_id = f"pose-sync-{index}"
+            pixel = project_world_point_to_camera_pixel(
+                point, intrinsics=intrinsics, camera_to_world=transform,
+            )
+            db.add(CameraSourceHeartbeatRecord(
+                heartbeat_id=f"pose-heartbeat-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                source_id=source_id, last_heartbeat_at=now,
+                last_sync_id=sync_id, clock_offset_ms=0.0,
+                clock_round_trip_ms=1.0, clock_synced_at=now,
+                created_at=now, updated_at=now,
+            ))
+            db.add(CameraCalibrationRecord(
+                camera_id=f"pose-calibration-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                source_id=source_id, revision=1,
+                image_width=1280, image_height=720, intrinsics=intrinsics,
+                camera_to_world=transform, distortion_model="none",
+                distortion_coefficients=[],
+                calibration_status="geometry_validated_unverified",
+                created_at=now - timedelta(minutes=1),
+                updated_at=now - timedelta(minutes=1),
+            ))
+            db.add(WorldObservationRecord(
+                observation_id=f"pose-observation-{index}",
+                simulation_id=sim["simulation_id"], entity_id=entity_id,
+                subject_object_id=None, observation_type="visual",
+                external_observation_id=f"{source_id}:1",
+                request_sha256=None,
+                payload={
+                    "schema": "my-digital-life.pose-landmarks-2d.v1",
+                    "source_id": source_id, "frame_sequence": 1,
+                    "clock_sync_id": sync_id, "capture_slot_ms": slot_ms,
+                    "source_clock_observed_at": frame_time.isoformat(),
+                    "frame_timestamp_basis": "video_frame_capture_time",
+                    "image_width": 1280, "image_height": 720,
+                    "landmarks": [{
+                        "index": 0, "key": "nose",
+                        "x_px": pixel["u"], "y_px": pixel["v"],
+                        "visibility": 0.99, "presence": 0.99,
+                    }],
+                },
+                world_update_result=None, observed_at=frame_time,
+                created_at=now,
+            ))
+        db.commit()
+
+    response = client.get(
+        f"/api/v1/life/{entity_id}/simulations/{sim['simulation_id']}/cameras/pose-landmarks/nose/latest"
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["status"] == "estimated_unverified"
+    assert result["triangulation_performed"] is True
+    assert result["world_state_updated"] is False
+    assert result["camera_count"] == 2
+    assert result["triangulated_point"]["x"] == pytest.approx(point["x"], abs=1e-4)
+    assert result["triangulated_point"]["y"] == pytest.approx(point["y"], abs=1e-4)
+    assert result["triangulated_point"]["z"] == pytest.approx(point["z"], abs=1e-3)
