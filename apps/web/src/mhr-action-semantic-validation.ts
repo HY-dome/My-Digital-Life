@@ -20,7 +20,7 @@ export type MhrActionSemanticFeatureResult = {
   expectedMin: number; expectedMax: number; unit: "meters"; passed: boolean;
 };
 export type MhrActionSemanticValidation = {
-  status: "not_configured" | "insufficient_samples" | "rig_mismatch" |
+  status: "not_configured" | "insufficient_samples" | "inconclusive_decimated_samples" | "rig_mismatch" |
     "within_calibrated_envelope" | "outside_calibrated_envelope";
   rigTopologyFingerprint: string | null;
   featureResults: MhrActionSemanticFeatureResult[];
@@ -119,7 +119,8 @@ function findJoint(skeleton: MhrGlobalSkeleton, name: string) {
 }
 export function analyzeMhrActionSemanticProfile(
   profile: MhrActionSemanticProfile | null | undefined, action: MhrClipAction,
-  modelFamily: string, samples: MhrSkeletonMotionSample[]
+  modelFamily: string, samples: MhrSkeletonMotionSample[],
+  options: { samplesDecimated?: boolean } = {}
 ): MhrActionSemanticValidation {
   if (!profile) return notConfigured("No calibrated semantic profile is registered for " + action + ".");
   const validated = validateMhrActionSemanticProfile(profile, action, modelFamily);
@@ -129,6 +130,13 @@ export function analyzeMhrActionSemanticProfile(
   }
   if (samples.length > 4096) {
     throw new Error("MHR semantic validation requires no more than 4096 observed samples");
+  }
+  if (options.samplesDecimated === true) {
+    return {
+      status: "inconclusive_decimated_samples", rigTopologyFingerprint: null, featureResults: [],
+      interpretation: INTERPRETATION,
+      detail: "Playback observations were decimated to limit memory. Unobserved intermediate motion can change path, excursion, and mean measurements; no calibrated-envelope result is issued."
+    };
   }
   let previousTime = -Infinity, actualFingerprint = "";
   for (const sample of samples) {

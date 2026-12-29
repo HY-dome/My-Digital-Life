@@ -111,6 +111,16 @@ describe("MHR calibrated action semantic profile", () => {
     expect(() => analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", excessive))
       .toThrow(/no more than 4096/);
   });
+  it("does not issue semantic envelope results from decimated playback observations", () => {
+    const report = analyzeMhrActionSemanticProfile(
+      profile, "WAVE", "fixture-model",
+      [{ timeMs: 0, skeleton: first }, { timeMs: 1000, skeleton: skeleton(1) }],
+      { samplesDecimated: true }
+    );
+    expect(report.status).toBe("inconclusive_decimated_samples");
+    expect(report.featureResults).toEqual([]);
+    expect(report.detail).toMatch(/decimated/);
+  });
   it("rejects a changed runtime rig topology", () => {
     const changed = skeleton(1); changed.joints[6].parent_index = 5;
     const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [

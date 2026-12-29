@@ -1160,7 +1160,8 @@ export default function MhrNativeViewport({
           }
           try {
             semanticValidation = analyzeMhrActionSemanticProfile(
-              resolution.binding.semanticProfile, action, modelFamily, actionSkeletonSamplesRef.current
+              resolution.binding.semanticProfile, action, modelFamily, actionSkeletonSamplesRef.current,
+              { samplesDecimated: actionSkeletonSamplesDecimatedRef.current }
             );
             semanticDetail = "动作语义校准包络：" + semanticValidation.status + "。";
           } catch (cause) {
