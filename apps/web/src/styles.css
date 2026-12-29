@@ -443,3 +443,14 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 @media(max-width:760px){.live-pose-keypoints{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .live-pose-capture .sensor-status:last-child{color:#8ce5db}
+
+
+.mhr-landmark-review textarea {
+  width: 100%;
+  min-height: 132px;
+  resize: vertical;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.mhr-landmark-review .file-action { display:flex; align-items:center; gap:8px; position:relative; cursor:pointer; }
+.mhr-landmark-review .file-action input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.mhr-landmark-result { border-top:1px solid var(--panel-border,rgba(255,255,255,.12)); padding-top:12px; }

@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "rea
 import { Activity, Brain, CircleStop, Cpu, HeartPulse, Pause, Play, Radio, RotateCcw, Waves } from "lucide-react";
 import VoiceCommandPanel from "./VoiceCommandPanel";
 import SensorCapturePanel from "./SensorCapturePanel";
-import LivePoseCapturePanel from "./LivePoseCapturePanel";
+import LivePoseCapturePanel, { type PoseSkeletonEstimate } from "./LivePoseCapturePanel";
+import MhrLandmarkRetargetReviewPanel from "./MhrLandmarkRetargetReviewPanel";
 import CognitionPanel from "./CognitionPanel";
 import SimulationWorldPanel from "./SimulationWorldPanel";
 import MuscleControlPanel from "./MuscleControlPanel";
@@ -77,6 +78,7 @@ export default function App() {
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
   const [simulationPoseStatus, setSimulationPoseStatus] = useState("尚未执行 MHR 姿态回读验证");
+  const [multiViewPoseEstimate, setMultiViewPoseEstimate] = useState<PoseSkeletonEstimate | null>(null);
   const [serverPoseBusy, setServerPoseBusy] = useState(false);
   const serverPoseBridgeBusyRef = useRef(false);
   const [trajectoryFrames, setTrajectoryFrames] = useState<TimestampedRigFrame[]>([]);
@@ -907,7 +909,8 @@ export default function App() {
 
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
-      {life && skeletonSyncKey && simulationObjectId && <LivePoseCapturePanel entityId={life.entity_id} simulationId={skeletonSyncKey} objectId={simulationObjectId} apiFetch={apiFetch} />}
+      {life && skeletonSyncKey && simulationObjectId && <LivePoseCapturePanel entityId={life.entity_id} simulationId={skeletonSyncKey} objectId={simulationObjectId} apiFetch={apiFetch} onPoseEstimate={setMultiViewPoseEstimate} />}
+      {life && <MhrLandmarkRetargetReviewPanel estimate={multiViewPoseEstimate} neutralMhrSkeleton={mhrRestSkeletonRef.current} />}
 
       {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
       {life && <MuscleControlPanel entityId={life.entity_id} simulationId={skeletonSyncKey} rigId={mhrRigId} apiFetch={apiFetch} />}

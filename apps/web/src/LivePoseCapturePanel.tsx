@@ -3,7 +3,7 @@ import { Activity, Camera, CircleStop, LoaderCircle } from "lucide-react";
 import { summarizePoseLandmarks, type PoseLandmark, type PoseLandmarkSummary } from "./pose-landmark";
 import { createPoseObservationId, createPoseObservationPayload } from "./pose-observation";
 
-type PoseSkeletonEstimate = {
+export type PoseSkeletonEstimate = {
   status: "estimated_unverified" | "not_ready";
   reason?: string;
   capture_slot_ms?: number | null;
@@ -55,8 +55,8 @@ function stopMediaStream(stream: MediaStream | null) {
   stream?.getTracks().forEach(track => track.stop());
 }
 
-type Props = {entityId:string;simulationId:string;objectId:string;apiFetch:(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>};
-export default function LivePoseCapturePanel({entityId,simulationId,objectId,apiFetch}:Props) {
+type Props = {entityId:string;simulationId:string;objectId:string;apiFetch:(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>;onPoseEstimate?:(estimate:PoseSkeletonEstimate)=>void};
+export default function LivePoseCapturePanel({entityId,simulationId,objectId,apiFetch,onPoseEstimate}:Props) {
   const [running, setRunning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("实时人体姿态识别待命 · 不会自动开启摄像头");
@@ -326,6 +326,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       const result=await response.json().catch(()=>({}));
       if(!response.ok)throw new Error(result.detail??("HTTP "+response.status));
       setMultiViewPose(result as PoseSkeletonEstimate);
+      onPoseEstimate?.(result as PoseSkeletonEstimate);
       if(result.status==="estimated_unverified"){
         setMultiViewStatus("已生成未认证三维估计 · "+result.landmark_count+"/"+result.requested_landmark_count+" 个关键点 · 不会自动驱动 MHR");
       }else{
@@ -333,6 +334,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       }
     }catch(error){
       setMultiViewPose(null);
+      onPoseEstimate?.({status:"not_ready",reason:error instanceof Error?error.message:"三维姿态请求失败"});
       setMultiViewStatus(error instanceof Error?"三维姿态请求失败："+error.message:"三维姿态请求失败");
     }finally{setMultiViewBusy(false);}
   }
