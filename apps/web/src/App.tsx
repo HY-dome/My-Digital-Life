@@ -149,6 +149,7 @@ export default function App() {
       setSimulationObjectId(null);
       setMhrRigId(null);
       setSkeletonAudit(null);
+      setMultiViewPoseEstimate(null);
       trajectoryControllerRef.current?.stop();
       trajectoryControllerRef.current = null;
       trajectoryRecordingRef.current = false;
@@ -537,6 +538,7 @@ export default function App() {
       setSkeletonSyncKey(null);
       setSimulationObjectId(null);
       setSkeletonAudit(null);
+      setMultiViewPoseEstimate(null);
       trajectoryControllerRef.current?.stop();
       trajectoryControllerRef.current = null;
       trajectoryRecordingRef.current = false;
@@ -561,6 +563,9 @@ export default function App() {
   async function initializeSandboxForLife(entityId: string) {
     setSimulationObjectId(null);
     setSkeletonAudit(null);
+    setMultiViewPoseEstimate(null);
+    mhrRestSkeletonRef.current = null;
+    mhrLatestSkeletonRef.current = null;
     setMhrRigId(null);
     const simulationResponse = await apiFetch(`/api/v1/life/${entityId}/simulations`, {
       method: "POST",

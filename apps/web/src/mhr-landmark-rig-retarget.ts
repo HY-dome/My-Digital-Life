@@ -84,6 +84,38 @@ function validateProfile(profile: MhrLandmarkRetargetProfile): void {
   }
 }
 
+
+function validateNeutralMhrSkeleton(skeleton: MhrGlobalSkeleton): void {
+  if (!skeleton || skeleton.joint_count !== 127 || !Array.isArray(skeleton.joints) ||
+      skeleton.joints.length !== 127) {
+    throw new Error("A neutral MHR runtime skeleton with exactly 127 joints is required");
+  }
+  const names = new Set<string>();
+  let roots = 0;
+  skeleton.joints.forEach((joint, index) => {
+    if (!joint || joint.index !== index || typeof joint.name !== "string" ||
+        !joint.name.trim() || joint.name.length > 128 || names.has(joint.name)) {
+      throw new Error("MHR skeleton joint indices and names must be stable and unique");
+    }
+    names.add(joint.name);
+    if (!Number.isInteger(joint.parent_index) || joint.parent_index < -1 ||
+        joint.parent_index >= 127 || joint.parent_index === index) {
+      throw new Error("MHR skeleton contains an invalid parent index: " + joint.name);
+    }
+    if (joint.parent_index === -1) roots += 1;
+    if (!Array.isArray(joint.global_position_m) || joint.global_position_m.length !== 3 ||
+        joint.global_position_m.some(value => !Number.isFinite(value)) ||
+        !Array.isArray(joint.global_rotation_xyzw) || joint.global_rotation_xyzw.length !== 4 ||
+        joint.global_rotation_xyzw.some(value => !Number.isFinite(value)) ||
+        Math.hypot(...joint.global_rotation_xyzw) < 1e-8 ||
+        !Number.isFinite(joint.global_scale) || joint.global_scale <= 0) {
+      throw new Error("MHR skeleton contains invalid global transform data: " + joint.name);
+    }
+  });
+  if (roots !== 1) throw new Error("MHR skeleton must contain exactly one root joint");
+  buildParentFirstOrder(skeleton);
+}
+
 function buildParentFirstOrder(skeleton: MhrGlobalSkeleton): number[] {
   const children: number[][] = Array.from({length:skeleton.joint_count},()=>[]);
   let root = -1;
@@ -118,9 +150,7 @@ export function createMhrLandmarkRigPose(input: {
      !estimate.landmarks || typeof estimate.landmarks!=="object") {
     throw new Error("A read-only unverified multi-camera pose estimate is required");
   }
-  if(neutralMhrSkeleton.joint_count!==127 || neutralMhrSkeleton.joints.length!==127) {
-    throw new Error("A neutral MHR runtime skeleton with exactly 127 joints is required");
-  }
+  validateNeutralMhrSkeleton(neutralMhrSkeleton);
   const localRest=mhrGlobalSkeletonToLocal(neutralMhrSkeleton);
   const targetRest:RigSkeleton={joints:localRest.map(joint=>({
     name:joint.name,parentIndex:joint.parent_index,

@@ -117,4 +117,39 @@ describe("createMhrLandmarkRigPose",()=>{
       profile:profile()
     })).toThrow(/read-only unverified multi-camera pose estimate/);
   });
+
+  it("rejects malformed MHR parent indices before traversing the hierarchy",()=>{
+    const invalid=neutralRig();
+    invalid.joints[20].parent_index=999;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-invalid-parent",estimate,neutralMhrSkeleton:invalid,profile:profile()
+    })).toThrow(/invalid parent index/);
+  });
+
+  it("rejects duplicate joint names and non-finite global transforms",()=>{
+    const duplicate=neutralRig();
+    duplicate.joints[12].name=duplicate.joints[11].name;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-duplicate-name",estimate,neutralMhrSkeleton:duplicate,profile:profile()
+    })).toThrow(/stable and unique/);
+    const nonFinite=neutralRig();
+    nonFinite.joints[12].global_position_m[1]=Number.NaN;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-non-finite",estimate,neutralMhrSkeleton:nonFinite,profile:profile()
+    })).toThrow(/invalid global transform/);
+  });
+
+  it("rejects multiple roots and disconnected cyclic skeletons",()=>{
+    const multipleRoots=neutralRig();
+    multipleRoots.joints[8].parent_index=-1;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-multiple-roots",estimate,neutralMhrSkeleton:multipleRoots,profile:profile()
+    })).toThrow(/exactly one root/);
+    const cycle=neutralRig();
+    cycle.joints[1].parent_index=2;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-cycle",estimate,neutralMhrSkeleton:cycle,profile:profile()
+    })).toThrow(/hierarchy is incomplete/);
+  });
+
 });

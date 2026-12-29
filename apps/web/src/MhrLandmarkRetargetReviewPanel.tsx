@@ -1,5 +1,5 @@
 import { useState, type ChangeEvent } from "react";
-import { Activity, FileUp, ScanSearch } from "lucide-react";
+import { FileUp, ScanSearch } from "lucide-react";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import {
   createMhrLandmarkRigPose,
