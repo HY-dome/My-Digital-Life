@@ -200,3 +200,28 @@ export function createMhrLandmarkRigPose(input: {
     execution:"not_executed"
   };
 }
+
+/**
+ * Adapts the reviewed sparse-landmark result to the existing viewport request
+ * contract. Creating this request does not execute it; the caller must still
+ * present an explicit user action before passing it to MhrNativeViewport.
+ */
+export function createMhrLandmarkSimulationPoseRequest(input: {
+  requestId: string;
+  estimate: MhrLandmarkPoseEstimate;
+  neutralMhrSkeleton: MhrGlobalSkeleton;
+  profile: MhrLandmarkRetargetProfile;
+}): {
+  request: import("./mhr-simulation-retarget-request").MhrSimulationPoseRequest;
+  retarget: MhrLandmarkRetargetResult;
+} {
+  const retarget = createMhrLandmarkRigPose(input);
+  return {
+    request: {
+      requestId: retarget.requestId,
+      targetRest: retarget.targetRest,
+      targetCurrent: retarget.targetCurrent
+    },
+    retarget
+  };
+}

@@ -1,7 +1,7 @@
 import { describe,expect,it } from "vitest";
 import * as THREE from "three";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
-import { createMhrLandmarkRigPose,type MhrLandmarkRetargetProfile } from "./mhr-landmark-rig-retarget";
+import { createMhrLandmarkRigPose,createMhrLandmarkSimulationPoseRequest,type MhrLandmarkRetargetProfile } from "./mhr-landmark-rig-retarget";
 
 function neutralRig():MhrGlobalSkeleton{
   const joints:MhrGlobalSkeleton["joints"]=[];
@@ -95,5 +95,26 @@ describe("createMhrLandmarkRigPose",()=>{
     expect(()=>createMhrLandmarkRigPose({
       requestId:"pose-8",estimate,neutralMhrSkeleton:short,profile:profile()
     })).toThrow(/127 joints/);
+  });
+
+
+  it("adapts a reviewed sparse estimate to the existing viewport request without executing it",()=>{
+    const result=createMhrLandmarkSimulationPoseRequest({
+      requestId:"viewport-pose-1",estimate,neutralMhrSkeleton:neutralRig(),profile:profile()
+    });
+    expect(result.request.requestId).toBe("viewport-pose-1");
+    expect(result.request.targetRest.joints).toHaveLength(127);
+    expect(result.request.targetCurrent.joints).toHaveLength(127);
+    expect(result.retarget.execution).toBe("not_executed");
+    expect(result.retarget.calibration_status).toBe("explicit_transform_unverified");
+  });
+
+  it("rejects a request if the estimate is not ready instead of creating a viewport request",()=>{
+    expect(()=>createMhrLandmarkSimulationPoseRequest({
+      requestId:"viewport-pose-2",
+      estimate:{status:"not_ready"},
+      neutralMhrSkeleton:neutralRig(),
+      profile:profile()
+    })).toThrow(/read-only unverified multi-camera pose estimate/);
   });
 });
