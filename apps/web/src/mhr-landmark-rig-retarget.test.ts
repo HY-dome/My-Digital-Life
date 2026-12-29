@@ -1,0 +1,99 @@
+import { describe,expect,it } from "vitest";
+import * as THREE from "three";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+import { createMhrLandmarkRigPose,type MhrLandmarkRetargetProfile } from "./mhr-landmark-rig-retarget";
+
+function neutralRig():MhrGlobalSkeleton{
+  const joints:MhrGlobalSkeleton["joints"]=[];
+  for(let index=0;index<127;index++){
+    const parent=index===0?-1:index-1;
+    const parentPosition=parent<0?[0,0,0]:joints[parent].global_position_m;
+    joints.push({
+      index,name:"joint_"+index,parent_index:parent,
+      global_position_m:[parentPosition[0],parentPosition[1]+(index===0?0:0.01),parentPosition[2]],
+      global_rotation_xyzw:[0,0,0,1],global_scale:1
+    });
+  }
+  return {space:"global",coordinate_units:"meters",quaternion_order:"xyzw",
+    scale_semantics:"uniform_multiplicative",joint_count:127,joints};
+}
+function profile():MhrLandmarkRetargetProfile{
+  return {
+    schema:"my-digital-life.mhr-landmark-retarget-profile.v1",
+    profile_id:"synthetic-reviewed-profile",
+    source_to_mhr_world:{rotation_xyzw:[0,0,0,1],translation_m:[0,0,0]},
+    mappings:[{target_joint:"joint_10",target_child_joint:"joint_11",
+      from_landmark:"left_shoulder",to_landmark:"left_elbow"}],
+    max_reprojection_error_px:2,min_parallax_angle_deg:2
+  };
+}
+const estimate={
+  status:"estimated_unverified" as const,world_state_updated:false,
+  landmarks:{
+    left_shoulder:{position_m:{x:0,y:0,z:0},camera_count:2,max_reprojection_error_px:0.4,max_parallax_angle_deg:12},
+    left_elbow:{position_m:{x:1,y:0,z:0},camera_count:2,max_reprojection_error_px:0.5,max_parallax_angle_deg:11}
+  }
+};
+
+describe("createMhrLandmarkRigPose",()=>{
+  it("maps an explicitly calibrated 3D bone direction to the named MHR joint",()=>{
+    const result=createMhrLandmarkRigPose({
+      requestId:"pose-1",estimate,neutralMhrSkeleton:neutralRig(),profile:profile()
+    });
+    const rotation=new THREE.Quaternion(...result.targetCurrent.joints[10].quaternion);
+    const aligned=new THREE.Vector3(0,1,0).applyQuaternion(rotation);
+    expect(aligned.x).toBeCloseTo(1,5);
+    expect(aligned.y).toBeCloseTo(0,5);
+    expect(result.mapped_joint_count).toBe(1);
+    expect(result.unmapped_joint_count).toBe(126);
+    expect(result.execution).toBe("not_executed");
+    expect(result.rotation_model).toBe("minimum_swing_only_twist_unobserved");
+  });
+
+  it("preserves child local rotation while inheriting the mapped parent swing",()=>{
+    const result=createMhrLandmarkRigPose({
+      requestId:"pose-2",estimate,neutralMhrSkeleton:neutralRig(),profile:profile()
+    });
+    expect(result.targetCurrent.joints[11].quaternion[0]).toBeCloseTo(0,7);
+    expect(result.targetCurrent.joints[11].quaternion[1]).toBeCloseTo(0,7);
+    expect(result.targetCurrent.joints[11].quaternion[2]).toBeCloseTo(0,7);
+    expect(result.targetCurrent.joints[11].quaternion[3]).toBeCloseTo(1,7);
+  });
+
+  it("rejects a mapping whose target child is not an actual direct MHR child",()=>{
+    const invalid=profile();
+    invalid.mappings[0].target_child_joint="joint_12";
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-3",estimate,neutralMhrSkeleton:neutralRig(),profile:invalid
+    })).toThrow(/direct child/);
+  });
+
+  it("rejects poor triangulation evidence and uncalibrated implicit profiles",()=>{
+    const poor={...estimate,landmarks:{...estimate.landmarks,
+      left_elbow:{...estimate.landmarks.left_elbow,max_reprojection_error_px:9}}};
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-4",estimate:poor,neutralMhrSkeleton:neutralRig(),profile:profile()
+    })).toThrow(/quality gate/);
+    const implicit=profile();
+    implicit.source_to_mhr_world.rotation_xyzw=[0,0,0,0];
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-5",estimate,neutralMhrSkeleton:neutralRig(),profile:implicit
+    })).toThrow(/non-zero/);
+  });
+
+  it("rejects single-camera, missing-landmark and non-127-joint inputs",()=>{
+    const single={...estimate,landmarks:{...estimate.landmarks,
+      left_elbow:{...estimate.landmarks.left_elbow,camera_count:1}}};
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-6",estimate:single,neutralMhrSkeleton:neutralRig(),profile:profile()
+    })).toThrow(/quality gate/);
+    const missing={...estimate,landmarks:{left_shoulder:estimate.landmarks.left_shoulder}};
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-7",estimate:missing,neutralMhrSkeleton:neutralRig(),profile:profile()
+    })).toThrow(/missing mapped landmarks/);
+    const short=neutralRig();short.joints.pop();short.joint_count=126;
+    expect(()=>createMhrLandmarkRigPose({
+      requestId:"pose-8",estimate,neutralMhrSkeleton:short,profile:profile()
+    })).toThrow(/127 joints/);
+  });
+});
