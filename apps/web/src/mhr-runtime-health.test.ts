@@ -42,5 +42,9 @@ describe("MHR runtime health contract", () => {
   it("handles malformed health payloads without throwing a type error", () => {
     expect(() => assertMhrRuntimeReady({}))
       .toThrow(/not_ready.*invalid/);
+    expect(() => assertMhrRuntimeReady(null))
+      .toThrow(/not_ready.*invalid/);
+    expect(() => assertMhrRuntimeReady("not-json"))
+      .toThrow(/not_ready.*invalid/);
   });
 });
