@@ -35,7 +35,7 @@ describe("MHR calibrated action semantic profile", () => {
       { timeMs: 0, skeleton: skeleton(0) }, { timeMs: 1000, skeleton: skeleton(1, 10) }
     ]);
     expect(report.status).toBe("within_calibrated_envelope");
-    expect(report.featureResults.map((item) => item.passed)).toEqual([true, true, true, true]);
+    expect(report.featureResults.map((item) => item.passed)).toEqual([true, true, true, true, true]);
   });
   it("measures limb excursion relative to the root and ignores whole-body translation", () => {
     const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
