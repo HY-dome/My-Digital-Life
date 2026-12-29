@@ -170,7 +170,7 @@ def test_pose_bundle_rejects_estimated_frame_timestamps_for_geometry():
     states = {"cam-a": _pose_camera_state("cam-a"), "cam-b": _pose_camera_state("cam-b")}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "not_ready"
-    assert result["reason"] == "no_eligible_same_slot_frames"
+    assert result["reason"] == "fewer_than_two_calibrated_camera_sources"
     assert result["rejected"]["unsupported_timestamp_basis"] == 1
 
 
