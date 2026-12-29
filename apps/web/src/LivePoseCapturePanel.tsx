@@ -86,6 +86,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       const completeResponse=await apiFetchRef.current(endpoint+"/cameras/clock-sync/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_id:sourceIdRef.current,sync_id:begin.sync_id,client_sent_at:clientSentAt,client_received_at:clientReceivedAt})});
       const complete=await completeResponse.json().catch(()=>({}));
       if(!completeResponse.ok)throw new Error(complete.detail??"相机时钟同步失败");
+      if(!active)return;
       clockSyncRef.current={syncId:complete.sync_id,offsetMs:complete.clock_offset_ms};lastSyncAt=Date.now();
       if(active)setBackendStatus(`相机已登记 · 时钟已同步 · 往返延迟 ${Number(complete.round_trip_ms).toFixed(1)} ms`);
     };
@@ -247,7 +248,7 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       lastVideoTimeRef.current = -1;
       lastUiUpdateRef.current = 0;
       frameCountRef.current = 0;
-      frameSequenceRef.current=0;lastObservationPostAtRef.current=0;setPersistedCount(0);
+      lastObservationPostAtRef.current=0;setPersistedCount(0);
       runningRef.current = true;
       setRunning(true);
       setStatus("人体关键点识别运行中 · 视频帧仅在当前浏览器本地推理，不会由此面板上传");
