@@ -468,6 +468,24 @@ def runtime_metadata(engine: MHRInference | None = None) -> dict[str, object]:
     return result
 
 
+def _runtime_load_diagnostic(error: Exception, model_dir: Path) -> dict[str, str]:
+    """Return actionable startup diagnostics without exposing the asset path."""
+    if isinstance(error, FileNotFoundError):
+        code = "missing_or_empty_assets"
+    elif isinstance(error, ModuleNotFoundError):
+        code = "missing_runtime_dependency"
+    elif isinstance(error, RuntimeError):
+        code = "invalid_model_assets_or_runtime"
+    else:
+        code = "model_load_failed"
+    message = str(error).replace(str(model_dir), "$MHR_MODEL_DIR")
+    try:
+        message = message.replace(str(model_dir.resolve()), "$MHR_MODEL_DIR")
+    except OSError:
+        pass
+    return {"code": code, "message": message[:500] or type(error).__name__}
+
+
 def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) -> FastAPI:
     model_dir = Path(os.getenv("MHR_MODEL_DIR", "/models/assets"))
     max_vertices = int(os.getenv("MHR_MAX_VERTEX_COUNT", "1000000"))
@@ -480,7 +498,7 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
         try:
             state["engine"] = loader(model_dir, max_vertices)
         except Exception as exc:
-            state["load_error"] = str(exc)
+            state["load_error"] = exc
         yield
         state["engine"] = None
     application = FastAPI(title="My Digital Life MHR Runtime", version="0.1.0", lifespan=lifespan)
@@ -494,9 +512,16 @@ def create_app(model_loader: Callable[[Path, int], MHRInference] | None = None) 
     def health():
         engine = state["engine"]
         if engine is None:
-            return {"status": "loading" if state["load_error"] is None else "unavailable",
-                    "service": "mhr-runtime"}
-        return {"status": "ready", "service": "mhr-runtime",
+            error = state["load_error"]
+            response: dict[str, object] = {
+                "status": "loading" if error is None else "unavailable",
+                "service": "mhr-runtime",
+                "ready": False,
+            }
+            if isinstance(error, Exception):
+                response["error"] = _runtime_load_diagnostic(error, model_dir)
+            return response
+        return {"status": "ready", "service": "mhr-runtime", "ready": True,
                 "joint_count": len(engine.joint_names), "vertex_count": engine.vertex_count,
                 "triangle_count": int(engine.faces.shape[0])}
     @application.get("/api/v1/metadata")
