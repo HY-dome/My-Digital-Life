@@ -27,6 +27,7 @@ import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
 import { analyzeMhrMotionRigProjection } from "./mhr-motion-rig-projection";
 import { analyzeMhrSkeletonMotion, type MhrSkeletonMotionAnalysis, type MhrSkeletonMotionSample } from "./mhr-skeleton-motion-analysis";
 import { analyzeMhrActionSemanticProfile, type MhrActionSemanticValidation } from "./mhr-action-semantic-validation";
+import { createMhrActionSemanticProfileFromReference } from "./mhr-action-semantic-calibration-authoring";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -232,6 +233,7 @@ export default function MhrNativeViewport({
   const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
   const [bindingReviewer, setBindingReviewer] = useState("");
   const [bindingNotes, setBindingNotes] = useState("");
+  const [bindingSemanticFeaturesJson, setBindingSemanticFeaturesJson] = useState("");
   const [bindingLoop] = useState<"once">("once");
   const [activeExecution, setActiveExecution] = useState<MhrActionExecution | null>(null);
   const handledRequestRef = useRef<string | null>(null);
@@ -1211,6 +1213,44 @@ export default function MhrNativeViewport({
     controller.play();
   }, [actionRequest, actionBindings, modelFamily, identityRange, poseLimits, surfaceReady, safetyState, motionInferenceBusy, activeExecution, onActionExecution]);
 
+  const persistActionBindings = async (
+    nextBindings: Partial<Record<MhrClipAction, MhrActionBinding>>,
+    successStatus: string
+  ) => {
+    setActionBindings(nextBindings);
+    try {
+      const json = serializeMhrActionRegistry(nextBindings, {
+        modelFamily,
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+      let localStatus = "LOCAL SAVE FAILED";
+      try {
+        await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
+        localStatus = "LOCAL SAVED";
+      } catch {
+        // Cloud persistence remains independent of browser storage availability.
+      }
+      let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
+      if (registrySyncRef.current) {
+        try {
+          const revision = await registrySyncRef.current.save(modelFamily, json);
+          cloudStatus = `CLOUD REVISION ${revision}`;
+        } catch {
+          cloudStatus = "CLOUD SYNC FAILED";
+        }
+      }
+      setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} 个动作绑定`);
+      setError("");
+      setStatus(successStatus);
+    } catch (storageError) {
+      setRegistryStorageStatus("本地保存失败 · 请导出 JSON 备份");
+      setError(storageError instanceof Error ? storageError.message : "本地动作注册表保存失败");
+      setStatus(successStatus + " · 当前会话可用，建议立即导出备份");
+    }
+  };
+
   const registerCurrentClip = async () => {
     if (safetyState !== "ready" || surfaceRef.current?.state !== "ready" || !modelFamily || poseLimits.length !== 204 || motionFrames.length < 2 ||
         !bindingReviewer.trim() || !bindingNotes.trim() || playbackState === "playing") {
@@ -1243,38 +1283,50 @@ export default function MhrNativeViewport({
       setError(result.detail);
       return;
     }
-    const nextBindings = { ...actionBindings, [bindingAction]: binding };
-    setActionBindings(nextBindings);
+    await persistActionBindings(
+      { ...actionBindings, [bindingAction]: binding },
+      `已登记动作片段 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`
+    );
+  };
+
+  const saveSemanticCalibrationProfile = async () => {
+    const binding = actionBindings[bindingAction];
+    if (!binding || !activeExecution || activeExecution.status !== "completed" ||
+        activeExecution.action !== bindingAction || activeExecution.clipId !== binding.clipId ||
+        !modelFamily || playbackState === "playing" || !bindingReviewer.trim() || !bindingNotes.trim()) {
+      setError("必须先登记并完整播放当前动作绑定，确认真实 Runtime 参考样本后才能创建语义校准包。");
+      return;
+    }
     try {
-      const json = serializeMhrActionRegistry(nextBindings, {
+      const features = JSON.parse(bindingSemanticFeaturesJson);
+      const calibration = createMhrActionSemanticProfileFromReference({
+        action: bindingAction,
+        modelFamily,
+        referenceClipId: binding.clipId,
+        reviewer: bindingReviewer.trim(),
+        notes: bindingNotes.trim(),
+        features
+      }, actionSkeletonSamplesRef.current, {
+        samplesDecimated: actionSkeletonSamplesDecimatedRef.current
+      });
+      const nextBinding = { ...binding, semanticProfile: calibration.profile };
+      const resolved = resolveMhrActionBinding(bindingAction, { ...actionBindings, [bindingAction]: nextBinding }, {
         modelFamily,
         identityMin: identityRange.min,
         identityMax: identityRange.max,
         poseLimits
       });
-      let localStatus = "LOCAL SAVE FAILED";
-      try {
-        await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-        localStatus = "LOCAL SAVED";
-      } catch {
-        // Cloud persistence remains independent of browser storage availability.
-      }
-      let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
-      if (registrySyncRef.current) {
-        try {
-          const revision = await registrySyncRef.current.save(modelFamily, json);
-          cloudStatus = `CLOUD REVISION ${revision}`;
-        } catch {
-          cloudStatus = "CLOUD SYNC FAILED";
-        }
-      }
-      setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} 个动作绑定`);
-      setError("");
-      setStatus(`已登记动作片段 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`);
-    } catch (storageError) {
-      setRegistryStorageStatus("本地保存失败 · 请导出 JSON 备份");
-      setError(storageError instanceof Error ? storageError.message : "本地动作注册表保存失败");
-      setStatus(`动作片段已登记到当前会话 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`);
+      if (!resolved.available) throw new Error(resolved.detail);
+      const nextBindings = { ...actionBindings, [bindingAction]: nextBinding };
+      await persistActionBindings(
+        nextBindings,
+        `已保存人工参考动作语义校准包 · ${MHR_ACTION_LABELS[bindingAction] ?? bindingAction}`
+      );
+      const updatedExecution = { ...activeExecution, semanticValidation: calibration.validation };
+      setActiveExecution(updatedExecution);
+      onActionExecution?.(updatedExecution);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "语义校准包创建失败");
     }
   };
 
@@ -1468,6 +1520,15 @@ export default function MhrNativeViewport({
           <input aria-label="语义审核说明" placeholder="说明该片段为何符合所选动作名称" value={bindingNotes} onChange={(event) => setBindingNotes(event.target.value)} />
           <small>播放模式：单次播放。重复调度功能完成前不启用循环。</small>
           <button className="mhr-retry" onClick={registerCurrentClip} disabled={safetyState !== "ready" || !surfaceReady || motionFrames.length < 2 || playbackState === "playing" || motionInferenceBusy}>登记已审核动作片段</button>
+          <label>人工参考动作语义校准特征（JSON）</label>
+          <textarea aria-label="人工语义校准特征 JSON" rows={5} value={bindingSemanticFeaturesJson} onChange={(event) => setBindingSemanticFeaturesJson(event.target.value)}
+            placeholder={'[{"id":"relative-arm-motion","kind":"relative_joint_axis_excursion_m","joint":"实际 Runtime Rig 关节名","referenceJoint":"实际参考关节名","axis":"x","expectedMin":0,"expectedMax":1}]'} />
+          <small>必须先登记并播放当前动作绑定；校准包将绑定到该次真实 Runtime Rig 拓扑和参考片段。关节名必须来自实际 Runtime 元数据，范围必须由人工依据参考动作审核填写，不会自动猜测阈值。长动作若发生样本降采样则禁止创建校准包。</small>
+          <button type="button" onClick={saveSemanticCalibrationProfile}
+            disabled={safetyState !== "ready" || !surfaceReady || !actionBindings[bindingAction] ||
+              activeExecution?.status !== "completed" || activeExecution.action !== bindingAction ||
+              activeExecution.clipId !== actionBindings[bindingAction]?.clipId || playbackState === "playing" ||
+              motionInferenceBusy || !bindingSemanticFeaturesJson.trim()}>从已播放参考动作创建语义校准包</button>
           <small>{Object.keys(actionBindings).length} 个动作绑定 · {registryStorageStatus} · 浏览器本地存储，按账户隔离</small>
           <div className="mhr-motion-buttons">
             <button type="button" onClick={exportActionRegistry} disabled={safetyState !== "ready" || !modelFamily || Object.keys(actionBindings).length === 0 || playbackState === "playing" || importingMotionClip}>导出注册表</button>
