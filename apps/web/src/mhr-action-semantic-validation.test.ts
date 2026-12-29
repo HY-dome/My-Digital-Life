@@ -80,6 +80,25 @@ describe("MHR calibrated action semantic profile", () => {
     ]);
     expect(commonRotation.featureResults[0].observed).toBeCloseTo(0, 8);
   });
+  it("measures relative angular path length across reversals without counting common body rotation", () => {
+    const identity: [number, number, number, number] = [0, 0, 0, 1];
+    const root45: [number, number, number, number] = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+    const root90: [number, number, number, number] = [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)];
+    const joint90: [number, number, number, number] = root90;
+    const profileWithPath: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{ id: "relative-rotation-path", kind: "relative_joint_rotation_path_length_rad",
+        joint: "joint_5", referenceJoint: "joint_0", expectedMin: Math.PI / 2 - 0.001, expectedMax: Math.PI / 2 + 0.001 }]
+    };
+    const report = analyzeMhrActionSemanticProfile(profileWithPath, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: withRotations(first, identity, identity) },
+      { timeMs: 500, skeleton: withRotations(first, root45, joint90) },
+      { timeMs: 1000, skeleton: withRotations(first, root90, root90.map((value) => -value) as [number, number, number, number]) }
+    ]);
+    expect(report.featureResults[0].observed).toBeCloseTo(Math.PI / 2, 8);
+    expect(report.featureResults[0].unit).toBe("radians");
+    expect(report.status).toBe("within_calibrated_envelope");
+  });
   it("measures limb excursion relative to the root and ignores whole-body translation", () => {
     const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
       { timeMs: 0, skeleton: skeleton(0, 0) },

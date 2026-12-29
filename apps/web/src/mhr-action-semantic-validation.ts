@@ -9,6 +9,7 @@ export type MhrActionSemanticFeature =
   | { id: string; kind: "relative_joint_axis_path_length_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_path_length_3d_m"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_rotation_excursion_rad"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
+  | { id: string; kind: "relative_joint_rotation_path_length_rad"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_mean_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "joint_pair_distance_mean_m"; jointA: string; jointB: string; expectedMin: number; expectedMax: number };
 export type MhrActionSemanticProfile = {
@@ -79,6 +80,11 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
           !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || raw.expectedMin < 0 || raw.expectedMax > Math.PI) {
         throw new Error("MHR semantic relative-joint rotation feature is malformed");
+      }
+    } else if (raw.kind === "relative_joint_rotation_path_length_rad") {
+      if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
+          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || raw.expectedMin < 0) {
+        throw new Error("MHR semantic relative-joint rotation path-length feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
@@ -243,6 +249,13 @@ export function analyzeMhrActionSemanticProfile(
         );
         return Math.max(maximum, finiteMeasurement(quaternionAngularDistance(initial, relative), feature.id));
       }, 0);
+    } else if (feature.kind === "relative_joint_rotation_path_length_rad") {
+      const orientations = samples.map((sample) => relativeJointOrientation(
+        findJoint(sample.skeleton, feature.joint).global_rotation_xyzw,
+        findJoint(sample.skeleton, feature.referenceJoint).global_rotation_xyzw
+      ));
+      observed = orientations.slice(1).reduce((sum, orientation, index) =>
+        finiteMeasurement(sum + finiteMeasurement(quaternionAngularDistance(orientations[index], orientation), feature.id), feature.id), 0);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
       const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
