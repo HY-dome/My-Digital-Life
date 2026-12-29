@@ -115,7 +115,7 @@ class MhrMotionHttpTests(unittest.TestCase):
         skeletons = []
         for index, (x, angle) in enumerate(((0.0, 0.0), (1.0, math.pi / 2), (2.0, math.pi))):
             rotation = [0.0, 0.0, math.sin(angle / 2), math.cos(angle / 2)]
-            if index == 1:
+            if index == 2:
                 rotation = [-value for value in rotation]
             skeletons.append({"joints": [{
                 "index": joint_index,
