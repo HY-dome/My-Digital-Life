@@ -210,7 +210,7 @@ describe("solveMhrPoseParametersFromRigPose", () => {
       ...metadata[0], min: -1e308, max: 1e308, value: 1e308,
       joint_influences: [{
         joint: "joint_1",
-        channels: [{ channel: "translation_x", coefficient: 1e200 }]
+        channels: [{ channel: "translation_x", coefficient: 1e150 }]
       }]
     };
     expect(() => solveMhrPoseParametersFromRigPose({
