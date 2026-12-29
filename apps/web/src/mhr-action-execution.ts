@@ -1,5 +1,6 @@
 import type { MhrClipAction } from "./mhr-action-contract";
 import type { MhrActionPoseEvidence } from "./mhr-action-evidence";
+import type { MhrSkeletonMotionAnalysis } from "./mhr-skeleton-motion-analysis";
 
 export type MhrActionExecutionStatus = "queued" | "running" | "paused" | "completed" | "failed" | "cancelled";
 
@@ -11,6 +12,7 @@ export type MhrActionExecution = {
   revision: number;
   detail: string | null;
   poseEvidence?: MhrActionPoseEvidence;
+  motionContinuity?: MhrSkeletonMotionAnalysis;
 };
 
 const TERMINAL: ReadonlySet<MhrActionExecutionStatus> = new Set(["completed", "failed", "cancelled"]);

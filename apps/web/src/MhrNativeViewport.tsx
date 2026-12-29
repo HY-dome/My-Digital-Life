@@ -25,6 +25,7 @@ import { auditMhrPoseRotationCoordinates } from "./mhr-pose-rotation-coordinate-
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
 import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
 import { analyzeMhrMotionRigProjection } from "./mhr-motion-rig-projection";
+import { analyzeMhrSkeletonMotion, type MhrSkeletonMotionAnalysis, type MhrSkeletonMotionSample } from "./mhr-skeleton-motion-analysis";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -234,6 +235,7 @@ export default function MhrNativeViewport({
   const handledRequestRef = useRef<string | null>(null);
   const playbackClipRevisionRef = useRef(-1);
   const finalPoseEvidenceRef = useRef<ReturnType<typeof createMhrActionPoseEvidence> | null>(null);
+  const actionSkeletonSamplesRef = useRef<MhrSkeletonMotionSample[]>([]);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
   const handledSimulationPoseRequestRef = useRef<string | null>(null);
@@ -1084,6 +1086,7 @@ export default function MhrNativeViewport({
     const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
     const running = transitionMhrActionExecution(queued, "running");
     finalPoseEvidenceRef.current = null;
+    actionSkeletonSamplesRef.current = [];
     publish(running);
     setError("");
     setPlaybackState("playing");
@@ -1100,6 +1103,13 @@ export default function MhrNativeViewport({
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
+          const observedSamples = actionSkeletonSamplesRef.current;
+          const previousObserved = observedSamples[observedSamples.length - 1];
+          if (!previousObserved || sample.timeMs > previousObserved.timeMs) {
+            observedSamples.push({ timeMs: sample.timeMs, skeleton: result.skeleton });
+          } else if (sample.timeMs === previousObserved.timeMs) {
+            observedSamples[observedSamples.length - 1] = { timeMs: sample.timeMs, skeleton: result.skeleton };
+          }
           if (sample.timeMs >= resolution.binding.clip.durationMs) {
             finalPoseEvidenceRef.current = createMhrActionPoseEvidence(
               action, resolution.binding.clipId, sample.model_parameters, result.skeleton, sample.timeMs
@@ -1129,11 +1139,27 @@ export default function MhrNativeViewport({
         onComplete: () => {
           setPlaybackState("stopped");
           const evidence = finalPoseEvidenceRef.current;
-          const detail = evidence
-            ? describeMhrActionPoseEvidence(evidence)
-            : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。";
-          setStatus(`动作 ${MHR_ACTION_LABELS[action] ?? action} 动画已完成 · 姿态尚未验证`);
-          publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
+          let motionContinuity: MhrSkeletonMotionAnalysis | undefined;
+          let continuityDetail = "";
+          try {
+            motionContinuity = analyzeMhrSkeletonMotion(actionSkeletonSamplesRef.current);
+          } catch (cause) {
+            continuityDetail = cause instanceof Error ? cause.message : "全局骨架轨迹连续性分析失败";
+          }
+          const detailParts = [
+            evidence ? describeMhrActionPoseEvidence(evidence) : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。",
+            motionContinuity
+              ? "已采集 " + motionContinuity.sampleCount + " 个真实 Runtime 骨架样本，覆盖 " +
+                (motionContinuity.sampledDurationMs / 1000).toFixed(2) + " 秒；运动学连续性分析完成，动作质量仍未验证。"
+              : "全局骨架轨迹分析未完成：" + (continuityDetail || "有效样本不足") + "。"
+          ];
+          const detail = detailParts.join(" ");
+          setStatus("动作 " + (MHR_ACTION_LABELS[action] ?? action) + " 动画已完成 · 运动学已分析 · 自然度未验证");
+          publish({
+            ...transitionMhrActionExecution(running, "completed", detail),
+            ...(evidence ? { poseEvidence: evidence } : {}),
+            ...(motionContinuity ? { motionContinuity } : {})
+          });
         }
       }
     );
@@ -1405,6 +1431,14 @@ export default function MhrNativeViewport({
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {MHR_ACTION_LABELS[activeExecution.action] ?? activeExecution.action} · {MHR_EXECUTION_STATUS_LABELS[activeExecution.status] ?? activeExecution.status} · 版本 {activeExecution.revision}</small>}
+          {activeExecution?.motionContinuity && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>真实 MHR 全局骨架轨迹 · {activeExecution.motionContinuity.sampleCount} 个 Runtime 样本 · {activeExecution.motionContinuity.jointCount} 个关节 · {(activeExecution.motionContinuity.sampledDurationMs / 1000).toFixed(2)} 秒</small>
+            <small>最大关节平移速度：{activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.jointName} · {activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.value.toFixed(4)} 米/秒</small>
+            <small>最大关节平移加速度：{activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.value.toFixed(4)} 米/秒²</small>
+            <small>最大关节角速度：{activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.jointName} · {activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.value.toFixed(4)} 弧度/秒</small>
+            <small>最大关节角加速度：{activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.value.toFixed(4)} 弧度/秒²</small>
+            <small>仅基于成功返回的真实 Runtime 样本做有限差分；丢弃帧不重建，不代表动作语义、平衡、接触、肌肉力或自然度已通过。</small>
+          </div>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
