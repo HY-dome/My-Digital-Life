@@ -23,6 +23,7 @@ import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import { auditMhrPoseRotationCoordinates } from "./mhr-pose-rotation-coordinate-audit";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
+import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
