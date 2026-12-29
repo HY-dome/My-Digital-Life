@@ -53,8 +53,61 @@ export class MhrNativeSurfaceController {
     this.currentState = "ready";
   }
 
-  /** Performs one deformation only while the surface is in the ready state. */
-  async deform(request: MhrDeformRequest, options: { signal?: AbortSignal } = {}): Promise<MhrDeformResponse | null> {
+  /** Capture the current native mesh positions before a candidate deformation. */
+  snapshotVertexPositions(): Float32Array | null {
+    const position = this.mesh.geometry.getAttribute("position");
+    if (!position || position.itemSize !== 3 || !(position.array instanceof Float32Array)) return null;
+    return position.array.slice();
+  }
+
+  /** Apply a candidate response only after its topology has been checked. */
+  applyDeformedVertices(response: MhrDeformResponse): void {
+    if (this.currentState !== "ready") {
+      throw new Error("MHR surface is not ready to apply a candidate mesh");
+    }
+    this.assertResponseMatchesTopology(response);
+    updateMhrVertexPositionsFromResponse(this.mesh.geometry, response);
+  }
+
+  /** Restore the exact position buffer captured before a candidate deformation. */
+  restoreVertexPositions(snapshot: Float32Array): void {
+    const position = this.mesh.geometry.getAttribute("position");
+    if (!position || position.itemSize !== 3 || !(position.array instanceof Float32Array)) {
+      throw new Error("MHR 网格回滚失败：当前几何体缺少可写的 Float32 位置属性");
+    }
+    if (!(snapshot instanceof Float32Array) || position.array.length !== snapshot.length) {
+      throw new Error("MHR 网格回滚失败：快照类型或顶点分量长度不匹配");
+    }
+    position.array.set(snapshot);
+    position.needsUpdate = true;
+    this.mesh.geometry.computeVertexNormals();
+    this.mesh.geometry.computeBoundingBox();
+    this.mesh.geometry.computeBoundingSphere();
+  }
+
+  private assertResponseMatchesTopology(response: MhrDeformResponse): void {
+    const topology = this.mesh.geometry.userData.mhrTopology as {
+      vertexCount?: number; triangleCount?: number; encoding?: string
+    } | undefined;
+    const position = this.mesh.geometry.getAttribute("position");
+    const index = this.mesh.geometry.getIndex();
+    if (!topology || topology.encoding !== "base64-uint32-little-endian" ||
+        !Number.isSafeInteger(topology.vertexCount) ||
+        topology.vertexCount !== response.vertex_count ||
+        typeof topology.triangleCount !== "number" ||
+        !Number.isSafeInteger(topology.triangleCount) || !index ||
+        index.count !== topology.triangleCount * 3 ||
+        !position || position.itemSize !== 3 || position.count !== topology.vertexCount ||
+        !(position.array instanceof Float32Array)) {
+      throw new Error("MHR deformation geometry does not match the loaded native topology");
+    }
+  }
+
+  /** Performs one deformation only while the surface is ready. commit:false keeps the response staged. */
+  async deform(
+    request: MhrDeformRequest,
+    options: { signal?: AbortSignal; commit?: boolean } = {}
+  ): Promise<MhrDeformResponse | null> {
     if (this.currentState !== "ready") return null;
     if (this.inFlightController && !this.inFlightController.signal.aborted) {
       throw new Error("An MHR native surface request is already in flight");
@@ -72,21 +125,9 @@ export class MhrNativeSurfaceController {
     try {
       const response = await this.deformClient.deform(request, { signal: requestController.signal });
       if (this.currentState !== "ready" || requestController.signal.aborted) return null;
-      const topology = this.mesh.geometry.userData.mhrTopology as {
-        vertexCount?: number; triangleCount?: number; encoding?: string
-      } | undefined;
-      const position = this.mesh.geometry.getAttribute("position");
-      const index = this.mesh.geometry.getIndex();
-      if (!topology || topology.encoding !== "base64-uint32-little-endian" ||
-          !Number.isSafeInteger(topology.vertexCount) ||
-          topology.vertexCount !== response.vertex_count ||
-          typeof topology.triangleCount !== "number" ||
-          !Number.isSafeInteger(topology.triangleCount) || !index ||
-          index.count !== topology.triangleCount * 3 ||
-          !position || position.itemSize !== 3 || position.count !== topology.vertexCount) {
-        throw new Error("MHR deformation geometry does not match the loaded native topology");
-      }
-      updateMhrVertexPositionsFromResponse(this.mesh.geometry, response);
+      this.assertResponseMatchesTopology(response);
+      // The pose bridge performs mesh/readback gates and commits only after they pass.
+      if (options.commit !== false) this.applyDeformedVertices(response);
       return response;
     } finally {
       options.signal?.removeEventListener("abort", abortFromCaller);

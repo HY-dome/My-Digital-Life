@@ -19,7 +19,7 @@ RUN python -c "from mhr import MHR; print('MHR and PyMomentum runtime imports ar
 COPY app.py schemas.py asset_validation.py ./
 COPY mhr_runtime ./mhr_runtime
 COPY tests ./tests
-RUN python -m unittest discover -s tests -p 'test_asset_validation.py' -v && python -m unittest discover -s tests -p 'test_app.py' -v && python -m unittest discover -s tests -p 'test_schemas.py' -v && python -m unittest discover -s tests -p 'test_skeleton.py' -v && rm -rf tests
+RUN python -m unittest discover -s tests -p 'test_asset_validation.py' -v && python -m unittest discover -s tests -p 'test_app.py' -v && python -m unittest discover -s tests -p 'test_health.py' -v && python -m unittest discover -s tests -p 'test_schemas.py' -v && python -m unittest discover -s tests -p 'test_skeleton.py' -v && rm -rf tests
 RUN useradd --system --uid 10001 --create-home mhr
 USER 10001:10001
 

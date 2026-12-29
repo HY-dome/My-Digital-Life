@@ -163,4 +163,61 @@ describe("solveMhrPoseParametersFromRigPose", () => {
     expect(metrics.rotation_max_degrees).toBeLessThan(1e-6);
     expect(metrics.verification).toBe("measured_from_mhr_deform_response");
   });
+
+  it("rejects malformed parameter identity and non-finite runtime values", () => {
+    const rest = rig();
+    const current = rig();
+    const missingName = parameters();
+    missingName[7] = { ...missingName[7], name: " " };
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: missingName, targetRest: rest, targetCurrent: current
+    })).toThrow(/metadata is invalid/);
+
+    const nonFiniteValue = parameters();
+    nonFiniteValue[7] = { ...nonFiniteValue[7], value: Number.NaN };
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: nonFiniteValue, targetRest: rest, targetCurrent: current
+    })).toThrow(/metadata is invalid/);
+  });
+
+  it("rejects influence coefficients whose squared magnitude overflows", () => {
+    const metadata = parameters();
+    metadata[0] = {
+      ...metadata[0],
+      joint_influences: [{
+        joint: "joint_1",
+        channels: [{ channel: "translation_x", coefficient: 1e200 }]
+      }]
+    };
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: metadata, targetRest: rig(), targetCurrent: rig()
+    })).toThrow(/invalid transform channel coefficient/);
+  });
+
+  it("rejects finite input coordinates whose derived channel delta overflows", () => {
+    const rest = rig();
+    const current = rig();
+    rest.joints[1].position[0] = -1e308;
+    current.joints[1].position[0] = 1e308;
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: parameters(), targetRest: rest, targetCurrent: current
+    })).toThrow(/finite numeric range/);
+  });
+
+  it("rejects baseline and influence products that overflow during residual construction", () => {
+    const metadata = parameters();
+    metadata[0] = {
+      ...metadata[0], min: -1e308, max: 1e308, value: 1e308,
+      joint_influences: [{
+        joint: "joint_1",
+        channels: [{ channel: "translation_x", coefficient: 1e150 }]
+      }]
+    };
+    const baseline = Array(204).fill(0) as number[];
+    baseline[0] = 1e308;
+    expect(() => solveMhrPoseParametersFromRigPose({
+      parameters: metadata, targetRest: rig(), targetCurrent: rig(), baseline
+    })).toThrow(/baseline produces non-finite target residuals/);
+  });
+
 });

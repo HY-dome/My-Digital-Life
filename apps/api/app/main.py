@@ -18,16 +18,21 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
+from .ai.body_state_freshness import build_body_state_freshness_report
 from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
+from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle, triangulate_synchronized_pose_skeleton)
 from .ai.simulation_world import (
     SimulationWorldError,
     add_world_object,
     create_simulation,
     record_observation as record_simulation_observation,
     record_simulation_event,
+    update_world_track,
+    reconcile_world_object_track_visibility,
+    world_track_evidence_snapshot,
     set_simulation_status,
     step_simulation,
 )
@@ -37,7 +42,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -97,7 +102,7 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 32 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
-    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path:
+    if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path or "/body-action-experience-candidates/" in request.url.path:
         raw_length = request.headers.get("content-length")
         try:
             request_length = int(raw_length) if raw_length is not None else (
@@ -409,6 +414,7 @@ class SimulationObservationCreateRequest(BaseModel):
     observation_type: Literal["visual", "proximity", "collision", "state_change", "interaction", "system"]
     payload: dict = Field(default_factory=dict)
     subject_object_id: str | None = Field(default=None, min_length=1, max_length=36)
+    external_observation_id: str | None = Field(default=None, min_length=1, max_length=128)
     observed_at: datetime | None = None
 
     @field_validator("payload")
@@ -421,6 +427,206 @@ class SimulationObservationCreateRequest(BaseModel):
     def require_timezone_aware_observation_time(cls, value: datetime | None) -> datetime | None:
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("Simulation observation timestamps must include a timezone")
+        return value
+
+
+class WorldTrackUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    object_id: str = Field(min_length=1, max_length=36)
+    source_id: str = Field(min_length=1, max_length=128)
+    track_id: str = Field(min_length=1, max_length=128)
+    frame_sequence: int = Field(ge=1, strict=True)
+    detection_state: Literal["visible", "occluded", "missing"]
+    confidence: float = Field(ge=0.0, le=1.0)
+    observed_at: datetime | None = None
+    clock_sync_id: str | None = Field(default=None, min_length=1, max_length=36)
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def reject_boolean_track_confidence(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Track confidence must be numeric, not boolean")
+        return value
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_track_time(cls, value):
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("Track timestamps must include a timezone")
+        return value
+
+
+class CameraClockSyncBeginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_clock_sync_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+
+class CameraClockSyncCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    sync_id: str = Field(min_length=1, max_length=36)
+    client_sent_at: datetime
+    client_received_at: datetime
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_clock_complete_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("client_sent_at", "client_received_at")
+    @classmethod
+    def require_timezone_aware_clock_times(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Clock synchronization timestamps must include a timezone")
+        return value
+
+
+class CameraHeartbeatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_heartbeat_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+
+class CameraCalibrationQualityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=1, strict=True)
+    samples: list[dict] = Field(min_length=4, max_length=500)
+    max_rmse_px: float = Field(default=2.0, gt=0, le=50)
+    max_p95_px: float = Field(default=4.0, gt=0, le=100)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_quality_source_id(cls, value):
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("samples")
+    @classmethod
+    def validate_quality_samples(cls, value):
+        for index, sample in enumerate(value):
+            if not isinstance(sample, dict) or set(sample) != {"world_point", "observed_pixel"}:
+                raise ValueError(f"Sample {index} must contain world_point and observed_pixel")
+            point, pixel = sample["world_point"], sample["observed_pixel"]
+            if not isinstance(point, dict) or set(point) != {"x", "y", "z"}:
+                raise ValueError(f"Sample {index} world_point must contain x, y and z")
+            if not isinstance(pixel, dict) or set(pixel) != {"u", "v"}:
+                raise ValueError(f"Sample {index} observed_pixel must contain u and v")
+            for number in [*point.values(), *pixel.values()]:
+                if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
+                    raise ValueError(f"Sample {index} contains a non-finite or non-numeric coordinate")
+        return value
+
+
+class WorldPointProjectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    world_point: dict
+
+
+class CameraTriangulationObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    calibration_revision: int = Field(ge=1, strict=True)
+    clock_sync_id: str = Field(min_length=1, max_length=36)
+    observed_at: datetime
+    observed_pixel: dict
+
+    @field_validator("source_id", "clock_sync_id")
+    @classmethod
+    def validate_triangulation_identifiers(cls, value):
+        if not value.strip():
+            raise ValueError("Triangulation identifiers cannot be blank")
+        return value
+
+    @field_validator("observed_at")
+    @classmethod
+    def require_timezone_aware_triangulation_time(cls, value):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("Triangulation timestamps must include a timezone")
+        return value
+
+    @field_validator("observed_pixel")
+    @classmethod
+    def validate_triangulation_pixel(cls, value):
+        if not isinstance(value, dict) or set(value) != {"u", "v"}:
+            raise ValueError("observed_pixel must contain exactly u and v")
+        for key, number in value.items():
+            if isinstance(number, bool) or not isinstance(number, (int, float)) or not math.isfinite(float(number)):
+                raise ValueError(f"observed_pixel.{key} must be finite numeric data")
+        return value
+
+
+class CameraTriangulationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    landmark_id: str = Field(min_length=1, max_length=128)
+    observations: list[CameraTriangulationObservation] = Field(min_length=2, max_length=8)
+    max_time_skew_ms: float = Field(default=20.0, gt=0, le=100)
+    max_reprojection_error_px: float = Field(default=3.0, gt=0, le=20)
+    min_parallax_angle_deg: float = Field(default=1.0, ge=0.1, le=30)
+
+    @field_validator("landmark_id")
+    @classmethod
+    def validate_landmark_id(cls, value):
+        if not value.strip():
+            raise ValueError("landmark_id cannot be blank")
+        return value
+
+    @field_validator("observations")
+    @classmethod
+    def validate_unique_triangulation_sources(cls, value):
+        source_ids = [item.source_id.strip() for item in value]
+        if len(source_ids) != len(set(source_ids)):
+            raise ValueError("Triangulation observations must use distinct camera sources")
+        return value
+
+    @field_validator("max_time_skew_ms", "max_reprojection_error_px", "min_parallax_angle_deg", mode="before")
+    @classmethod
+    def reject_boolean_triangulation_thresholds(cls, value):
+        if isinstance(value, bool):
+            raise ValueError("Triangulation thresholds must be numeric, not boolean")
+        return value
+
+
+class CameraCalibrationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=0, strict=True)
+    image_width: int = Field(ge=1, le=16384, strict=True)
+    image_height: int = Field(ge=1, le=16384, strict=True)
+    intrinsics: dict
+    camera_to_world: list
+    distortion_model: Literal["none", "brown_conrady"] = "none"
+    distortion_coefficients: list[float] = Field(default_factory=list)
+
+    @field_validator("source_id")
+    @classmethod
+    def validate_camera_source_id(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Camera source_id cannot be blank")
+        return value
+
+    @field_validator("distortion_coefficients", mode="before")
+    @classmethod
+    def reject_boolean_distortion_coefficients(cls, value):
+        if not isinstance(value, list) or any(isinstance(item, bool) for item in value):
+            raise ValueError("Distortion coefficients must be a numeric list")
         return value
 
 
@@ -517,11 +723,22 @@ class BodyActionPlanCreate(BaseModel):
         return value
 
 
+class BodyActionPlanReplanCreate(BodyActionPlanCreate):
+    """基于失败检查点创建新计划；新计划仍必须独立审核。"""
+    replan_reason: str = Field(min_length=8, max_length=2000)
+
+
 class BodyActionPlanReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approved", "rejected"]
     approved_plan_sha256: str = Field(min_length=64, max_length=64)
+    note: str = Field(default="", max_length=2000)
+
+class BodyActionExperienceReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
     note: str = Field(default="", max_length=2000)
 
 
@@ -1435,6 +1652,33 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             .order_by(WorldObservationRecord.created_at.desc())
             .limit(50)
         ).all()
+        tracks = db.scalars(
+            select(WorldObjectTrackRecord)
+            .where(WorldObjectTrackRecord.simulation_id == simulation_id, WorldObjectTrackRecord.entity_id == entity_id)
+            .order_by(WorldObjectTrackRecord.updated_at.desc())
+            .limit(200)
+        ).all()
+        # GET performs an idempotent reconciliation: stale camera evidence must not
+        # keep an object visible forever when a camera has disconnected silently.
+        reconciled = False
+        for tracked_object_id in {item.object_id for item in tracks}:
+            result = reconcile_world_object_track_visibility(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                object_id=tracked_object_id,
+            )
+            reconciled = reconciled or result["visibility_changed"]
+        if reconciled:
+            db.commit()
+        cameras = db.scalars(
+            select(CameraCalibrationRecord)
+            .where(CameraCalibrationRecord.simulation_id == simulation_id, CameraCalibrationRecord.entity_id == entity_id)
+            .order_by(CameraCalibrationRecord.source_id)
+        ).all()
+        camera_heartbeats = db.scalars(
+            select(CameraSourceHeartbeatRecord)
+            .where(CameraSourceHeartbeatRecord.simulation_id == simulation_id, CameraSourceHeartbeatRecord.entity_id == entity_id)
+            .order_by(CameraSourceHeartbeatRecord.source_id)
+        ).all()
         ticks = db.scalars(
             select(SimulationTickRecord)
             .where(SimulationTickRecord.simulation_id == simulation_id, SimulationTickRecord.entity_id == entity_id)
@@ -1451,12 +1695,43 @@ def read_life_simulation_world(entity_id: str, simulation_id: str):
             "objects": [{
                 "object_id": item.object_id, "kind": item.kind, "name": item.name,
                 "properties": item.properties, "position": item.position, "is_active": item.is_active,
+                "revision": item.revision, "is_visible": item.is_visible,
+                "last_observed_at": item.last_observed_at,
+                "last_observation_confidence": item.last_observation_confidence,
             } for item in objects],
             "observations": [{
                 "observation_id": item.observation_id, "observation_type": item.observation_type,
                 "subject_object_id": item.subject_object_id, "payload": item.payload,
                 "observed_at": item.observed_at,
             } for item in observations],
+            "camera_sources": [{
+                **_camera_heartbeat_snapshot(item),
+            } for item in camera_heartbeats],
+            "cameras": [{
+                "camera_id": item.camera_id, "source_id": item.source_id,
+                "revision": item.revision, "image_width": item.image_width,
+                "image_height": item.image_height, "intrinsics": item.intrinsics,
+                "camera_to_world": item.camera_to_world,
+                "distortion_model": item.distortion_model,
+                "distortion_coefficients": item.distortion_coefficients,
+                "calibration_status": item.calibration_status,
+                "physical_calibration_verified": False,
+                "updated_at": item.updated_at,
+            } for item in cameras],
+            "tracks": [{
+                "track_record_id": item.track_record_id,
+                "object_id": item.object_id,
+                "source_id": item.source_id,
+                "track_id": item.track_id,
+                "status": item.status,
+                "last_frame_sequence": item.last_frame_sequence,
+                "consecutive_misses": item.consecutive_misses,
+                "confidence": item.confidence,
+                "last_seen_at": item.last_seen_at,
+                "last_observed_at": item.last_observed_at,
+                **world_track_evidence_snapshot(item),
+                "updated_at": item.updated_at,
+            } for item in tracks],
             "ticks": [{
                 "tick_id": item.tick_id, "tick_index": item.tick_index,
                 "delta_seconds": item.delta_seconds, "object_updates": item.object_updates,
@@ -1535,10 +1810,767 @@ def create_simulation_observation(
                 payload=payload.payload,
                 subject_object_id=payload.subject_object_id,
                 observed_at=payload.observed_at,
+                external_observation_id=payload.external_observation_id,
             )
         except SimulationWorldError as exc:
-            status_code = 409 if "running simulation" in str(exc) or "transition" in str(exc) else 422
+            status_code = 409 if (
+                "running simulation" in str(exc)
+                or "transition" in str(exc)
+                or "already used with different observation content" in str(exc)
+            ) else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+
+
+_CAMERA_HEARTBEAT_TTL_SECONDS = 15.0
+
+
+def _touch_camera_source_heartbeat(db, *, entity_id: str, simulation_id: str, source_id: str):
+    now = utc_now()
+    record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+        CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+        CameraSourceHeartbeatRecord.source_id == source_id,
+    ).with_for_update())
+    if record is None:
+        record = CameraSourceHeartbeatRecord(
+            heartbeat_id=str(uuid4()), entity_id=entity_id,
+            simulation_id=simulation_id, source_id=source_id,
+            last_heartbeat_at=now, created_at=now, updated_at=now,
+        )
+        db.add(record)
+    else:
+        if record.entity_id != entity_id:
+            raise HTTPException(status_code=409, detail="Camera source identity is bound to another life")
+        record.last_heartbeat_at = now
+        record.updated_at = now
+    return record
+
+
+def _camera_heartbeat_snapshot(record, *, now=None):
+    current = now or utc_now()
+    observed = record.last_heartbeat_at
+    if observed.tzinfo is None or observed.utcoffset() is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    age = (current - observed.astimezone(timezone.utc)).total_seconds()
+    online = -60.0 <= age <= _CAMERA_HEARTBEAT_TTL_SECONDS
+    return {
+        "heartbeat_id": record.heartbeat_id,
+        "source_id": record.source_id,
+        "status": "online" if online else "offline",
+        "is_online": online,
+        "last_heartbeat_at": record.last_heartbeat_at,
+        "heartbeat_age_seconds": round(age, 6),
+        "offline_after_seconds": _CAMERA_HEARTBEAT_TTL_SECONDS,
+        "clock_sync": {
+            "status": "synchronized" if record.last_sync_id and record.clock_synced_at else "unsynchronized",
+            "sync_id": record.last_sync_id,
+            "offset_ms": record.clock_offset_ms,
+            "round_trip_ms": record.clock_round_trip_ms,
+            "measured_at": record.clock_synced_at,
+            "valid_for_seconds": 60.0,
+        },
+    }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/heartbeat")
+def heartbeat_simulation_camera_source(entity_id: str, simulation_id: str, payload: CameraHeartbeatRequest):
+    """记录相机进程心跳；在线状态由服务端 15 秒 TTL 推导。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        record = _touch_camera_source_heartbeat(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            source_id=payload.source_id.strip(),
+        )
+        db.commit()
+        db.refresh(record)
+        return _camera_heartbeat_snapshot(record)
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync/begin")
+def begin_simulation_camera_clock_sync(entity_id: str, simulation_id: str, payload: CameraClockSyncBeginRequest):
+    """启动双向时钟测量；接收时间在数据库操作前采样，发送时间在持久化后采样。"""
+    # 尽可能靠近路由处理入口采样 t2，避免把身份查询和心跳数据库耗时排除在服务端处理时间之外。
+    server_received_at = utc_now()
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        source_id = payload.source_id.strip()
+        record = _touch_camera_source_heartbeat(
+            db, entity_id=entity_id, simulation_id=simulation_id, source_id=source_id,
+        )
+        sync_id = str(uuid4())
+        record.pending_sync_id = sync_id
+        record.pending_server_received_at = server_received_at
+        record.pending_server_sent_at = None
+        record.updated_at = utc_now()
+        # 先持久化本次交换及 t2，再采样 t3；避免把前置数据库工作误算为网络传输。
+        db.commit()
+        server_sent_at = utc_now()
+        record.pending_server_sent_at = server_sent_at
+        record.updated_at = server_sent_at
+        db.commit()
+        return {
+            "sync_id": sync_id, "source_id": source_id,
+            "server_received_at": server_received_at, "server_sent_at": server_sent_at,
+            "completion_window_seconds": 30.0, "measurement": "ntp_four_timestamp",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/clock-sync/complete")
+def complete_simulation_camera_clock_sync(
+    entity_id: str, simulation_id: str, payload: CameraClockSyncCompleteRequest,
+):
+    """使用 NTP 四时间戳计算客户端时钟相对服务端的偏差和往返延迟。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+            CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+            CameraSourceHeartbeatRecord.entity_id == entity_id,
+            CameraSourceHeartbeatRecord.source_id == payload.source_id.strip(),
+        ).with_for_update())
+        if record is None or record.pending_sync_id != payload.sync_id:
+            raise HTTPException(status_code=409, detail="Clock sync exchange is missing, expired, or superseded")
+        server_received_at = record.pending_server_received_at
+        server_sent_at = record.pending_server_sent_at
+        if server_received_at is None or server_sent_at is None:
+            raise HTTPException(status_code=409, detail="Clock sync exchange has no server timestamps")
+        if server_received_at.tzinfo is None or server_received_at.utcoffset() is None:
+            server_received_at = server_received_at.replace(tzinfo=timezone.utc)
+        if server_sent_at.tzinfo is None or server_sent_at.utcoffset() is None:
+            server_sent_at = server_sent_at.replace(tzinfo=timezone.utc)
+        now = utc_now()
+        received_utc = payload.client_received_at.astimezone(timezone.utc)
+        sent_utc = payload.client_sent_at.astimezone(timezone.utc)
+        exchange_age_seconds = (now - server_received_at).total_seconds()
+        if exchange_age_seconds < -5 or exchange_age_seconds > 30:
+            raise HTTPException(status_code=409, detail="Clock sync exchange is expired or has a future server timestamp")
+        client_elapsed_ms = (received_utc - sent_utc).total_seconds() * 1000.0
+        server_processing_ms = (server_sent_at - server_received_at).total_seconds() * 1000.0
+        if not math.isfinite(server_processing_ms) or server_processing_ms < 0 or server_processing_ms > 10000:
+            raise HTTPException(status_code=409, detail="Clock sync server processing interval is invalid")
+        round_trip_ms = client_elapsed_ms - server_processing_ms
+        if client_elapsed_ms < 0 or client_elapsed_ms > 10000:
+            raise HTTPException(status_code=422, detail="Client clock exchange duration is invalid")
+        if not math.isfinite(round_trip_ms) or round_trip_ms < 0 or round_trip_ms > 2000:
+            raise HTTPException(status_code=422, detail="Clock sync network delay must be between 0 and 2000 ms")
+        offset_ms = (
+            (server_received_at - sent_utc).total_seconds()
+            + (server_sent_at - received_utc).total_seconds()
+        ) * 500.0
+        if not math.isfinite(offset_ms) or abs(offset_ms) > 300000:
+            raise HTTPException(status_code=422, detail="Measured camera clock offset exceeds five minutes")
+        record.last_sync_id = payload.sync_id
+        record.clock_offset_ms = round(offset_ms, 6)
+        record.clock_round_trip_ms = round(round_trip_ms, 6)
+        record.clock_synced_at = now
+        record.pending_sync_id = None
+        record.pending_server_received_at = None
+        record.pending_server_sent_at = None
+        record.last_heartbeat_at = now
+        record.updated_at = now
+        db.commit()
+        return {
+            "source_id": record.source_id, "sync_id": record.last_sync_id,
+            "status": "synchronized", "clock_offset_ms": record.clock_offset_ms,
+            "round_trip_ms": record.clock_round_trip_ms, "clock_synced_at": record.clock_synced_at,
+            "valid_for_seconds": 60.0,
+            "formula": "server_time = client_time + clock_offset_ms",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/tracks")
+def update_simulation_world_track(
+    entity_id: str, simulation_id: str, payload: WorldTrackUpdateRequest,
+):
+    """接收视觉跟踪器的显式轨迹证据；不在 API 内推断图像或三维位置。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        try:
+            aligned_observed_at = payload.observed_at
+            timestamp_alignment = {
+                "status": "server_clock_assumed" if payload.clock_sync_id is None else "synchronized",
+                "clock_sync_id": payload.clock_sync_id,
+                "applied_offset_ms": 0.0,
+            }
+            if payload.clock_sync_id is not None:
+                if aligned_observed_at is None:
+                    raise HTTPException(status_code=422, detail="observed_at is required when clock_sync_id is supplied")
+                clock_record = db.scalar(select(CameraSourceHeartbeatRecord).where(
+                    CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                    CameraSourceHeartbeatRecord.entity_id == entity_id,
+                    CameraSourceHeartbeatRecord.source_id == payload.source_id.strip(),
+                ).with_for_update())
+                sync_age_seconds = None
+                if clock_record is not None and clock_record.clock_synced_at is not None:
+                    measured_at = clock_record.clock_synced_at
+                    if measured_at.tzinfo is None or measured_at.utcoffset() is None:
+                        measured_at = measured_at.replace(tzinfo=timezone.utc)
+                    sync_age_seconds = (utc_now() - measured_at.astimezone(timezone.utc)).total_seconds()
+                if (
+                    clock_record is None
+                    or clock_record.last_sync_id != payload.clock_sync_id
+                    or clock_record.clock_offset_ms is None
+                    or clock_record.clock_round_trip_ms is None
+                    or sync_age_seconds is None
+                    or sync_age_seconds < -5
+                    or sync_age_seconds > 60
+                    or clock_record.clock_round_trip_ms > 2000
+                ):
+                    raise HTTPException(status_code=409, detail="A recent valid clock synchronization is required")
+                applied_offset = clock_record.clock_offset_ms
+                aligned_observed_at = aligned_observed_at.astimezone(timezone.utc) + timedelta(milliseconds=applied_offset)
+                timestamp_alignment = {
+                    "status": "synchronized", "clock_sync_id": payload.clock_sync_id,
+                    "applied_offset_ms": applied_offset,
+                    "round_trip_ms": clock_record.clock_round_trip_ms,
+                }
+            result = update_world_track(
+                db,
+                entity_id=entity_id,
+                simulation_id=simulation_id,
+                object_id=payload.object_id,
+                source_id=payload.source_id,
+                track_id=payload.track_id,
+                frame_sequence=payload.frame_sequence,
+                detection_state=payload.detection_state,
+                confidence=payload.confidence,
+                observed_at=aligned_observed_at,
+            )
+            result["timestamp_alignment"] = timestamp_alignment
+            _touch_camera_source_heartbeat(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                source_id=payload.source_id,
+            )
+            db.commit()
+            return result
+        except SimulationWorldError as exc:
+            status_code = 409 if any(token in str(exc) for token in (
+                "running simulation", "already bound", "reused with different",
+                "Out-of-order", "first be established",
+            )) else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/calibration")
+def save_simulation_camera_calibration(entity_id: str, simulation_id: str, payload: CameraCalibrationRequest):
+    """保存显式相机标定；几何格式通过校验不代表物理标定真实准确。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        try:
+            normalized = validate_camera_calibration(
+                image_width=payload.image_width, image_height=payload.image_height,
+                intrinsics=payload.intrinsics, camera_to_world=payload.camera_to_world,
+                distortion_model=payload.distortion_model,
+                distortion_coefficients=payload.distortion_coefficients,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        record = db.scalar(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+            CameraCalibrationRecord.source_id == payload.source_id,
+        ))
+        revision = record.revision if record is not None else 0
+        if payload.expected_revision != revision:
+            raise HTTPException(status_code=409, detail="Camera calibration revision conflict")
+        if record is None:
+            record = CameraCalibrationRecord(
+                camera_id=str(uuid4()), simulation_id=simulation_id, entity_id=entity_id,
+                source_id=payload.source_id, revision=1,
+                image_width=payload.image_width, image_height=payload.image_height,
+                intrinsics=normalized["intrinsics"], camera_to_world=normalized["camera_to_world"],
+                distortion_model=normalized["distortion_model"],
+                distortion_coefficients=normalized["distortion_coefficients"],
+                calibration_status="geometry_validated_unverified",
+            )
+            db.add(record)
+        else:
+            record.revision += 1
+            record.image_width, record.image_height = payload.image_width, payload.image_height
+            record.intrinsics, record.camera_to_world = normalized["intrinsics"], normalized["camera_to_world"]
+            record.distortion_model = normalized["distortion_model"]
+            record.distortion_coefficients = normalized["distortion_coefficients"]
+            record.calibration_status = "geometry_validated_unverified"
+            record.updated_at = utc_now()
+        db.commit()
+        db.refresh(record)
+        return {
+            "camera_id": record.camera_id, "source_id": record.source_id,
+            "revision": record.revision, "image_width": record.image_width,
+            "image_height": record.image_height, "intrinsics": record.intrinsics,
+            "camera_to_world": record.camera_to_world,
+            "distortion_model": record.distortion_model,
+            "distortion_coefficients": record.distortion_coefficients,
+            "calibration_status": record.calibration_status,
+            "physical_calibration_verified": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/{source_id}/quality")
+def evaluate_simulation_camera_quality(entity_id: str, simulation_id: str, source_id: str, payload: CameraCalibrationQualityRequest):
+    """使用外部参考世界点和图像测量点计算重投影误差；不修改标定或认证物理真实性。"""
+    if source_id != payload.source_id:
+        raise HTTPException(status_code=422, detail="Path source_id must match payload source_id")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        camera = db.scalar(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+            CameraCalibrationRecord.source_id == source_id,
+        ))
+        if camera is None:
+            raise HTTPException(status_code=404, detail="Camera calibration not found")
+        if payload.expected_revision != camera.revision:
+            raise HTTPException(status_code=409, detail="Camera calibration revision conflict")
+        try:
+            report = evaluate_reprojection_quality(
+                samples=payload.samples, intrinsics=camera.intrinsics,
+                camera_to_world=camera.camera_to_world,
+                distortion_model=camera.distortion_model,
+                distortion_coefficients=camera.distortion_coefficients,
+                max_rmse_px=payload.max_rmse_px,
+                max_p95_px=payload.max_p95_px,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "source_id": camera.source_id,
+            "calibration_revision": camera.revision,
+            **report,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/project-world-point")
+def project_world_point_across_cameras(entity_id: str, simulation_id: str, payload: WorldPointProjectionRequest):
+    """将同一世界坐标点投影到该模拟中所有已登记摄像头的图像平面。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        cameras = db.scalars(select(CameraCalibrationRecord).where(
+            CameraCalibrationRecord.simulation_id == simulation_id,
+            CameraCalibrationRecord.entity_id == entity_id,
+        ).order_by(CameraCalibrationRecord.source_id)).all()
+        projections = []
+        for camera in cameras:
+            try:
+                pixel = project_world_point_to_camera_pixel(
+                    payload.world_point,
+                    intrinsics=camera.intrinsics,
+                    camera_to_world=camera.camera_to_world,
+                    distortion_model=camera.distortion_model,
+                    distortion_coefficients=camera.distortion_coefficients,
+                )
+            except CameraGeometryError as exc:
+                # A point behind one camera is a per-camera visibility result,
+                # not a reason to discard valid projections from other cameras.
+                projections.append({
+                    "source_id": camera.source_id,
+                    "calibration_revision": camera.revision,
+                    "projection": None,
+                    "in_frame": False,
+                    "reason": str(exc),
+                    "physical_calibration_verified": False,
+                })
+                continue
+            in_frame = 0 <= pixel["u"] < camera.image_width and 0 <= pixel["v"] < camera.image_height
+            projections.append({
+                "source_id": camera.source_id,
+                "calibration_revision": camera.revision,
+                "projection": pixel,
+                "in_frame": in_frame,
+                "reason": None if in_frame else "projected_point_outside_image",
+                "physical_calibration_verified": False,
+            })
+        return {
+            "world_point": payload.world_point,
+            "projection_count": len(projections),
+            "projections": projections,
+            "triangulation_performed": False,
+            "physical_calibration_verified": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/triangulate")
+def triangulate_simulation_camera_landmark(
+    entity_id: str, simulation_id: str, payload: CameraTriangulationRequest,
+):
+    """以同步后的多相机同名关键点估计三维位置；结果不直接写入世界状态。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation is required for camera triangulation")
+        now = utc_now()
+        prepared = []
+        aligned_times = []
+        synchronization = []
+        round_trip_delays = []
+        for observation in payload.observations:
+            source_id = observation.source_id.strip()
+            heartbeat = db.scalar(select(CameraSourceHeartbeatRecord).where(
+                CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                CameraSourceHeartbeatRecord.entity_id == entity_id,
+                CameraSourceHeartbeatRecord.source_id == source_id,
+            ).with_for_update())
+            if heartbeat is None:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} has no heartbeat or clock synchronization")
+            heartbeat_status = _camera_heartbeat_snapshot(heartbeat, now=now)
+            if not heartbeat_status["is_online"]:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} is offline")
+            measured_at = heartbeat.clock_synced_at
+            if measured_at is not None and (measured_at.tzinfo is None or measured_at.utcoffset() is None):
+                measured_at = measured_at.replace(tzinfo=timezone.utc)
+            sync_age = (now - measured_at.astimezone(timezone.utc)).total_seconds() if measured_at is not None else None
+            if (
+                heartbeat.last_sync_id != observation.clock_sync_id
+                or heartbeat.clock_offset_ms is None
+                or heartbeat.clock_round_trip_ms is None
+                or sync_age is None
+                or sync_age < -5
+                or sync_age > 60
+                or not math.isfinite(heartbeat.clock_round_trip_ms)
+                or heartbeat.clock_round_trip_ms < 0
+                or heartbeat.clock_round_trip_ms > 2000
+            ):
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} clock synchronization is missing, stale, or invalid")
+            calibration = db.scalar(select(CameraCalibrationRecord).where(
+                CameraCalibrationRecord.simulation_id == simulation_id,
+                CameraCalibrationRecord.entity_id == entity_id,
+                CameraCalibrationRecord.source_id == source_id,
+            ))
+            if calibration is None:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} has no calibration")
+            if calibration.revision != observation.calibration_revision:
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} calibration revision is stale")
+            if calibration.calibration_status != "geometry_validated_unverified":
+                raise HTTPException(status_code=409, detail=f"Camera source {source_id} calibration status is not eligible")
+            aligned_at = observation.observed_at.astimezone(timezone.utc) + timedelta(
+                milliseconds=heartbeat.clock_offset_ms,
+            )
+            age_seconds = (now - aligned_at).total_seconds()
+            if age_seconds < -60 or age_seconds > 300:
+                raise HTTPException(status_code=422, detail=f"Camera source {source_id} frame timestamp is outside the accepted window")
+            aligned_times.append(aligned_at)
+            prepared.append({
+                "source_id": source_id,
+                "observed_pixel": observation.observed_pixel,
+                "calibration": {
+                    "image_width": calibration.image_width,
+                    "image_height": calibration.image_height,
+                    "intrinsics": calibration.intrinsics,
+                    "camera_to_world": calibration.camera_to_world,
+                    "distortion_model": calibration.distortion_model,
+                    "distortion_coefficients": calibration.distortion_coefficients,
+                },
+            })
+            round_trip_delays.append(float(heartbeat.clock_round_trip_ms))
+            synchronization.append({
+                "source_id": source_id,
+                "clock_sync_id": heartbeat.last_sync_id,
+                "clock_offset_ms": heartbeat.clock_offset_ms,
+                "round_trip_ms": heartbeat.clock_round_trip_ms,
+                "clock_sync_age_seconds": round(sync_age, 6),
+                "calibration_revision": calibration.revision,
+                "aligned_observed_at": aligned_at,
+            })
+        skew_ms = (max(aligned_times) - min(aligned_times)).total_seconds() * 1000.0
+        # A four-timestamp offset estimate has at least half-RTT uncertainty.
+        # Bound the pairwise camera-clock uncertainty before accepting a frame bundle.
+        clock_uncertainty_ms = max(
+            (round_trip_delays[left] + round_trip_delays[right]) / 2.0
+            for left in range(len(round_trip_delays))
+            for right in range(left + 1, len(round_trip_delays))
+        )
+        conservative_skew_ms = skew_ms + clock_uncertainty_ms
+        if conservative_skew_ms > payload.max_time_skew_ms:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Conservative aligned camera time skew {conservative_skew_ms:.3f} ms "
+                    f"(observed {skew_ms:.3f} ms plus clock uncertainty {clock_uncertainty_ms:.3f} ms) "
+                    f"exceeds {payload.max_time_skew_ms:.3f} ms"
+                ),
+            )
+        try:
+            estimate = triangulate_camera_observations(
+                prepared,
+                max_reprojection_error_px=payload.max_reprojection_error_px,
+                min_parallax_angle_deg=payload.min_parallax_angle_deg,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "schema": "digital-life.camera-triangulation.v1",
+            "landmark_id": payload.landmark_id,
+            "status": "estimated_unverified",
+            "triangulated_point": estimate["position_m"],
+            "camera_count": estimate["camera_count"],
+            "max_parallax_angle_deg": estimate["max_parallax_angle_deg"],
+            "mean_reprojection_error_px": estimate["mean_reprojection_error_px"],
+            "max_reprojection_error_px": estimate["max_reprojection_error_px"],
+            "per_camera": estimate["per_camera"],
+            "aligned_frame_time_skew_ms": skew_ms,
+            "clock_uncertainty_bound_ms": clock_uncertainty_ms,
+            "conservative_frame_time_skew_ms": conservative_skew_ms,
+            "max_allowed_time_skew_ms": payload.max_time_skew_ms,
+            "synchronization": synchronization,
+            "triangulation_method": estimate["triangulation_method"],
+            "triangulation_performed": True,
+            "physical_calibration_verified": False,
+            "world_state_updated": False,
+            "limitations": [
+                "同名关键点跨相机的语义对应关系由外部检测/匹配器提供，服务端不会自行识别。",
+                "相机标定仅通过几何格式校验，尚未通过真实标定板和独立物理验证。",
+                "结果是未认证的几何估计，不会自动更新世界对象或人体骨架。",
+            ],
+        }
+
+
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/pose-landmarks/{landmark_id}/latest")
+def triangulate_latest_camera_pose_landmark(
+    entity_id: str, simulation_id: str, landmark_id: str,
+    max_time_skew_ms: float = Query(default=20.0, gt=0, le=100),
+):
+    """从已保存的姿态帧中自动选择最新可同步的同名关键点并尝试三角测量。"""
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation is required for camera triangulation")
+        now = utc_now()
+        records = db.scalars(
+            select(WorldObservationRecord).where(
+                WorldObservationRecord.simulation_id == simulation_id,
+                WorldObservationRecord.entity_id == entity_id,
+                WorldObservationRecord.observation_type == "visual",
+            ).order_by(WorldObservationRecord.created_at.desc()).limit(1000)
+        ).all()
+        sources = {
+            str(record.payload.get("source_id")).strip()
+            for record in records
+            if isinstance(record.payload, dict)
+            and record.payload.get("schema") == "my-digital-life.pose-landmarks-2d.v1"
+            and isinstance(record.payload.get("source_id"), str)
+        }
+        heartbeats = {
+            item.source_id: item
+            for item in db.scalars(select(CameraSourceHeartbeatRecord).where(
+                CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                CameraSourceHeartbeatRecord.entity_id == entity_id,
+                CameraSourceHeartbeatRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        calibrations = {
+            item.source_id: item
+            for item in db.scalars(select(CameraCalibrationRecord).where(
+                CameraCalibrationRecord.simulation_id == simulation_id,
+                CameraCalibrationRecord.entity_id == entity_id,
+                CameraCalibrationRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        camera_states = {}
+        for source_id in sources:
+            heartbeat = heartbeats.get(source_id)
+            calibration = calibrations.get(source_id)
+            if heartbeat is None or calibration is None:
+                continue
+            heartbeat_status = _camera_heartbeat_snapshot(heartbeat, now=now)
+            camera_states[source_id] = {
+                "is_online": heartbeat_status["is_online"],
+                "clock_sync_id": heartbeat.last_sync_id,
+                "offset_ms": heartbeat.clock_offset_ms,
+                "round_trip_ms": heartbeat.clock_round_trip_ms,
+                "synced_at": heartbeat.clock_synced_at,
+                "calibration_revision": calibration.revision,
+                "calibration_updated_at": calibration.updated_at,
+                "calibration": {
+                    "image_width": calibration.image_width,
+                    "image_height": calibration.image_height,
+                    "intrinsics": calibration.intrinsics,
+                    "camera_to_world": calibration.camera_to_world,
+                    "distortion_model": calibration.distortion_model,
+                    "distortion_coefficients": calibration.distortion_coefficients,
+                } if calibration.calibration_status == "geometry_validated_unverified" else None,
+            }
+        frames = [
+            {"payload": record.payload, "created_at": record.created_at}
+            for record in records
+            if isinstance(record.payload, dict)
+            and record.payload.get("schema") == "my-digital-life.pose-landmarks-2d.v1"
+        ]
+        try:
+            bundle = select_synchronized_pose_landmark_bundle(
+                frames, camera_states, landmark_id=landmark_id, now=now,
+                max_time_skew_ms=max_time_skew_ms,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        response = {
+            "schema": "my-digital-life.camera-pose-landmark-bundle.v1",
+            "entity_id": entity_id, "simulation_id": simulation_id,
+            **bundle,
+            "physical_calibration_verified": False,
+            "world_state_updated": False,
+        }
+        if bundle.get("status") != "ready":
+            return response
+        try:
+            estimate = triangulate_camera_observations(
+                [
+                    {key: item[key] for key in ("source_id", "observed_pixel", "calibration")}
+                    for item in bundle["observations"]
+                ],
+            )
+        except CameraGeometryError as exc:
+            response.update({
+                "status": "not_ready",
+                "reason": "triangulation_quality_gate_rejected",
+                "triangulation_error": str(exc),
+            })
+            return response
+        response.update({
+            "status": "estimated_unverified",
+            "triangulation_performed": True,
+            "triangulated_point": estimate["position_m"],
+            "mean_reprojection_error_px": estimate["mean_reprojection_error_px"],
+            "max_reprojection_error_px": estimate["max_reprojection_error_px"],
+            "max_parallax_angle_deg": estimate["max_parallax_angle_deg"],
+            "per_camera": estimate["per_camera"],
+        })
+        return response
+
+
+
+
+@app.get("/api/v1/life/{entity_id}/simulations/{simulation_id}/cameras/pose-skeleton/latest")
+def triangulate_latest_camera_pose_skeleton(
+    entity_id: str, simulation_id: str,
+    min_landmarks: int = Query(default=4, ge=1, le=13),
+    max_time_skew_ms: float = Query(default=20.0, gt=0, le=100),
+):
+    """从同一采集时间槽的多路相机观察中生成部分三维人体关键点骨架。"""
+    landmark_ids = [
+        "nose", "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
+        "left_wrist", "right_wrist", "left_hip", "right_hip", "left_knee",
+        "right_knee", "left_ankle", "right_ankle",
+    ]
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        session = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ))
+        if session is None:
+            raise HTTPException(status_code=404, detail="Simulation not found for this life")
+        if session.status != "running":
+            raise HTTPException(status_code=409, detail="A running simulation is required for camera triangulation")
+        now = utc_now()
+        records = db.scalars(
+            select(WorldObservationRecord).where(
+                WorldObservationRecord.simulation_id == simulation_id,
+                WorldObservationRecord.entity_id == entity_id,
+                WorldObservationRecord.observation_type == "visual",
+            ).order_by(WorldObservationRecord.created_at.desc()).limit(1000)
+        ).all()
+        pose_records = [
+            record for record in records
+            if isinstance(record.payload, dict)
+            and record.payload.get("schema") == "my-digital-life.pose-landmarks-2d.v1"
+        ]
+        sources = {record.payload["source_id"].strip() for record in pose_records
+                   if isinstance(record.payload.get("source_id"), str) and record.payload["source_id"].strip()}
+        heartbeats = {
+            item.source_id: item
+            for item in db.scalars(select(CameraSourceHeartbeatRecord).where(
+                CameraSourceHeartbeatRecord.simulation_id == simulation_id,
+                CameraSourceHeartbeatRecord.entity_id == entity_id,
+                CameraSourceHeartbeatRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        calibrations = {
+            item.source_id: item
+            for item in db.scalars(select(CameraCalibrationRecord).where(
+                CameraCalibrationRecord.simulation_id == simulation_id,
+                CameraCalibrationRecord.entity_id == entity_id,
+                CameraCalibrationRecord.source_id.in_(sources or {"__no_camera_sources__"}),
+            )).all()
+        }
+        camera_states = {}
+        for source_id in sources:
+            heartbeat, calibration = heartbeats.get(source_id), calibrations.get(source_id)
+            if heartbeat is None or calibration is None:
+                continue
+            camera_states[source_id] = {
+                "is_online": _camera_heartbeat_snapshot(heartbeat, now=now)["is_online"],
+                "clock_sync_id": heartbeat.last_sync_id,
+                "offset_ms": heartbeat.clock_offset_ms,
+                "round_trip_ms": heartbeat.clock_round_trip_ms,
+                "synced_at": heartbeat.clock_synced_at,
+                "calibration_revision": calibration.revision,
+                "calibration_updated_at": calibration.updated_at,
+                "calibration": {
+                    "image_width": calibration.image_width,
+                    "image_height": calibration.image_height,
+                    "intrinsics": calibration.intrinsics,
+                    "camera_to_world": calibration.camera_to_world,
+                    "distortion_model": calibration.distortion_model,
+                    "distortion_coefficients": calibration.distortion_coefficients,
+                } if calibration.calibration_status == "geometry_validated_unverified" else None,
+            }
+        frames = [{"payload": record.payload, "created_at": record.created_at} for record in pose_records]
+        try:
+            result = triangulate_synchronized_pose_skeleton(
+                frames, camera_states, landmark_ids=landmark_ids, now=now,
+                min_landmarks=min_landmarks, max_time_skew_ms=max_time_skew_ms,
+            )
+        except CameraGeometryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "schema": "my-digital-life.camera-pose-skeleton.v1",
+            "entity_id": entity_id, "simulation_id": simulation_id,
+            **result,
+        }
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/events")
@@ -1679,6 +2711,21 @@ def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
         MuscleProfileRecord.entity_id == life.entity_id,
         MuscleProfileRecord.rig_id == rig_id,
     ).order_by(MuscleProfileRecord.name).limit(256)).all()
+    body_state_freshness = build_body_state_freshness_report(
+        {
+            "balance": {
+                "observed_at": balance.created_at if balance is not None else None,
+                "revision": balance.revision if balance is not None else None,
+                "source": "persisted_body_balance_frame",
+            },
+            "skeleton_pose": {
+                "observed_at": pose.created_at,
+                "revision": pose.revision,
+                "source": "persisted_body_pose",
+            },
+        },
+        ttl_overrides={"balance": 30.0, "skeleton_pose": 30.0},
+    )
     report = evaluate_body_action_safety(
         plan,
         life_status=life.status,
@@ -1699,6 +2746,7 @@ def _body_action_safety_report(db, *, plan, life, simulation, pose, rig_id):
             }
             for item in profiles
         },
+        body_state_freshness=body_state_freshness,
     )
     return report
 
@@ -1792,6 +2840,471 @@ def create_body_action_plan(
             "source_pose_revision": record.source_pose_revision,
             "plan_sha256": record.plan_sha256, "status": record.status,
             "plan": record.plan, "safety_review": record.safety_review, "execution_started": False,
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/replan")
+def replan_failed_body_action(entity_id: str, plan_id: str, payload: BodyActionPlanReplanCreate):
+    """从失败证据生成新的待审核计划；绝不自动批准或执行。"""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may replan body actions")
+        if life.status in {"PAUSED", "STOPPED"} or life.autonomy_enabled:
+            raise HTTPException(status_code=409, detail="Life must be active and autonomy must remain disabled")
+
+        parent = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Parent body action plan not found")
+        if parent.status != "failed":
+            raise HTTPException(status_code=409, detail="Only a failed body action plan can be replanned")
+        execution_result = parent.execution_result if isinstance(parent.execution_result, dict) else {}
+        checkpoint = execution_result.get("failure_checkpoint")
+        candidate = execution_result.get("failure_experience_candidate")
+        if not isinstance(checkpoint, dict) or not isinstance(candidate, dict):
+            raise HTTPException(status_code=409, detail="A persisted failure checkpoint and experience candidate are required")
+
+        checkpoint_hash = checkpoint.get("failure_checkpoint_hash")
+        candidate_hash = candidate.get("candidate_hash")
+        candidate_id = candidate.get("candidate_id")
+        checkpoint_unsigned = {key: value for key, value in checkpoint.items() if key != "failure_checkpoint_hash"}
+        candidate_unsigned = {
+            key: value for key, value in candidate.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        try:
+            checkpoint_canonical = json.dumps(
+                checkpoint_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            actual_checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+            actual_candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(status_code=409, detail="Failure evidence contains invalid or non-finite data")
+        if checkpoint_hash != actual_checkpoint_hash or candidate_hash != actual_candidate_hash:
+            raise HTTPException(status_code=409, detail="Failure evidence integrity check failed")
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise HTTPException(status_code=409, detail="A persisted failure experience candidate ID is required")
+        candidate_record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+            BodyActionExperienceCandidateRecord.plan_id == parent.plan_id,
+        ).with_for_update())
+        persisted_candidate = (
+            candidate_record.candidate
+            if candidate_record is not None and isinstance(candidate_record.candidate, dict)
+            else {}
+        )
+        persisted_unsigned = {
+            key: value for key, value in persisted_candidate.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        try:
+            persisted_canonical = json.dumps(
+                persisted_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            persisted_hash = hashlib.sha256(persisted_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            persisted_hash = None
+        if (
+            candidate_record is None
+            or candidate_record.candidate_sha256 != candidate_hash
+            or persisted_hash != candidate_hash
+            or persisted_candidate.get("candidate_hash") != candidate_hash
+            or persisted_candidate.get("candidate_id") != candidate_id
+            or candidate_record.parent_plan_hash != parent.plan_sha256
+            or candidate_record.failure_checkpoint_hash != checkpoint_hash
+            or candidate_record.status != "approved"
+            or candidate_record.reviewed_by != owner_id
+        ):
+            raise HTTPException(status_code=409, detail="Failure experience candidate must pass owner approval before replanning")
+        if checkpoint.get("parent_plan_hash") != parent.plan_sha256 or candidate.get("parent_plan_hash") != parent.plan_sha256:
+            raise HTTPException(status_code=409, detail="Failure evidence does not belong to this parent plan")
+        if candidate.get("status") != "candidate_pending_review" or candidate.get("promoted_to_confirmed_experience") is not False:
+            raise HTTPException(status_code=409, detail="Failure experience candidate is not eligible for review")
+
+        simulation = db.scalar(select(SimulationSessionRecord).where(
+            SimulationSessionRecord.simulation_id == parent.simulation_id,
+            SimulationSessionRecord.entity_id == entity_id,
+        ).with_for_update())
+        rig = db.scalar(select(BodyRigRecord).where(
+            BodyRigRecord.rig_id == parent.rig_id,
+            BodyRigRecord.simulation_id == parent.simulation_id,
+            BodyRigRecord.entity_id == entity_id,
+        ))
+        pose = db.scalar(select(BodyPoseRecord).where(
+            BodyPoseRecord.rig_id == parent.rig_id,
+            BodyPoseRecord.simulation_id == parent.simulation_id,
+            BodyPoseRecord.entity_id == entity_id,
+        ).order_by(BodyPoseRecord.revision.desc()).limit(1))
+        if simulation is None or simulation.status != "running" or rig is None or pose is None:
+            raise HTTPException(status_code=409, detail="Current simulation, rig and pose must be available")
+        if payload.expected_pose_revision != pose.revision:
+            raise HTTPException(status_code=409, detail="Replan pose revision is stale; refresh the current body pose")
+        linked_goal = None
+        if payload.goal_id is not None:
+            linked_goal = db.scalar(select(GoalRecord).where(
+                GoalRecord.goal_id == payload.goal_id,
+                GoalRecord.entity_id == entity_id,
+            ).with_for_update())
+            if linked_goal is None:
+                raise HTTPException(status_code=404, detail="Goal not found for this life")
+            if linked_goal.status != "active" or linked_goal.progress >= 1.0:
+                raise HTTPException(status_code=409, detail="Only an active, incomplete goal can be linked to a replanned action")
+        elif payload.goal_progress_delta is not None:
+            raise HTTPException(status_code=422, detail="goal_id is required when goal_progress_delta is supplied")
+
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.rig_id == parent.rig_id,
+            MuscleProfileRecord.entity_id == entity_id,
+        ).order_by(MuscleProfileRecord.name).limit(256)).all()
+        try:
+            plan = build_body_action_plan(
+                entity_id=entity_id, simulation_id=parent.simulation_id, rig_id=parent.rig_id,
+                muscle_profiles=[{"name": item.name} for item in profiles],
+                excitations=payload.excitations,
+                expected_pose_revision=payload.expected_pose_revision,
+                delta_seconds=payload.delta_seconds, steps=payload.steps,
+                source=payload.source,
+                goal_id=linked_goal.goal_id if linked_goal is not None else None,
+                expected_goal_progress=float(linked_goal.progress) if linked_goal is not None else None,
+                goal_progress_delta=payload.goal_progress_delta,
+            )
+        except BodyActionPlanError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        world_state = simulation.world_state if isinstance(simulation.world_state, dict) else {}
+        current_world_revision = world_state.get("tick_index", 0)
+        if isinstance(current_world_revision, bool) or not isinstance(current_world_revision, int) or current_world_revision < 0:
+            current_world_revision = 0
+        parent_total_steps = parent.plan.get("steps") if isinstance(parent.plan, dict) else None
+        failed_step = checkpoint.get("failed_step")
+        completed_steps = checkpoint.get("completed_steps")
+        partial_checkpoints = checkpoint.get("partial_success_checkpoints", [])
+        if (
+            isinstance(parent_total_steps, bool) or not isinstance(parent_total_steps, int)
+            or parent_total_steps < 1
+            or isinstance(failed_step, bool) or not isinstance(failed_step, int)
+            or not 1 <= failed_step <= parent_total_steps
+            or not isinstance(completed_steps, list)
+            or completed_steps != list(range(1, failed_step))
+            or not isinstance(partial_checkpoints, list)
+        ):
+            raise HTTPException(status_code=409, detail="Failure checkpoint step lineage is inconsistent")
+        remaining_steps = parent_total_steps - len(completed_steps)
+        if payload.steps > remaining_steps:
+            raise HTTPException(status_code=422, detail="Replanned steps cannot exceed the remaining parent-plan steps")
+        plan["replan_lineage"] = {
+            "schema": "digital-life.body-action-replan-lineage.v1",
+            "parent_plan_id": parent.plan_id,
+            "parent_plan_hash": parent.plan_sha256,
+            "replan_reason": payload.replan_reason.strip(),
+            "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_id": candidate_id,
+            "failure_experience_candidate_hash": candidate_hash,
+            "failed_step": failed_step,
+            "completed_steps": completed_steps,
+            "partial_success_checkpoints": partial_checkpoints,
+            "resume_from_step": failed_step,
+            "skip_completed_steps": True,
+            "original_total_steps": parent_total_steps,
+            "remaining_steps_at_failure": remaining_steps,
+            "previous_world_revision": checkpoint.get("world_revision"),
+            "current_world_revision": current_world_revision,
+            "previous_pose_revision": checkpoint.get("pose_revision"),
+            "current_pose_revision": pose.revision,
+            "reapproval_required": True,
+            "approval_status": "pending_owner_approval",
+            "automatic_execution": False,
+        }
+        unsigned_plan = {key: value for key, value in plan.items() if key != "plan_sha256"}
+        canonical_plan = json.dumps(unsigned_plan, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        plan["plan_sha256"] = hashlib.sha256(canonical_plan.encode("utf-8")).hexdigest()
+
+        duplicate = db.scalar(select(BodyActionPlanRecord.plan_id).where(
+            BodyActionPlanRecord.entity_id == entity_id,
+            BodyActionPlanRecord.plan_sha256 == plan["plan_sha256"],
+        ))
+        if duplicate is not None:
+            raise HTTPException(status_code=409, detail="An identical body action plan already exists")
+        safety_report = _body_action_safety_report(
+            db, plan=plan, life=life, simulation=simulation, pose=pose, rig_id=parent.rig_id,
+        )
+        record = BodyActionPlanRecord(
+            plan_id=str(uuid4()), entity_id=entity_id,
+            simulation_id=parent.simulation_id, rig_id=parent.rig_id,
+            goal_id=linked_goal.goal_id if linked_goal is not None else None,
+            source_pose_revision=pose.revision,
+            plan_sha256=plan["plan_sha256"], plan=plan,
+            status="pending" if safety_report["decision"] == "cleared_for_owner_review" else "blocked",
+            safety_review=safety_report, created_by=owner_id, created_at=utc_now(),
+            execution_result={
+                "schema": "digital-life.body-action-replan-record.v1",
+                "parent_plan_id": parent.plan_id,
+                "parent_plan_hash": parent.plan_sha256,
+                "failure_checkpoint_hash": checkpoint_hash,
+                "failure_experience_candidate_id": candidate_id,
+                "failure_experience_candidate_hash": candidate_hash,
+                "replan_reason": payload.replan_reason.strip(),
+                "approval_required": True,
+                "execution_started": False,
+            },
+        )
+        db.add(record)
+        db.commit()
+        return {
+            "plan_id": record.plan_id, "parent_plan_id": parent.plan_id,
+            "entity_id": entity_id, "simulation_id": parent.simulation_id,
+            "rig_id": parent.rig_id, "source_pose_revision": record.source_pose_revision,
+            "plan_sha256": record.plan_sha256, "status": record.status,
+            "plan": record.plan, "safety_review": record.safety_review,
+            "failure_checkpoint_hash": checkpoint_hash,
+            "failure_experience_candidate_id": candidate_id,
+            "failure_experience_candidate_hash": candidate_hash,
+            "approval_required": True, "execution_started": False,
+        }
+
+
+@app.get("/api/v1/life/{entity_id}/body-action-experience-candidates")
+def list_body_action_experience_candidates(
+    entity_id: str,
+    status: str | None = Query(default=None, pattern="^(pending_review|approved|rejected|archived)$"),
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may inspect experience candidates")
+        query = select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        )
+        if status is not None:
+            query = query.where(BodyActionExperienceCandidateRecord.status == status)
+        records = db.scalars(
+            query.order_by(BodyActionExperienceCandidateRecord.created_at.desc()).limit(limit)
+        ).all()
+        return [{
+            "candidate_id": item.candidate_id,
+            "plan_id": item.plan_id,
+            "simulation_id": item.simulation_id,
+            "parent_plan_hash": item.parent_plan_hash,
+            "failure_checkpoint_hash": item.failure_checkpoint_hash,
+            "candidate_sha256": item.candidate_sha256,
+            "failed_step": item.failed_step,
+            "candidate": item.candidate,
+            "status": item.status,
+            "reviewed_by": item.reviewed_by,
+            "review_note": item.review_note,
+            "reviewed_at": item.reviewed_at,
+            "promoted_to_confirmed_experience": False,
+            "promoted_memory_id": item.promoted_memory_id,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review")
+def review_body_action_experience_candidate(
+    entity_id: str, candidate_id: str, payload: BodyActionExperienceReview,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may review experience candidates")
+        record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action experience candidate not found")
+        if record.status != "pending_review":
+            raise HTTPException(status_code=409, detail="Only a pending experience candidate can be reviewed")
+        candidate_document = record.candidate if isinstance(record.candidate, dict) else {}
+        candidate_unsigned = {
+            key: value for key, value in candidate_document.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        try:
+            candidate_canonical = json.dumps(
+                candidate_unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError):
+            candidate_hash = None
+        if (
+            candidate_hash != record.candidate_sha256
+            or candidate_document.get("candidate_hash") != record.candidate_sha256
+            or candidate_document.get("candidate_id") != record.candidate_id
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate integrity check failed")
+        record.status = payload.decision
+        record.reviewed_by = owner_id
+        record.review_note = payload.note.strip() or None
+        record.reviewed_at = utc_now()
+        db.commit()
+        return {
+            "candidate_id": record.candidate_id,
+            "plan_id": record.plan_id,
+            "candidate_sha256": record.candidate_sha256,
+            "status": record.status,
+            "reviewed_by": record.reviewed_by,
+            "review_note": record.review_note,
+            "reviewed_at": record.reviewed_at,
+            "promoted_to_confirmed_experience": False,
+            "memory_promotion": "not_performed",
+        }
+
+
+@app.post("/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote")
+def promote_body_action_experience_candidate_to_memory(entity_id: str, candidate_id: str):
+    """将已审核通过的失败事件显式写入短期情景记忆；不推断通用动作规则。"""
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=403, detail="An authenticated owner account is required")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_id:
+            raise HTTPException(status_code=403, detail="Only the owning account may promote experience candidates")
+        record = db.scalar(select(BodyActionExperienceCandidateRecord).where(
+            BodyActionExperienceCandidateRecord.candidate_id == candidate_id,
+            BodyActionExperienceCandidateRecord.entity_id == entity_id,
+        ).with_for_update())
+        if record is None:
+            raise HTTPException(status_code=404, detail="Body action experience candidate not found")
+        if record.status != "approved" or record.reviewed_by != owner_id:
+            raise HTTPException(status_code=409, detail="An owner-approved experience candidate is required")
+
+        if record.promoted_memory_id is not None:
+            existing_memory = db.get(MemoryRecord, record.promoted_memory_id)
+            if existing_memory is None:
+                raise HTTPException(status_code=409, detail="The linked memory record is unavailable; promotion cannot be repeated")
+            return {
+                "candidate_id": record.candidate_id,
+                "candidate_status": record.status,
+                "memory": MemoryState.model_validate(existing_memory).model_dump(mode="json"),
+                "memory_promotion": "already_promoted",
+                "created": False,
+                "persistent_memory_created": False,
+                "external_actuators_connected": False,
+            }
+
+        candidate = record.candidate if isinstance(record.candidate, dict) else {}
+        unsigned_candidate = {
+            key: value for key, value in candidate.items()
+            if key not in {"candidate_hash", "candidate_id"}
+        }
+        checkpoint = None
+        parent = db.scalar(select(BodyActionPlanRecord).where(
+            BodyActionPlanRecord.plan_id == record.plan_id,
+            BodyActionPlanRecord.entity_id == entity_id,
+        ).with_for_update())
+        execution_result = parent.execution_result if parent is not None and isinstance(parent.execution_result, dict) else {}
+        checkpoint = execution_result.get("failure_checkpoint")
+        persisted_candidate = execution_result.get("failure_experience_candidate")
+        try:
+            candidate_canonical = json.dumps(
+                unsigned_candidate, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+            unsigned_checkpoint = {
+                key: value for key, value in checkpoint.items()
+                if key != "failure_checkpoint_hash"
+            } if isinstance(checkpoint, dict) else None
+            checkpoint_canonical = json.dumps(
+                unsigned_checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            )
+            checkpoint_hash = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+        except (TypeError, ValueError, OverflowError):
+            raise HTTPException(status_code=409, detail="Experience candidate evidence is malformed")
+        if (
+            candidate_hash != record.candidate_sha256
+            or candidate.get("candidate_hash") != record.candidate_sha256
+            or candidate.get("candidate_id") != record.candidate_id
+            or candidate.get("failure_checkpoint_hash") != record.failure_checkpoint_hash
+            or checkpoint_hash != record.failure_checkpoint_hash
+            or not isinstance(persisted_candidate, dict)
+            or persisted_candidate.get("candidate_id") != record.candidate_id
+            or persisted_candidate.get("candidate_hash") != record.candidate_sha256
+            or parent is None
+            or parent.status != "failed"
+            or parent.plan_sha256 != record.parent_plan_hash
+            or checkpoint.get("parent_plan_hash") != record.parent_plan_hash
+            or candidate.get("parent_plan_hash") != record.parent_plan_hash
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate provenance or integrity check failed")
+
+        failed_step = candidate.get("failed_step")
+        failure_reason = candidate.get("failure_reason")
+        if (
+            isinstance(failed_step, bool) or not isinstance(failed_step, int) or failed_step < 1
+            or not isinstance(failure_reason, str) or not failure_reason.strip()
+        ):
+            raise HTTPException(status_code=409, detail="Experience candidate does not contain a valid failure event")
+        now = utc_now()
+        occurred_at = record.created_at
+        if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+            occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+        memory_id = str(uuid4())
+        memory = MemoryRecord(
+            memory_id=memory_id,
+            entity_id=entity_id,
+            memory_type="episodic",
+            memory_tier="short_term",
+            content=(
+                f"沙盒身体动作失败事件：计划 {record.plan_id} 在第 {failed_step} 步停止。"
+                f"记录的失败信息：{failure_reason[:2000]}"
+            ),
+            importance=0.65,
+            confidence=0.65,
+            source=f"body_action_candidate:{record.candidate_id}",
+            occurred_at=occurred_at,
+            expires_at=now + timedelta(days=30),
+            context={
+                "schema": "digital-life.body-action-failure-memory.v1",
+                "candidate_id": record.candidate_id,
+                "candidate_sha256": record.candidate_sha256,
+                "parent_plan_id": record.plan_id,
+                "parent_plan_sha256": record.parent_plan_hash,
+                "failure_checkpoint_hash": record.failure_checkpoint_hash,
+                "failed_step": failed_step,
+                "completed_steps": candidate.get("completed_steps", []),
+                "world_revision": candidate.get("world_revision"),
+                "pose_revision": candidate.get("pose_revision"),
+                "evidence_status": "owner_approved_server_recorded_simulation_failure",
+                "sandbox_only": True,
+                "external_actuators_connected": False,
+                "general_rule_inferred": False,
+                "owner_reviewed_by": owner_id,
+                "owner_reviewed_at": record.reviewed_at.isoformat() if record.reviewed_at else None,
+            },
+            is_archived=False,
+            recall_count=0,
+        )
+        db.add(memory)
+        record.promoted_memory_id = memory_id
+        db.commit()
+        db.refresh(memory)
+        return {
+            "candidate_id": record.candidate_id,
+            "candidate_status": record.status,
+            "memory": MemoryState.model_validate(memory).model_dump(mode="json"),
+            "memory_promotion": "created",
+            "created": True,
+            "persistent_memory_created": True,
+            "external_actuators_connected": False,
         }
 
 
@@ -2232,8 +3745,10 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         "sandbox_only": True, "external_actuators_connected": False,
     }
     step_results = list(previous.get("step_results") or [])
+    replan_lineage = record.plan.get("replan_lineage") if isinstance(record.plan, dict) else None
+    ordinal_offset = replan_lineage.get("failed_step", 1) - 1 if isinstance(replan_lineage, dict) else 0
     step_results.append({
-        "ordinal": record.execution_step,
+        "ordinal": ordinal_offset + record.execution_step,
         "body_pose_revision": next_revision,
         "control_status": result["control_status"],
         "balance_stable": balance_result["stable"],
@@ -2288,6 +3803,117 @@ def _advance_body_action_plan_step(db, *, record, life, simulation, pose):
         "safety_review": record.safety_review,
         "external_actuators_connected": False,
     }
+
+
+def _persist_body_action_failure_checkpoint(db, *, failed, error, interruption: str) -> dict:
+    """在动作事务回滚后持久化失败证据；不会把部分执行提升为成功。"""
+    previous = dict(failed.execution_result or {})
+    raw_step_results = previous.get("step_results")
+    step_results = raw_step_results if isinstance(raw_step_results, list) else []
+    plan_document = failed.plan if isinstance(failed.plan, dict) else {}
+    replan_lineage = plan_document.get("replan_lineage") if isinstance(plan_document.get("replan_lineage"), dict) else {}
+    original_total_steps = replan_lineage.get("original_total_steps", plan_document.get("steps", 20))
+    if isinstance(original_total_steps, bool) or not isinstance(original_total_steps, int) or original_total_steps < 1:
+        original_total_steps = 20
+    ordinal_offset = replan_lineage.get("failed_step", 1) - 1
+    if isinstance(ordinal_offset, bool) or not isinstance(ordinal_offset, int) or ordinal_offset < 0:
+        ordinal_offset = 0
+    failed_step = min(max(ordinal_offset + failed.execution_step + 1, 1), original_total_steps)
+    previous_completed = replan_lineage.get("completed_steps", [])
+    if not isinstance(previous_completed, list):
+        previous_completed = []
+    completed_steps = sorted({
+        value for value in previous_completed
+        if isinstance(value, int) and not isinstance(value, bool) and 1 <= value < failed_step
+    } | {
+        item.get("ordinal")
+        for item in step_results
+        if isinstance(item, dict)
+        and isinstance(item.get("ordinal"), int)
+        and not isinstance(item.get("ordinal"), bool)
+        and 1 <= item.get("ordinal") < failed_step
+    })
+    pose_revision = failed.resulting_pose_revision
+    latest_pose_revision = db.scalar(
+        select(BodyPoseRecord.revision)
+        .where(
+            BodyPoseRecord.rig_id == failed.rig_id,
+            BodyPoseRecord.simulation_id == failed.simulation_id,
+            BodyPoseRecord.entity_id == failed.entity_id,
+        )
+        .order_by(BodyPoseRecord.revision.desc())
+        .limit(1)
+    )
+    if isinstance(latest_pose_revision, int) and not isinstance(latest_pose_revision, bool):
+        pose_revision = latest_pose_revision
+    if not isinstance(pose_revision, int) or isinstance(pose_revision, bool) or pose_revision < 0:
+        pose_revision = failed.source_pose_revision
+    simulation = db.get(SimulationSessionRecord, failed.simulation_id)
+    world_state = simulation.world_state if simulation is not None and isinstance(simulation.world_state, dict) else {}
+    world_revision = world_state.get("tick_index", 0)
+    if isinstance(world_revision, bool) or not isinstance(world_revision, int) or world_revision < 0:
+        world_revision = 0
+
+    checkpoint = {
+        "schema": "digital-life.body-action-failure-checkpoint.v1",
+        "parent_plan_hash": failed.plan_sha256,
+        "failed_step": failed_step,
+        "failure_reason": str(error)[:2000],
+        "completed_steps": completed_steps,
+        "partial_success_checkpoints": [],
+        "world_revision": world_revision,
+        "pose_revision": pose_revision,
+        "observed_outcome": {"status": "failed", "interruption": interruption},
+        "overall_status": "failed",
+        "full_success": False,
+    }
+    canonical = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    checkpoint["failure_checkpoint_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    candidate_id = str(uuid4())
+    candidate = {
+        "schema": "digital-life.body-action-failure-experience-candidate.v1",
+        "source_type": "body_action_failure",
+        "parent_plan_hash": failed.plan_sha256,
+        "failure_checkpoint_hash": checkpoint["failure_checkpoint_hash"],
+        "failed_step": failed_step,
+        "failure_reason": checkpoint["failure_reason"],
+        "completed_steps": completed_steps,
+        "world_revision": world_revision,
+        "pose_revision": pose_revision,
+        "status": "candidate_pending_review",
+        "promoted_to_confirmed_experience": False,
+    }
+    candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate["candidate_id"] = candidate_id
+    candidate["candidate_hash"] = candidate_hash
+
+    db.add(BodyActionExperienceCandidateRecord(
+        candidate_id=candidate_id,
+        entity_id=failed.entity_id,
+        plan_id=failed.plan_id,
+        simulation_id=failed.simulation_id,
+        parent_plan_hash=failed.plan_sha256,
+        failure_checkpoint_hash=checkpoint["failure_checkpoint_hash"],
+        candidate_sha256=candidate_hash,
+        failed_step=failed_step,
+        candidate=candidate,
+        status="pending_review",
+        created_by=failed.created_by,
+        created_at=utc_now(),
+    ))
+
+    previous.setdefault("schema", "digital-life.body-action-result.v1")
+    previous.setdefault("steps_completed", len(completed_steps))
+    previous.setdefault("steps_total", original_total_steps)
+    previous.setdefault("step_results", step_results)
+    previous["final_pose_revision"] = pose_revision
+    previous["failure"] = str(error)[:2000]
+    previous["interruption"] = interruption
+    previous["failure_checkpoint"] = checkpoint
+    previous["failure_experience_candidate"] = candidate
+    previous["failure_recovery_status"] = "awaiting_replan_review"
+    return previous
 
 
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/execute")
@@ -2362,10 +3988,9 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
             ).with_for_update())
             if failed is not None and failed.status in {"approved", "running"}:
                 failed.status = "failed"
-                previous = failed.execution_result or {}
-                previous["failure"] = str(exc)
-                previous["interruption"] = "safety_or_execution_failure"
-                failed.execution_result = previous
+                failed.execution_result = _persist_body_action_failure_checkpoint(
+                    db, failed=failed, error=exc, interruption="safety_or_execution_failure",
+                )
                 db.commit()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return response
@@ -2418,10 +4043,9 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
             ).with_for_update())
             if failed is not None and failed.status == "running":
                 failed.status = "failed"
-                previous = failed.execution_result or {}
-                previous["failure"] = str(exc)
-                previous["interruption"] = "safety_or_execution_failure"
-                failed.execution_result = previous
+                failed.execution_result = _persist_body_action_failure_checkpoint(
+                    db, failed=failed, error=exc, interruption="safety_or_execution_failure",
+                )
                 db.commit()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return response

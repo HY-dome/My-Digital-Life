@@ -5,6 +5,10 @@ from sqlalchemy.orm import Session
 
 from ..models import (DriveStateRecord, ExperienceFeedbackRecord, GoalRecord, LifeRecord, MemoryConsolidationCandidateRecord, SimulationSessionRecord, SimulationEventRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, BodyRigRecord, BodyPoseRecord, MuscleProfileRecord, MuscleActivationFrameRecord, JointDynamicsProfileRecord, JointDynamicsFrameRecord, RigidBodyProfileRecord, RigidBodyFrameRecord, BodyBalanceProfileRecord, BodyBalanceFrameRecord, BalanceControlProposalRecord, BodyActionPlanRecord)
 from .memory_retrieval import retrieve_hybrid_memories
+from .body_state_freshness import (
+    build_body_state_freshness_report,
+    normalize_utc_datetime,
+)
 
 
 class CognitionContextError(ValueError):
@@ -119,6 +123,8 @@ def build_cognition_context(
                 ).order_by(BodyPoseRecord.revision.desc()).limit(1)
             )
             muscle_states = []
+            muscle_frame_timestamps = []
+            muscle_frame_revisions = []
             muscle_profiles = db.scalars(
                 select(MuscleProfileRecord).where(
                     MuscleProfileRecord.entity_id == entity_id,
@@ -133,6 +139,9 @@ def build_cognition_context(
                         MuscleActivationFrameRecord.muscle_id == profile.muscle_id,
                     ).order_by(MuscleActivationFrameRecord.revision.desc()).limit(1)
                 )
+                if latest_frame is not None:
+                    muscle_frame_timestamps.append(latest_frame.created_at)
+                    muscle_frame_revisions.append(latest_frame.revision)
                 muscle_states.append({
                     "muscle_id": profile.muscle_id, "name": profile.name,
                     "target_joint": profile.target_joint,
@@ -142,6 +151,8 @@ def build_cognition_context(
                     "torque_nm": latest_frame.torque_nm if latest_frame else None,
                 })
             joint_states = []
+            joint_frame_timestamps = []
+            joint_frame_revisions = []
             joint_profiles = db.scalars(
                 select(JointDynamicsProfileRecord).where(
                     JointDynamicsProfileRecord.entity_id == entity_id,
@@ -156,6 +167,9 @@ def build_cognition_context(
                         JointDynamicsFrameRecord.profile_id == joint_profile.profile_id,
                     ).order_by(JointDynamicsFrameRecord.revision.desc()).limit(1)
                 )
+                if latest_joint_frame is not None:
+                    joint_frame_timestamps.append(latest_joint_frame.created_at)
+                    joint_frame_revisions.append(latest_joint_frame.revision)
                 joint_states.append({
                     "joint_name": joint_profile.joint_name,
                     "latest_dynamics_revision": latest_joint_frame.revision if latest_joint_frame else 0,
@@ -262,8 +276,40 @@ def build_cognition_context(
                 sum(component * component for component in item["angular_velocity_xyz_rad_s"]) ** 0.5
                 for item in observed_joint_states
             ), default=None)
+            def _latest_utc_timestamp(values):
+                normalized = [normalize_utc_datetime(value) for value in values]
+                return max((value for value in normalized if value is not None), default=None)
+
+            freshness_report = build_body_state_freshness_report({
+                "muscle": {
+                    "recorded_at": _latest_utc_timestamp(muscle_frame_timestamps),
+                    "revision": max(muscle_frame_revisions, default=None),
+                    "source": "persisted_muscle_activation_frame",
+                },
+                "joint": {
+                    "recorded_at": _latest_utc_timestamp(joint_frame_timestamps),
+                    "revision": max(joint_frame_revisions, default=None),
+                    "source": "persisted_joint_dynamics_frame",
+                },
+                "rigid_body": {
+                    "recorded_at": rigid_frame.created_at if rigid_frame else None,
+                    "revision": rigid_frame.revision if rigid_frame else None,
+                    "source": "persisted_rigid_body_frame",
+                },
+                "balance": {
+                    "recorded_at": balance_frame.created_at if balance_frame else None,
+                    "revision": balance_frame.revision if balance_frame else None,
+                    "source": "persisted_body_balance_frame",
+                },
+                "skeleton_pose": {
+                    "recorded_at": latest_pose.created_at if latest_pose else None,
+                    "revision": latest_pose.revision if latest_pose else None,
+                    "source": "persisted_body_pose",
+                },
+            })
             body_perception = {
                 "schema": "digital-life.body-perception.v1",
+                "state_freshness": freshness_report,
                 "source": "persisted_sandbox_body_state",
                 "observation_status": "available" if latest_pose else "awaiting_pose",
                 "pose_revision": latest_pose.revision if latest_pose else 0,
@@ -363,7 +409,10 @@ def build_cognition_context(
             "world_state": active_simulation.world_state if active_simulation else {},
             "objects": [
                 {"object_id": item.object_id, "kind": item.kind, "name": item.name,
-                 "properties": item.properties, "position": item.position}
+                 "properties": item.properties, "position": item.position,
+                 "revision": item.revision, "is_visible": item.is_visible,
+                 "last_observed_at": item.last_observed_at.isoformat() if item.last_observed_at else None,
+                 "last_observation_confidence": item.last_observation_confidence}
                 for item in world_objects
             ],
             "recent_observations": [

@@ -1,3 +1,4 @@
+import { validateMhrActionSemanticProfile, type MhrActionSemanticProfile } from "./mhr-action-semantic-validation";
 import {
   validateMhrMotionClip,
   type MhrMotionClip,
@@ -22,6 +23,7 @@ export type MhrActionBinding = {
   source: "runtime-capture" | "validated-import";
   loop: "repeat" | "once";
   returnToIdle: boolean;
+  semanticProfile?: MhrActionSemanticProfile;
   semanticReview: {
     status: "human-reviewed";
     reviewer: string;
@@ -43,7 +45,8 @@ export type MhrActionResolution =
         | "invalid-runtime-metadata"
         | "model-family-mismatch"
         | "invalid-clip"
-        | "no-motion-data";
+        | "no-motion-data"
+        | "invalid-semantic-profile";
       detail: string;
     };
 
@@ -89,6 +92,14 @@ export function resolveMhrActionBinding(
       typeof binding.semanticReview.reviewedAt !== "string" || !Number.isFinite(Date.parse(binding.semanticReview.reviewedAt)) ||
       typeof binding.semanticReview.notes !== "string" || !binding.semanticReview.notes.trim()) {
     return { available: false, action, reason: "invalid-binding", detail: "Action binding metadata is incomplete or inconsistent." };
+  }
+  if (binding.semanticProfile !== undefined) {
+    try {
+      validateMhrActionSemanticProfile(binding.semanticProfile, actionId, metadata.modelFamily);
+    } catch (error) {
+      return { available: false, action, reason: "invalid-semantic-profile",
+        detail: error instanceof Error ? error.message : "MHR semantic profile is invalid." };
+    }
   }
   if (binding.modelFamily !== metadata.modelFamily) {
     return { available: false, action, reason: "model-family-mismatch", detail: "Action clip was authored for a different MHR model family." };

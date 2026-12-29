@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import {
+  analyzeMhrActionSemanticProfile, fingerprintMhrRigTopology,
+  validateMhrActionSemanticProfile, type MhrActionSemanticProfile
+} from "./mhr-action-semantic-validation";
+import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+function skeleton(offset: number, rootOffset = 0, offsetY = 0, offsetZ = 0): MhrGlobalSkeleton {
+  return {
+    space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
+    scale_semantics: "uniform_multiplicative", joint_count: 127,
+    joints: Array.from({ length: 127 }, (_, index) => ({
+      index, name: "joint_" + index, parent_index: index === 0 ? -1 : 0,
+      global_position_m: [
+        rootOffset + (index === 5 ? offset : 0),
+        (index === 6 ? 1 : 0) + (index === 5 ? offsetY : 0),
+        index === 5 ? offsetZ : 0
+      ] as [number, number, number],
+      global_rotation_xyzw: [0, 0, 0, 1], global_scale: 1
+    }))
+  };
+}
+const first = skeleton(0);
+const profile: MhrActionSemanticProfile = {
+  version: 1, action: "WAVE", modelFamily: "fixture-model",
+  rigTopologyFingerprint: fingerprintMhrRigTopology(first),
+  calibration: { referenceClipId: "reviewed-reference-wave-01", reviewer: "fixture-reviewer",
+    reviewedAt: "2026-12-29T00:00:00.000Z", notes: "Synthetic profile for validator tests only." },
+  features: [
+    { id: "landmark-excursion", kind: "joint_axis_excursion_m", joint: "joint_5", axis: "x", expectedMin: 10.9, expectedMax: 11.1 },
+    { id: "root-relative-excursion", kind: "relative_joint_axis_excursion_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
+    { id: "root-relative-path", kind: "relative_joint_axis_path_length_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
+    { id: "relative-position", kind: "relative_joint_axis_mean_m", joint: "joint_6", referenceJoint: "joint_0", axis: "y", expectedMin: 0.9, expectedMax: 1.1 },
+    { id: "pair-distance", kind: "joint_pair_distance_mean_m", jointA: "joint_0", jointB: "joint_6", expectedMin: 0.9, expectedMax: 1.1 }
+  ]
+};
+describe("MHR calibrated action semantic profile", () => {
+  it("measures configured runtime landmarks against calibrated envelopes", () => {
+    const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0) }, { timeMs: 1000, skeleton: skeleton(1, 10) }
+    ]);
+    expect(report.status).toBe("within_calibrated_envelope");
+    expect(report.featureResults.map((item) => item.passed)).toEqual([true, true, true, true, true]);
+  });
+  it("measures limb excursion relative to the root and ignores whole-body translation", () => {
+    const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(1, 10) }
+    ]);
+    const relative = report.featureResults.find((item) => item.id === "root-relative-excursion");
+    expect(relative?.observed).toBeCloseTo(1, 8);
+    expect(relative?.passed).toBe(true);
+    expect(report.featureResults.find((item) => item.id === "landmark-excursion")?.observed).toBeCloseTo(11, 8);
+  });
+  it("measures root-relative path length across reversals without counting whole-body translation", () => {
+    const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 500, skeleton: skeleton(1, 10) },
+      { timeMs: 1000, skeleton: skeleton(0, 20) }
+    ]);
+    const path = report.featureResults.find((item) => item.id === "root-relative-path");
+    expect(path?.observed).toBeCloseTo(2, 8);
+    expect(path?.passed).toBe(false);
+  });
+  it("measures three-dimensional root-relative path length across diagonal reversals", () => {
+    const threeDimensionalProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{
+        id: "root-relative-3d-path", kind: "relative_joint_path_length_3d_m",
+        joint: "joint_5", referenceJoint: "joint_0", expectedMin: 5.99, expectedMax: 6.01
+      }]
+    };
+    const report = analyzeMhrActionSemanticProfile(threeDimensionalProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0, 0, 0, 0) },
+      { timeMs: 500, skeleton: skeleton(1, 10, 2, 2) },
+      { timeMs: 1000, skeleton: skeleton(0, 20, 0, 0) }
+    ]);
+    expect(report.featureResults[0].observed).toBeCloseTo(6, 8);
+    expect(report.featureResults[0].passed).toBe(true);
+  });
+  it("uses elapsed-time weighting for mean features when playback samples are irregular", () => {
+    const timeWeightedProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [
+        { id: "relative-time-mean", kind: "relative_joint_axis_mean_m", joint: "joint_5", referenceJoint: "joint_0",
+          axis: "x", expectedMin: 9.4, expectedMax: 9.6 },
+        { id: "pair-distance-time-mean", kind: "joint_pair_distance_mean_m", jointA: "joint_5", jointB: "joint_0",
+          expectedMin: 9.4, expectedMax: 9.6 }
+      ]
+    };
+    const report = analyzeMhrActionSemanticProfile(timeWeightedProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: skeleton(0) },
+      { timeMs: 100, skeleton: skeleton(10) },
+      { timeMs: 1000, skeleton: skeleton(10) }
+    ]);
+    expect(report.featureResults.map((item) => item.observed)).toEqual([9.5, 9.5]);
+    expect(report.featureResults.every((item) => item.passed)).toBe(true);
+  });
+  it("rejects non-finite derived measurements and excessive sample counts", () => {
+    const overflowProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{ id: "overflow", kind: "relative_joint_axis_mean_m", joint: "joint_5",
+        referenceJoint: "joint_0", axis: "x", expectedMin: 0, expectedMax: 1 }]
+    };
+    expect(() => analyzeMhrActionSemanticProfile(overflowProfile, "WAVE", "fixture-model", [
+      { timeMs: -1e308, skeleton: skeleton(0) },
+      { timeMs: 1e308, skeleton: skeleton(1) }
+    ])).toThrow(/finite positive duration/);
+    const excessive = Array.from({ length: 4097 }, (_, index) => ({
+      timeMs: index, skeleton: first
+    }));
+    expect(() => analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", excessive))
+      .toThrow(/no more than 4096/);
+  });
+  it("does not issue semantic envelope results from decimated playback observations", () => {
+    const report = analyzeMhrActionSemanticProfile(
+      profile, "WAVE", "fixture-model",
+      [{ timeMs: 0, skeleton: first }, { timeMs: 1000, skeleton: skeleton(1) }],
+      { samplesDecimated: true }
+    );
+    expect(report.status).toBe("inconclusive_decimated_samples");
+    expect(report.featureResults).toEqual([]);
+    expect(report.detail).toMatch(/decimated/);
+  });
+  it("rejects a changed runtime rig topology", () => {
+    const changed = skeleton(1); changed.joints[6].parent_index = 5;
+    const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: first }, { timeMs: 1000, skeleton: changed }
+    ]);
+    expect(report.status).toBe("rig_mismatch");
+  });
+  it("validates calibration provenance and bounded feature definitions", () => {
+    expect(() => validateMhrActionSemanticProfile({ ...profile, calibration: { ...profile.calibration, reviewer: "" } }, "WAVE", "fixture-model")).toThrow();
+    expect(() => validateMhrActionSemanticProfile({
+      ...profile, features: [{ ...profile.features[0], expectedMin: 2, expectedMax: 1 }]
+    }, "WAVE", "fixture-model")).toThrow(/feature range/);
+    expect(analyzeMhrActionSemanticProfile(undefined, "WAVE", "fixture-model", []).status).toBe("not_configured");
+  });
+});

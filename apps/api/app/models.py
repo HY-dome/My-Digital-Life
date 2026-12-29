@@ -312,6 +312,11 @@ class WorldObjectRecord(Base):
     __table_args__ = (
         Index("ix_world_objects_simulation_kind", "simulation_id", "kind"),
         CheckConstraint("kind IN ('agent', 'prop', 'hazard', 'location', 'resource')", name="ck_world_object_kind"),
+        CheckConstraint("revision >= 1", name="ck_world_object_revision_positive"),
+        CheckConstraint(
+            "last_observation_confidence IS NULL OR (last_observation_confidence >= 0 AND last_observation_confidence <= 1)",
+            name="ck_world_object_observation_confidence",
+        ),
     )
 
     object_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -322,6 +327,10 @@ class WorldObjectRecord(Base):
     properties: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     position: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    is_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observation_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -331,6 +340,7 @@ class WorldObservationRecord(Base):
         Index("ix_world_observations_simulation_created", "simulation_id", "created_at"),
         Index("ix_world_observations_entity_type", "entity_id", "observation_type"),
         CheckConstraint("observation_type IN ('visual', 'proximity', 'collision', 'state_change', 'interaction', 'system')", name="ck_world_observation_type"),
+        UniqueConstraint("simulation_id", "external_observation_id", name="uq_world_observation_external_id"),
     )
 
     observation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -338,9 +348,98 @@ class WorldObservationRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
     subject_object_id: Mapped[str | None] = mapped_column(ForeignKey("world_objects.object_id", ondelete="SET NULL"), nullable=True)
     observation_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    external_observation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    world_update_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WorldObjectTrackRecord(Base):
+    __tablename__ = "world_object_tracks"
+    __table_args__ = (
+        UniqueConstraint(
+            "simulation_id", "source_id", "track_id",
+            name="uq_world_track_source_identity",
+        ),
+        CheckConstraint(
+            "status IN ('visible', 'occluded', 'lost')",
+            name="ck_world_track_status",
+        ),
+        CheckConstraint("last_frame_sequence >= 1", name="ck_world_track_sequence_positive"),
+        CheckConstraint("consecutive_misses >= 0", name="ck_world_track_misses_nonnegative"),
+        CheckConstraint(
+            "confidence >= 0 AND confidence <= 1",
+            name="ck_world_track_confidence",
+        ),
+        Index("ix_world_object_tracks_simulation_status", "simulation_id", "status"),
+    )
+
+    track_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    object_id: Mapped[str] = mapped_column(ForeignKey("world_objects.object_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    track_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    last_frame_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_event_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    consecutive_misses: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class CameraSourceHeartbeatRecord(Base):
+    __tablename__ = "camera_source_heartbeats"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "source_id", name="uq_camera_source_heartbeat"),
+        Index("ix_camera_source_heartbeats_entity_simulation", "entity_id", "simulation_id"),
+    )
+
+    heartbeat_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    pending_sync_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    pending_server_received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pending_server_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    clock_offset_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    clock_round_trip_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    clock_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class CameraCalibrationRecord(Base):
+    __tablename__ = "camera_calibrations"
+    __table_args__ = (
+        UniqueConstraint("simulation_id", "source_id", name="uq_camera_calibration_source"),
+        CheckConstraint("revision >= 1", name="ck_camera_calibration_revision_positive"),
+        CheckConstraint("image_width >= 1 AND image_height >= 1", name="ck_camera_calibration_image_size_positive"),
+        CheckConstraint("distortion_model IN ('none', 'brown_conrady')", name="ck_camera_calibration_distortion_model"),
+        CheckConstraint("calibration_status = 'geometry_validated_unverified'", name="ck_camera_calibration_status"),
+        Index("ix_camera_calibrations_entity_simulation", "entity_id", "simulation_id"),
+    )
+    camera_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_width: Mapped[int] = mapped_column(Integer, nullable=False)
+    image_height: Mapped[int] = mapped_column(Integer, nullable=False)
+    intrinsics: Mapped[dict] = mapped_column(JSON, nullable=False)
+    camera_to_world: Mapped[list] = mapped_column(JSON, nullable=False)
+    distortion_model: Mapped[str] = mapped_column(String(24), nullable=False, default="none")
+    distortion_coefficients: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    calibration_status: Mapped[str] = mapped_column(String(40), nullable=False, default="geometry_validated_unverified")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
 class SimulationTickRecord(Base):
@@ -866,4 +965,41 @@ class BodyActionPlanRecord(Base):
     execution_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     safety_review: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     execution_step: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class BodyActionExperienceCandidateRecord(Base):
+    """Owner-reviewable failure-derived learning candidate; never auto-promoted to memory."""
+
+    __tablename__ = "body_action_experience_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending_review', 'approved', 'rejected', 'archived')",
+            name="ck_body_action_experience_candidate_status",
+        ),
+        CheckConstraint("failed_step >= 1", name="ck_body_action_experience_candidate_failed_step"),
+        UniqueConstraint("entity_id", "candidate_sha256", name="uq_body_action_experience_candidate_hash"),
+        UniqueConstraint("plan_id", name="uq_body_action_experience_candidate_plan"),
+        Index("ix_body_action_experience_candidates_entity_status", "entity_id", "status"),
+        Index("ix_body_action_experience_candidates_created", "entity_id", "created_at"),
+    )
+
+    candidate_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    plan_id: Mapped[str] = mapped_column(ForeignKey("body_action_plans.plan_id", ondelete="CASCADE"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="CASCADE"), nullable=False)
+    parent_plan_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    failure_checkpoint_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    candidate_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_step: Mapped[int] = mapped_column(Integer, nullable=False)
+    candidate: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending_review")
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    promoted_memory_id: Mapped[str | None] = mapped_column(
+        ForeignKey("memory_records.memory_id", ondelete="SET NULL", name="fk_body_action_experience_candidate_promoted_memory"), nullable=True, unique=True,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

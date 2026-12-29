@@ -57,6 +57,27 @@ describe("MHR action execution lifecycle", () => {
     expect(() => transitionMhrActionExecution(cancelled, "running")).toThrow(/terminal/);
   });
 
+  it("preserves structured motion continuity evidence through terminal transition", () => {
+    const running = transitionMhrActionExecution(createMhrActionExecution("req-motion", "WALK", "clip-walk"), "running");
+    const evidence = {
+      sampleCount: 2, jointCount: 127 as const, sampledDurationMs: 1000,
+      samplesDecimated: false,
+      timestampBasis: "playback-sample-time-ms" as const,
+      derivativeMethod: "finite-difference-at-observed-sample-times" as const, perJoint: [],
+      peaks: {
+        translationVelocityMPerSecond: { jointIndex: 0, jointName: "root", value: 1 },
+        translationAccelerationMPerSecond2: { jointIndex: 0, jointName: "root", value: 0 },
+        translationJerkMPerSecond3: { jointIndex: 0, jointName: "root", value: 0 },
+        angularVelocityRadPerSecond: { jointIndex: 0, jointName: "root", value: 0 },
+        angularAccelerationRadPerSecond2: { jointIndex: 0, jointName: "root", value: 0 },
+        angularJerkRadPerSecond3: { jointIndex: 0, jointName: "root", value: 0 }
+      },
+      interpretation: "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation" as const,
+      limitations: []
+    };
+    const completed = transitionMhrActionExecution({ ...running, motionContinuity: evidence }, "completed");
+    expect(completed.motionContinuity).toBe(evidence);
+  });
   it("rejects completion directly from a paused execution", () => {
     const paused = transitionMhrActionExecution(
       transitionMhrActionExecution(

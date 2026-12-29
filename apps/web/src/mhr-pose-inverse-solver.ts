@@ -145,6 +145,9 @@ export function solveMhrPoseParametersFromRigPose(input: {
   }
 
   const target = channelTargets(input.targetRest, input.targetCurrent);
+  if (!target.values.every(Number.isFinite)) {
+    throw new Error("MHR target rig channel deltas exceed the finite numeric range");
+  }
   const rowByKey = new Map(target.keys.map((key, index) => [key, index]));
   const columns: SparseEntry[][] = Array.from({ length: 204 }, () => []);
   const targetJointNames = new Set(input.targetRest.joints.map(joint => joint.name));
@@ -153,7 +156,8 @@ export function solveMhrPoseParametersFromRigPose(input: {
   const enabled = Array(204).fill(false) as boolean[];
 
   for (const parameter of input.parameters) {
-    if (typeof parameter.bounded !== "boolean" ||
+    if (typeof parameter.name !== "string" || !parameter.name.trim() || parameter.name.length > 128 ||
+        !Number.isFinite(parameter.value) || typeof parameter.bounded !== "boolean" ||
         (parameter.bounded && (typeof parameter.min !== "number" || typeof parameter.max !== "number" ||
           !Number.isFinite(parameter.min) || !Number.isFinite(parameter.max) || parameter.min > parameter.max)) ||
         (!parameter.bounded && (parameter.min !== null || parameter.max !== null)) ||
@@ -181,7 +185,8 @@ export function solveMhrPoseParametersFromRigPose(input: {
       const seenChannels = new Set<string>();
       for (const channel of influence.channels) {
         if (!channel || !MHR_RIG_TRANSFORM_CHANNELS.includes(channel.channel as MhrRigTransformChannel) ||
-            seenChannels.has(channel.channel) || !Number.isFinite(channel.coefficient) || channel.coefficient === 0) {
+            seenChannels.has(channel.channel) || !Number.isFinite(channel.coefficient) || channel.coefficient === 0 ||
+            !Number.isFinite(channel.coefficient * channel.coefficient)) {
           throw new Error(`MHR pose parameter ${parameter.index} has an invalid transform channel coefficient`);
         }
         seenChannels.add(channel.channel);
@@ -197,9 +202,15 @@ export function solveMhrPoseParametersFromRigPose(input: {
   columns.forEach((entries, parameterIndex) => {
     for (const entry of entries) residual[entry.row] -= entry.coefficient * baseline[parameterIndex];
   });
+  if (!residual.every(Number.isFinite)) {
+    throw new Error("MHR pose baseline produces non-finite target residuals");
+  }
   const denominators = columns.map(entries =>
     entries.reduce((sum, entry) => sum + entry.coefficient * entry.coefficient, 0) + regularization
   );
+  if (!denominators.every(value => Number.isFinite(value) && value > 0)) {
+    throw new Error("MHR pose influence matrix exceeds the finite numeric range");
+  }
 
   let iterations = 0;
   let converged = false;
@@ -211,13 +222,24 @@ export function solveMhrPoseParametersFromRigPose(input: {
       for (const entry of columns[parameterIndex]) {
         gradient += entry.coefficient * residual[entry.row];
       }
+      if (!Number.isFinite(gradient)) {
+        throw new Error("MHR pose solver produced a non-finite parameter gradient");
+      }
       const next = Math.max(lower[parameterIndex], Math.min(upper[parameterIndex],
         values[parameterIndex] + gradient / denominators[parameterIndex]));
+      if (!Number.isFinite(next)) {
+        throw new Error("MHR pose solver produced a non-finite parameter value");
+      }
       const change = next - values[parameterIndex];
       if (change === 0) continue;
       values[parameterIndex] = next;
       maxChange = Math.max(maxChange, Math.abs(change));
-      for (const entry of columns[parameterIndex]) residual[entry.row] -= entry.coefficient * change;
+      for (const entry of columns[parameterIndex]) {
+        residual[entry.row] -= entry.coefficient * change;
+        if (!Number.isFinite(residual[entry.row])) {
+          throw new Error("MHR pose solver produced a non-finite residual");
+        }
+      }
     }
     if (maxChange <= tolerance) {
       converged = true;
@@ -231,6 +253,11 @@ export function solveMhrPoseParametersFromRigPose(input: {
   const residualMax = residual.reduce((maximum, value) => Math.max(maximum, Math.abs(value)), 0);
   const parameterDeltaL2 = Math.sqrt(values.reduce((sum, value, index) =>
     sum + (value - baseline[index]) ** 2, 0));
+  const residualRms = Math.sqrt(squaredError / Math.max(1, target.values.length));
+  if (![squaredError, residualMax, parameterDeltaL2, residualRms].every(Number.isFinite) ||
+      !values.every(Number.isFinite)) {
+    throw new Error("MHR pose solver result exceeds the finite numeric range");
+  }
 
   return {
     model_parameters: values,
@@ -238,7 +265,7 @@ export function solveMhrPoseParametersFromRigPose(input: {
     iterations,
     target_channel_count: target.values.length,
     influenced_channel_count: influencedRows.size,
-    residual_rms: Math.sqrt(squaredError / Math.max(1, target.values.length)),
+    residual_rms: residualRms,
     residual_max: residualMax,
     parameter_delta_l2: parameterDeltaL2,
     execution: "not_executed",

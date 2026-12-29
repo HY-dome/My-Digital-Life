@@ -1,22 +1,32 @@
 /// <reference types="vite/client" />
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { MhrDeformClient } from "./mhr-deform-client";
 import { MhrPoseSensitivityClient, type MhrPoseSensitivityResponse } from "./mhr-pose-sensitivity-client";
 import { resolveMhrApiBase } from "./mhr-api-url";
+import { assertMhrRuntimeReady } from "./mhr-runtime-health";
 import { MhrNativeSurfaceController } from "./mhr-native-surface";
 import { MhrTopologyClient } from "./mhr-topology";
 import { MhrSkeletonOverlay } from "./mhr-skeleton-overlay";
 import { auditMhrSkeletonSurfaceBounds, type MhrSkeletonSurfaceBoundsAudit } from "./mhr-skeleton-surface-audit";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
 import type { MhrPoseRoundTripMetrics, MhrPoseSolveResult } from "./mhr-pose-inverse-solver";
-import { applyMhrSimulationPoseToSurface } from "./mhr-simulation-pose-bridge";
+import {
+  applyMhrSimulationPoseToSurface,
+  MhrMeshRollbackError,
+  MhrPoseFitRejectedError,
+  type MhrMeshTransactionReport
+} from "./mhr-simulation-pose-bridge";
 import type { MhrSimulationPoseRequest } from "./mhr-simulation-retarget-request";
 import { validateMhrRigMetadata } from "./mhr-rig-metadata";
 import { validateMhrPoseInfluenceMetadata, type MhrPoseParameter } from "./mhr-pose-influence";
 import { auditMhrPoseRotationCoordinates } from "./mhr-pose-rotation-coordinate-audit";
 import { buildMhrJointInspection, type MhrJointInspection } from "./mhr-joint-inspector";
+import { analyzeMhrMotionClip } from "./mhr-motion-analysis";
+import { analyzeMhrMotionRigProjection } from "./mhr-motion-rig-projection";
+import { analyzeMhrSkeletonMotion, type MhrSkeletonMotionAnalysis, type MhrSkeletonMotionSample } from "./mhr-skeleton-motion-analysis";
+import { analyzeMhrActionSemanticProfile, type MhrActionSemanticValidation } from "./mhr-action-semantic-validation";
 import {
   MhrMotionPlaybackController,
   validateMhrMotionClip,
@@ -76,11 +86,24 @@ const NEUTRAL_REQUEST = {
 };
 
 export type MhrViewportActionRequest = { requestId: string; action: string } | null;
+export type MhrSimulationPoseQuality = {
+  parameterFitStatus: string;
+  readbackStatus: string;
+  meshStatus: string;
+  transactionStatus: MhrMeshTransactionReport["status"] | "not_run";
+  rejectionReasons: string[];
+  calibrated: false;
+  displacementRmsM: number | null;
+  displacementMaxM: number | null;
+  staleOrCancelled: boolean;
+};
+
 export type MhrSimulationPoseResult = {
   requestId: string;
   status: "applied" | "failed";
   solve?: MhrPoseSolveResult;
   roundTrip?: MhrPoseRoundTripMetrics;
+  quality?: MhrSimulationPoseQuality;
   detail?: string;
 };
 export type MhrNativeViewportProps = {
@@ -95,6 +118,7 @@ export type MhrNativeViewportProps = {
   };
   skeletonSyncKey?: string | null;
   onSkeletonFrame?: (skeleton: MhrGlobalSkeleton) => void;
+  onPoseParameters?: (parameters: MhrPoseParameter[]) => void;
 };
 
 export default function MhrNativeViewport({
@@ -104,6 +128,7 @@ export default function MhrNativeViewport({
   registrySync,
   skeletonSyncKey = null,
   onSkeletonFrame,
+  onPoseParameters,
   simulationPoseRequest = null,
   onSimulationPoseResult
 }: MhrNativeViewportProps) {
@@ -179,6 +204,10 @@ export default function MhrNativeViewport({
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
   const [applyingIdentity, setApplyingIdentity] = useState(false);
+  const [requireMeshEvidence, setRequireMeshEvidence] = useState(true);
+  const requireMeshEvidenceRef = useRef(true);
+  requireMeshEvidenceRef.current = requireMeshEvidence;
+  const [simulationQuality, setSimulationQuality] = useState<MhrSimulationPoseQuality | null>(null);
   const [motionFrames, setMotionFrames] = useState<MhrMotionFrame[]>([{
     timeMs: 0,
     identityCoeffs: Array(45).fill(0),
@@ -207,11 +236,14 @@ export default function MhrNativeViewport({
   const handledRequestRef = useRef<string | null>(null);
   const playbackClipRevisionRef = useRef(-1);
   const finalPoseEvidenceRef = useRef<ReturnType<typeof createMhrActionPoseEvidence> | null>(null);
+  const actionSkeletonSamplesRef = useRef<MhrSkeletonMotionSample[]>([]);
+  const actionSkeletonSamplesDecimatedRef = useRef(false);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
   const handledSimulationPoseRequestRef = useRef<string | null>(null);
   const simulationPoseAbortRef = useRef<AbortController | null>(null);
   const simulationPoseResultCallbackRef = useRef(onSimulationPoseResult);
+  useEffect(() => { onPoseParameters?.(poseParameters); }, [poseParameters, onPoseParameters]);
   simulationPoseResultCallbackRef.current = onSimulationPoseResult;
 
   useEffect(() => {
@@ -233,6 +265,8 @@ export default function MhrNativeViewport({
     const controller = new AbortController();
     simulationPoseAbortRef.current?.abort();
     simulationPoseAbortRef.current = controller;
+    const meshBaseline = surface.snapshotVertexPositions();
+    setSimulationQuality(null);
     setApplyingPose(true);
     void (async () => {
       try {
@@ -244,22 +278,85 @@ export default function MhrNativeViewport({
           identityCoefficients: identityCoefficientsRef.current,
           expressionCoefficients: expressionCoefficientsRef.current,
           signal: controller.signal,
-          deform: (deformRequest, options) => surface.deform(deformRequest, options)
+          baselineVertices: meshBaseline,
+          requireMeshDeformationEvidence: requireMeshEvidenceRef.current,
+          isStale: () => controller.signal.aborted || simulationPoseAbortRef.current !== controller || surface.state !== "ready",
+          meshTransaction: {
+            captureSnapshot: () => {
+              if (!meshBaseline) throw new Error("缺少可恢复的 MHR 网格位置快照，已阻止变形");
+              return meshBaseline;
+            },
+            applyCandidate: (deformResponse) => surface.applyDeformedVertices(deformResponse),
+            rollbackCandidate: (snapshot) => {
+              if (!(snapshot instanceof Float32Array)) throw new Error("缺少可恢复的 Float32 网格快照");
+              surface.restoreVertexPositions(snapshot);
+            }
+          },
+          deform: (deformRequest, options) =>
+            surface.deform(deformRequest, { ...options, commit: false })
         });
-        if (controller.signal.aborted) return;
-        const { solve, roundTrip, response } = bridge;
+        if (controller.signal.aborted || simulationPoseAbortRef.current !== controller) return;
+        const { solve, roundTrip, response, readbackFit, meshDeformation, meshTransaction } = bridge;
+        const quality: MhrSimulationPoseQuality = {
+          parameterFitStatus: "fit_accepted",
+          readbackStatus: readbackFit.verdict,
+          meshStatus: meshDeformation.status,
+          transactionStatus: meshTransaction.status,
+          rejectionReasons: [],
+          calibrated: false,
+          displacementRmsM: meshDeformation.displacement_rms_m,
+          displacementMaxM: meshDeformation.displacement_max_m,
+          staleOrCancelled: false
+        };
+        setSimulationQuality(quality);
         publishSkeletonFrame(response.skeleton);
         setPoseCoefficients(solve.model_parameters);
         setPoseValue(solve.model_parameters[selectedPoseIndex] ?? 0);
         setError("");
-        setStatus(`模拟姿态已应用到 MHR · 参数通道拟合 RMS ${solve.residual_rms.toFixed(5)} · 回读位置 RMS ${roundTrip.position_rms_m.toFixed(5)} m · 旋转最大误差 ${roundTrip.rotation_max_degrees.toFixed(2)}°`);
-        publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip });
+        setStatus(`模拟姿态已通过回读门禁 · 参数拟合 RMS ${solve.residual_rms.toFixed(5)} · 网格证据 ${meshDeformation.status} · 事务 ${meshTransaction.status}`);
+        publishResult({ requestId: request.requestId, status: "applied", solve, roundTrip, quality });
       } catch (cause) {
-        if (controller.signal.aborted) return;
+        const severeRollback = cause instanceof MhrMeshRollbackError;
+        if (controller.signal.aborted && !severeRollback) {
+          setSimulationQuality({
+            parameterFitStatus: "cancelled",
+            readbackStatus: "not_performed",
+            meshStatus: "rolled_back_or_not_committed",
+            transactionStatus: "rolled_back",
+            rejectionReasons: ["request_aborted"],
+            calibrated: false,
+            displacementRmsM: null,
+            displacementMaxM: null,
+            staleOrCancelled: true
+          });
+          return;
+        }
+        const rejection = cause instanceof MhrPoseFitRejectedError ? cause : null;
+        const staleOrCancelled = rejection?.code === "stale_response_after_stop";
         const detail = cause instanceof Error ? cause.message : "模拟姿态映射到 MHR 失败";
-        setError(detail);
-        setStatus("模拟姿态未能应用到 MHR");
-        publishResult({ requestId: request.requestId, status: "failed", detail });
+        const quality: MhrSimulationPoseQuality = {
+          parameterFitStatus: rejection?.code === "solve_fit_rejected"
+            ? "rejected"
+            : rejection?.solve ? "accepted" : "not_performed",
+          readbackStatus: rejection?.code === "readback_fit_rejected"
+            ? "rejected"
+            : rejection?.readback ? "measured" : "not_performed",
+          meshStatus: rejection?.reasons.find((reason) =>
+            ["baseline_missing", "not_deformed", "vertex_count_mismatch", "mesh_decode_failed"].includes(reason)
+          ) ?? (severeRollback ? "rollback_failed" : "rejected_or_not_verified"),
+          transactionStatus: rejection?.meshTransaction?.status ?? (severeRollback ? "rollback_failed" : "not_run"),
+          rejectionReasons: rejection?.reasons ?? [detail],
+          calibrated: false,
+          displacementRmsM: null,
+          displacementMaxM: null,
+          staleOrCancelled
+        };
+        setSimulationQuality(quality);
+        setError(severeRollback ? `严重网格事务错误：${detail}` : detail);
+        setStatus(severeRollback
+          ? "候选网格拒绝且回滚失败，禁止视为成功"
+          : "模拟姿态未通过安全门禁，候选网格已丢弃或回滚");
+        publishResult({ requestId: request.requestId, status: "failed", detail, quality });
       } finally {
         if (simulationPoseAbortRef.current === controller) {
           simulationPoseAbortRef.current = null;
@@ -352,6 +449,19 @@ export default function MhrNativeViewport({
 
     void (async () => {
       try {
+        const healthResponse = await fetch(`${MHR_API_BASE}/health`, {
+          signal: abort.signal,
+          headers: { Accept: "application/json" }
+        });
+        if (!healthResponse.ok) {
+          throw new Error(`MHR health request failed with HTTP ${healthResponse.status}`);
+        }
+        const health = await healthResponse.json() as {
+          status?: unknown;
+          ready?: unknown;
+          error?: { code?: unknown; message?: unknown };
+        };
+        assertMhrRuntimeReady(health);
         await surface.initialize({ signal: abort.signal });
         const [metadataResponse, response] = await Promise.all([
           fetch(`${MHR_API_BASE}/api/v1/metadata`, { signal: abort.signal, headers: { Accept: "application/json" } }),
@@ -978,6 +1088,8 @@ export default function MhrNativeViewport({
     const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
     const running = transitionMhrActionExecution(queued, "running");
     finalPoseEvidenceRef.current = null;
+    actionSkeletonSamplesRef.current = [];
+    actionSkeletonSamplesDecimatedRef.current = false;
     publish(running);
     setError("");
     setPlaybackState("playing");
@@ -994,6 +1106,18 @@ export default function MhrNativeViewport({
           if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
+          const observedSamples = actionSkeletonSamplesRef.current;
+          const previousObserved = observedSamples[observedSamples.length - 1];
+          if (!previousObserved || sample.timeMs > previousObserved.timeMs) {
+            if (observedSamples.length >= 4096) {
+              const retained = observedSamples.filter((_, index) => index % 2 === 0);
+              observedSamples.splice(0, observedSamples.length, ...retained);
+              actionSkeletonSamplesDecimatedRef.current = true;
+            }
+            observedSamples.push({ timeMs: sample.timeMs, skeleton: result.skeleton });
+          } else if (sample.timeMs === previousObserved.timeMs) {
+            observedSamples[observedSamples.length - 1] = { timeMs: sample.timeMs, skeleton: result.skeleton };
+          }
           if (sample.timeMs >= resolution.binding.clip.durationMs) {
             finalPoseEvidenceRef.current = createMhrActionPoseEvidence(
               action, resolution.binding.clipId, sample.model_parameters, result.skeleton, sample.timeMs
@@ -1023,11 +1147,42 @@ export default function MhrNativeViewport({
         onComplete: () => {
           setPlaybackState("stopped");
           const evidence = finalPoseEvidenceRef.current;
-          const detail = evidence
-            ? describeMhrActionPoseEvidence(evidence)
-            : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。";
-          setStatus(`动作 ${MHR_ACTION_LABELS[action] ?? action} 动画已完成 · 姿态尚未验证`);
-          publish({ ...transitionMhrActionExecution(running, "completed", detail), ...(evidence ? { poseEvidence: evidence } : {}) });
+          let motionContinuity: MhrSkeletonMotionAnalysis | undefined;
+          let semanticValidation: MhrActionSemanticValidation | undefined;
+          let continuityDetail = "";
+          let semanticDetail = "";
+          try {
+            motionContinuity = analyzeMhrSkeletonMotion(actionSkeletonSamplesRef.current, {
+              samplesDecimated: actionSkeletonSamplesDecimatedRef.current
+            });
+          } catch (cause) {
+            continuityDetail = cause instanceof Error ? cause.message : "全局骨架轨迹连续性分析失败";
+          }
+          try {
+            semanticValidation = analyzeMhrActionSemanticProfile(
+              resolution.binding.semanticProfile, action, modelFamily, actionSkeletonSamplesRef.current,
+              { samplesDecimated: actionSkeletonSamplesDecimatedRef.current }
+            );
+            semanticDetail = "动作语义校准包络：" + semanticValidation.status + "。";
+          } catch (cause) {
+            semanticDetail = "动作语义校准检查未完成：" + (cause instanceof Error ? cause.message : "未知错误") + "。";
+          }
+          const detailParts = [
+            evidence ? describeMhrActionPoseEvidence(evidence) : "动画已结束，但未采集到最终骨架证据；姿态验证状态未知。",
+            motionContinuity
+              ? "已采集 " + motionContinuity.sampleCount + " 个真实 Runtime 骨架样本，覆盖 " +
+                (motionContinuity.sampledDurationMs / 1000).toFixed(2) + " 秒；运动学连续性分析完成，动作质量仍未验证。"
+              : "全局骨架轨迹分析未完成：" + (continuityDetail || "有效样本不足") + "。",
+            semanticDetail
+          ];
+          const detail = detailParts.join(" ");
+          setStatus("动作 " + (MHR_ACTION_LABELS[action] ?? action) + " 动画已完成 · 运动学已分析 · 自然度未验证");
+          publish({
+            ...transitionMhrActionExecution(running, "completed", detail),
+            ...(evidence ? { poseEvidence: evidence } : {}),
+            ...(motionContinuity ? { motionContinuity } : {}),
+            ...(semanticValidation ? { semanticValidation } : {})
+          });
         }
       }
     );
@@ -1136,6 +1291,36 @@ export default function MhrNativeViewport({
     }
   };
 
+  const motionAnalysis = useMemo(() => {
+    if (motionFrames.length < 2) return null;
+    try {
+      return analyzeMhrMotionClip({
+        version: 1,
+        durationMs: motionDurationMs,
+        keyframes: motionFrames
+      }, {
+        identityMin: identityRange.min,
+        identityMax: identityRange.max,
+        poseLimits
+      });
+    } catch {
+      return null;
+    }
+  }, [motionFrames, motionDurationMs, identityRange.min, identityRange.max, poseLimits]);
+
+  const rigMotionProjection = useMemo(() => {
+    if (motionFrames.length < 2 || poseParameters.length !== 204 || jointInspection.length !== 127) return null;
+    try {
+      return analyzeMhrMotionRigProjection({
+        clip: { version: 1, durationMs: motionDurationMs, keyframes: motionFrames },
+        parameters: poseParameters,
+        joints: jointInspection.map((joint) => ({ index: joint.index, name: joint.name }))
+      });
+    } catch {
+      return null;
+    }
+  }, [motionFrames, motionDurationMs, poseParameters, jointInspection]);
+
   const selectedPoseParameter = poseParameters[selectedPoseIndex];
   const poseCoordinateAudit = poseParameters.length === 204
     ? auditMhrPoseRotationCoordinates(poseParameters)
@@ -1157,6 +1342,25 @@ export default function MhrNativeViewport({
         {status}
       </div>
       {error && <div className="model-hint">MHR: {error}. 请检查 MHR 服务健康状态，并安装已获许可的 LOD 1 运行资产。<button className="mhr-retry" onClick={() => { setError(""); setVertexCount(0); setSurfaceReady(false); setStatus("正在重新连接 MHR 运行服务"); setRetryRevision((value) => value + 1); }}>重试连接</button></div>}
+      {surfaceReady && <div className="mhr-motion-keyframe" style={{ position: "absolute", left: 12, bottom: 44, maxWidth: 360, zIndex: 4 }}>
+        <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <input
+            type="checkbox"
+            checked={requireMeshEvidence}
+            onChange={(event) => setRequireMeshEvidence(event.target.checked)}
+          />
+          网格证据缺失时拒绝提交
+        </label>
+        <small>顶点位移只证明网格发生可测量变化，不代表解剖形状、肌肉变形或医学验证通过。</small>
+        {simulationQuality && <>
+          <strong>最近一次模拟姿态事务：{simulationQuality.transactionStatus}</strong>
+          <small>参数拟合：{simulationQuality.parameterFitStatus} · 骨架回读：{simulationQuality.readbackStatus}</small>
+          <small>网格证据：{simulationQuality.meshStatus}{simulationQuality.displacementRmsM !== null ? ` · RMS ${(simulationQuality.displacementRmsM * 1000).toFixed(3)} mm / 最大 ${((simulationQuality.displacementMaxM ?? 0) * 1000).toFixed(3)} mm` : " · 未测量"}</small>
+          <small>未进行医学或生物力学标定；127 关节回读通过不等于完整人体网格变形通过。</small>
+          {simulationQuality.staleOrCancelled && <small role="status">请求已取消或被新请求取代，迟到结果不得提交。</small>}
+          {simulationQuality.rejectionReasons.length > 0 && <small role="alert">拒绝原因：{simulationQuality.rejectionReasons.join("、")}</small>}
+        </>}
+      </div>}
       {surfaceReady && expressions.length === 72 && <div className="mhr-controls">
         <section className="mhr-pose-control mhr-identity-control">
           <label htmlFor="mhr-identity">身份 / 体型系数</label>
@@ -1250,6 +1454,21 @@ export default function MhrNativeViewport({
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {MHR_ACTION_LABELS[activeExecution.action] ?? activeExecution.action} · {MHR_EXECUTION_STATUS_LABELS[activeExecution.status] ?? activeExecution.status} · 版本 {activeExecution.revision}</small>}
+          {activeExecution?.semanticValidation && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>动作语义校准：{activeExecution.semanticValidation.status}</small>
+            {activeExecution.semanticValidation.featureResults.map((feature) => <small key={feature.id}>
+              {feature.id} · 实测 {feature.observed.toFixed(4)} 米 · 校准范围 [{feature.expectedMin.toFixed(4)}, {feature.expectedMax.toFixed(4)}] 米 · {feature.passed ? "范围内" : "超出范围"}
+            </small>)}
+            <small>{activeExecution.semanticValidation.detail} 该结果只表示符合人工校准的参考包络，不等同于动作语义正确、自然度或生物力学安全已通过。</small>
+          </div>}
+          {activeExecution?.motionContinuity && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>真实 MHR 全局骨架轨迹 · {activeExecution.motionContinuity.sampleCount} 个 Runtime 样本 · {activeExecution.motionContinuity.jointCount} 个关节 · {(activeExecution.motionContinuity.sampledDurationMs / 1000).toFixed(2)} 秒</small>
+            <small>最大关节平移速度：{activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.jointName} · {activeExecution.motionContinuity.peaks.translationVelocityMPerSecond.value.toFixed(4)} 米/秒</small>
+            <small>最大关节平移加速度：{activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.value.toFixed(4)} 米/秒²</small>
+            <small>最大关节角速度：{activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.jointName} · {activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.value.toFixed(4)} 弧度/秒</small>
+            <small>最大关节角加速度：{activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.value.toFixed(4)} 弧度/秒²</small>
+            <small>{activeExecution.motionContinuity.samplesDecimated ? "长动作已启用样本降采样以限制内存；" : ""}仅基于成功返回的真实 Runtime 样本做有限差分；丢弃帧不重建，不代表动作语义、平衡、接触、肌肉力或自然度已通过。</small>
+          </div>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">
           <div className="mhr-motion-heading">
@@ -1291,6 +1510,20 @@ export default function MhrNativeViewport({
             <button onClick={pauseMotion} disabled={playbackState !== "playing"}>暂停</button>
             <button onClick={stopMotion} disabled={playbackState === "stopped" && !motionInferenceBusy}>停止</button>
           </div>
+          {motionAnalysis && <div className="mhr-motion-analysis" role="status" aria-live="polite">
+            <small>关键帧系数轨迹诊断 · {motionAnalysis.intervalCount} 个时间区间 · 非动作质量评分</small>
+            <small>姿态参数：RMS 变化 {motionAnalysis.pose.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.pose.maxAbsVelocityPerSecond.toFixed(4)}/秒{motionAnalysis.pose.peakParameterIndex === null ? "" : ` · 参数 #${motionAnalysis.pose.peakParameterIndex + 1}`}</small>
+            <small>面部表情：RMS 变化 {motionAnalysis.faceExpression.rmsDelta.toFixed(4)} · 峰值速度 {motionAnalysis.faceExpression.maxAbsVelocityPerSecond.toFixed(4)}/秒</small>
+            <small>身份系数最大变化 {motionAnalysis.identity.maxAbsDelta.toFixed(4)} · 采样覆盖 {(motionAnalysis.sampledDurationMs / 1000).toFixed(2)} 秒</small>
+            {rigMotionProjection && <>
+              <small>资产线性映射到 Rig 局部通道的估计 · 影响关节 {rigMotionProjection.affectedJointCount}/127 · 变化通道 {rigMotionProjection.affectedChannelCount} · 未经真实 Deform 回读验证</small>
+              {rigMotionProjection.topChannels.slice(0, 5).map((channel) => <small key={`${channel.jointIndex}:${channel.channel}`}>
+                {channel.jointName} · {channel.channel} · 峰值变化 {channel.maxAbsDelta.toFixed(5)} · 峰值速度 {channel.maxAbsVelocityPerSecond.toFixed(5)} {channel.unit === "meters" ? "米/秒" : channel.unit === "radians" ? "弧度/秒" : "log2 比例/秒"}
+              </small>)}
+              <small>该结果由资产提供的线性参数影响矩阵投影得到，描述 Rig 局部变换通道估计，不是模型实际全局骨架轨迹、关节角度或动作质量评分。</small>
+            </>}
+            <small>这些数值只描述 MHR 系数空间的变化速度；没有标定参数到关节运动的关系前，不用于判断动作自然度或生物力学安全性。</small>
+          </div>}
           <small>仅播放已采集且通过元数据校验的关键帧。未定义范围的姿态参数保持为零。</small>
         </section>}
         <section className="mhr-expression-control">

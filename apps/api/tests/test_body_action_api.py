@@ -1,3 +1,7 @@
+import hashlib
+import json
+from uuid import uuid4
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -6,10 +10,11 @@ from app.ai.context import build_cognition_context
 from app.ai.muscle_dynamics import configure_muscle_profile
 from app.ai.joint_dynamics import configure_joint_dynamics
 from app.ai.body_balance import configure_body_balance, evaluate_body_balance
+from app.ai.memory_retrieval import retrieve_hybrid_memories
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MuscleActivationFrameRecord
+from app.models import BodyActionExperienceCandidateRecord, BodyActionPlanRecord, BodyBalanceFrameRecord, BodyPoseRecord, GoalRecord, MemoryRecord, MuscleActivationFrameRecord
 
 client = TestClient(app)
 BOOTSTRAP = "bootstrap-secret-for-body-action-tests-at-least-32"
@@ -678,7 +683,306 @@ def test_post_step_safety_failure_rolls_back_entire_action_batch(monkeypatch):
     assert stored.status == "failed"
     assert stored.execution_step == 1
     assert [pose.revision for pose in poses] == [1, 2]
+    checkpoint = stored.execution_result["failure_checkpoint"]
+    assert checkpoint["schema"] == "digital-life.body-action-failure-checkpoint.v1"
+    assert checkpoint["parent_plan_hash"] == plan["plan_sha256"]
+    assert checkpoint["failed_step"] == 2
+    assert checkpoint["completed_steps"] == [1]
+    assert checkpoint["pose_revision"] == 2
+    assert checkpoint["overall_status"] == "failed"
+    assert checkpoint["full_success"] is False
+    candidate = stored.execution_result["failure_experience_candidate"]
+    assert candidate["status"] == "candidate_pending_review"
+    assert candidate["promoted_to_confirmed_experience"] is False
+    assert candidate["candidate_id"]
+    with SessionLocal() as db:
+        candidate_record = db.query(BodyActionExperienceCandidateRecord).filter_by(
+            candidate_id=candidate["candidate_id"]
+        ).one()
+    assert candidate_record.status == "pending_review"
+    assert candidate_record.candidate_sha256 == candidate["candidate_hash"]
+    assert candidate_record.parent_plan_hash == plan["plan_sha256"]
 
+
+
+def test_failed_body_action_can_create_new_owner_reviewed_replan(monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", BOOTSTRAP)
+    headers = owner_headers("body-action-replan-owner")
+    entity_id, simulation_id, rig_id = setup_body(headers)
+    created = create_plan(headers, entity_id, simulation_id, rig_id)
+    assert created.status_code == 200, created.text
+    parent = created.json()
+
+    with SessionLocal() as db:
+        apply_body_pose(
+            db, entity_id=entity_id, simulation_id=simulation_id,
+            rig_id=rig_id, rotations={"arm": [0, 0, 0.01, 0.99995]},
+        )
+        evaluate_body_balance(
+            db, entity_id=entity_id, simulation_id=simulation_id, rig_id=rig_id,
+        )
+    checkpoint = {
+        "schema": "digital-life.body-action-failure-checkpoint.v1",
+        "parent_plan_hash": parent["plan_sha256"],
+        "failed_step": 2,
+        "failure_reason": "A deterministic safety check rejected the next step",
+        "completed_steps": [1],
+        "partial_success_checkpoints": [],
+        "world_revision": 0,
+        "pose_revision": 2,
+        "observed_outcome": {"status": "failed", "interruption": "safety_or_execution_failure"},
+        "overall_status": "failed",
+        "full_success": False,
+    }
+    checkpoint_canonical = json.dumps(checkpoint, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    checkpoint["failure_checkpoint_hash"] = hashlib.sha256(checkpoint_canonical.encode("utf-8")).hexdigest()
+    candidate = {
+        "schema": "digital-life.body-action-failure-experience-candidate.v1",
+        "source_type": "body_action_failure",
+        "parent_plan_hash": parent["plan_sha256"],
+        "failure_checkpoint_hash": checkpoint["failure_checkpoint_hash"],
+        "failed_step": 2,
+        "failure_reason": checkpoint["failure_reason"],
+        "completed_steps": [1],
+        "world_revision": 0,
+        "pose_revision": 2,
+        "status": "candidate_pending_review",
+        "promoted_to_confirmed_experience": False,
+    }
+    candidate_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    candidate_hash = hashlib.sha256(candidate_canonical.encode("utf-8")).hexdigest()
+    candidate_id = str(uuid4())
+    candidate["candidate_id"] = candidate_id
+    candidate["candidate_hash"] = candidate_hash
+    with SessionLocal() as db:
+        stored_parent = db.get(BodyActionPlanRecord, parent["plan_id"])
+        stored_parent.status = "failed"
+        stored_parent.execution_result = {
+            "failure_checkpoint": checkpoint,
+            "failure_experience_candidate": candidate,
+            "failure_recovery_status": "awaiting_replan_review",
+        }
+        db.add(BodyActionExperienceCandidateRecord(
+            candidate_id=candidate_id,
+            entity_id=entity_id,
+            plan_id=parent["plan_id"],
+            simulation_id=simulation_id,
+            parent_plan_hash=parent["plan_sha256"],
+            failure_checkpoint_hash=checkpoint["failure_checkpoint_hash"],
+            candidate_sha256=candidate_hash,
+            failed_step=2,
+            candidate=candidate,
+            status="pending_review",
+            created_by=stored_parent.created_by,
+        ))
+        db.commit()
+
+    listed_candidates = client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates",
+        headers=headers,
+    )
+    assert listed_candidates.status_code == 200, listed_candidates.text
+    assert listed_candidates.json()[0]["candidate_id"] == candidate_id
+    other_headers = owner_headers("body-action-replan-other-owner")
+    # Life ownership is hidden behind 404 to avoid confirming another user's entity ID.
+    assert client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates",
+        headers=other_headers,
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=other_headers,
+        json={"decision": "approved"},
+    ).status_code == 404
+    with SessionLocal() as db:
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        original_candidate_document = dict(candidate_record.candidate)
+        tampered_candidate_document = dict(original_candidate_document)
+        tampered_candidate_document["failure_reason"] = "tampered after persistence"
+        candidate_record.candidate = tampered_candidate_document
+        db.commit()
+    tampered_review = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "approved", "note": "Must reject modified candidate"},
+    )
+    assert tampered_review.status_code == 409
+    with SessionLocal() as db:
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        candidate_record.candidate = original_candidate_document
+        db.commit()
+    # A pending candidate must not authorize replanning before its owner review.
+    pending_replan = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 2,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Must wait for explicit candidate approval",
+        },
+    )
+    assert pending_replan.status_code == 409
+    assert "owner approval" in pending_replan.json()["detail"]
+    pending_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert pending_promotion.status_code == 409
+    reviewed_candidate = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "approved", "note": "Failure cause reviewed by owner"},
+    )
+    assert reviewed_candidate.status_code == 200, reviewed_candidate.text
+    assert reviewed_candidate.json()["status"] == "approved"
+    assert reviewed_candidate.json()["promoted_to_confirmed_experience"] is False
+    assert reviewed_candidate.json()["memory_promotion"] == "not_performed"
+    promoted = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert promoted.status_code == 200, promoted.text
+    promoted_body = promoted.json()
+    assert promoted_body["memory_promotion"] == "created"
+    assert promoted_body["created"] is True
+    assert promoted_body["persistent_memory_created"] is True
+    assert promoted_body["external_actuators_connected"] is False
+    assert promoted_body["memory"]["memory_type"] == "episodic"
+    assert promoted_body["memory"]["memory_tier"] == "short_term"
+    assert promoted_body["memory"]["context"]["candidate_id"] == candidate_id
+    assert promoted_body["memory"]["context"]["general_rule_inferred"] is False
+    assert promoted_body["memory"]["context"]["sandbox_only"] is True
+    other_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=other_headers,
+    )
+    assert other_promotion.status_code == 404
+    repeated_promotion = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/promote",
+        headers=headers,
+    )
+    assert repeated_promotion.status_code == 200, repeated_promotion.text
+    assert repeated_promotion.json()["memory_promotion"] == "already_promoted"
+    assert repeated_promotion.json()["created"] is False
+    assert repeated_promotion.json()["memory"]["memory_id"] == promoted_body["memory"]["memory_id"]
+    with SessionLocal() as db:
+        memory_record = db.get(MemoryRecord, promoted_body["memory"]["memory_id"])
+        candidate_record = db.get(BodyActionExperienceCandidateRecord, candidate_id)
+        assert memory_record is not None
+        assert memory_record.context["candidate_sha256"] == candidate_hash
+        assert candidate_record.promoted_memory_id == memory_record.memory_id
+        retrieved = retrieve_hybrid_memories(
+            db, entity_id=entity_id, objective="沙盒身体动作失败事件", limit=8,
+        )
+        assert any(item["memory_id"] == memory_record.memory_id for item in retrieved["memories"])
+    promoted_candidates = client.get(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates?status=approved",
+        headers=headers,
+    )
+    assert promoted_candidates.status_code == 200
+    assert promoted_candidates.json()[0]["promoted_memory_id"] == promoted_body["memory"]["memory_id"]
+    # Malformed persisted evidence must return a controlled conflict, not a server error.
+    with SessionLocal() as db:
+        parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
+        original_execution_result = dict(parent_record.execution_result)
+        malformed_result = dict(original_execution_result)
+        malformed_candidate = dict(malformed_result["failure_experience_candidate"])
+        malformed_candidate["non_finite_probe"] = float("nan")
+        malformed_result["failure_experience_candidate"] = malformed_candidate
+        parent_record.execution_result = malformed_result
+        db.commit()
+    malformed_replan = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 2,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Malformed evidence must fail closed",
+        },
+    )
+    assert malformed_replan.status_code == 409
+    with SessionLocal() as db:
+        parent_record = db.get(BodyActionPlanRecord, parent["plan_id"])
+        parent_record.execution_result = original_execution_result
+        db.commit()
+    repeated_review = client.post(
+        f"/api/v1/life/{entity_id}/body-action-experience-candidates/{candidate_id}/review",
+        headers=headers,
+        json={"decision": "rejected", "note": "A second review must not overwrite the first"},
+    )
+    assert repeated_review.status_code == 409
+
+    replanned = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{parent['plan_id']}/replan",
+        headers=headers,
+        json={
+            "expected_pose_revision": 2,
+            "excitations": {"arm_flexor": 0.15},
+            "delta_seconds": 0.02,
+            "steps": 2,
+            "source": "owner_directed",
+            "replan_reason": "Reduce the arm excitation after the previous safety rejection",
+        },
+    )
+    assert replanned.status_code == 200, replanned.text
+    result = replanned.json()
+    assert result["parent_plan_id"] == parent["plan_id"]
+    assert result["failure_experience_candidate_id"] == candidate_id
+    assert result["status"] == "pending"
+    assert result["approval_required"] is True
+    assert result["execution_started"] is False
+    assert result["plan"]["replan_lineage"]["parent_plan_hash"] == parent["plan_sha256"]
+    assert result["plan"]["replan_lineage"]["reapproval_required"] is True
+    assert result["plan"]["replan_lineage"]["automatic_execution"] is False
+    assert result["plan"]["replan_lineage"]["completed_steps"] == [1]
+    assert result["plan"]["replan_lineage"]["resume_from_step"] == 2
+    assert result["plan"]["replan_lineage"]["skip_completed_steps"] is True
+    assert result["plan"]["excitations"] == {"arm_flexor": 0.15}
+
+    reviewed = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/review",
+        headers=headers,
+        json={"decision": "approved", "approved_plan_sha256": result["plan_sha256"], "note": "Replan reviewed"},
+    )
+    assert reviewed.status_code == 200, reviewed.text
+    assert reviewed.json()["status"] == "approved"
+    assert reviewed.json()["execution_started"] is False
+    with SessionLocal() as db:
+        stored_replan = db.get(BodyActionPlanRecord, result["plan_id"])
+        assert stored_replan.status == "approved"
+        assert stored_replan.execution_step == 0
+        assert stored_replan.execution_result["approval_required"] is True
+        assert stored_replan.execution_result["execution_started"] is False
+
+    started = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/execute",
+        headers=headers, json={"approved_plan_sha256": result["plan_sha256"]},
+    )
+    assert started.status_code == 200, started.text
+    assert started.json()["execution_step"] == 1
+    from app import main as api_main
+    def unstable_balance(*args, **kwargs):
+        return {"stable": False, "stability_margin_m": -0.01}
+    monkeypatch.setattr(api_main, "evaluate_body_balance", unstable_balance)
+    failed_again = client.post(
+        f"/api/v1/life/{entity_id}/body-action-plans/{result['plan_id']}/continue",
+        headers=headers,
+        json={"expected_execution_step": 1, "approved_plan_sha256": result["plan_sha256"]},
+    )
+    assert failed_again.status_code == 409
+    with SessionLocal() as db:
+        stored_replan = db.get(BodyActionPlanRecord, result["plan_id"])
+        assert stored_replan.status == "failed"
+        next_checkpoint = stored_replan.execution_result["failure_checkpoint"]
+        assert next_checkpoint["failed_step"] == 3
+        assert next_checkpoint["completed_steps"] == [1, 2]
+        assert next_checkpoint["pose_revision"] == 3
 
 
 def test_body_action_can_pause_resume_and_cancel_between_checkpoints(monkeypatch):

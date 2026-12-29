@@ -176,4 +176,29 @@ describe("MhrNativeSurfaceController", () => {
     expect(scene.children).not.toContain(controller.mesh);
     await expect(controller.initialize()).rejects.toThrow(/disposed/);
   });
+
+it("captures and restores the exact native vertex buffer", async () => {
+    await controller.initialize();
+    const snapshot = controller.snapshotVertexPositions();
+    expect(snapshot).toBeInstanceOf(Float32Array);
+    controller.applyDeformedVertices(response([2, 2, 2, 3, 3, 3, 4, 4, 4]));
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([2, 2, 2, 3, 3, 3, 4, 4, 4]);
+    controller.restoreVertexPositions(snapshot as Float32Array);
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("returns a candidate without mutating the visible mesh when commit is disabled", async () => {
+    await controller.initialize();
+    const candidate = response([5, 5, 5, 6, 6, 6, 7, 7, 7]);
+    deform.mockResolvedValueOnce(candidate);
+    const result = await controller.deform(request, { commit: false });
+    expect(result).toBe(candidate);
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    controller.applyDeformedVertices(candidate);
+    expect(Array.from((controller.mesh.geometry.getAttribute("position") as THREE.BufferAttribute).array))
+      .toEqual([5, 5, 5, 6, 6, 6, 7, 7, 7]);
+  });
 });
