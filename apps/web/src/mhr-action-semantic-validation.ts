@@ -11,6 +11,7 @@ export type MhrActionSemanticFeature =
   | { id: string; kind: "relative_joint_rotation_excursion_rad"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_rotation_path_length_rad"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "parent_child_local_translation_excursion_m"; joint: string; parentJoint: string; expectedMin: number; expectedMax: number }
+  | { id: string; kind: "parent_child_local_rotation_excursion_rad"; joint: string; parentJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_mean_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "joint_pair_distance_mean_m"; jointA: string; jointB: string; expectedMin: number; expectedMax: number };
 export type MhrActionSemanticProfile = {
@@ -91,6 +92,11 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.parentJoint !== "string" ||
           !raw.parentJoint.trim() || raw.joint === raw.parentJoint || raw.expectedMin < 0) {
         throw new Error("MHR semantic parent-child local translation feature is malformed");
+      }
+    } else if (raw.kind === "parent_child_local_rotation_excursion_rad") {
+      if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.parentJoint !== "string" ||
+          !raw.parentJoint.trim() || raw.joint === raw.parentJoint || raw.expectedMin < 0 || raw.expectedMax > Math.PI) {
+        throw new Error("MHR semantic parent-child local rotation feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
@@ -204,7 +210,8 @@ export function analyzeMhrActionSemanticProfile(
       interpretation: INTERPRETATION, detail: "The calibrated profile fingerprint does not match the observed runtime rig topology." };
   }
   for (const feature of validated.features) {
-    if (feature.kind !== "parent_child_local_translation_excursion_m") continue;
+    if (feature.kind !== "parent_child_local_translation_excursion_m" &&
+        feature.kind !== "parent_child_local_rotation_excursion_rad") continue;
     for (const sample of samples) {
       const child = findJoint(sample.skeleton, feature.joint);
       const parent = findJoint(sample.skeleton, feature.parentJoint);
@@ -286,6 +293,15 @@ export function analyzeMhrActionSemanticProfile(
       const minimum = values.reduce((selected, value) => Math.min(selected, value), Infinity);
       const maximum = values.reduce((selected, value) => Math.max(selected, value), -Infinity);
       observed = finiteMeasurement(maximum - minimum, feature.id);
+    } else if (feature.kind === "parent_child_local_rotation_excursion_rad") {
+      const localOrientations = samples.map((sample) => {
+        const localJoints = mhrGlobalSkeletonToLocal(sample.skeleton);
+        const child = findJoint(sample.skeleton, feature.joint);
+        return localJoints[child.index].local_rotation_xyzw;
+      });
+      const initial = localOrientations[0];
+      observed = localOrientations.reduce((maximum, orientation) =>
+        Math.max(maximum, finiteMeasurement(quaternionAngularDistance(initial, orientation), feature.id)), 0);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
       const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
@@ -302,7 +318,7 @@ export function analyzeMhrActionSemanticProfile(
     }
     finiteMeasurement(observed, feature.id);
     return { id: feature.id, kind: feature.kind, observed, expectedMin: feature.expectedMin,
-      expectedMax: feature.expectedMax, unit: feature.kind === "relative_joint_rotation_excursion_rad" || feature.kind === "relative_joint_rotation_path_length_rad" ? "radians" as const : "meters" as const,
+      expectedMax: feature.expectedMax, unit: feature.kind === "relative_joint_rotation_excursion_rad" || feature.kind === "relative_joint_rotation_path_length_rad" || feature.kind === "parent_child_local_rotation_excursion_rad" ? "radians" as const : "meters" as const,
       passed: observed >= feature.expectedMin && observed <= feature.expectedMax };
   });
   const passed = featureResults.every((feature) => feature.passed);
