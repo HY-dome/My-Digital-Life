@@ -3,6 +3,32 @@ import { Activity, Camera, CircleStop, LoaderCircle } from "lucide-react";
 import { summarizePoseLandmarks, type PoseLandmark, type PoseLandmarkSummary } from "./pose-landmark";
 import { createPoseObservationId, createPoseObservationPayload } from "./pose-observation";
 
+type PoseSkeletonEstimate = {
+  status: "estimated_unverified" | "not_ready";
+  reason?: string;
+  capture_slot_ms?: number | null;
+  landmark_count?: number;
+  requested_landmark_count?: number;
+  minimum_landmarks_required?: number;
+  landmarks?: Record<string, {
+    position_m: { x:number; y:number; z:number };
+    camera_count:number;
+    source_ids:string[];
+    mean_reprojection_error_px:number;
+    max_reprojection_error_px:number;
+    max_parallax_angle_deg:number;
+  }>;
+  rejected_landmarks?: Record<string,string>;
+  world_state_updated?: boolean;
+  physical_calibration_verified?: boolean;
+};
+const POSE_LANDMARK_LABELS:Record<string,string>={
+  nose:"鼻尖",left_shoulder:"左肩",right_shoulder:"右肩",
+  left_elbow:"左肘",right_elbow:"右肘",left_wrist:"左腕",right_wrist:"右腕",
+  left_hip:"左髋",right_hip:"右髋",left_knee:"左膝",right_knee:"右膝",
+  left_ankle:"左踝",right_ankle:"右踝"
+};
+
 type PoseResult = { landmarks?: PoseLandmark[][] };
 type VideoFrameMetadata = { mediaTime:number; expectedDisplayTime:number; captureTime?:number };
 type VideoFrameElement = HTMLVideoElement & { requestVideoFrameCallback?: (callback:(now:number,metadata:VideoFrameMetadata)=>void)=>number; cancelVideoFrameCallback?: (handle:number)=>void };
@@ -38,6 +64,9 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   const [frameCount, setFrameCount] = useState(0);
   const [persistedCount,setPersistedCount]=useState(0);
   const [backendStatus,setBackendStatus]=useState("等待仿真相机连接");
+  const [multiViewPose,setMultiViewPose]=useState<PoseSkeletonEstimate|null>(null);
+  const [multiViewBusy,setMultiViewBusy]=useState(false);
+  const [multiViewStatus,setMultiViewStatus]=useState("尚未请求多摄像头三维姿态");
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -288,6 +317,26 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
     }
   }
 
+  async function requestMultiViewPose(){
+    if(multiViewBusy)return;
+    setMultiViewBusy(true);setMultiViewStatus("正在匹配多路相机的同时间槽关键点…");
+    try{
+      const path="/api/v1/life/"+encodeURIComponent(entityId)+"/simulations/"+encodeURIComponent(simulationId)+"/cameras/pose-skeleton/latest";
+      const response=await apiFetchRef.current(path,{method:"GET",headers:{Accept:"application/json"}});
+      const result=await response.json().catch(()=>({}));
+      if(!response.ok)throw new Error(result.detail??("HTTP "+response.status));
+      setMultiViewPose(result as PoseSkeletonEstimate);
+      if(result.status==="estimated_unverified"){
+        setMultiViewStatus("已生成未认证三维估计 · "+result.landmark_count+"/"+result.requested_landmark_count+" 个关键点 · 不会自动驱动 MHR");
+      }else{
+        setMultiViewStatus("尚未达到三维重建条件 · "+(result.reason??"需要更多同步相机证据"));
+      }
+    }catch(error){
+      setMultiViewPose(null);
+      setMultiViewStatus(error instanceof Error?"三维姿态请求失败："+error.message:"三维姿态请求失败");
+    }finally{setMultiViewBusy(false);}
+  }
+
   const visibleCount = keypoints.filter(point => point.visible).length;
   return (
     <section className="live-pose-capture panel" aria-label="实时人体姿态识别">
@@ -297,6 +346,10 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
         {!running
           ? <button type="button" disabled={loading} onClick={startCapture}>{loading ? <LoaderCircle size={14} className="spin"/> : <Camera size={14}/>} {loading ? "正在启动…" : "开启实时人体识别"}</button>
           : <button type="button" className="sensor-stop" onClick={() => stopCapture()}><CircleStop size={14}/> 停止识别</button>}
+        <button type="button" disabled={multiViewBusy} onClick={() => void requestMultiViewPose()}>
+          {multiViewBusy ? <LoaderCircle size={14} className="spin"/> : <Activity size={14}/>}
+          {multiViewBusy ? "正在重建…" : "请求多摄像头三维姿态"}
+        </button>
       </div>
       <div className={running ? "live-pose-stage visible" : "live-pose-stage"}>
         <video ref={videoRef} className="live-pose-video" muted playsInline aria-label="实时人体视频预览"/>
@@ -317,6 +370,21 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
       </div>}
       <p className="sensor-status" role="status">{status}</p>
       <p className="sensor-status" role="status">{backendStatus}</p>
+      <div className="live-pose-metrics" aria-live="polite">
+        <span>三维估计状态 <strong>{multiViewPose?.status==="estimated_unverified"?"未认证估计":multiViewPose?.status==="not_ready"?"证据不足":"未请求"}</strong></span>
+        <span>三维关键点 <strong>{multiViewPose?.landmark_count??0}/{multiViewPose?.requested_landmark_count??13}</strong></span>
+        <span>同一时间槽 <strong>{multiViewPose?.capture_slot_ms??"—"}</strong></span>
+      </div>
+      {multiViewPose?.landmarks && <div className="live-pose-keypoints" aria-label="多摄像头三维关键点估计">
+        {Object.entries(multiViewPose.landmarks).map(([key,point])=><div key={key} className="live-pose-point">
+          <strong>{POSE_LANDMARK_LABELS[key]??key}</strong>
+          <small>{point.position_m.x.toFixed(3)}, {point.position_m.y.toFixed(3)}, {point.position_m.z.toFixed(3)} m</small>
+          <small>{point.camera_count} 路相机 · 重投影误差 {point.max_reprojection_error_px.toFixed(2)} px</small>
+        </div>)}
+      </div>}
+      <p className="sensor-status" role="status">{multiViewStatus}</p>
+      <p className="sensor-status">三维结果仍是未认证几何估计，不等同医学标定或 MHR 127 关节姿态。</p>
+
     </section>
   );
 }
