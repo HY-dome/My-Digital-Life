@@ -269,6 +269,28 @@ function evaluateReadbackFit(
   };
 }
 
+
+function targetRigHasMotion(rest: RigSkeleton, current: RigSkeleton): boolean {
+  for (let index = 0; index < rest.joints.length; index += 1) {
+    const a = rest.joints[index];
+    const b = current.joints[index];
+    if (a.position.some((value, axis) => Math.abs(value - b.position[axis]) > 1e-8) ||
+        a.scale.some((value, axis) => Math.abs(value - b.scale[axis]) > 1e-8)) {
+      return true;
+    }
+    const aLength = Math.hypot(...a.quaternion);
+    const bLength = Math.hypot(...b.quaternion);
+    const orientationDot = Math.abs(
+      a.quaternion.reduce((sum, value, axis) => sum + value * b.quaternion[axis], 0) /
+      Math.max(1e-16, aLength * bLength)
+    );
+    if (!Number.isFinite(orientationDot) || 1 - Math.min(1, orientationDot) > 1e-8) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function applyMhrSimulationPoseToSurface(input: {
   parameters: MhrPoseParameter[];
   targetRest: RigSkeleton;
@@ -425,7 +447,9 @@ export async function applyMhrSimulationPoseToSurface(input: {
         solve, null, ["mesh_decode_failed"]
       );
     }
-    if (input.requireMeshDeformationEvidence && meshDeformation.status !== "observed") {
+    const meshEvidenceRequired = input.requireMeshDeformationEvidence ??
+      targetRigHasMotion(input.targetRest, input.targetCurrent);
+    if (meshEvidenceRequired && meshDeformation.status !== "observed") {
       throw new MhrPoseFitRejectedError(
         "mesh_deformation_rejected",
         `MHR mesh deformation evidence rejected: ${meshDeformation.status}`,

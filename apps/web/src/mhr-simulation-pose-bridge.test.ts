@@ -325,4 +325,33 @@ describe("applyMhrSimulationPoseToSurface", () => {
     expect(deform).not.toHaveBeenCalled();
   });
 
+
+  it("requires mesh displacement evidence by default for a non-neutral target pose", async () => {
+    const rest = rig();
+    const moved = rig();
+    moved.joints[1].position[0] = 0.01;
+    const applyCandidate = vi.fn();
+    await expect(applyMhrSimulationPoseToSurface({
+      ...baseInput(rest, async () => responseFor(moved)),
+      targetCurrent: moved,
+      baselineVertices: new Float32Array(3),
+      meshTransaction: {
+        captureSnapshot: () => new Float32Array(3),
+        applyCandidate,
+        rollbackCandidate: async () => undefined
+      }
+    })).rejects.toMatchObject({ code: "mesh_deformation_rejected" });
+    expect(applyCandidate).not.toHaveBeenCalled();
+  });
+
+  it("allows an unchanged mesh for a neutral target pose without requiring displacement evidence", async () => {
+    const target = rig();
+    const result = await applyMhrSimulationPoseToSurface({
+      ...baseInput(target, async () => responseFor(target)),
+      baselineVertices: new Float32Array(3)
+    });
+    expect(result.meshDeformation.status).toBe("not_deformed");
+    expect(result.meshTransaction.status).toBe("not_started");
+  });
+
 });

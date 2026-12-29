@@ -199,8 +199,8 @@ export default function MhrNativeViewport({
   const [applyingExpression, setApplyingExpression] = useState(false);
   const [applyingPose, setApplyingPose] = useState(false);
   const [applyingIdentity, setApplyingIdentity] = useState(false);
-  const [requireMeshEvidence, setRequireMeshEvidence] = useState(false);
-  const requireMeshEvidenceRef = useRef(false);
+  const [requireMeshEvidence, setRequireMeshEvidence] = useState(true);
+  const requireMeshEvidenceRef = useRef(true);
   requireMeshEvidenceRef.current = requireMeshEvidence;
   const [simulationQuality, setSimulationQuality] = useState<MhrSimulationPoseQuality | null>(null);
   const [motionFrames, setMotionFrames] = useState<MhrMotionFrame[]>([{
