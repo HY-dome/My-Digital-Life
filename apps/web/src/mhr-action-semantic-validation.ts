@@ -8,6 +8,7 @@ export type MhrActionSemanticFeature =
   | { id: string; kind: "relative_joint_axis_excursion_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_path_length_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_path_length_3d_m"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
+  | { id: string; kind: "relative_joint_rotation_excursion_rad"; joint: string; referenceJoint: string; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_mean_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "joint_pair_distance_mean_m"; jointA: string; jointB: string; expectedMin: number; expectedMax: number };
 export type MhrActionSemanticProfile = {
@@ -17,7 +18,7 @@ export type MhrActionSemanticProfile = {
 };
 export type MhrActionSemanticFeatureResult = {
   id: string; kind: MhrActionSemanticFeature["kind"]; observed: number;
-  expectedMin: number; expectedMax: number; unit: "meters"; passed: boolean;
+  expectedMin: number; expectedMax: number; unit: "meters" | "radians"; passed: boolean;
 };
 export type MhrActionSemanticValidation = {
   status: "not_configured" | "insufficient_samples" | "inconclusive_decimated_samples" | "rig_mismatch" |
@@ -74,6 +75,11 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
           !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint) {
         throw new Error("MHR semantic relative-joint 3D path-length feature is malformed");
       }
+    } else if (raw.kind === "relative_joint_rotation_excursion_rad") {
+      if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
+          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || raw.expectedMin < 0 || raw.expectedMax > Math.PI) {
+        throw new Error("MHR semantic relative-joint rotation feature is malformed");
+      }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
           !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || !["x", "y", "z"].includes(String(raw.axis))) {
@@ -108,6 +114,31 @@ function timeWeightedMean(values: number[], timesMs: number[]): number {
     mean = finiteMeasurement(mean + intervalMean * fraction, "time-weighted mean");
   }
   return mean;
+}
+function multiplyQuaternion(a: number[], b: number[]): number[] {
+  return [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
+  ];
+}
+function normalizeQuaternion(values: number[]): number[] {
+  const norm = Math.hypot(...values);
+  if (!Number.isFinite(norm) || norm <= 1e-8) {
+    throw new Error("MHR semantic rotation measurement requires a finite non-zero quaternion");
+  }
+  return values.map((value) => value / norm);
+}
+function relativeJointOrientation(joint: number[], reference: number[]): number[] {
+  const normalizedJoint = normalizeQuaternion(joint);
+  const normalizedReference = normalizeQuaternion(reference);
+  const inverseReference = [-normalizedReference[0], -normalizedReference[1], -normalizedReference[2], normalizedReference[3]];
+  return multiplyQuaternion(inverseReference, normalizedJoint);
+}
+function quaternionAngularDistance(a: number[], b: number[]): number {
+  const dot = Math.abs(a.reduce((sum, value, index) => sum + value * b[index], 0));
+  return 2 * Math.acos(Math.max(0, Math.min(1, dot)));
 }
 function notConfigured(detail: string): MhrActionSemanticValidation {
   return { status: "not_configured", rigTopologyFingerprint: null, featureResults: [], interpretation: INTERPRETATION, detail };
@@ -200,6 +231,18 @@ export function analyzeMhrActionSemanticProfile(
         const distance = Math.hypot(value[0] - previous[0], value[1] - previous[1], value[2] - previous[2]);
         return finiteMeasurement(sum + finiteMeasurement(distance, feature.id), feature.id);
       }, 0);
+    } else if (feature.kind === "relative_joint_rotation_excursion_rad") {
+      const initial = relativeJointOrientation(
+        findJoint(samples[0].skeleton, feature.joint).global_rotation_xyzw,
+        findJoint(samples[0].skeleton, feature.referenceJoint).global_rotation_xyzw
+      );
+      observed = samples.reduce((maximum, sample) => {
+        const relative = relativeJointOrientation(
+          findJoint(sample.skeleton, feature.joint).global_rotation_xyzw,
+          findJoint(sample.skeleton, feature.referenceJoint).global_rotation_xyzw
+        );
+        return Math.max(maximum, finiteMeasurement(quaternionAngularDistance(initial, relative), feature.id));
+      }, 0);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
       const values = samples.map((sample) => finiteMeasurement(
         findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
@@ -216,7 +259,7 @@ export function analyzeMhrActionSemanticProfile(
     }
     finiteMeasurement(observed, feature.id);
     return { id: feature.id, kind: feature.kind, observed, expectedMin: feature.expectedMin,
-      expectedMax: feature.expectedMax, unit: "meters" as const,
+      expectedMax: feature.expectedMax, unit: feature.kind === "relative_joint_rotation_excursion_rad" ? "radians" as const : "meters" as const,
       passed: observed >= feature.expectedMin && observed <= feature.expectedMax };
   });
   const passed = featureResults.every((feature) => feature.passed);

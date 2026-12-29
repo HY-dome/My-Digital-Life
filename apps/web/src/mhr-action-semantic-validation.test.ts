@@ -4,6 +4,13 @@ import {
   validateMhrActionSemanticProfile, type MhrActionSemanticProfile
 } from "./mhr-action-semantic-validation";
 import type { MhrGlobalSkeleton } from "./mhr-skeleton-transforms";
+function withRotations(base: MhrGlobalSkeleton, rootRotation: [number, number, number, number],
+  jointRotation: [number, number, number, number]): MhrGlobalSkeleton {
+  return { ...base, joints: base.joints.map((joint) => ({
+    ...joint,
+    global_rotation_xyzw: joint.index === 0 ? rootRotation : joint.index === 5 ? jointRotation : joint.global_rotation_xyzw
+  })) };
+}
 function skeleton(offset: number, rootOffset = 0, offsetY = 0, offsetZ = 0): MhrGlobalSkeleton {
   return {
     space: "global", coordinate_units: "meters", quaternion_order: "xyzw",
@@ -30,7 +37,8 @@ const profile: MhrActionSemanticProfile = {
     { id: "root-relative-excursion", kind: "relative_joint_axis_excursion_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
     { id: "root-relative-path", kind: "relative_joint_axis_path_length_m", joint: "joint_5", referenceJoint: "joint_0", axis: "x", expectedMin: 0.9, expectedMax: 1.1 },
     { id: "relative-position", kind: "relative_joint_axis_mean_m", joint: "joint_6", referenceJoint: "joint_0", axis: "y", expectedMin: 0.9, expectedMax: 1.1 },
-    { id: "pair-distance", kind: "joint_pair_distance_mean_m", jointA: "joint_0", jointB: "joint_6", expectedMin: 0.9, expectedMax: 1.1 }
+    { id: "pair-distance", kind: "joint_pair_distance_mean_m", jointA: "joint_0", jointB: "joint_6", expectedMin: 0.9, expectedMax: 1.1 },
+    { id: "relative-rotation", kind: "relative_joint_rotation_excursion_rad", joint: "joint_5", referenceJoint: "joint_0", expectedMin: 0, expectedMax: 1 }
   ]
 };
 describe("MHR calibrated action semantic profile", () => {
@@ -39,7 +47,38 @@ describe("MHR calibrated action semantic profile", () => {
       { timeMs: 0, skeleton: skeleton(0) }, { timeMs: 1000, skeleton: skeleton(1, 10) }
     ]);
     expect(report.status).toBe("within_calibrated_envelope");
-    expect(report.featureResults.map((item) => item.passed)).toEqual([true, true, true, true, true]);
+    expect(report.featureResults.map((item) => item.passed)).toEqual([true, true, true, true, true, true]);
+  });
+  it("measures joint rotation relative to a reference joint and ignores common body rotation and quaternion sign", () => {
+    const identity: [number, number, number, number] = [0, 0, 0, 1];
+    const root45: [number, number, number, number] = [0, 0, Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+    const joint90: [number, number, number, number] = [0, 0, Math.sin(Math.PI / 4), Math.cos(Math.PI / 4)];
+    const negativeJoint90: [number, number, number, number] = joint90.map((value) => -value) as [number, number, number, number];
+    const rotationProfile: MhrActionSemanticProfile = {
+      ...profile,
+      features: [{ id: "relative-rotation", kind: "relative_joint_rotation_excursion_rad",
+        joint: "joint_5", referenceJoint: "joint_0", expectedMin: Math.PI / 4 - 0.001, expectedMax: Math.PI / 4 + 0.001 }]
+    };
+    const report = analyzeMhrActionSemanticProfile(rotationProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: withRotations(first, identity, identity) },
+      { timeMs: 500, skeleton: withRotations(first, root45, joint90) },
+      { timeMs: 1000, skeleton: withRotations(first, root45, negativeJoint90) }
+    ]);
+    expect(report.featureResults[0].observed).toBeCloseTo(Math.PI / 4, 8);
+    expect(report.featureResults[0].unit).toBe("radians");
+    expect(report.status).toBe("within_calibrated_envelope");
+    const scaledQuaternions = analyzeMhrActionSemanticProfile(rotationProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: withRotations(first, identity.map((value) => value * 2) as [number, number, number, number], identity) },
+      { timeMs: 1000, skeleton: withRotations(first,
+        root45.map((value) => value * 2) as [number, number, number, number],
+        joint90.map((value) => value * 3) as [number, number, number, number]) }
+    ]);
+    expect(scaledQuaternions.featureResults[0].observed).toBeCloseTo(Math.PI / 4, 8);
+    const commonRotation = analyzeMhrActionSemanticProfile(rotationProfile, "WAVE", "fixture-model", [
+      { timeMs: 0, skeleton: withRotations(first, identity, identity) },
+      { timeMs: 1000, skeleton: withRotations(first, root45, root45) }
+    ]);
+    expect(commonRotation.featureResults[0].observed).toBeCloseTo(0, 8);
   });
   it("measures limb excursion relative to the root and ignores whole-body translation", () => {
     const report = analyzeMhrActionSemanticProfile(profile, "WAVE", "fixture-model", [
