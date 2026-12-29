@@ -78,13 +78,13 @@ describe("MHR calibrated action semantic profile", () => {
   it("rejects non-finite derived measurements and excessive sample counts", () => {
     const overflowProfile: MhrActionSemanticProfile = {
       ...profile,
-      features: [{ id: "overflow", kind: "relative_joint_axis_excursion_m", joint: "joint_5",
+      features: [{ id: "overflow", kind: "relative_joint_axis_mean_m", joint: "joint_5",
         referenceJoint: "joint_0", axis: "x", expectedMin: 0, expectedMax: 1 }]
     };
     expect(() => analyzeMhrActionSemanticProfile(overflowProfile, "WAVE", "fixture-model", [
-      { timeMs: 0, skeleton: skeleton(1e308) },
-      { timeMs: 1000, skeleton: skeleton(-1e308) }
-    ])).toThrow(/non-finite/);
+      { timeMs: -1e308, skeleton: skeleton(0) },
+      { timeMs: 1e308, skeleton: skeleton(1) }
+    ])).toThrow(/finite positive duration/);
     const excessive = Array.from({ length: 4097 }, (_, index) => ({
       timeMs: index, skeleton: first
     }));
