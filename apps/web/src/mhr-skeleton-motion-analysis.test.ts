@@ -127,3 +127,39 @@ describe("MHR observed global skeleton motion analysis", () => {
       { timeMs: 1e-300, skeleton: skeleton(1e38, 0) }
     ])).toThrow(/derivative overflowed/);
   });
+
+
+describe("MHR root-relative translation analysis", () => {
+  it("removes whole-body translation while retaining limb movement relative to the root", () => {
+    const samples = [
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(10, 0) },
+      { timeMs: 2000, skeleton: skeleton(20, 0) }
+    ];
+    samples[0].skeleton.joints[1].global_position_m = [0, 0, 0];
+    samples[1].skeleton.joints[1].global_position_m = [11, 0, 0];
+    samples[2].skeleton.joints[1].global_position_m = [20, 0, 0];
+    const report = analyzeMhrSkeletonMotion(samples);
+    expect(report.rootJointIndex).toBe(0);
+    expect(report.perJoint[1].translation.velocityMPerSecond.max).toBe(11);
+    expect(report.perJoint[1].rootRelativeTranslation.velocityMPerSecond.max).toBe(1);
+    expect(report.perJoint[1].rootRelativeTranslation.accelerationMPerSecond2.max).toBe(2);
+    expect(report.peaks.rootRelativeVelocityMPerSecond.jointName).toBe("joint_1");
+  });
+
+  it("removes root rotation and uniform scale from root-frame limb coordinates", () => {
+    const samples = [
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(10, Math.PI / 2) }
+    ];
+    for (const sample of samples) {
+      sample.skeleton.joints[0].global_scale = 2;
+      sample.skeleton.joints[1].global_scale = 2;
+    }
+    samples[0].skeleton.joints[1].global_position_m = [2, 0, 0];
+    samples[1].skeleton.joints[1].global_position_m = [10, 2, 0];
+    const report = analyzeMhrSkeletonMotion(samples);
+    expect(report.perJoint[1].rootRelativeTranslation.velocityMPerSecond.max).toBeCloseTo(0);
+    expect(report.peaks.rootRelativeVelocityMPerSecond.value).toBeCloseTo(0);
+  });
+});

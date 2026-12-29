@@ -4,6 +4,11 @@ export type MhrSkeletonMotionSample = { timeMs: number; skeleton: MhrGlobalSkele
 export type MhrMotionMagnitudeStats = { sampleCount: number; available: boolean; rms: number | null; max: number | null; peakSampleIndex: number | null; peakTimeMs: number | null };
 export type MhrSkeletonJointContinuity = {
   jointIndex: number; jointName: string;
+  rootRelativeTranslation: {
+    velocityMPerSecond: MhrMotionMagnitudeStats;
+    accelerationMPerSecond2: MhrMotionMagnitudeStats;
+    jerkMPerSecond3: MhrMotionMagnitudeStats;
+  };
   translation: {
     velocityMPerSecond: MhrMotionMagnitudeStats;
     accelerationMPerSecond2: MhrMotionMagnitudeStats;
@@ -24,7 +29,11 @@ export type MhrSkeletonMotionAnalysis = {
   timestampBasis: "playback-sample-time-ms";
   derivativeMethod: "finite-difference-at-observed-sample-times";
   perJoint: MhrSkeletonJointContinuity[];
+  rootJointIndex: number;
   peaks: {
+    rootRelativeVelocityMPerSecond: MhrSkeletonMotionPeak;
+    rootRelativeAccelerationMPerSecond2: MhrSkeletonMotionPeak;
+    rootRelativeJerkMPerSecond3: MhrSkeletonMotionPeak;
     translationVelocityMPerSecond: MhrSkeletonMotionPeak;
     translationAccelerationMPerSecond2: MhrSkeletonMotionPeak;
     translationJerkMPerSecond3: MhrSkeletonMotionPeak;
@@ -90,6 +99,23 @@ function quaternionAngularVelocityVector(a: number[], b: number[], durationSecon
   const angle = 2 * Math.atan2(vectorNorm, Math.max(-1, Math.min(1, normalized[3])));
   return normalized.slice(0, 3).map((value) => value / vectorNorm * angle / durationSeconds);
 }
+function rotateByInverseQuaternion(vector: number[], quaternion: number[]): number[] {
+  const [x, y, z, w] = quaternion;
+  const [vx, vy, vz] = vector;
+  const cx = y * vz - z * vy, cy = z * vx - x * vz, cz = x * vy - y * vx;
+  const ccx = y * cz - z * cy, ccy = z * cx - x * cz, ccz = x * cy - y * cx;
+  return [vx - 2 * w * cx + 2 * ccx, vy - 2 * w * cy + 2 * ccy, vz - 2 * w * cz + 2 * ccz];
+}
+function rootRelativePosition(sample: MhrGlobalSkeleton, jointIndex: number, rootIndex: number): number[] {
+  const root = sample.joints[rootIndex], joint = sample.joints[jointIndex];
+  const delta = joint.global_position_m.map((value, axis) => value - root.global_position_m[axis]);
+  const norm = magnitude(root.global_rotation_xyzw);
+  if (!Number.isFinite(norm) || norm < 1e-8) throw new Error("MHR root quaternion is degenerate");
+  const normalized = root.global_rotation_xyzw.map((value) => value / norm);
+  const result = rotateByInverseQuaternion(delta, normalized).map((value) => value / root.global_scale);
+  if (result.some((value) => !Number.isFinite(value))) throw new Error("MHR root-relative position is non-finite");
+  return result;
+}
 function peak(joints: MhrSkeletonJointContinuity[], select: (joint: MhrSkeletonJointContinuity) => MhrMotionMagnitudeStats): MhrSkeletonMotionPeak {
   const candidates = joints.map((joint) => ({ joint, stats: select(joint) })).filter((item) => item.stats.available);
   if (!candidates.length) return { available: false, jointIndex: null, jointName: null, value: null, peakSampleIndex: null, peakTimeMs: null };
@@ -122,10 +148,17 @@ export function analyzeMhrSkeletonMotion(
     }
     referenceNames = names; referenceParents = parents;
   }
+  const rootIndices = samples[0].skeleton.joints.map((joint, index) => joint.parent_index === -1 ? index : -1).filter((index) => index >= 0);
+  if (rootIndices.length !== 1) throw new Error("MHR motion analysis requires exactly one root joint");
+  const rootJointIndex = rootIndices[0];
   const times = samples.map((sample) => sample.timeMs / 1000);
   const perJoint: MhrSkeletonJointContinuity[] = [];
   for (let jointIndex = 0; jointIndex < 127; jointIndex += 1) {
     const positions = samples.map((sample) => sample.skeleton.joints[jointIndex].global_position_m);
+    const rootRelativePositions = samples.map((sample) => rootRelativePosition(sample.skeleton, jointIndex, rootJointIndex));
+    const rootRelativeVelocity = differentiateVectors(rootRelativePositions, times);
+    const rootRelativeAcceleration = differentiateVectors(rootRelativeVelocity.values, rootRelativeVelocity.times);
+    const rootRelativeJerk = differentiateVectors(rootRelativeAcceleration.values, rootRelativeAcceleration.times);
     const rotations = samples.map((sample) => {
       const q = sample.skeleton.joints[jointIndex].global_rotation_xyzw;
       const norm = magnitude(q);
@@ -148,6 +181,11 @@ export function analyzeMhrSkeletonMotion(
     const angularJerk = differentiateVectors(angularAcceleration.values, angularAcceleration.times);
     perJoint.push({
       jointIndex, jointName: referenceNames?.[jointIndex] ?? ("joint_" + jointIndex),
+      rootRelativeTranslation: {
+        velocityMPerSecond: summarize(rootRelativeVelocity.values.map(magnitude), rootRelativeVelocity.times),
+        accelerationMPerSecond2: summarize(rootRelativeAcceleration.values.map(magnitude), rootRelativeAcceleration.times),
+        jerkMPerSecond3: summarize(rootRelativeJerk.values.map(magnitude), rootRelativeJerk.times)
+      },
       translation: {
         velocityMPerSecond: summarize(velocity.values.map(magnitude), velocity.times),
         accelerationMPerSecond2: summarize(acceleration.values.map(magnitude), acceleration.times),
@@ -167,13 +205,16 @@ export function analyzeMhrSkeletonMotion(
   if (samples.length < 3) warnings.push("至少需要 3 帧才能估计加速度；当前加速度和 jerk 不可用。");
   else if (samples.length < 4) warnings.push("至少需要 4 帧才能估计 jerk；当前 jerk 不可用。");
   return {
-    sampleCount: samples.length, jointCount: 127,
+    sampleCount: samples.length, jointCount: 127, rootJointIndex,
     sampledDurationMs: samples[samples.length - 1].timeMs - samples[0].timeMs,
     samplesDecimated: options.samplesDecimated === true, samplingQuality, warnings,
     timestampBasis: "playback-sample-time-ms",
     derivativeMethod: "finite-difference-at-observed-sample-times",
     perJoint,
     peaks: {
+      rootRelativeVelocityMPerSecond: peak(perJoint, (j) => j.rootRelativeTranslation.velocityMPerSecond),
+      rootRelativeAccelerationMPerSecond2: peak(perJoint, (j) => j.rootRelativeTranslation.accelerationMPerSecond2),
+      rootRelativeJerkMPerSecond3: peak(perJoint, (j) => j.rootRelativeTranslation.jerkMPerSecond3),
       translationVelocityMPerSecond: peak(perJoint, (j) => j.translation.velocityMPerSecond),
       translationAccelerationMPerSecond2: peak(perJoint, (j) => j.translation.accelerationMPerSecond2),
       translationJerkMPerSecond3: peak(perJoint, (j) => j.translation.jerkMPerSecond3),
@@ -185,6 +226,8 @@ export function analyzeMhrSkeletonMotion(
     limitations: [
       "Only successful runtime deform responses observed during playback are measured; dropped intermediate frames are not reconstructed.",
       ...(options.samplesDecimated ? ["Long-action memory protection decimated retained observations; short temporal details may be omitted."] : []),
+      "Root-relative translation is expressed in the root joint coordinate frame after removing root translation, rotation, and uniform scale.",
+      "Root-relative translation does not measure root locomotion; global translation metrics remain the separate measure of whole-body displacement.",
       "Derivatives are finite differences at playback sample times, not continuous-time kinematics.",
       "Angular rates use shortest quaternion geodesic distance and avoid Euler-angle decomposition.",
       "Metrics do not verify action semantics, balance, ground contact, muscle forces, safety, or naturalness."
