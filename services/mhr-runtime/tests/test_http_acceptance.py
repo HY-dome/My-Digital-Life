@@ -1,5 +1,6 @@
 """Offline contract tests for the MHR HTTP acceptance validator."""
 import base64
+import math
 import struct
 import sys
 import unittest
