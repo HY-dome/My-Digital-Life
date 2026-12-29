@@ -66,6 +66,22 @@ Vite 默认监听 `127.0.0.1:5173`。以终端实际输出的本地地址为准�
 
 Vite 开发代理会把浏览器的 `/mhr/` 请求转发到本机的 `127.0.0.1:8892`。预览入口不需要 API 令牌或数据库。
 
+## 真实 Runtime HTTP 推理验收
+
+准备好 MHR v1.2.2 真实资产后，可单独启动 MHR Runtime。服务通过只读挂载读取主机资产，不会把模型权重写入镜像：
+
+```powershell
+Set-Location $HOME\mdl\My-Digital-Life
+docker compose --profile mhr up -d --build mhr-runtime
+python tools/verify_mhr_runtime_http.py --base-url http://127.0.0.1:8892 --json-out runtime-assets/mhr-http-acceptance.json
+```
+
+验收工具仅使用 Python 标准库，依次请求 `/health`、`/api/v1/topology` 和 `/api/v1/deform`，使用中性参数执行一次真实推理，并检查 Runtime 就绪状态、127 关节、顶点/三角索引编码与数量、索引范围、米制坐标、有限顶点值、关节父级层级、归一化四元数和正比例缩放。报告会记录网格与拓扑载荷 SHA-256，便于对应本次输出。失败时返回非零退出码和诊断信息。
+
+如服务未就绪，可检查：`docker compose --profile mhr logs --tail=100 mhr-runtime`。通过验收后，JSON 报告保存在本地忽略目录，不要把模型权重或本机资产报告提交到 Git。
+
+**验收边界：** 该检查证明真实权重经 HTTP 服务完成中性参数推理，且网格/骨架数据符合接口契约；不证明行走、挥手等动作自然度、时间连续性、物理稳定性、医学真实性或自主行为能力。动作质量仍须单独进行关键帧播放和浏览器观察验收。
+
 ## 常见问题
 
 - **模型服务连接失败：** 检查第一个终端是否仍在运行，并访问 `http://127.0.0.1:8892/health`。

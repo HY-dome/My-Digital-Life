@@ -320,7 +320,7 @@ jobs:
       - name: Install lightweight MHR request-schema dependency
         run: pip install "pydantic==2.10.4" "numpy==2.2.2" "fastapi==0.115.8"
       - name: Compile MHR runtime modules
-        run: python -m py_compile app.py schemas.py
+        run: python -m py_compile app.py schemas.py ../../tools/verify_mhr_runtime_http.py
         working-directory: services/mhr-runtime
       - name: Run MHR request contract tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
