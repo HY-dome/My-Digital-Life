@@ -43,7 +43,7 @@ describe("MHR calibrated action semantic profile", () => {
     expect(report.status).toBe("rig_mismatch");
   });
   it("validates calibration provenance and bounded feature definitions", () => {
-    expect(() => validateMhrActionSemanticProfile({ ...profile, reviewer: "" }, "WAVE", "fixture-model")).toThrow();
+    expect(() => validateMhrActionSemanticProfile({ ...profile, calibration: { ...profile.calibration, reviewer: "" } }, "WAVE", "fixture-model")).toThrow();
     expect(() => validateMhrActionSemanticProfile({
       ...profile, features: [{ ...profile.features[0], expectedMin: 2, expectedMax: 1 }]
     }, "WAVE", "fixture-model")).toThrow(/feature range/);
