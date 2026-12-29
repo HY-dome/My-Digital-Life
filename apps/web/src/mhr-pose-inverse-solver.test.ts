@@ -217,7 +217,7 @@ describe("solveMhrPoseParametersFromRigPose", () => {
     baseline[0] = 1e308;
     expect(() => solveMhrPoseParametersFromRigPose({
       parameters: metadata, targetRest: rig(), targetCurrent: rig(), baseline
-    })).toThrow(/finite numeric range/);
+    })).toThrow(/baseline produces non-finite target residuals/);
   });
 
 });
