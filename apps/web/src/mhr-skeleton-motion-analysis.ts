@@ -18,7 +18,7 @@ export type MhrSkeletonJointContinuity = {
 };
 export type MhrSkeletonMotionPeak = { jointIndex: number; jointName: string; value: number };
 export type MhrSkeletonMotionAnalysis = {
-  sampleCount: number; jointCount: 127; sampledDurationMs: number;
+  sampleCount: number; jointCount: 127; sampledDurationMs: number; samplesDecimated: boolean;
   timestampBasis: "playback-sample-time-ms";
   derivativeMethod: "finite-difference-at-observed-sample-times";
   perJoint: MhrSkeletonJointContinuity[];
@@ -77,7 +77,10 @@ function peak(joints: MhrSkeletonJointContinuity[], select: (joint: MhrSkeletonJ
 }
 
 /** Measures observed global skeleton trajectories; it reports sampled kinematics, not action quality. */
-export function analyzeMhrSkeletonMotion(samples: MhrSkeletonMotionSample[]): MhrSkeletonMotionAnalysis {
+export function analyzeMhrSkeletonMotion(
+  samples: MhrSkeletonMotionSample[],
+  options: { samplesDecimated?: boolean } = {}
+): MhrSkeletonMotionAnalysis {
   if (!Array.isArray(samples) || samples.length < 2 || samples.length > 4096) {
     throw new Error("MHR skeleton motion analysis requires 2 to 4096 observed samples");
   }
@@ -138,6 +141,7 @@ export function analyzeMhrSkeletonMotion(samples: MhrSkeletonMotionSample[]): Mh
   return {
     sampleCount: samples.length, jointCount: 127,
     sampledDurationMs: samples[samples.length - 1].timeMs - samples[0].timeMs,
+    samplesDecimated: options.samplesDecimated === true,
     timestampBasis: "playback-sample-time-ms",
     derivativeMethod: "finite-difference-at-observed-sample-times",
     perJoint,
@@ -152,6 +156,7 @@ export function analyzeMhrSkeletonMotion(samples: MhrSkeletonMotionSample[]): Mh
     interpretation: "sampled_kinematic_continuity_only_not_action_naturalness_or_biomechanical_validation",
     limitations: [
       "Only successful runtime deform responses observed during playback are measured; dropped intermediate frames are not reconstructed.",
+      ...(options.samplesDecimated ? ["Long-action memory protection decimated retained observations; short temporal details may be omitted."] : []),
       "Derivatives are finite differences at playback sample times, not continuous-time kinematics.",
       "Angular rates use shortest quaternion geodesic distance and avoid Euler-angle decomposition.",
       "Metrics do not verify action semantics, balance, ground contact, muscle forces, safety, or naturalness."

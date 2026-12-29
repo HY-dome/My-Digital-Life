@@ -236,6 +236,7 @@ export default function MhrNativeViewport({
   const playbackClipRevisionRef = useRef(-1);
   const finalPoseEvidenceRef = useRef<ReturnType<typeof createMhrActionPoseEvidence> | null>(null);
   const actionSkeletonSamplesRef = useRef<MhrSkeletonMotionSample[]>([]);
+  const actionSkeletonSamplesDecimatedRef = useRef(false);
   const playbackControllerRef = useRef<MhrMotionPlaybackController | null>(null);
   const surfaceRef = useRef<MhrNativeSurfaceController | null>(null);
   const handledSimulationPoseRequestRef = useRef<string | null>(null);
@@ -1087,6 +1088,7 @@ export default function MhrNativeViewport({
     const running = transitionMhrActionExecution(queued, "running");
     finalPoseEvidenceRef.current = null;
     actionSkeletonSamplesRef.current = [];
+    actionSkeletonSamplesDecimatedRef.current = false;
     publish(running);
     setError("");
     setPlaybackState("playing");
@@ -1106,6 +1108,11 @@ export default function MhrNativeViewport({
           const observedSamples = actionSkeletonSamplesRef.current;
           const previousObserved = observedSamples[observedSamples.length - 1];
           if (!previousObserved || sample.timeMs > previousObserved.timeMs) {
+            if (observedSamples.length >= 4096) {
+              const retained = observedSamples.filter((_, index) => index % 2 === 0);
+              observedSamples.splice(0, observedSamples.length, ...retained);
+              actionSkeletonSamplesDecimatedRef.current = true;
+            }
             observedSamples.push({ timeMs: sample.timeMs, skeleton: result.skeleton });
           } else if (sample.timeMs === previousObserved.timeMs) {
             observedSamples[observedSamples.length - 1] = { timeMs: sample.timeMs, skeleton: result.skeleton };
@@ -1142,7 +1149,9 @@ export default function MhrNativeViewport({
           let motionContinuity: MhrSkeletonMotionAnalysis | undefined;
           let continuityDetail = "";
           try {
-            motionContinuity = analyzeMhrSkeletonMotion(actionSkeletonSamplesRef.current);
+            motionContinuity = analyzeMhrSkeletonMotion(actionSkeletonSamplesRef.current, {
+              samplesDecimated: actionSkeletonSamplesDecimatedRef.current
+            });
           } catch (cause) {
             continuityDetail = cause instanceof Error ? cause.message : "全局骨架轨迹连续性分析失败";
           }
@@ -1437,7 +1446,7 @@ export default function MhrNativeViewport({
             <small>最大关节平移加速度：{activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.translationAccelerationMPerSecond2.value.toFixed(4)} 米/秒²</small>
             <small>最大关节角速度：{activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.jointName} · {activeExecution.motionContinuity.peaks.angularVelocityRadPerSecond.value.toFixed(4)} 弧度/秒</small>
             <small>最大关节角加速度：{activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.jointName} · {activeExecution.motionContinuity.peaks.angularAccelerationRadPerSecond2.value.toFixed(4)} 弧度/秒²</small>
-            <small>仅基于成功返回的真实 Runtime 样本做有限差分；丢弃帧不重建，不代表动作语义、平衡、接触、肌肉力或自然度已通过。</small>
+            <small>{activeExecution.motionContinuity.samplesDecimated ? "长动作已启用样本降采样以限制内存；" : ""}仅基于成功返回的真实 Runtime 样本做有限差分；丢弃帧不重建，不代表动作语义、平衡、接触、肌肉力或自然度已通过。</small>
           </div>}
         </section>}
         {poseParameters.length === 204 && <section className="mhr-motion-control">

@@ -27,12 +27,21 @@ describe("MHR observed global skeleton motion analysis", () => {
     expect(report.sampleCount).toBe(3);
     expect(report.jointCount).toBe(127);
     expect(report.sampledDurationMs).toBe(2000);
+    expect(report.samplesDecimated).toBe(false);
     expect(root.translation.velocityMPerSecond.max).toBeCloseTo(1);
     expect(root.translation.accelerationMPerSecond2.max).toBeCloseTo(0);
     expect(root.rotation.angularVelocityRadPerSecond.max).toBeCloseTo(Math.PI / 2);
     expect(root.rotation.quaternionSignEquivalentTransitions).toBe(1);
   });
 
+  it("records when the caller has decimated long-action observations", () => {
+    const report = analyzeMhrSkeletonMotion([
+      { timeMs: 0, skeleton: skeleton(0, 0) },
+      { timeMs: 1000, skeleton: skeleton(1, 0) }
+    ], { samplesDecimated: true });
+    expect(report.samplesDecimated).toBe(true);
+    expect(report.limitations.some((item) => item.includes("decimated"))).toBe(true);
+  });
   it("rejects duplicate timestamps and changing rig hierarchies", () => {
     const first = skeleton(0, 0), second = skeleton(1, 0);
     expect(() => analyzeMhrSkeletonMotion([
