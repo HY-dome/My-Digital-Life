@@ -112,9 +112,10 @@ export default function LivePoseCapturePanel({entityId,simulationId,objectId,api
   async function persistPoseObservation(landmarks:PoseLandmark[],imageWidth:number,imageHeight:number,frameTimestampMs:number,timestampBasis:string){
     const clock=clockSyncRef.current;if(!clock||observationInFlightRef.current)return;
     observationInFlightRef.current=true;const sequence=++frameSequenceRef.current;
+    const sourceClockObservedAt=new Date(frameTimestampMs).toISOString();
     const observedAt=new Date(frameTimestampMs+clock.offsetMs).toISOString();
     try{
-      const payload=createPoseObservationPayload({sourceId:sourceIdRef.current,frameSequence:sequence,clockSyncId:clock.syncId,observedAt,timestampBasis,imageWidth,imageHeight,landmarks});
+      const payload=createPoseObservationPayload({sourceId:sourceIdRef.current,frameSequence:sequence,clockSyncId:clock.syncId,observedAt,sourceClockObservedAt,timestampBasis,imageWidth,imageHeight,landmarks});
       const response=await apiFetchRef.current(`/api/v1/life/${encodeURIComponent(entityId)}/simulations/${encodeURIComponent(simulationId)}/observations`,{
         method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({observation_type:"visual",subject_object_id:objectId,external_observation_id:createPoseObservationId(sourceIdRef.current,sequence),observed_at:observedAt,payload}),
