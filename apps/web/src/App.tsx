@@ -5,6 +5,7 @@ import SensorCapturePanel from "./SensorCapturePanel";
 import LivePoseCapturePanel, { type PoseSkeletonEstimate } from "./LivePoseCapturePanel";
 import MhrLandmarkRetargetReviewPanel from "./MhrLandmarkRetargetReviewPanel";
 import CognitionPanel from "./CognitionPanel";
+import BodyActionExperienceReviewPanel from "./BodyActionExperienceReviewPanel";
 import SimulationWorldPanel from "./SimulationWorldPanel";
 import MuscleControlPanel from "./MuscleControlPanel";
 import type { MhrActionExecution } from "./mhr-action-execution";
@@ -912,6 +913,7 @@ export default function App() {
               const response = await apiFetch("/api/v1/life/" + life.entity_id + "/plans");
               if (response.ok) setPlans(await response.json() as PlanItem[]);
             }} />}
+            {life && <BodyActionExperienceReviewPanel entityId={life.entity_id} apiFetch={apiFetch} />}
           </div>
         </aside>
       </section>

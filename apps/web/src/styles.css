@@ -454,3 +454,13 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .mhr-landmark-review .file-action { display:flex; align-items:center; gap:8px; position:relative; cursor:pointer; }
 .mhr-landmark-review .file-action input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .mhr-landmark-result { border-top:1px solid var(--panel-border,rgba(255,255,255,.12)); padding-top:12px; }
+
+
+/* 失败动作经验审核：将证据查看、主人审核与短期记忆写入分成独立步骤。 */
+.experience-review-panel{margin-top:14px}
+.experience-review-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.experience-review-toolbar small,.experience-review-card small{color:#829fb2;font-size:9px;line-height:1.55;overflow-wrap:anywhere}
+.experience-review-list{display:grid;gap:8px}
+.experience-review-card{display:grid;gap:6px;min-width:0;padding:10px;border:1px solid rgba(75,190,220,.18);border-radius:7px;background:rgba(5,20,34,.45);overflow-wrap:anywhere}
+.experience-review-card p{margin:0;color:#b5cedb;font-size:10px;line-height:1.6}
+.experience-review-card code{white-space:normal;overflow-wrap:anywhere;color:#83c9d8}
