@@ -46,6 +46,7 @@ import {
   transitionMhrActionExecution,
   type MhrActionExecution
 } from "./mhr-action-execution";
+import { serializeMhrActionDiagnosticReport } from "./mhr-action-diagnostic-report";
 import {
   MHR_MOTION_DOCUMENT_MAX_BYTES,
   parseMhrMotionDocument,
@@ -896,6 +897,26 @@ export default function MhrNativeViewport({
     }
   };
 
+  const exportActionDiagnosticReport = () => {
+    if (!activeExecution || activeExecution.status !== "completed" || !modelFamily) return;
+    try {
+      const json = serializeMhrActionDiagnosticReport(activeExecution, modelFamily);
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `mhr-action-diagnostic-${activeExecution.action.toLowerCase()}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError("");
+      setStatus("已导出本次 MHR 动作诊断报告");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "动作诊断报告导出失败");
+    }
+  };
+
   const importActionRegistry = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1454,6 +1475,7 @@ export default function MhrNativeViewport({
             <input ref={actionRegistryImportInputRef} type="file" accept="application/json,.json" onChange={(event) => void importActionRegistry(event)} hidden />
           </div>
           {activeExecution && <small>请求 {activeExecution.requestId.slice(0, 8)} · {MHR_ACTION_LABELS[activeExecution.action] ?? activeExecution.action} · {MHR_EXECUTION_STATUS_LABELS[activeExecution.status] ?? activeExecution.status} · 版本 {activeExecution.revision}</small>}
+          {activeExecution?.status === "completed" && (activeExecution.poseEvidence || activeExecution.motionContinuity || activeExecution.semanticValidation) && <button type="button" onClick={exportActionDiagnosticReport} disabled={!modelFamily}>导出本次动作诊断报告</button>}
           {activeExecution?.semanticValidation && <div className="mhr-motion-analysis" role="status" aria-live="polite">
             <small>动作语义校准：{activeExecution.semanticValidation.status}</small>
             {activeExecution.semanticValidation.featureResults.map((feature) => <small key={feature.id}>
