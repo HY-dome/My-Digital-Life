@@ -294,20 +294,38 @@ CI Run `52240527413` 对应代码提交 `f3d6966ef292e670f41519934c5b3742014bc37
 
 ## Windows 一键生成审核工作表
 
-新增 `tools/生成MHR映射审核材料.ps1`，将三条 Python 命令封装成一次本机操作，并在执行前检查 MuJoCo Python 绑定和 MHR Runtime 健康接口。运行前需要：
-- 已安装项目固定版本 MuJoCo Python 依赖；
-- 已启动本机 MHR Runtime，并加载真实 MHR 权重；
-- 已取得固定版本 MS-Human-700 的主 MJCF 文件及其对应上游 commit。
+`tools/生成MHR映射审核材料.ps1` 将固定版本源模型获取、MuJoCo 轨迹导出、MHR 真实静息 Rig 导出和审核工作表生成封装为一次本机操作。
 
-在项目根目录运行：
+前置条件：
+- 已安装项目固定版本 MuJoCo Python 依赖；
+- 本机 MHR Runtime 已启动，并加载真实 MHR v1.2.2 权重；
+- 已安装 Git，且本机可访问 GitHub。
+
+在项目根目录运行即可自动获取固定版本源模型：
+
+```powershell
+.\tools\生成MHR映射审核材料.ps1
+```
+
+默认会从官方仓库 `https://github.com/LNSGroup/MS-Human-700` 获取固定提交 `2d686957aefd5739cf4d2859a6acfd94c8f84400`，检出到 Git 忽略目录 `runtime-assets\ms-human-700-2d686957aefd`。如果该目录已存在，脚本会先检查工作区；存在未提交或未跟踪文件时停止，不覆盖用户数据。也可以继续使用已有模型文件：
 
 ```powershell
 .\tools\生成MHR映射审核材料.ps1 -SourceModelFile "D:\模型目录\MS-Human-700.xml"
 ```
 
-可选参数包括 `-OutputDirectory`、`-MhrBaseUrl`、`-Steps`、`-FrameStride`、`-SourceCommit`。默认输出在 `artifacts\MS-Human-700映射审核`。脚本会依次导出 MuJoCo 轨迹、MHR neutral deform / 127 关节静息 Rig，再生成审核工作表；最后再次检查映射列表为空且源 MJCF SHA-256 已登记。
+可选参数包括 `-OutputDirectory`、`-MhrBaseUrl`、`-PythonExecutable`、`-Steps`、`-FrameStride`、`-SourceCommit`。默认输出目录位于仓库外的 `../My-Digital-Life-本地全面验收交付/MS-Human-700映射审核`，避免把本地导出物误提交到 Git。若源模型目录包含上游 `LICENSE`，脚本会将原文复制到审核材料目录；不会改写许可文本。
 
-该脚本不会安装依赖、下载权重或猜测解剖映射。若 MuJoCo 或 MHR Runtime 未准备好，会明确失败并提示原因。PowerShell 语法由 Windows CI 自动检查；本机端到端执行仍需用户电脑上的实际模型文件和真实 MHR Runtime。
+脚本会严格检查 MHR 健康状态、`ready=true`、127 关节及有效网格规模，再依次导出 MuJoCo 轨迹、MHR neutral deform / 127 关节静息 Rig 和人工审核工作表；最后验证映射列表仍为空、目标 Rig 为 127 关节且源 MJCF SHA-256 已登记。
+
+该脚本不会安装依赖、下载 MHR 权重或猜测解剖映射。若 MuJoCo、Git 或真实 MHR Runtime 未准备好，会明确失败并提示原因。PowerShell 语法由 Windows CI 自动检查；真实端到端导出仍必须在拥有本机 MHR 权重的环境执行。
+
+
+
+## 2026-12-30 审核材料生成流程自动化
+
+将 `SourceModelFile` 改为可选参数；未提供时自动检出固定上游 commit，降低手动寻找源模型文件的步骤。为保护本机数据，脚本遇到既有克隆目录中的未提交或未跟踪内容会中止，不自动清理或覆盖。默认导出目录移至仓库外，并尽可能保留上游 LICENSE 原文副本。新增可配置 `PythonExecutable`，便于明确指定已安装 MuJoCo 的 Python 环境。
+
+本次自动化只生成空映射审核工作表，不会将 80 个源 body 自动匹配到 MHR 127 个关节。解剖映射仍须逐项依据真实来源、坐标系校准和独立姿态验证建立。
 
 
 ## 2026-12-28 MHR 连续轨迹播放输入校验补强
