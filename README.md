@@ -85,7 +85,7 @@ API 已建立生命实体持久化、记忆记录、目标、待审批计划、�
 
 认知流程采用有边界的提案式多角色流程。模型输出不是可信命令，审批也不等于执行授权。记忆整合候选必须经过实体所有者审核，外部嵌入服务仅在调用方明确选择时接收文本。
 
-GitHub Actions 当前包含 9 个作业：Web、API、容器、人体资产审计、Python 依赖审计、Python 锁一致性、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本语法检查。最新已核验的集成提交为 `7a4593c02692277efeff54fdec24438e713fbca8`，对应 [Run 52538813999](https://github.com/HY-dome/My-Digital-Life/actions/runs/52538813999)，9/9 个作业全部成功；Web 测试与生产构建、API 测试、MHR 契约、容器冒烟、依赖审计及 Windows 脚本语法检查均通过。容器 CI 使用隔离 MHR mock 验证同源代理，不包含真实 MHR 权重；真实 MHR 资产加载、浏览器视觉/交互验收和自然动作质量仍未完成。MuJoCo 作业另行从固定上游提交获取 MS-Human-700，并在 MuJoCo 3.16.0 中验证主模型及 locomotion、manipulation 两种变体的编译和 10 步短时步进；这不代表模型已接入 MHR 或已产生自然动作。Windows MHR Job 只检查 PowerShell 准备脚本语法，不代表 Windows 本机模型环境已安装或推理成功。
+GitHub Actions 当前包含 9 个作业：Web、API、容器、人体资产审计、Python 依赖审计、Python 锁一致性、MHR 契约、MuJoCo 模型验证和 Windows MHR 准备脚本语法检查。当前集成提交 `389dd615ce52e70af9c04d5b49781b9d93151b42` 对应 [CI Run 52563473414](https://github.com/HY-dome/My-Digital-Life/actions/runs/52563473414)，9/9 个作业全部成功。Web 测试与生产构建、API 测试、MHR 契约、容器集成、依赖审计及 Windows 准备脚本语法检查均通过。容器 CI 使用隔离 MHR mock 验证同源代理，不包含真实 MHR 权重；真实 MHR 资产加载、浏览器视觉/交互验收和自然动作质量仍未完成。MuJoCo 作业验证固定上游 MS-Human-700 模型在 MuJoCo 3.16.0 中编译、初始化和短时步进，不代表模型已接入 MHR 或已产生自然动作。Windows MHR Job 只检查 PowerShell 准备脚本语法，不代表 Windows 本机模型环境已安装或推理成功。
 
 ## MHR 浏览器视口现状
 
