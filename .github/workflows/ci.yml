@@ -170,6 +170,7 @@ jobs:
 
   containers:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       API_AUTH_TOKEN: ci-test-token-with-more-than-32-characters
       POSTGRES_PASSWORD: ci-postgres-password-with-more-than-32-characters
