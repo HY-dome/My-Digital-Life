@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Activity, Camera, CircleStop, LoaderCircle } from "lucide-react";
 import { summarizePoseLandmarks, type PoseLandmark, type PoseLandmarkSummary } from "./pose-landmark";
+import { createPoseObservationId, createPoseObservationPayload } from "./pose-observation";
 
 type PoseResult = { landmarks?: PoseLandmark[][] };
 type PoseLandmarkerHandle = {
@@ -26,12 +27,15 @@ function stopMediaStream(stream: MediaStream | null) {
   stream?.getTracks().forEach(track => track.stop());
 }
 
-export default function LivePoseCapturePanel() {
+type Props = {entityId:string;simulationId:string;objectId:string;apiFetch:(input:RequestInfo|URL,init?:RequestInit)=>Promise<Response>};
+export default function LivePoseCapturePanel({entityId,simulationId,objectId,apiFetch}:Props) {
   const [running, setRunning] = useState(false);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState("实时人体姿态识别待命 · 不会自动开启摄像头");
   const [keypoints, setKeypoints] = useState<PoseLandmarkSummary[]>([]);
   const [frameCount, setFrameCount] = useState(0);
+  const [persistedCount,setPersistedCount]=useState(0);
+  const [backendStatus,setBackendStatus]=useState("等待仿真相机连接");
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -42,6 +46,10 @@ export default function LivePoseCapturePanel() {
   const lastUiUpdateRef = useRef(0);
   const frameCountRef = useRef(0);
   const runningRef = useRef(false);
+  const apiFetchRef=useRef(apiFetch); apiFetchRef.current=apiFetch;
+  const sourceIdRef=useRef("browser-camera-"+crypto.randomUUID());
+  const clockSyncRef=useRef<{syncId:string;offsetMs:number}|null>(null);
+  const observationInFlightRef=useRef(false),lastObservationPostAtRef=useRef(0),frameSequenceRef=useRef(0);
 
   function stopCapture(message = "实时人体识别已停止") {
     runningRef.current = false;
@@ -65,6 +73,52 @@ export default function LivePoseCapturePanel() {
     landmarkerRef.current?.close();
     landmarkerRef.current = null;
   }, []);
+
+  useEffect(()=>{
+    if(!running)return;
+    let active=true,busy=false,lastSyncAt=0;
+    const endpoint=`/api/v1/life/${encodeURIComponent(entityId)}/simulations/${encodeURIComponent(simulationId)}`;
+    const syncClock=async()=>{
+      const clientSentAt=new Date().toISOString();
+      const beginResponse=await apiFetchRef.current(endpoint+"/cameras/clock-sync/begin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_id:sourceIdRef.current})});
+      const clientReceivedAt=new Date().toISOString(),begin=await beginResponse.json().catch(()=>({}));
+      if(!beginResponse.ok)throw new Error(begin.detail??"相机时钟同步初始化失败");
+      const completeResponse=await apiFetchRef.current(endpoint+"/cameras/clock-sync/complete",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_id:sourceIdRef.current,sync_id:begin.sync_id,client_sent_at:clientSentAt,client_received_at:clientReceivedAt})});
+      const complete=await completeResponse.json().catch(()=>({}));
+      if(!completeResponse.ok)throw new Error(complete.detail??"相机时钟同步失败");
+      clockSyncRef.current={syncId:complete.sync_id,offsetMs:complete.clock_offset_ms};lastSyncAt=Date.now();
+      if(active)setBackendStatus(`相机已登记 · 时钟已同步 · 往返延迟 ${Number(complete.round_trip_ms).toFixed(1)} ms`);
+    };
+    const tick=async()=>{
+      if(!active||busy)return;busy=true;
+      try{
+        const response=await apiFetchRef.current(endpoint+"/cameras/heartbeat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({source_id:sourceIdRef.current})});
+        const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.detail??"相机心跳登记失败");
+        if(!lastSyncAt||Date.now()-lastSyncAt>=30000)await syncClock();else if(active)setBackendStatus("相机在线 · 时钟同步有效");
+      }catch(error){if(active)setBackendStatus(error instanceof Error?"后端相机连接异常："+error.message:"后端相机连接异常");}
+      finally{busy=false;}
+    };
+    setBackendStatus("正在登记相机来源并同步服务端时钟…");void tick();
+    const timer=window.setInterval(()=>void tick(),5000);
+    return()=>{active=false;window.clearInterval(timer);clockSyncRef.current=null;};
+  },[running,entityId,simulationId]);
+
+  async function persistPoseObservation(landmarks:PoseLandmark[],imageWidth:number,imageHeight:number){
+    const clock=clockSyncRef.current;if(!clock||observationInFlightRef.current)return;
+    observationInFlightRef.current=true;const sequence=++frameSequenceRef.current;
+    const observedAt=new Date(Date.now()+clock.offsetMs).toISOString();
+    try{
+      const payload=createPoseObservationPayload({sourceId:sourceIdRef.current,frameSequence:sequence,clockSyncId:clock.syncId,observedAt,imageWidth,imageHeight,landmarks});
+      const response=await apiFetchRef.current(`/api/v1/life/${encodeURIComponent(entityId)}/simulations/${encodeURIComponent(simulationId)}/observations`,{
+        method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({observation_type:"visual",subject_object_id:objectId,external_observation_id:createPoseObservationId(sourceIdRef.current,sequence),observed_at:observedAt,payload}),
+      });
+      const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.detail??`HTTP ${response.status}`);
+      setPersistedCount(v=>v+(result.duplicate?0:1));
+      setBackendStatus(result.duplicate?"重复帧已幂等去重":"姿态观测已写入仿真记录 · 尚未驱动 3D 骨架");
+    }catch(error){setBackendStatus(error instanceof Error?"姿态观测未写入："+error.message:"姿态观测未写入");}
+    finally{observationInFlightRef.current=false;}
+  }
 
   async function loadLandmarker(): Promise<PoseLandmarkerHandle> {
     if (landmarkerRef.current) return landmarkerRef.current;
@@ -146,6 +200,8 @@ export default function LivePoseCapturePanel() {
           if (landmarks) {
             drawPose(landmarks);
             frameCountRef.current += 1;
+            const observationNow=performance.now();
+            if(observationNow-lastObservationPostAtRef.current>=500){lastObservationPostAtRef.current=observationNow;void persistPoseObservation(landmarks,video.videoWidth,video.videoHeight);}
             const now = performance.now();
             if (now - lastUiUpdateRef.current >= 200) {
               setKeypoints(summarizePoseLandmarks(landmarks, video.videoWidth, video.videoHeight));
@@ -191,6 +247,7 @@ export default function LivePoseCapturePanel() {
       lastVideoTimeRef.current = -1;
       lastUiUpdateRef.current = 0;
       frameCountRef.current = 0;
+      frameSequenceRef.current=0;lastObservationPostAtRef.current=0;setPersistedCount(0);
       runningRef.current = true;
       setRunning(true);
       setStatus("人体关键点识别运行中 · 视频帧仅在当前浏览器本地推理，不会由此面板上传");
@@ -226,6 +283,7 @@ export default function LivePoseCapturePanel() {
         <span>已处理帧数 <strong>{frameCount}</strong></span>
         <span>关键点 <strong>{keypoints.length}/13</strong></span>
         <span>有效关键点 <strong>{visibleCount}</strong></span>
+        <span>已写入观测 <strong>{persistedCount}</strong></span>
       </div>
       {keypoints.length > 0 && <div className="live-pose-keypoints">
         {keypoints.map(point => <div key={point.key} className={point.visible ? "live-pose-point" : "live-pose-point dim"}>
@@ -235,6 +293,7 @@ export default function LivePoseCapturePanel() {
         </div>)}
       </div>}
       <p className="sensor-status" role="status">{status}</p>
+      <p className="sensor-status" role="status">{backendStatus}</p>
     </section>
   );
 }

@@ -72,6 +72,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [life, setLife] = useState<LifeState | null>(null);
   const [skeletonSyncKey, setSkeletonSyncKey] = useState<string | null>(null);
+  const [simulationObjectId, setSimulationObjectId] = useState<string | null>(null);
   const [mhrRigId, setMhrRigId] = useState<string | null>(null);
   const [skeletonAudit, setSkeletonAudit] = useState<MhrSkeletonAudit | null>(null);
   const [simulationPoseRequest, setSimulationPoseRequest] = useState<MhrSimulationPoseRequest | null>(null);
@@ -554,6 +555,7 @@ export default function App() {
   }
 
   async function initializeSandboxForLife(entityId: string) {
+    setSimulationObjectId(null);
     setSkeletonAudit(null);
     setMhrRigId(null);
     const simulationResponse = await apiFetch(`/api/v1/life/${entityId}/simulations`, {
@@ -591,6 +593,7 @@ export default function App() {
       enabled: true
     };
     mhrLastPersistedAtRef.current = 0;
+    setSimulationObjectId(agent.object_id as string);
     setSkeletonSyncKey(simulation.simulation_id as string);
     setMessage("仿真环境已就绪；等待 MHR 骨骼注册与姿态同步");
   }
@@ -902,7 +905,7 @@ export default function App() {
 
       {life && <SensorCapturePanel entityId={life.entity_id} apiFetch={apiFetch} />}
 
-      {life && <LivePoseCapturePanel />}
+      {life && skeletonSyncKey && simulationObjectId && <LivePoseCapturePanel entityId={life.entity_id} simulationId={skeletonSyncKey} objectId={simulationObjectId} apiFetch={apiFetch} />}
 
       {life && <SimulationWorldPanel entityId={life.entity_id} apiFetch={apiFetch} />}
       {life && <MuscleControlPanel entityId={life.entity_id} simulationId={skeletonSyncKey} rigId={mhrRigId} apiFetch={apiFetch} />}

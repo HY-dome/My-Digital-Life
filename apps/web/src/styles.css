@@ -441,3 +441,5 @@ button{font:inherit;cursor:pointer}.shell{max-width:1440px;margin:auto;padding:0
 .spin{animation:pose-spin 1s linear infinite}
 @keyframes pose-spin{to{transform:rotate(360deg)}}
 @media(max-width:760px){.live-pose-keypoints{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.live-pose-capture .sensor-status:last-child{color:#8ce5db}
