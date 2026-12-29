@@ -62,7 +62,8 @@ class MhrHttpAcceptanceTests(unittest.TestCase):
     def test_deform_rejects_parent_cycles(self):
         raw = struct.pack("<9f", 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
         skeleton = self._skeleton()
-        skeleton["joints"][0]["parent_index"] = 1
+        skeleton["joints"][1]["parent_index"] = 2
+        skeleton["joints"][2]["parent_index"] = 1
         payload = {"coordinate_units": "meters", "encoding": "base64-float32-little-endian",
                    "vertex_count": 3, "components_per_vertex": 3,
                    "vertices": base64.b64encode(raw).decode("ascii"), "skeleton": skeleton}
