@@ -5,6 +5,7 @@ import type { MhrSkeletonMotionSample } from "./mhr-skeleton-motion-analysis";
 export type MhrSemanticAxis = "x" | "y" | "z";
 export type MhrActionSemanticFeature =
   | { id: string; kind: "joint_axis_excursion_m"; joint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
+  | { id: string; kind: "relative_joint_axis_excursion_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "relative_joint_axis_mean_m"; joint: string; referenceJoint: string; axis: MhrSemanticAxis; expectedMin: number; expectedMax: number }
   | { id: string; kind: "joint_pair_distance_mean_m"; jointA: string; jointB: string; expectedMin: number; expectedMax: number };
 export type MhrActionSemanticProfile = {
@@ -55,6 +56,11 @@ export function validateMhrActionSemanticProfile(value: unknown, action: MhrClip
     if (raw.kind === "joint_axis_excursion_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || !["x", "y", "z"].includes(String(raw.axis))) {
         throw new Error("MHR semantic joint-axis excursion feature is malformed");
+      }
+    } else if (raw.kind === "relative_joint_axis_excursion_m") {
+      if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
+          !raw.referenceJoint.trim() || raw.joint === raw.referenceJoint || !["x", "y", "z"].includes(String(raw.axis))) {
+        throw new Error("MHR semantic relative-joint excursion feature is malformed");
       }
     } else if (raw.kind === "relative_joint_axis_mean_m") {
       if (typeof raw.joint !== "string" || !raw.joint.trim() || typeof raw.referenceJoint !== "string" ||
@@ -115,6 +121,11 @@ export function analyzeMhrActionSemanticProfile(
     let observed: number;
     if (feature.kind === "joint_axis_excursion_m") {
       const values = samples.map((sample) => findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]]);
+      observed = Math.max(...values) - Math.min(...values);
+    } else if (feature.kind === "relative_joint_axis_excursion_m") {
+      const values = samples.map((sample) =>
+        findJoint(sample.skeleton, feature.joint).global_position_m[axisIndex[feature.axis]] -
+        findJoint(sample.skeleton, feature.referenceJoint).global_position_m[axisIndex[feature.axis]]);
       observed = Math.max(...values) - Math.min(...values);
     } else if (feature.kind === "relative_joint_axis_mean_m") {
       const values = samples.map((sample) =>
