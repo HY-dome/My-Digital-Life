@@ -147,14 +147,14 @@ def test_select_synchronized_pose_landmark_bundle_pairs_same_slot_and_distinct_c
     from app.ai.camera_geometry import select_synchronized_pose_landmark_bundle
     now = datetime.fromisoformat("2026-12-29T10:00:01+00:00")
     frames = [
-        _pose_frame("cam-a", 4, 1798545600000, "2026-12-29T10:00:00.000+00:00"),
-        _pose_frame("cam-b", 7, 1798545600000, "2026-12-29T10:00:00.001+00:00"),
-        _pose_frame("cam-a", 5, 1798545600500, "2026-12-29T10:00:00.500+00:00"),
+        _pose_frame("cam-a", 4, 1798538400000, "2026-12-29T10:00:00.000+00:00"),
+        _pose_frame("cam-b", 7, 1798538400000, "2026-12-29T10:00:00.001+00:00"),
+        _pose_frame("cam-a", 5, 1798538400500, "2026-12-29T10:00:00.500+00:00"),
     ]
     states = {"cam-a": _pose_camera_state("cam-a"), "cam-b": _pose_camera_state("cam-b")}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
     assert result["status"] == "ready"
-    assert result["capture_slot_ms"] == 1798545600000
+    assert result["capture_slot_ms"] == 1798538400000
     assert result["camera_count"] == 2
     assert {item["source_id"] for item in result["observations"]} == {"cam-a", "cam-b"}
 
@@ -163,8 +163,8 @@ def test_pose_bundle_rejects_estimated_frame_timestamps_for_geometry():
     from app.ai.camera_geometry import select_synchronized_pose_landmark_bundle
     now = datetime.fromisoformat("2026-12-29T10:00:01+00:00")
     frames = [
-        _pose_frame("cam-a", 4, 1798545600000, "2026-12-29T10:00:00+00:00", basis="video_frame_presentation_time_estimate"),
-        _pose_frame("cam-b", 7, 1798545600000, "2026-12-29T10:00:00+00:00"),
+        _pose_frame("cam-a", 4, 1798538400000, "2026-12-29T10:00:00+00:00", basis="video_frame_presentation_time_estimate"),
+        _pose_frame("cam-b", 7, 1798538400000, "2026-12-29T10:00:00+00:00"),
     ]
     states = {"cam-a": _pose_camera_state("cam-a"), "cam-b": _pose_camera_state("cam-b")}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)
@@ -177,8 +177,8 @@ def test_pose_bundle_rejects_stale_calibration_and_low_visibility():
     from app.ai.camera_geometry import select_synchronized_pose_landmark_bundle
     now = datetime.fromisoformat("2026-12-29T10:00:01+00:00")
     frames = [
-        _pose_frame("cam-a", 4, 1798545600000, "2026-12-29T10:00:00+00:00"),
-        _pose_frame("cam-b", 7, 1798545600000, "2026-12-29T10:00:00+00:00", visibility=0.1),
+        _pose_frame("cam-a", 4, 1798538400000, "2026-12-29T10:00:00+00:00"),
+        _pose_frame("cam-b", 7, 1798538400000, "2026-12-29T10:00:00+00:00", visibility=0.1),
     ]
     states = {"cam-a": _pose_camera_state("cam-a"), "cam-b": _pose_camera_state("cam-b")}
     states["cam-a"]["calibration_updated_at"] = datetime.fromisoformat("2026-12-29T10:00:00.500+00:00")
@@ -192,8 +192,8 @@ def test_pose_bundle_enforces_clock_uncertainty_not_just_nominal_skew():
     from app.ai.camera_geometry import select_synchronized_pose_landmark_bundle
     now = datetime.fromisoformat("2026-12-29T10:00:01+00:00")
     frames = [
-        _pose_frame("cam-a", 4, 1798545600000, "2026-12-29T10:00:00.000+00:00"),
-        _pose_frame("cam-b", 7, 1798545600000, "2026-12-29T10:00:00.001+00:00"),
+        _pose_frame("cam-a", 4, 1798538400000, "2026-12-29T10:00:00.000+00:00"),
+        _pose_frame("cam-b", 7, 1798538400000, "2026-12-29T10:00:00.001+00:00"),
     ]
     states = {"cam-a": _pose_camera_state("cam-a", round_trip=15), "cam-b": _pose_camera_state("cam-b", round_trip=15)}
     result = select_synchronized_pose_landmark_bundle(frames, states, landmark_id="nose", now=now)

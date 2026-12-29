@@ -422,6 +422,13 @@ def select_synchronized_pose_landmark_bundle(
             if raw_time.tzinfo is None or raw_time.utcoffset() is None:
                 raise CameraGeometryError("Source frame timestamp must include a timezone")
             aligned_time = raw_time.astimezone(timezone.utc) + timedelta(milliseconds=offset)
+            current_time = now.astimezone(timezone.utc)
+            frame_age_seconds = (current_time - aligned_time).total_seconds()
+            slot_start = datetime.fromtimestamp(slot / 1000.0, tz=timezone.utc)
+            if frame_age_seconds < -60 or frame_age_seconds > 300:
+                raise CameraGeometryError("Pose frame timestamp is outside the accepted freshness window")
+            if not 0 <= (aligned_time - slot_start).total_seconds() < 0.5:
+                raise CameraGeometryError("Pose capture slot does not match the aligned frame timestamp")
         except (KeyError, TypeError, ValueError, OverflowError):
             rejected["invalid_or_stale_clock"] += 1
             continue
@@ -431,10 +438,14 @@ def select_synchronized_pose_landmark_bundle(
         if not isinstance(calibration, dict) or not isinstance(created_at, datetime):
             rejected["missing_or_stale_calibration"] += 1
             continue
+        if created_at.tzinfo is None or created_at.utcoffset() is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
         if calibration_updated_at is not None:
-            if not isinstance(calibration_updated_at, datetime) or calibration_updated_at.tzinfo is None or calibration_updated_at.utcoffset() is None:
+            if not isinstance(calibration_updated_at, datetime):
                 rejected["missing_or_stale_calibration"] += 1
                 continue
+            if calibration_updated_at.tzinfo is None or calibration_updated_at.utcoffset() is None:
+                calibration_updated_at = calibration_updated_at.replace(tzinfo=timezone.utc)
             if created_at.astimezone(timezone.utc) < calibration_updated_at.astimezone(timezone.utc):
                 rejected["missing_or_stale_calibration"] += 1
                 continue
