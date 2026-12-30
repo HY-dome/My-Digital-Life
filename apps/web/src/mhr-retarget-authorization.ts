@@ -213,6 +213,18 @@ export async function validateMhrRetargetAuthorization(
       !nonEmpty(authorization.reviewerAttestation.signature)) {
     throw new Error("只有具有审核签名的 approved 授权才能执行");
   }
+  const validJointList = (names: unknown): names is string[] =>
+    Array.isArray(names) && names.length > 0 &&
+    names.every(nonEmpty) && new Set(names).size === names.length;
+  if (!validJointList(authorization.requiredTargetJointNames) ||
+      !validJointList(authorization.mappedTargetJointNames) ||
+      !validJointList(current.requiredTargetJointNames) ||
+      current.requiredTargetJointNames.some(name => !authorization.mappedTargetJointNames.includes(name))) {
+    throw new Error("授权或当前动作的关节需求清单无效，或授权映射未覆盖全部必需关节");
+  }
+  if (!SHA256.test(current.mappingDocumentSha256)) {
+    throw new Error("当前映射审核文件 SHA-256 无效");
+  }
   if (!(current.sourceModelBytes instanceof Uint8Array) || current.sourceModelBytes.byteLength === 0 ||
       !(current.sourceReferencePoseBytes instanceof Uint8Array) || current.sourceReferencePoseBytes.byteLength === 0) {
     throw new Error("执行前必须提供当前源模型与参考姿态原始字节");
