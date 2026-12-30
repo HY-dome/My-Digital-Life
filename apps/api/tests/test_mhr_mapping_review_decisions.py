@@ -100,7 +100,7 @@ def add_review(db_session, *, document=None, decision="pending"):
 def test_independent_authorized_reviewer_can_approve_and_event_is_appended(db_session):
     add_review(db_session)
     review = decide_mapping_review(
-        db_session, review_id="review-1", reviewer_user_id="reviewer",
+        db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer",
         decision="approved", note="mapping checked",
     )
     db_session.commit()
@@ -113,7 +113,7 @@ def test_independent_authorized_reviewer_can_approve_and_event_is_appended(db_se
 def test_submitter_cannot_review_own_mapping(db_session):
     add_review(db_session)
     with pytest.raises(MhrMappingReviewDecisionError):
-        decide_mapping_review(db_session, review_id="review-1", reviewer_user_id="owner", decision="rejected", note="self review")
+        decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="owner", decision="rejected", note="self review")
 
 
 def test_reviewer_without_active_grant_cannot_decide(db_session):
@@ -122,7 +122,7 @@ def test_reviewer_without_active_grant_cannot_decide(db_session):
     db_session.delete(grant)
     db_session.commit()
     with pytest.raises(MhrMappingReviewDecisionError):
-        decide_mapping_review(db_session, review_id="review-1", reviewer_user_id="reviewer", decision="rejected", note="no grant")
+        decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer", decision="rejected", note="no grant")
 
 
 def test_approval_requires_at_least_one_mapping(db_session):
@@ -131,12 +131,12 @@ def test_approval_requires_at_least_one_mapping(db_session):
     document["explicitly_unmapped_bodies"] = [{"sourceBodyName": "torso", "reason": "not mapped"}]
     add_review(db_session, document=document)
     with pytest.raises(MhrMappingReviewDecisionError):
-        decide_mapping_review(db_session, review_id="review-1", reviewer_user_id="reviewer", decision="approved", note="empty")
+        decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer", decision="approved", note="empty")
 
 
 def test_rejected_review_cannot_be_decided_twice(db_session):
     add_review(db_session)
-    decide_mapping_review(db_session, review_id="review-1", reviewer_user_id="reviewer", decision="rejected", note="not ready")
+    decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer", decision="rejected", note="not ready")
     db_session.commit()
     with pytest.raises(MhrMappingReviewDecisionError):
-        decide_mapping_review(db_session, review_id="review-1", reviewer_user_id="reviewer", decision="approved", note="second decision")
+        decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer", decision="approved", note="second decision")
