@@ -243,6 +243,38 @@ def test_lifecycle_audit_events_rollback_with_runtime_mutations(runtime_db):
     ).count() == 0
 
 
+def test_principal_revocation_is_recorded_in_lifecycle_audit(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    revoke_runtime_principal(
+        db, runtime_id="runtime-1", reason="服务实例退役",
+        actor_type="admin_operator", actor_id="operator-42", now=NOW,
+    )
+    db.commit()
+    events = db.query(MhrRuntimeAuditEventRecord).filter_by(
+        action="principal_revoked"
+    ).all()
+    assert len(events) == 1
+    assert events[0].actor_type == "admin_operator"
+    assert events[0].actor_id == "operator-42"
+    assert events[0].reason == "服务实例退役"
+
+
+def test_invalid_audit_actor_cannot_create_runtime_principal(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    with pytest.raises(MhrRuntimePrincipalError, match="审计主体类型"):
+        register_runtime_principal(
+            db, runtime_id="runtime-invalid-actor", entity_id="life-1",
+            simulation_id=simulation_id, rig_id=rig_id,
+            scopes=["pose_frame:write"], actor_type="runtime_service",
+            actor_id="runtime-1", now=NOW,
+        )
+    from app.models import MhrRuntimePrincipalRecord
+    assert db.query(MhrRuntimePrincipalRecord).filter_by(
+        runtime_id="runtime-invalid-actor"
+    ).count() == 0
+
+
 def test_nonce_is_single_use_and_database_unique_constraint_rejects_replay(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
