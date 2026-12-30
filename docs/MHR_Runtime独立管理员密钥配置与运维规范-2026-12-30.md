@@ -112,7 +112,29 @@ Runtime HMAC 密钥轮换应使用新的 `key_id`，允许短期新旧版本并�
 
 不得信任请求体中的 `owner_user_id`、`actor_id`、Life归属声明或客户端自报的审核状态。对 ownerless Life，必须先定义显式迁移/服务主体授权策略，不得将其视为默认允许。
 
-## 8. 尚未实现的事项
+## 8. 已接入的管理接口与双重认证
+
+当前 PR 分支已接入以下管理路由（仍处于 Draft，尚未合并）：
+
+| 方法 | 路由 | 用途 |
+|---|---|---|
+| POST | `/api/v1/mhr-runtime-admin/lives/{entity_id}/principals` | 登记绑定 Life / Simulation / Rig 的 Runtime 主体 |
+| POST | `/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys` | 从服务端 HMAC keyring 登记密钥指纹 |
+| POST | `/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/revoke` | 撤销 Runtime 主体 |
+| POST | `/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys/{key_id}/revoke` | 撤销单个密钥版本 |
+
+每个请求必须同时提供两种身份，且均不可由请求体替代：
+
+- `Authorization: Bearer <Life 所有者用户会话>`：由现有用户认证中间件验证，必须是该 Life 的实际所有者。
+- `X-MHR-Runtime-Admin-Authorization: Bearer <独立管理员令牌>`：由 `MHR_RUNTIME_ADMIN_KEYRING_JSON` 验证，服务端解析 `operator_id` 作为审计责任人。
+
+管理员认证配置缺失/非法返回 503；管理员令牌缺失/无效返回 401；非所有者或 ownerless Life 返回 403。管理请求体上限 8 KiB。管理接口不接受客户端传入的 `actor_id` 或 `owner_user_id`。
+
+主体登记的 `runtime_id` 由服务端生成，scope仅允许 `pose_frame:write`。密钥登记请求只提交 `key_id`；服务端从 `MHR_RUNTIME_HMAC_KEYRING_JSON` 读取对应密钥，计算并保存指纹，响应不返回 HMAC 明文密钥。主体、密钥变更与审计事件在同一数据库事务中提交。
+
+**调用方必须使用 HTTPS**，并确保反向代理、APM、访问日志和错误追踪不会记录 `X-MHR-Runtime-Admin-Authorization`、`Authorization` 或完整密钥配置。不要将管理员令牌放入 URL、请求体、浏览器持久化存储或前端代码。
+
+## 9. 尚未实现的事项
 
 - 管理API及其独立管理员认证依赖。
 - Life所有者二次授权/短期consent grant及ownerless迁移策略。
