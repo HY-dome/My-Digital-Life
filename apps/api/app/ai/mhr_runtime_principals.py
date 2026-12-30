@@ -8,16 +8,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..models import (
     BodyRigRecord,
     LifeRecord,
     MhrRuntimeKeyRecord,
+    MhrRuntimeNonceRecord,
     MhrRuntimePrincipalRecord,
     SimulationSessionRecord,
 )
@@ -222,3 +224,76 @@ def revoke_runtime_key(
     key.revoked_at = _utc(now or datetime.now(timezone.utc))
     db.flush()
     return key
+
+
+
+def consume_runtime_nonce(
+    db: Session,
+    *,
+    runtime_id: str,
+    key_id: str,
+    nonce: str,
+    request_sha256: str,
+    now: datetime | None = None,
+    retention_seconds: int = 600,
+) -> MhrRuntimeNonceRecord:
+    """在调用方事务中原子消费 nonce；不提交事务。
+
+    数据库唯一约束 (runtime_id, nonce) 是跨进程/worker 的最终防重放仲裁。
+    内层 savepoint 让重复 nonce 失败时调用方事务仍可安全回滚或返回。
+    """
+    _validate_identifier(runtime_id, "runtime_id")
+    _validate_identifier(key_id, "key_id")
+    if not isinstance(nonce, str) or not 22 <= len(nonce) <= 128:
+        raise MhrRuntimePrincipalError("nonce 长度不合法")
+    if (
+        not isinstance(request_sha256, str)
+        or len(request_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in request_sha256)
+    ):
+        raise MhrRuntimePrincipalError("request_sha256 必须是小写 SHA-256 摘要")
+    if isinstance(retention_seconds, bool) or not isinstance(retention_seconds, int) or retention_seconds < 600:
+        raise MhrRuntimePrincipalError("nonce 保留时间不得少于 600 秒")
+    current_time = _utc(now or datetime.now(timezone.utc))
+    record = MhrRuntimeNonceRecord(
+        nonce_record_id=str(uuid4()),
+        runtime_id=runtime_id,
+        key_id=key_id,
+        nonce=nonce,
+        request_sha256=request_sha256,
+        created_at=current_time,
+        expires_at=current_time + timedelta(seconds=retention_seconds),
+    )
+    try:
+        with db.begin_nested():
+            db.add(record)
+            db.flush()
+    except IntegrityError as exc:
+        raise MhrRuntimePrincipalError("Runtime nonce 已使用，拒绝重放请求") from exc
+    return record
+
+
+def purge_expired_runtime_nonces(
+    db: Session,
+    *,
+    now: datetime | None = None,
+    batch_size: int = 1000,
+) -> int:
+    """清理已超过保留期的 nonce；不提交调用方事务。"""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 10000:
+        raise MhrRuntimePrincipalError("nonce 清理批量大小必须在 1 到 10000 之间")
+    current_time = _utc(now or datetime.now(timezone.utc))
+    expired_ids = db.scalars(
+        select(MhrRuntimeNonceRecord.nonce_record_id)
+        .where(MhrRuntimeNonceRecord.expires_at <= current_time)
+        .order_by(MhrRuntimeNonceRecord.expires_at)
+        .limit(batch_size)
+    ).all()
+    if not expired_ids:
+        return 0
+    result = db.execute(
+        delete(MhrRuntimeNonceRecord).where(
+            MhrRuntimeNonceRecord.nonce_record_id.in_(expired_ids)
+        )
+    )
+    return int(result.rowcount or 0)
