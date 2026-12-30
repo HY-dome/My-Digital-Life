@@ -3009,7 +3009,7 @@ async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
         except MhrRuntimePrincipalError as exc:
             db.rollback()
             message = str(exc).lower()
-            status_code = 409 if "nonce" in message else (403 if "scope" in message or "权限" in message else 401)
+            status_code = 409 if "nonce" in message else (403 if "scope" in message or "权限" in message or "操作范围" in message else 401)
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
         except BodyKinematicsError as exc:
             db.rollback()
