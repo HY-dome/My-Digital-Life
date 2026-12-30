@@ -10,6 +10,7 @@ from app.ai.mhr_review_permissions import (
     MhrReviewPermissionError,
     ensure_independent_reviewer,
     require_active_reviewer_grant,
+    resolve_trusted_grantor,
 )
 from app.models import MhrReviewerGrantRecord, UserRecord
 
@@ -116,3 +117,31 @@ def test_mapping_submitter_cannot_review_own_mapping():
 
 def test_different_reviewer_can_review_mapping():
     ensure_independent_reviewer("owner-user", "reviewer-user")
+
+
+
+def test_trusted_grantor_requires_explicit_deployment_identity(
+    db_session, monkeypatch
+):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.delenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", raising=False)
+    with pytest.raises(MhrReviewPermissionError):
+        resolve_trusted_grantor(db_session, "x" * 48)
+
+
+def test_trusted_grantor_binds_admin_token_to_configured_active_user(
+    db_session, monkeypatch
+):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    grantor = resolve_trusted_grantor(db_session, "x" * 48)
+    assert grantor.user_id == "owner-user"
+
+
+def test_trusted_grantor_rejects_wrong_admin_token(
+    db_session, monkeypatch
+):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    with pytest.raises(MhrReviewPermissionError):
+        resolve_trusted_grantor(db_session, "y" * 48)
