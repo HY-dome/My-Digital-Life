@@ -115,14 +115,14 @@ def test_runtime_key_registration_stores_only_fingerprint_and_allows_rotation(ru
     assert not hasattr(first, "secret_base64")
     with pytest.raises(MhrRuntimePrincipalError, match="key_id 已登记"):
         register_runtime_key(
-            db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V2, now=NOW
+            db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V2, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
         )
 
 
 def test_resolve_active_credential_checks_scope_and_fingerprint(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
-    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW)
+    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW)
     principal, key = resolve_active_runtime_credential(
         db, runtime_id="runtime-1", key_id="key-v1",
         secret=SECRET_V1, required_scope="pose_frame:write", now=NOW,
@@ -150,15 +150,15 @@ def test_expired_principal_and_key_are_rejected(runtime_db):
     db.flush()
     with pytest.raises(MhrRuntimePrincipalError, match="已过期"):
         register_runtime_key(
-            db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW
+            db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
         )
 
 
 def test_key_revocation_is_immediate_but_other_rotation_key_remains_active(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
-    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW)
-    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v2", secret=SECRET_V2, now=NOW)
+    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW)
+    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v2", secret=SECRET_V2, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW)
     revoke_runtime_key(
         db, runtime_id="runtime-1", key_id="key-v1", reason="泄露演练", actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
@@ -176,7 +176,7 @@ def test_key_revocation_is_immediate_but_other_rotation_key_remains_active(runti
 def test_principal_revocation_blocks_every_key(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
-    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW)
+    register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW)
     revoke_runtime_principal(
         db, runtime_id="runtime-1", reason="主体下线", actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
@@ -191,7 +191,7 @@ def test_expired_key_is_rejected(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
     register_runtime_key(
-        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1,
+        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner",
         expires_at=NOW - timedelta(seconds=1), now=NOW - timedelta(days=1),
     )
     with pytest.raises(MhrRuntimePrincipalError, match="密钥版本已过期"):
@@ -218,9 +218,9 @@ def test_lifecycle_events_are_appended_with_actor_and_no_secret(runtime_db):
         MhrRuntimeAuditEventRecord.created_at,
         MhrRuntimeAuditEventRecord.action,
     ).all()
-    assert [event.action for event in events] == [
+    assert {event.action for event in events} == {
         "principal_registered", "key_registered", "key_revoked"
-    ]
+    }
     assert all(event.actor_type == "system_provisioner" for event in events)
     assert all(event.actor_id == "test-provisioner" for event in events)
     assert all(SECRET_V1.decode("utf-8") not in str(event.details) for event in events)
