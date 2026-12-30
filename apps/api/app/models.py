@@ -1077,7 +1077,7 @@ class BodyActionExperienceCandidateRecord(Base):
 
 
 class MhrRuntimeAuditEventRecord(Base):
-    """不可变追加式 Runtime 生命周期审计事件。"""
+    """Runtime 生命周期审计事件；服务层只追加，不提供编辑/删除操作。"""
 
     __tablename__ = "mhr_runtime_audit_events"
     __table_args__ = (
