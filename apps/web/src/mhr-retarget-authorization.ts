@@ -1,4 +1,4 @@
-import type { MhrBodyPoseMappingAudit } from "./mhr-body-pose-mapping-audit";
+import { parseMhrBodyPoseMappingReviewDocumentJson } from "./mhr-body-pose-mapping-review-document";
 import type { RigSkeleton } from "./rig-retargeter";
 
 export const MHR_RETARGET_ACTIONS = ["IDLE", "WALK", "TURN", "SIT", "STAND", "WAVE", "LOOK"] as const;
@@ -29,7 +29,7 @@ export type MhrRetargetAuthorizationInput = {
   sourceReferencePoseSha256: string;
   mappingDocumentSha256: string;
   targetRestRig: RigSkeleton;
-  mappingAudit: MhrBodyPoseMappingAudit;
+  mappingReviewDocumentJson: string;
   requiredTargetJointNames: string[];
   reviewerAttestation?: MhrRetargetApprovalAttestation;
 };
@@ -116,10 +116,22 @@ export async function createMhrRetargetAuthorization(
       throw new Error(`${label}必须提供有效 SHA-256`);
     }
   }
-  if (!input.mappingAudit || input.mappingAudit.status !== "ready" ||
-      input.mappingAudit.verifiedMappingCount !== input.mappingAudit.mappingCount ||
-      input.mappingAudit.issues.length !== 0 || input.mappingAudit.execution !== "not_executed") {
-    throw new Error("映射结构审核未达到 ready，不能建立动作授权");
+  if (typeof input.mappingReviewDocumentJson !== "string" || !input.mappingReviewDocumentJson.trim()) {
+    throw new Error("必须提供原始映射审核 JSON，不能直接信任调用方传入的 audit 对象");
+  }
+  const parsedReview = parseMhrBodyPoseMappingReviewDocumentJson(input.mappingReviewDocumentJson);
+  const mappingDocumentDigest = await sha256Utf8(input.mappingReviewDocumentJson);
+  if (mappingDocumentDigest !== input.mappingDocumentSha256.toLowerCase()) {
+    throw new Error("映射审核文件 SHA-256 与原始 JSON 内容不匹配");
+  }
+  if (parsedReview.audit.status !== "ready" ||
+      parsedReview.audit.verifiedMappingCount !== parsedReview.audit.mappingCount ||
+      parsedReview.audit.issues.length !== 0 || parsedReview.audit.execution !== "not_executed") {
+    throw new Error("从原始映射审核 JSON 重新计算的结构审核未达到 ready，不能建立动作授权");
+  }
+  const declaredSourceHash = parsedReview.document.source_model.sha256;
+  if (declaredSourceHash && declaredSourceHash.toLowerCase() !== input.sourceModelSha256.toLowerCase()) {
+    throw new Error("源模型 SHA-256 与映射审核文件声明不一致");
   }
   if (!Array.isArray(input.requiredTargetJointNames) || input.requiredTargetJointNames.length === 0 ||
       input.requiredTargetJointNames.some(name => !nonEmpty(name)) ||
@@ -127,7 +139,7 @@ export async function createMhrRetargetAuthorization(
     throw new Error("动作必须提供非空、无重复的审核关节需求清单");
   }
   const targetRigSha256 = await fingerprintMhrTargetRigSha256(input.targetRestRig);
-  const mappedTargetJointNames = [...new Set(input.mappingAudit.mappings.map(item => item.targetMhrJointName))].sort();
+  const mappedTargetJointNames = [...new Set(parsedReview.audit.mappings.map(item => item.targetMhrJointName))].sort();
   const mapped = new Set(mappedTargetJointNames);
   const missingRequiredTargetJointNames = input.requiredTargetJointNames
     .filter(name => !mapped.has(name)).sort();
