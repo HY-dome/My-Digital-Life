@@ -201,3 +201,12 @@ def test_decision_and_audit_event_can_be_rolled_back_together(db_session):
     ).order_by(MhrMappingReviewEventRecord.event_sequence).all()
     assert review.decision == "pending"
     assert [event.event_type for event in events] == ["submitted"]
+
+
+def test_decision_requires_a_nonempty_audit_reason(db_session):
+    add_review(db_session)
+    with pytest.raises(MhrMappingReviewDecisionError):
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="rejected", note="   ",
+        )
