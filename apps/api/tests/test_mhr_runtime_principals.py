@@ -72,6 +72,7 @@ def register_fixture_principal(db, simulation_id, rig_id, **overrides):
         "simulation_id": simulation_id,
         "rig_id": rig_id,
         "scopes": ["pose_frame:write"],
+        actor_type="system_provisioner", actor_id="test-provisioner",
         "now": NOW,
     }
     values.update(overrides)
@@ -89,7 +90,7 @@ def test_principal_must_bind_same_life_simulation_and_mhr_rig(runtime_db):
         register_runtime_principal(
             db, runtime_id="runtime-cross-life", entity_id="life-1",
             simulation_id="unknown-simulation", rig_id=rig_id,
-            scopes=["pose_frame:write"], now=NOW,
+            scopes=["pose_frame:write"], actor_type="system_provisioner", actor_id="test-provisioner", now=NOW,
         )
 
 
@@ -104,10 +105,10 @@ def test_runtime_key_registration_stores_only_fingerprint_and_allows_rotation(ru
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
     first = register_runtime_key(
-        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW
+        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
     second = register_runtime_key(
-        db, runtime_id="runtime-1", key_id="key-v2", secret=SECRET_V2, now=NOW
+        db, runtime_id="runtime-1", key_id="key-v2", secret=SECRET_V2, actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
     assert first.secret_fingerprint != second.secret_fingerprint
     assert not hasattr(first, "secret")
@@ -159,7 +160,7 @@ def test_key_revocation_is_immediate_but_other_rotation_key_remains_active(runti
     register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW)
     register_runtime_key(db, runtime_id="runtime-1", key_id="key-v2", secret=SECRET_V2, now=NOW)
     revoke_runtime_key(
-        db, runtime_id="runtime-1", key_id="key-v1", reason="泄露演练", now=NOW
+        db, runtime_id="runtime-1", key_id="key-v1", reason="泄露演练", actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
     with pytest.raises(MhrRuntimePrincipalError, match="已撤销"):
         resolve_active_runtime_credential(
@@ -177,7 +178,7 @@ def test_principal_revocation_blocks_every_key(runtime_db):
     register_fixture_principal(db, simulation_id, rig_id)
     register_runtime_key(db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW)
     revoke_runtime_principal(
-        db, runtime_id="runtime-1", reason="主体下线", now=NOW
+        db, runtime_id="runtime-1", reason="主体下线", actor_type="system_provisioner", actor_id="test-provisioner", now=NOW
     )
     with pytest.raises(MhrRuntimePrincipalError, match="不存在或已撤销"):
         resolve_active_runtime_credential(
