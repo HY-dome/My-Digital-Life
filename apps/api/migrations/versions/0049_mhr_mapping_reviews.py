@@ -1,0 +1,76 @@
+"""Add scoped MHR reviewer grants and immutable mapping review submissions."""
+
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0049_mhr_mapping_reviews"
+down_revision = "0048_camera_clock_sync"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.create_table(
+        "mhr_reviewer_grants",
+        sa.Column("grant_id", sa.String(length=36), primary_key=True),
+        sa.Column("user_id", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("model_family", sa.String(length=256), nullable=False),
+        sa.Column("status", sa.String(length=16), nullable=False, server_default="active"),
+        sa.Column("granted_by", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("grant_reason", sa.Text(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("revoked_by", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True),
+        sa.CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_reviewer_grant_status"),
+    )
+    op.create_index(
+        "ix_mhr_reviewer_grants_user_scope_status",
+        "mhr_reviewer_grants",
+        ["user_id", "model_family", "status"],
+    )
+
+    op.create_table(
+        "mhr_mapping_reviews",
+        sa.Column("review_id", sa.String(length=36), primary_key=True),
+        sa.Column("entity_id", sa.String(length=36), sa.ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("model_family", sa.String(length=256), nullable=False),
+        sa.Column("document_revision", sa.Integer(), nullable=False),
+        sa.Column("mapping_document_json", sa.Text(), nullable=False),
+        sa.Column("mapping_document_sha256", sa.String(length=64), nullable=False),
+        sa.Column("source_model_sha256", sa.String(length=64), nullable=False),
+        sa.Column("source_reference_pose_sha256", sa.String(length=64), nullable=False),
+        sa.Column("target_rig_sha256", sa.String(length=64), nullable=False),
+        sa.Column("metadata_revision", sa.String(length=128), nullable=False),
+        sa.Column("decision", sa.String(length=16), nullable=False, server_default="pending"),
+        sa.Column("submitted_by", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("reviewer_id", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True),
+        sa.Column("review_note", sa.Text(), nullable=True),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
+        sa.UniqueConstraint("entity_id", "model_family", "document_revision", name="uq_mhr_mapping_review_revision"),
+        sa.CheckConstraint("document_revision >= 1", name="ck_mhr_mapping_review_revision"),
+        sa.CheckConstraint("decision IN ('pending', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_decision"),
+        sa.CheckConstraint("length(mapping_document_sha256) = 64", name="ck_mhr_mapping_review_document_sha"),
+        sa.CheckConstraint("length(source_model_sha256) = 64", name="ck_mhr_mapping_review_source_sha"),
+        sa.CheckConstraint("length(source_reference_pose_sha256) = 64", name="ck_mhr_mapping_review_reference_sha"),
+        sa.CheckConstraint("length(target_rig_sha256) = 64", name="ck_mhr_mapping_review_target_sha"),
+    )
+    op.create_index(
+        "ix_mhr_mapping_reviews_entity_model_created",
+        "mhr_mapping_reviews",
+        ["entity_id", "model_family", "created_at"],
+    )
+    op.create_index(
+        "ix_mhr_mapping_reviews_decision_created",
+        "mhr_mapping_reviews",
+        ["decision", "created_at"],
+    )
+
+
+def downgrade():
+    op.drop_index("ix_mhr_mapping_reviews_decision_created", table_name="mhr_mapping_reviews")
+    op.drop_index("ix_mhr_mapping_reviews_entity_model_created", table_name="mhr_mapping_reviews")
+    op.drop_table("mhr_mapping_reviews")
+    op.drop_index("ix_mhr_reviewer_grants_user_scope_status", table_name="mhr_reviewer_grants")
+    op.drop_table("mhr_reviewer_grants")
