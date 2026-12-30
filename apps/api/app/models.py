@@ -1073,3 +1073,67 @@ class BodyActionExperienceCandidateRecord(Base):
         ForeignKey("memory_records.memory_id", ondelete="SET NULL", name="fk_body_action_experience_candidate_promoted_memory"), nullable=True, unique=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MhrRuntimePrincipalRecord(Base):
+    """绑定到单一 Life / Simulation / Rig 的 Runtime 服务主体。"""
+
+    __tablename__ = "mhr_runtime_principals"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_runtime_principal_status"),
+        Index("ix_mhr_runtime_principals_scope_status", "entity_id", "simulation_id", "rig_id", "status"),
+    )
+
+    runtime_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="RESTRICT"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="RESTRICT"), nullable=False)
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MhrRuntimeKeyRecord(Base):
+    """Runtime 密钥版本元数据；不保存可用于签名的明文密钥。"""
+
+    __tablename__ = "mhr_runtime_keys"
+    __table_args__ = (
+        UniqueConstraint("runtime_id", "key_id", name="uq_mhr_runtime_key_version"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_runtime_key_status"),
+        CheckConstraint("length(secret_fingerprint) = 64", name="ck_mhr_runtime_key_fingerprint"),
+        Index("ix_mhr_runtime_keys_runtime_status", "runtime_id", "status"),
+    )
+
+    key_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    secret_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MhrRuntimeNonceRecord(Base):
+    """已消费 Runtime nonce；唯一约束承担多 worker / 并发请求防重放。"""
+
+    __tablename__ = "mhr_runtime_nonces"
+    __table_args__ = (
+        UniqueConstraint("runtime_id", "nonce", name="uq_mhr_runtime_nonce_once"),
+        CheckConstraint("length(nonce) >= 22", name="ck_mhr_runtime_nonce_length"),
+        CheckConstraint("expires_at > created_at", name="ck_mhr_runtime_nonce_expiry"),
+        Index("ix_mhr_runtime_nonces_expiry", "expires_at"),
+        Index("ix_mhr_runtime_nonces_runtime_created", "runtime_id", "created_at"),
+    )
+
+    nonce_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
