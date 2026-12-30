@@ -12,7 +12,7 @@ from app.ai.mhr_runtime_request_auth import encode_base64url, sign_request
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import SessionLocal
 from app.main import app
-from app.models import LifeRecord, MhrRuntimeNonceRecord
+from app.models import LifeRecord, MhrRuntimeNonceRecord, MhrRuntimePrincipalRecord
 
 
 client = TestClient(app)
@@ -121,6 +121,32 @@ def test_runtime_hmac_endpoint_applies_pose_and_rejects_replayed_nonce(monkeypat
     replay = client.post(url, content=body, headers=headers)
     assert replay.status_code == 409
     assert "nonce" in replay.text.lower()
+
+
+
+def test_runtime_hmac_endpoint_returns_forbidden_for_missing_scope_without_consuming_nonce(monkeypatch):
+    _, _, _, runtime_id, skeleton = _runtime_fixture(monkeypatch)
+    with SessionLocal() as db:
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        principal.scopes = []
+        db.commit()
+
+    body = json.dumps(
+        {"expected_revision": 0, "skeleton": skeleton},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    nonce = encode_base64url(b"runtime-scope-denied-01")
+    headers = _signed_headers(runtime_id, body, nonce)
+    response = client.post(
+        f"/api/v1/mhr-runtime/{runtime_id}/frames",
+        content=body,
+        headers=headers,
+    )
+    assert response.status_code == 403
+    with SessionLocal() as db:
+        assert db.query(MhrRuntimeNonceRecord).filter_by(
+            runtime_id=runtime_id, nonce=nonce
+        ).count() == 0
 
 
 def test_runtime_hmac_endpoint_rejects_invalid_signature_without_bearer(monkeypatch):
