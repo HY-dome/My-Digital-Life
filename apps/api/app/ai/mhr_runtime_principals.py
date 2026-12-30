@@ -20,6 +20,7 @@ from ..models import (
     LifeRecord,
     MhrRuntimeKeyRecord,
     MhrRuntimeNonceRecord,
+    MhrRuntimeAuditEventRecord,
     MhrRuntimePrincipalRecord,
     SimulationSessionRecord,
 )
@@ -47,6 +48,37 @@ def _validate_future_expiry(expires_at: datetime | None, now: datetime) -> None:
         raise MhrRuntimePrincipalError("有效期必须晚于当前时间")
 
 
+def _record_lifecycle_event(
+    db: Session,
+    *,
+    runtime_id: str,
+    actor_type: str,
+    actor_id: str,
+    action: str,
+    key_id: str | None = None,
+    reason: str | None = None,
+    details: dict | None = None,
+    now: datetime,
+) -> None:
+    """追加审计事件；与主体/密钥变更共用调用方事务，不提交。"""
+    if actor_type not in {"admin_operator", "system_provisioner"}:
+        raise MhrRuntimePrincipalError("Runtime 审计主体类型不受支持")
+    if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+        raise MhrRuntimePrincipalError("Runtime 审计责任主体不能为空且不得超过 128 字符")
+    db.add(MhrRuntimeAuditEventRecord(
+        event_id=str(uuid4()),
+        runtime_id=runtime_id,
+        key_id=key_id,
+        actor_type=actor_type,
+        actor_id=actor_id.strip(),
+        action=action,
+        reason=reason,
+        details=details or {},
+        created_at=now,
+    ))
+    db.flush()
+
+
 def register_runtime_principal(
     db: Session,
     *,
@@ -55,6 +87,8 @@ def register_runtime_principal(
     simulation_id: str,
     rig_id: str,
     scopes: list[str],
+    actor_type: str,
+    actor_id: str,
     expires_at: datetime | None = None,
     now: datetime | None = None,
 ) -> MhrRuntimePrincipalRecord:
@@ -103,6 +137,10 @@ def register_runtime_principal(
     )
     db.add(record)
     db.flush()
+    _record_lifecycle_event(
+        db, runtime_id=runtime_id, actor_type=actor_type, actor_id=actor_id,
+        action="principal_registered", details={"entity_id": entity_id, "simulation_id": simulation_id, "rig_id": rig_id, "scopes": list(scopes)}, now=current_time,
+    )
     return record
 
 
@@ -112,6 +150,8 @@ def register_runtime_key(
     runtime_id: str,
     key_id: str,
     secret: bytes,
+    actor_type: str,
+    actor_id: str,
     expires_at: datetime | None = None,
     now: datetime | None = None,
 ) -> MhrRuntimeKeyRecord:
@@ -146,6 +186,10 @@ def register_runtime_key(
     )
     db.add(record)
     db.flush()
+    _record_lifecycle_event(
+        db, runtime_id=runtime_id, actor_type=actor_type, actor_id=actor_id,
+        action="key_registered", key_id=key_id, details={"expires_at": record.expires_at.isoformat() if record.expires_at else None}, now=current_time,
+    )
     return record
 
 
@@ -190,6 +234,8 @@ def revoke_runtime_principal(
     *,
     runtime_id: str,
     reason: str,
+    actor_type: str,
+    actor_id: str,
     now: datetime | None = None,
 ) -> MhrRuntimePrincipalRecord:
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
@@ -205,6 +251,10 @@ def revoke_runtime_principal(
     principal.revoked_at = _utc(now or datetime.now(timezone.utc))
     principal.revocation_reason = reason.strip()
     db.flush()
+    _record_lifecycle_event(
+        db, runtime_id=runtime_id, actor_type=actor_type, actor_id=actor_id,
+        action="principal_revoked", reason=reason.strip(), now=principal.revoked_at,
+    )
     return principal
 
 
@@ -214,6 +264,8 @@ def revoke_runtime_key(
     runtime_id: str,
     key_id: str,
     reason: str,
+    actor_type: str,
+    actor_id: str,
     now: datetime | None = None,
 ) -> MhrRuntimeKeyRecord:
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
@@ -229,6 +281,10 @@ def revoke_runtime_key(
     key.status = "revoked"
     key.revoked_at = _utc(now or datetime.now(timezone.utc))
     db.flush()
+    _record_lifecycle_event(
+        db, runtime_id=runtime_id, actor_type=actor_type, actor_id=actor_id,
+        action="key_revoked", key_id=key_id, reason=reason.strip(), now=key.revoked_at,
+    )
     return key
 
 
