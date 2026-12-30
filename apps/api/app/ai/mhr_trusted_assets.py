@@ -37,10 +37,14 @@ class MhrTrustedAssetStore:
     def _path_for(self, digest: str) -> Path:
         if not _SHA256.fullmatch(digest):
             raise MhrTrustedAssetError("资产摘要格式无效")
-        path = self.root / digest[:2] / digest[2:]
-        if path.parent.resolve() != (self.root / digest[:2]).resolve():
+        bucket = self.root / digest[:2]
+        if bucket.is_symlink():
+            raise MhrTrustedAssetError("资产分片目录不得是符号链接")
+        bucket.mkdir(parents=True, exist_ok=True)
+        resolved_bucket = bucket.resolve()
+        if self.root not in resolved_bucket.parents:
             raise MhrTrustedAssetError("资产存储路径越界")
-        return path
+        return bucket / digest[2:]
 
     def put(self, content: bytes) -> tuple[str, str, int]:
         if not isinstance(content, bytes) or not content:
@@ -49,7 +53,6 @@ class MhrTrustedAssetStore:
             raise MhrTrustedAssetError("资产超过 100 MiB 限制")
         digest = hashlib.sha256(content).hexdigest()
         destination = self._path_for(digest)
-        destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists() or destination.is_symlink():
             if destination.is_symlink() or not destination.is_file():
                 raise MhrTrustedAssetError("内容寻址目标不是普通文件")
@@ -89,7 +92,7 @@ class MhrTrustedAssetStore:
         if storage_key != f"{expected_sha256[:2]}/{expected_sha256[2:]}":
             raise MhrTrustedAssetError("资产存储键与摘要不匹配")
         path = self.root / storage_key
-        if path.is_symlink() or not path.is_file():
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
             raise MhrTrustedAssetError("可信资产文件不存在或不是普通文件")
         resolved = path.resolve()
         if self.root not in resolved.parents:

@@ -116,3 +116,47 @@ def test_store_rejects_empty_wrong_type_and_oversized_payload(tmp_path, payload)
     store = MhrTrustedAssetStore(tmp_path / "store")
     with pytest.raises(MhrTrustedAssetError):
         store.put(payload)
+
+
+
+def test_identical_content_can_be_referenced_by_multiple_lives(tmp_path):
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(bind=engine)
+    store = MhrTrustedAssetStore(tmp_path / "shared-content")
+    with factory() as db:
+        db.add_all([
+            UserRecord(user_id="owner-a", username="owner-a", password_hash="x", is_active=True),
+            UserRecord(user_id="owner-b", username="owner-b", password_hash="x", is_active=True),
+        ])
+        db.flush()
+        db.add_all([
+            LifeRecord(entity_id="life-a", owner_user_id="owner-a"),
+            LifeRecord(entity_id="life-b", owner_user_id="owner-b"),
+        ])
+        db.commit()
+        first = register_trusted_asset(
+            db, store, entity_id="life-a", uploader_user_id="owner-a",
+            asset_kind="source_model", content=b"shared model bytes",
+        )
+        db.commit()
+        second = register_trusted_asset(
+            db, store, entity_id="life-b", uploader_user_id="owner-b",
+            asset_kind="source_model", content=b"shared model bytes",
+        )
+        db.commit()
+        assert first.sha256 == second.sha256
+        assert first.storage_key == second.storage_key
+        assert first.asset_id != second.asset_id
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def test_store_rejects_symlinked_digest_bucket(tmp_path):
+    store = MhrTrustedAssetStore(tmp_path / "store")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    digest = hashlib.sha256(b"bucket-attack").hexdigest()
+    (store.root / digest[:2]).symlink_to(outside, target_is_directory=True)
+    with pytest.raises(MhrTrustedAssetError, match="符号链接"):
+        store.put(b"bucket-attack")

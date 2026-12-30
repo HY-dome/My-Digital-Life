@@ -18,7 +18,7 @@ def upgrade():
         sa.Column("sha256", sa.String(length=64), nullable=False),
         sa.Column("byte_size", sa.Integer(), nullable=False),
         sa.Column("media_type", sa.String(length=128), nullable=False),
-        sa.Column("storage_key", sa.String(length=128), nullable=False, unique=True),
+        sa.Column("storage_key", sa.String(length=128), nullable=False),
         sa.Column("status", sa.String(length=16), nullable=False, server_default="active"),
         sa.Column("uploaded_by", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
