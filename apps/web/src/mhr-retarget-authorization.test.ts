@@ -3,10 +3,12 @@ import type { RigSkeleton } from "./rig-retargeter";
 import {
   createMhrRetargetAuthorization,
   fingerprintMhrTargetRigSha256,
-  validateMhrRetargetAuthorization
+  validateMhrRetargetAuthorization,
+  sha256Bytes
 } from "./mhr-retarget-authorization";
 
-const digest = "a".repeat(64);
+const modelBytes = new TextEncoder().encode("fixture model bytes");
+const referencePoseBytes = new TextEncoder().encode("fixture reference pose bytes");
 function rig(): RigSkeleton {
   return {
     joints: Array.from({ length: 127 }, (_, index) => ({
@@ -18,7 +20,7 @@ function rig(): RigSkeleton {
     }))
   };
 }
-function reviewDocument(names: string[]): string {
+async function reviewDocument(names: string[]): Promise<string> {
   const target = rig();
   const sourceBodies = [
     { bodyName: "world", parentBodyName: null, jointNames: [], restLocalPositionM: [0, 0, 0], restLocalQuaternion: [0, 0, 0, 1], disposition: "pending_manual_review", review_reason: "world root" },
@@ -46,8 +48,9 @@ function reviewDocument(names: string[]): string {
   }));
   return JSON.stringify({
     schema_version: 1,
-    source_model: { name: "fixture", version: "1", model_file: "fixture.xml", commit: "d".repeat(40), sha256: digest },
+    source_model: { name: "fixture", version: "1", model_file: "fixture.xml", commit: "d".repeat(40), sha256: await sha256Bytes(modelBytes) },
     source_reference_pose: "first_exported_keyframe_requires_review",
+    source_reference_pose_details: { sha256: await sha256Bytes(referencePoseBytes) },
     target_rig: {
       joint_count: 127,
       joints: target.joints.map((joint, index) => ({
@@ -62,11 +65,11 @@ function reviewDocument(names: string[]): string {
   });
 }
 async function base(names: string[], requiredTargetJointNames = ["mhr_1", "mhr_2"]) {
-  const mappingReviewDocumentJson = reviewDocument(names);
+  const mappingReviewDocumentJson = await reviewDocument(names);
   return {
     action: "WALK" as const,
-    sourceModelSha256: digest,
-    sourceReferencePoseSha256: "b".repeat(64),
+    sourceModelBytes: modelBytes,
+    sourceReferencePoseBytes: referencePoseBytes,
     mappingDocumentSha256: await (await import("./mhr-retarget-authorization")).sha256Utf8(mappingReviewDocumentJson),
     targetRestRig: rig(),
     mappingReviewDocumentJson,
@@ -100,8 +103,8 @@ describe("MHR retarget authorization", () => {
       result.authorization,
       {
         action: "WALK",
-        sourceModelSha256: digest,
-        sourceReferencePoseSha256: "b".repeat(64),
+        sourceModelSha256: result.authorization.sourceModelSha256,
+        sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
         mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: rig(),
         requiredTargetJointNames: ["mhr_1", "mhr_2"]
@@ -119,8 +122,8 @@ describe("MHR retarget authorization", () => {
     expect(result.authorization.status).toBe("approved");
     const current = {
       action: "WALK" as const,
-      sourceModelSha256: digest,
-      sourceReferencePoseSha256: "b".repeat(64),
+      sourceModelSha256: result.authorization.sourceModelSha256,
+      sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
       mappingDocumentSha256: input.mappingDocumentSha256,
       targetRestRig: rig(),
       requiredTargetJointNames: input.requiredTargetJointNames
@@ -145,8 +148,8 @@ describe("MHR retarget authorization", () => {
       result.authorization,
       {
         action: "WALK",
-        sourceModelSha256: digest,
-        sourceReferencePoseSha256: "b".repeat(64),
+        sourceModelSha256: result.authorization.sourceModelSha256,
+        sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
         mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: changedRig,
         requiredTargetJointNames: input.requiredTargetJointNames
@@ -157,11 +160,11 @@ describe("MHR retarget authorization", () => {
 
   it("rejects malformed asset hashes and forged or incomplete review documents", async () => {
     await expect(createMhrRetargetAuthorization({
-      ...await base(["mhr_1", "mhr_2"]), sourceModelSha256: "not-a-hash"
-    })).rejects.toThrow(/SHA-256/);
+      ...await base(["mhr_1", "mhr_2"]), sourceModelBytes: new Uint8Array()
+    })).rejects.toThrow(/原始字节/);
     await expect(createMhrRetargetAuthorization({
       ...await base(["mhr_1", "mhr_2"]),
       mappingReviewDocumentJson: "{}"
-    })).rejects.toThrow(/ready/);
+    })).rejects.toThrow(/JSON/);
   });
 });
