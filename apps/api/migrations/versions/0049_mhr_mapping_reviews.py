@@ -47,6 +47,7 @@ def upgrade():
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("entity_id", "model_family", "document_revision", name="uq_mhr_mapping_review_revision"),
         sa.CheckConstraint("document_revision >= 1", name="ck_mhr_mapping_review_revision"),
+        sa.CheckConstraint("decision IN ('pending', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_decision"),
         sa.CheckConstraint("length(mapping_document_sha256) = 64", name="ck_mhr_mapping_review_document_sha"),
         sa.CheckConstraint("length(source_model_sha256) = 64", name="ck_mhr_mapping_review_source_sha"),
         sa.CheckConstraint("length(source_reference_pose_sha256) = 64", name="ck_mhr_mapping_review_reference_sha"),
@@ -56,6 +57,11 @@ def upgrade():
         "ix_mhr_mapping_reviews_entity_model_created",
         "mhr_mapping_reviews",
         ["entity_id", "model_family", "created_at"],
+    )
+    op.create_index(
+        "ix_mhr_mapping_reviews_decision_created",
+        "mhr_mapping_reviews",
+        ["decision", "created_at"],
     )
     op.create_table(
         "mhr_mapping_review_events",
@@ -80,6 +86,7 @@ def upgrade():
 def downgrade():
     op.drop_index("ix_mhr_mapping_review_events_review_created", table_name="mhr_mapping_review_events")
     op.drop_table("mhr_mapping_review_events")
+    op.drop_index("ix_mhr_mapping_reviews_decision_created", table_name="mhr_mapping_reviews")
     op.drop_index("ix_mhr_mapping_reviews_entity_model_created", table_name="mhr_mapping_reviews")
     op.drop_table("mhr_mapping_reviews")
     op.drop_index("ix_mhr_reviewer_grants_user_scope_status", table_name="mhr_reviewer_grants")
