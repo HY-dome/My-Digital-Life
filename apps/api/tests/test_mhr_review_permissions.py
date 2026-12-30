@@ -11,6 +11,8 @@ from app.ai.mhr_review_permissions import (
     ensure_independent_reviewer,
     require_active_reviewer_grant,
     resolve_trusted_grantor,
+    grant_reviewer_access,
+    revoke_reviewer_access,
 )
 from app.models import MhrReviewerGrantRecord, UserRecord
 
@@ -145,3 +147,59 @@ def test_trusted_grantor_rejects_wrong_admin_token(
     monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
     with pytest.raises(MhrReviewPermissionError):
         resolve_trusted_grantor(db_session, "y" * 48)
+
+
+
+def test_trusted_grantor_can_grant_scoped_reviewer_access(db_session, monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    grant = grant_reviewer_access(
+        db_session,
+        "x" * 48,
+        "reviewer-user",
+        "MHR v1.2.2",
+        "Approved reviewer onboarding",
+    )
+    db_session.commit()
+    assert grant.user_id == "reviewer-user"
+    assert grant.granted_by == "owner-user"
+    assert grant.status == "active"
+    assert require_active_reviewer_grant(
+        db_session, "reviewer-user", "MHR v1.2.2"
+    ).grant_id == grant.grant_id
+
+
+def test_duplicate_active_reviewer_grant_is_rejected(db_session, monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    grant_reviewer_access(
+        db_session, "x" * 48, "reviewer-user", "MHR v1.2.2", "First grant"
+    )
+    db_session.commit()
+    with pytest.raises(MhrReviewPermissionError):
+        grant_reviewer_access(
+            db_session, "x" * 48, "reviewer-user", "MHR v1.2.2", "Duplicate"
+        )
+
+
+def test_trusted_grantor_can_revoke_without_overwriting_grant_reason(
+    db_session, monkeypatch
+):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    grant = grant_reviewer_access(
+        db_session, "x" * 48, "reviewer-user", "MHR v1.2.2", "Original grant"
+    )
+    db_session.commit()
+    revoked = revoke_reviewer_access(
+        db_session, "x" * 48, grant.grant_id, "Reviewer role ended"
+    )
+    db_session.commit()
+    assert revoked.status == "revoked"
+    assert revoked.revoked_by == "owner-user"
+    assert revoked.revocation_reason == "Reviewer role ended"
+    assert revoked.grant_reason == "Original grant"
+    with pytest.raises(MhrReviewPermissionError):
+        require_active_reviewer_grant(
+            db_session, "reviewer-user", "MHR v1.2.2"
+        )
