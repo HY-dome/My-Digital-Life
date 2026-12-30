@@ -218,6 +218,21 @@ def test_nonce_is_single_use_and_database_unique_constraint_rejects_replay(runti
     db.rollback()
 
 
+def test_same_nonce_isolated_between_distinct_runtime_principals(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id, runtime_id="runtime-1")
+    register_fixture_principal(db, simulation_id, rig_id, runtime_id="runtime-2")
+    nonce = "E" * 22
+    for runtime_id in ("runtime-1", "runtime-2"):
+        consume_runtime_nonce(
+            db, runtime_id=runtime_id, key_id="key-v1", nonce=nonce,
+            request_sha256="f" * 64, now=NOW,
+        )
+    db.commit()
+    from app.models import MhrRuntimeNonceRecord
+    assert db.query(MhrRuntimeNonceRecord).filter_by(nonce=nonce).count() == 2
+
+
 def test_nonce_consumption_rolls_back_with_callers_pose_transaction(runtime_db):
     db, simulation_id, rig_id = runtime_db
     register_fixture_principal(db, simulation_id, rig_id)
