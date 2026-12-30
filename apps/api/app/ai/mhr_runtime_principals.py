@@ -160,7 +160,9 @@ def resolve_active_runtime_credential(
 ) -> tuple[MhrRuntimePrincipalRecord, MhrRuntimeKeyRecord]:
     """按数据库主体/密钥状态核对部署密钥；不验证 HTTP 签名或消费 nonce。"""
     current_time = _utc(now or datetime.now(timezone.utc))
-    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    principal = db.scalar(select(MhrRuntimePrincipalRecord).where(
+        MhrRuntimePrincipalRecord.runtime_id == runtime_id
+    ).with_for_update())
     if principal is None or principal.status != "active":
         raise MhrRuntimePrincipalError("Runtime 主体不存在或已撤销")
     if principal.expires_at is not None and _utc(principal.expires_at) <= current_time:
