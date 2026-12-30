@@ -36,6 +36,7 @@ def upgrade():
         sa.Column("entity_id", sa.String(length=36), sa.ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False),
         sa.Column("model_family", sa.String(length=256), nullable=False),
         sa.Column("document_revision", sa.Integer(), nullable=False),
+        sa.Column("decision", sa.String(length=16), nullable=False, server_default="pending"),
         sa.Column("mapping_document_json", sa.Text(), nullable=False),
         sa.Column("mapping_document_sha256", sa.String(length=64), nullable=False),
         sa.Column("source_model_sha256", sa.String(length=64), nullable=False),
