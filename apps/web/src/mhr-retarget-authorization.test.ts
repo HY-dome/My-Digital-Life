@@ -106,6 +106,7 @@ describe("MHR retarget authorization", () => {
         sourceModelBytes: modelBytes,
         sourceReferencePoseBytes: referencePoseBytes,
         mappingDocumentSha256: input.mappingDocumentSha256,
+        mappingReviewDocumentJson: input.mappingReviewDocumentJson,
         targetRestRig: rig(),
         requiredTargetJointNames: ["mhr_1", "mhr_2"]
       },
@@ -125,6 +126,7 @@ describe("MHR retarget authorization", () => {
       sourceModelBytes: modelBytes,
       sourceReferencePoseBytes: referencePoseBytes,
       mappingDocumentSha256: input.mappingDocumentSha256,
+      mappingReviewDocumentJson: input.mappingReviewDocumentJson,
       targetRestRig: rig(),
       requiredTargetJointNames: input.requiredTargetJointNames
     };
