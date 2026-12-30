@@ -147,7 +147,7 @@ def register_trusted_asset(
         MhrTrustedAssetRecord.entity_id == entity_id,
         MhrTrustedAssetRecord.asset_kind == asset_kind,
         MhrTrustedAssetRecord.status == "active",
-    ).update({"status": "superseded"}, synchronize_session=False)
+    ).update({"status": "superseded"}, synchronize_session="fetch")
     record = MhrTrustedAssetRecord(
         asset_id=str(uuid4()),
         entity_id=entity_id,
