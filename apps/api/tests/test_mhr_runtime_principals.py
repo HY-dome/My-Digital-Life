@@ -140,9 +140,11 @@ def test_resolve_active_credential_checks_scope_and_fingerprint(runtime_db):
 
 def test_expired_principal_and_key_are_rejected(runtime_db):
     db, simulation_id, rig_id = runtime_db
-    register_fixture_principal(
-        db, simulation_id, rig_id, expires_at=NOW - timedelta(seconds=1)
+    principal = register_fixture_principal(
+        db, simulation_id, rig_id, expires_at=NOW + timedelta(hours=1)
     )
+    principal.expires_at = NOW - timedelta(seconds=1)
+    db.flush()
     with pytest.raises(MhrRuntimePrincipalError, match="已过期"):
         register_runtime_key(
             db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1, now=NOW
