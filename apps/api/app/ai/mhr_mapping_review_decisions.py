@@ -2,7 +2,7 @@
 
 审核批准仅记录人工审核决定；本模块不签发签名凭证，也不授予动作执行权限。
 """
-import json
+import hashlib
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -61,10 +61,15 @@ def decide_mapping_review(
         raise MhrMappingReviewDecisionError(str(exc), status_code=403) from exc
 
     if decision == "approved":
+        actual_digest = hashlib.sha256(review.mapping_document_json.encode("utf-8")).hexdigest()
+        if actual_digest != review.mapping_document_sha256:
+            raise MhrMappingReviewDecisionError("映射文档存储摘要不匹配，拒绝批准", status_code=422)
         try:
             document = validate_mhr_mapping_review_document(review.mapping_document_json)
         except MhrMappingDocumentValidationError as exc:
             raise MhrMappingReviewDecisionError(f"映射文档校验失败：{exc}", status_code=422) from exc
+        if document["source_model"].get("sha256") != review.source_model_sha256:
+            raise MhrMappingReviewDecisionError("源模型文档摘要与审核记录摘要不一致，拒绝批准", status_code=422)
         mappings = document.get("mappings", [])
         if not mappings:
             raise MhrMappingReviewDecisionError("没有任何映射记录，不能批准", status_code=422)
