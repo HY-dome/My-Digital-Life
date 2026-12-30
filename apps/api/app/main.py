@@ -11,11 +11,13 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
+from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -347,6 +349,35 @@ class PlanCreate(BaseModel):
 
 class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
+
+
+class MhrMappingReviewSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_family: str = Field(min_length=1, max_length=256)
+    mapping_document_json: str = Field(min_length=1, max_length=1_048_576)
+    mapping_document_sha256: str = Field(min_length=64, max_length=64)
+    source_model_sha256: str = Field(min_length=64, max_length=64)
+    source_reference_pose_sha256: str = Field(min_length=64, max_length=64)
+    target_rig_sha256: str = Field(min_length=64, max_length=64)
+    metadata_revision: str = Field(min_length=1, max_length=128)
+
+
+class MhrMappingReviewState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    review_id: str
+    entity_id: str
+    model_family: str
+    document_revision: int
+    decision: str
+    mapping_document_sha256: str
+    source_model_sha256: str
+    source_reference_pose_sha256: str
+    target_rig_sha256: str
+    metadata_revision: str
+    submitted_by: str
+    created_at: datetime
 
 
 class MhrReviewerGrantCreateRequest(BaseModel):
@@ -979,6 +1010,43 @@ def _mhr_admin_bearer_token(request: Request) -> str:
     if not separator or scheme.lower() != "bearer" or not supplied_token:
         raise HTTPException(status_code=401, detail="需要有效的管理员 Bearer 令牌")
     return supplied_token
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-reviews",
+    response_model=MhrMappingReviewState,
+    status_code=201,
+)
+def create_mhr_mapping_review(
+    entity_id: str,
+    payload: MhrMappingReviewSubmitRequest,
+):
+    submitter_user_id = current_user_id.get()
+    if not submitter_user_id:
+        raise HTTPException(status_code=401, detail="映射审核提交必须使用已登录的用户会话")
+    with SessionLocal() as db:
+        try:
+            review = submit_mapping_review(
+                db,
+                entity_id=entity_id,
+                submitter_user_id=submitter_user_id,
+                model_family=payload.model_family,
+                mapping_document_json=payload.mapping_document_json,
+                mapping_document_sha256=payload.mapping_document_sha256,
+                source_model_sha256=payload.source_model_sha256,
+                source_reference_pose_sha256=payload.source_reference_pose_sha256,
+                target_rig_sha256=payload.target_rig_sha256,
+                metadata_revision=payload.metadata_revision,
+            )
+            db.commit()
+            db.refresh(review)
+            return MhrMappingReviewState.model_validate(review)
+        except MhrMappingReviewSubmissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="映射审核版本冲突，请重新提交") from exc
 
 
 @app.post(
