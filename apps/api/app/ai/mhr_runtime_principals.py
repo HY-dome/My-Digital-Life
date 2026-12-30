@@ -1,0 +1,219 @@
+"""MHR Runtime 主体与密钥登记服务。
+
+本模块负责数据库侧主体/密钥版本生命周期；不提供 HTTP 路由，不消费 nonce，
+也不将 Runtime 身份提升为用户、审核员或动作执行主体。
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..models import (
+    BodyRigRecord,
+    LifeRecord,
+    MhrRuntimeKeyRecord,
+    MhrRuntimePrincipalRecord,
+    SimulationSessionRecord,
+)
+
+
+_ALLOWED_SCOPES = frozenset({"pose_frame:write"})
+_IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+class MhrRuntimePrincipalError(ValueError):
+    """Runtime 主体或密钥生命周期操作不满足安全约束。"""
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _validate_identifier(value: str, label: str) -> None:
+    if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+        raise MhrRuntimePrincipalError(f"{label} 格式不合法")
+
+
+def _validate_future_expiry(expires_at: datetime | None, now: datetime) -> None:
+    if expires_at is not None and _utc(expires_at) <= now:
+        raise MhrRuntimePrincipalError("有效期必须晚于当前时间")
+
+
+def register_runtime_principal(
+    db: Session,
+    *,
+    runtime_id: str,
+    entity_id: str,
+    simulation_id: str,
+    rig_id: str,
+    scopes: list[str],
+    expires_at: datetime | None = None,
+    now: datetime | None = None,
+) -> MhrRuntimePrincipalRecord:
+    """登记严格绑定单个 Life / Simulation / Rig 的 Runtime 主体。"""
+    _validate_identifier(runtime_id, "runtime_id")
+    if not entity_id or not simulation_id or not rig_id:
+        raise MhrRuntimePrincipalError("Life、Simulation 和 Rig 绑定字段不能为空")
+    if not isinstance(scopes, list) or not scopes or len(scopes) != len(set(scopes)):
+        raise MhrRuntimePrincipalError("Runtime scopes 必须是非空且无重复的数组")
+    if any(scope not in _ALLOWED_SCOPES for scope in scopes):
+        raise MhrRuntimePrincipalError("Runtime 当前只允许 pose_frame:write 授权范围")
+    current_time = _utc(now or datetime.now(timezone.utc))
+    _validate_future_expiry(expires_at, current_time)
+
+    if db.get(LifeRecord, entity_id) is None:
+        raise MhrRuntimePrincipalError("目标 Life 不存在")
+    simulation = db.get(SimulationSessionRecord, simulation_id)
+    if simulation is None or simulation.entity_id != entity_id:
+        raise MhrRuntimePrincipalError("Simulation 不属于指定 Life")
+    rig = db.get(BodyRigRecord, rig_id)
+    if (
+        rig is None
+        or rig.entity_id != entity_id
+        or rig.simulation_id != simulation_id
+        or rig.rig_format != "mhr_global_converted_v1"
+    ):
+        raise MhrRuntimePrincipalError("Rig 不存在、绑定不一致或不是受支持的 MHR Rig")
+
+    if db.get(MhrRuntimePrincipalRecord, runtime_id) is not None:
+        raise MhrRuntimePrincipalError("runtime_id 已存在；不得覆盖主体身份或绑定")
+
+    record = MhrRuntimePrincipalRecord(
+        runtime_id=runtime_id,
+        entity_id=entity_id,
+        simulation_id=simulation_id,
+        rig_id=rig_id,
+        scopes=list(scopes),
+        status="active",
+        created_at=current_time,
+        expires_at=_utc(expires_at) if expires_at is not None else None,
+    )
+    db.add(record)
+    db.flush()
+    return record
+
+
+def register_runtime_key(
+    db: Session,
+    *,
+    runtime_id: str,
+    key_id: str,
+    secret: bytes,
+    expires_at: datetime | None = None,
+    now: datetime | None = None,
+) -> MhrRuntimeKeyRecord:
+    """登记密钥版本元数据；数据库只保存 SHA-256 指纹，不保存密钥。"""
+    _validate_identifier(runtime_id, "runtime_id")
+    _validate_identifier(key_id, "key_id")
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise MhrRuntimePrincipalError("Runtime HMAC 密钥至少需要 32 字节")
+    current_time = _utc(now or datetime.now(timezone.utc))
+    _validate_future_expiry(expires_at, current_time)
+    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    if principal is None or principal.status != "active":
+        raise MhrRuntimePrincipalError("Runtime 主体不存在或已撤销")
+    if principal.expires_at is not None and _utc(principal.expires_at) <= current_time:
+        raise MhrRuntimePrincipalError("Runtime 主体已过期")
+    existing = db.scalar(select(MhrRuntimeKeyRecord).where(
+        MhrRuntimeKeyRecord.runtime_id == runtime_id,
+        MhrRuntimeKeyRecord.key_id == key_id,
+    ))
+    if existing is not None:
+        raise MhrRuntimePrincipalError("该 Runtime 的 key_id 已登记；轮换必须使用新 key_id")
+    record = MhrRuntimeKeyRecord(
+        key_record_id=str(uuid4()),
+        runtime_id=runtime_id,
+        key_id=key_id,
+        secret_fingerprint=hashlib.sha256(secret).hexdigest(),
+        status="active",
+        created_at=current_time,
+        expires_at=_utc(expires_at) if expires_at is not None else None,
+    )
+    db.add(record)
+    db.flush()
+    return record
+
+
+def resolve_active_runtime_credential(
+    db: Session,
+    *,
+    runtime_id: str,
+    key_id: str,
+    secret: bytes,
+    required_scope: str,
+    now: datetime | None = None,
+) -> tuple[MhrRuntimePrincipalRecord, MhrRuntimeKeyRecord]:
+    """按数据库主体/密钥状态核对部署密钥；不验证 HTTP 签名或消费 nonce。"""
+    current_time = _utc(now or datetime.now(timezone.utc))
+    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    if principal is None or principal.status != "active":
+        raise MhrRuntimePrincipalError("Runtime 主体不存在或已撤销")
+    if principal.expires_at is not None and _utc(principal.expires_at) <= current_time:
+        raise MhrRuntimePrincipalError("Runtime 主体已过期")
+    if required_scope not in principal.scopes:
+        raise MhrRuntimePrincipalError("Runtime 主体未获所需操作范围授权")
+    key = db.scalar(select(MhrRuntimeKeyRecord).where(
+        MhrRuntimeKeyRecord.runtime_id == runtime_id,
+        MhrRuntimeKeyRecord.key_id == key_id,
+    ))
+    if key is None or key.status != "active":
+        raise MhrRuntimePrincipalError("Runtime 密钥版本不存在或已撤销")
+    if key.expires_at is not None and _utc(key.expires_at) <= current_time:
+        raise MhrRuntimePrincipalError("Runtime 密钥版本已过期")
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise MhrRuntimePrincipalError("Runtime HMAC 密钥无效")
+    supplied_fingerprint = hashlib.sha256(secret).hexdigest()
+    if not hmac.compare_digest(supplied_fingerprint, key.secret_fingerprint):
+        raise MhrRuntimePrincipalError("Runtime 密钥与登记指纹不匹配")
+    return principal, key
+
+
+def revoke_runtime_principal(
+    db: Session,
+    *,
+    runtime_id: str,
+    reason: str,
+    now: datetime | None = None,
+) -> MhrRuntimePrincipalRecord:
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+        raise MhrRuntimePrincipalError("Runtime 主体撤销原因必填且不得超过 2000 字符")
+    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    if principal is None:
+        raise MhrRuntimePrincipalError("Runtime 主体不存在")
+    if principal.status != "active":
+        raise MhrRuntimePrincipalError("Runtime 主体已经撤销")
+    principal.status = "revoked"
+    principal.revoked_at = _utc(now or datetime.now(timezone.utc))
+    principal.revocation_reason = reason.strip()
+    db.flush()
+    return principal
+
+
+def revoke_runtime_key(
+    db: Session,
+    *,
+    runtime_id: str,
+    key_id: str,
+    reason: str,
+    now: datetime | None = None,
+) -> MhrRuntimeKeyRecord:
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
+        raise MhrRuntimePrincipalError("Runtime 密钥撤销原因必填且不得超过 2000 字符")
+    key = db.scalar(select(MhrRuntimeKeyRecord).where(
+        MhrRuntimeKeyRecord.runtime_id == runtime_id,
+        MhrRuntimeKeyRecord.key_id == key_id,
+    ))
+    if key is None:
+        raise MhrRuntimePrincipalError("Runtime 密钥版本不存在")
+    if key.status != "active":
+        raise MhrRuntimePrincipalError("Runtime 密钥版本已经撤销")
+    key.status = "revoked"
+    key.revoked_at = _utc(now or datetime.now(timezone.utc))
+    db.flush()
+    return key
