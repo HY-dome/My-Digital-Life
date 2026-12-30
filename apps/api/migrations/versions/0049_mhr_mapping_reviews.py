@@ -82,8 +82,48 @@ def upgrade():
         ["review_id", "created_at"],
     )
 
+    # 审核事件是审计轨迹，只允许追加；分别为 SQLite 与 PostgreSQL
+    # 安装数据库级 UPDATE/DELETE 防护，不能只依赖应用层约定。
+    dialect = op.get_bind().dialect.name
+    if dialect == "sqlite":
+        op.execute("""
+            CREATE TRIGGER trg_mhr_review_events_no_update
+            BEFORE UPDATE ON mhr_mapping_review_events
+            BEGIN
+                SELECT RAISE(ABORT, 'MHR review events are append-only');
+            END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_review_events_no_delete
+            BEFORE DELETE ON mhr_mapping_review_events
+            BEGIN
+                SELECT RAISE(ABORT, 'MHR review events are append-only');
+            END
+        """)
+    elif dialect == "postgresql":
+        op.execute("""
+            CREATE FUNCTION reject_mhr_review_event_mutation()
+            RETURNS trigger AS $
+            BEGIN
+                RAISE EXCEPTION 'MHR review events are append-only';
+            END;
+            $ LANGUAGE plpgsql
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_review_events_no_update_delete
+            BEFORE UPDATE OR DELETE ON mhr_mapping_review_events
+            FOR EACH ROW EXECUTE FUNCTION reject_mhr_review_event_mutation()
+        """)
+
 
 def downgrade():
+    dialect = op.get_bind().dialect.name
+    if dialect == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_update")
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_delete")
+    elif dialect == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_update_delete ON mhr_mapping_review_events")
+        op.execute("DROP FUNCTION IF EXISTS reject_mhr_review_event_mutation()")
     op.drop_index("ix_mhr_mapping_review_events_review_created", table_name="mhr_mapping_review_events")
     op.drop_table("mhr_mapping_review_events")
     op.drop_index("ix_mhr_mapping_reviews_decision_created", table_name="mhr_mapping_reviews")
