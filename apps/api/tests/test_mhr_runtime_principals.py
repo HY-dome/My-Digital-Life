@@ -72,7 +72,8 @@ def register_fixture_principal(db, simulation_id, rig_id, **overrides):
         "simulation_id": simulation_id,
         "rig_id": rig_id,
         "scopes": ["pose_frame:write"],
-        actor_type="system_provisioner", actor_id="test-provisioner",
+        "actor_type": "system_provisioner",
+        "actor_id": "test-provisioner",
         "now": NOW,
     }
     values.update(overrides)
