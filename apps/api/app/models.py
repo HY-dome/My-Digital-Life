@@ -208,6 +208,59 @@ class MhrActionRegistryRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
 
 
+class MhrReviewerGrantRecord(Base):
+    """受控授予的 MHR 映射审核权限；普通账户默认没有审核权限。"""
+    __tablename__ = "mhr_reviewer_grants"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_reviewer_grant_status"),
+        Index("ix_mhr_reviewer_grants_user_scope_status", "user_id", "model_family", "status"),
+    )
+
+    grant_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    model_family: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    granted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    grant_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+
+
+class MhrMappingReviewRecord(Base):
+    """不可覆盖的映射审核版本；每次修订必须创建新记录。"""
+    __tablename__ = "mhr_mapping_reviews"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "model_family", "document_revision", name="uq_mhr_mapping_review_revision"),
+        CheckConstraint("document_revision >= 1", name="ck_mhr_mapping_review_revision"),
+        CheckConstraint("decision IN ('pending', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_decision"),
+        CheckConstraint("length(mapping_document_sha256) = 64", name="ck_mhr_mapping_review_document_sha"),
+        CheckConstraint("length(source_model_sha256) = 64", name="ck_mhr_mapping_review_source_sha"),
+        CheckConstraint("length(source_reference_pose_sha256) = 64", name="ck_mhr_mapping_review_reference_sha"),
+        CheckConstraint("length(target_rig_sha256) = 64", name="ck_mhr_mapping_review_target_sha"),
+        Index("ix_mhr_mapping_reviews_entity_model_created", "entity_id", "model_family", "created_at"),
+        Index("ix_mhr_mapping_reviews_decision_created", "decision", "created_at"),
+    )
+
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    model_family: Mapped[str] = mapped_column(String(256), nullable=False)
+    document_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    mapping_document_json: Mapped[str] = mapped_column(Text, nullable=False)
+    mapping_document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_model_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_reference_pose_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_rig_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_revision: Mapped[str] = mapped_column(String(128), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    submitted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class PlanExecutionRecord(Base):
     __tablename__ = "plan_executions"
     __table_args__ = (
