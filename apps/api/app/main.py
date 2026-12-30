@@ -5,7 +5,6 @@ import math
 import os
 import re
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
@@ -51,7 +50,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrRuntimePrincipalRecord, MhrRuntimeKeyRecord, MhrRuntimeNonceRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -2881,6 +2880,8 @@ async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
     """Runtime HMAC 专用姿态帧入口；只允许已登记主体写入绑定的沙盒 Rig。"""
     if request.url.query:
         raise HTTPException(status_code=400, detail="Runtime frame requests must not contain query parameters")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="Runtime frame requests must use application/json")
     body = await request.body()
     if not body or len(body) > 320 * 1024:
         raise HTTPException(status_code=413, detail="Runtime frame body is empty or exceeds 320 KiB")
@@ -3004,7 +3005,8 @@ async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
             return result
         except MhrRuntimePrincipalError as exc:
             db.rollback()
-            status_code = 409 if "nonce" in str(exc).lower() else 401
+            message = str(exc).lower()
+            status_code = 409 if "nonce" in message else (403 if "scope" in message or "权限" in message else 401)
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
         except BodyKinematicsError as exc:
             db.rollback()
