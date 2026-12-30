@@ -47,8 +47,61 @@ def db_session():
     engine.dispose()
 
 
+def _valid_document():
+    import json
+
+    joints = []
+    for index in range(127):
+        joints.append({
+            "index": index,
+            "name": f"joint-{index}",
+            "parent_index": -1 if index == 0 else 0,
+            "parent_name": None if index == 0 else "joint-0",
+            "position": [0.0, 0.0, 0.0],
+            "quaternion": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+        })
+    document = {
+        "schema_version": 1,
+        "source_model": {
+            "name": "MS-Human-700",
+            "version": "fixture",
+            "model_file": "model.xml",
+            "commit": "a" * 40,
+            "sha256": "a" * 64,
+        },
+        "source_reference_pose": "first_exported_keyframe_requires_review",
+        "target_rig": {"joint_count": 127, "joints": joints},
+        "source_body_inventory": [
+            {
+                "bodyName": "world",
+                "parentBodyName": None,
+                "jointNames": [],
+                "restLocalPositionM": [0.0, 0.0, 0.0],
+                "restLocalQuaternion": [0.0, 0.0, 0.0, 1.0],
+                "disposition": "pending_manual_review",
+                "review_reason": "根节点",
+            },
+            {
+                "bodyName": "torso",
+                "parentBodyName": "world",
+                "jointNames": ["torso_joint"],
+                "restLocalPositionM": [0.0, 0.0, 0.0],
+                "restLocalQuaternion": [0.0, 0.0, 0.0, 1.0],
+                "disposition": "pending_manual_review",
+                "review_reason": "待人工审核",
+            },
+        ],
+        "mappings": [],
+        "explicitly_unmapped_bodies": [
+            {"sourceBodyName": "torso", "reason": "仅用于结构校验测试，尚未映射"}
+        ],
+    }
+    return json.dumps(document, separators=(",", ":"))
+
+
 def _submit(db_session, **overrides):
-    document = '{"schema_version":1,"mappings":[]}'
+    document = _valid_document()
     values = {
         "entity_id": "life-1",
         "submitter_user_id": "owner-user",
