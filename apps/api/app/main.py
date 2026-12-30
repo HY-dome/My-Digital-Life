@@ -21,8 +21,9 @@ from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
-from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces
+from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
+from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -50,7 +51,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -106,6 +107,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.url.path.startswith("/api/v1/mhr-runtime-admin/"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Runtime 管理请求缺少有效长度或超过 8 KiB"})
     if request.url.path.endswith("/mhr/mapping-reviews"):
         raw_length = request.headers.get("content-length")
         try:
@@ -5396,3 +5405,160 @@ def list_drive_events(
             DriveEventRecord.entity_id == entity_id
         ).order_by(DriveEventRecord.revision.desc()).limit(limit)
         return [DriveEventState.model_validate(event) for event in db.scalars(statement).all()]
+
+class MhrRuntimePrincipalProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    simulation_id: str = Field(min_length=1, max_length=128)
+    rig_id: str = Field(min_length=1, max_length=128)
+    scopes: list[Literal["pose_frame:write"]] = Field(min_length=1, max_length=1)
+    expires_at: datetime | None = None
+
+
+class MhrRuntimeKeyProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key_id: str = Field(min_length=1, max_length=128)
+    expires_at: datetime | None = None
+
+
+class MhrRuntimeRevocationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+def _require_mhr_runtime_admin(request: Request) -> str:
+    raw_keyring = os.getenv("MHR_RUNTIME_ADMIN_KEYRING_JSON", "")
+    if not raw_keyring:
+        raise HTTPException(status_code=503, detail="MHR Runtime 独立管理员认证未配置")
+    try:
+        keyring = parse_runtime_admin_keyring_json(raw_keyring)
+    except MhrRuntimeAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="MHR Runtime 独立管理员认证配置无效") from exc
+    try:
+        return authenticate_runtime_admin_authorization(
+            request.headers.get("x-mhr-runtime-admin-authorization", ""), keyring
+        )
+    except MhrRuntimeAdminAuthError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="需要有效的独立 MHR Runtime 管理员令牌",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def _require_mhr_runtime_life_owner(db, entity_id: str) -> LifeRecord:
+    owner_id = current_user_id.get()
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Runtime 管理操作必须使用 Life 所有者用户会话")
+    life = _get_life(db, entity_id, lock=True)
+    if life.owner_user_id is None:
+        raise HTTPException(status_code=403, detail="ownerless Life 尚未建立显式迁移授权，拒绝 Runtime 管理操作")
+    if life.owner_user_id != owner_id:
+        raise HTTPException(status_code=403, detail="Runtime 管理操作必须由 Life 所有者本人授权")
+    return life
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals", status_code=201)
+def provision_mhr_runtime_principal(
+    entity_id: str, payload: MhrRuntimePrincipalProvisionRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        runtime_id = "mhr-" + uuid4().hex
+        try:
+            record = register_runtime_principal(
+                db, runtime_id=runtime_id, entity_id=entity_id,
+                simulation_id=payload.simulation_id, rig_id=payload.rig_id,
+                scopes=list(payload.scopes), actor_type="admin_operator",
+                actor_id=operator_id, expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "runtime_id": record.runtime_id, "entity_id": record.entity_id,
+                "simulation_id": record.simulation_id, "rig_id": record.rig_id,
+                "scopes": record.scopes, "status": record.status,
+                "expires_at": record.expires_at,
+            }
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys", status_code=201)
+def provision_mhr_runtime_key(
+    entity_id: str, runtime_id: str, payload: MhrRuntimeKeyProvisionRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    try:
+        keyring = parse_keyring_json(os.getenv("MHR_RUNTIME_HMAC_KEYRING_JSON", ""))
+    except MhrRuntimeAuthConfigError as exc:
+        raise HTTPException(status_code=503, detail="Runtime HMAC 密钥配置缺失或无效") from exc
+    runtime_key = keyring.get((runtime_id, payload.key_id))
+    if runtime_key is None:
+        raise HTTPException(status_code=409, detail="部署密钥环中不存在对应 runtime_id/key_id")
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = register_runtime_key(
+                db, runtime_id=runtime_id, key_id=payload.key_id,
+                secret=runtime_key.secret, actor_type="admin_operator",
+                actor_id=operator_id, expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "runtime_id": record.runtime_id, "key_id": record.key_id,
+                "secret_fingerprint": record.secret_fingerprint,
+                "status": record.status, "expires_at": record.expires_at,
+            }
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/revoke")
+def revoke_mhr_runtime_principal_endpoint(
+    entity_id: str, runtime_id: str, payload: MhrRuntimeRevocationRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = revoke_runtime_principal(
+                db, runtime_id=runtime_id, reason=payload.reason,
+                actor_type="admin_operator", actor_id=operator_id,
+            )
+            db.commit()
+            return {"runtime_id": record.runtime_id, "status": record.status, "revoked_at": record.revoked_at}
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys/{key_id}/revoke")
+def revoke_mhr_runtime_key_endpoint(
+    entity_id: str, runtime_id: str, key_id: str,
+    payload: MhrRuntimeRevocationRequest, request: Request,
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = revoke_runtime_key(
+                db, runtime_id=runtime_id, key_id=key_id,
+                reason=payload.reason, actor_type="admin_operator",
+                actor_id=operator_id,
+            )
+            db.commit()
+            return {"runtime_id": record.runtime_id, "key_id": record.key_id, "status": record.status, "revoked_at": record.revoked_at}
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
