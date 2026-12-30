@@ -1030,6 +1030,12 @@ def _get_life(db, entity_id: str, *, lock: bool = False) -> LifeRecord:
         raise HTTPException(status_code=404, detail="Digital life not found")
     return state
 
+def _require_mhr_life_write_owner(life: LifeRecord) -> None:
+    """MHR Rig 注册与姿态写入不得由全局管理员令牌代替生命所有者会话。"""
+    caller_id = current_user_id.get()
+    if life.owner_user_id is not None and caller_id != life.owner_user_id:
+        raise HTTPException(status_code=403, detail="MHR 骨架注册和姿态写入必须由生命所有者账户执行")
+
 
 def _snapshot(state: LifeRecord) -> LifeState:
     return LifeState.model_validate(state)
@@ -2833,7 +2839,8 @@ def register_life_mhr_rig(
     entity_id: str, simulation_id: str, object_id: str, payload: MhrRigRegisterRequest,
 ):
     with SessionLocal() as db:
-        _get_life(db, entity_id)
+        life = _get_life(db, entity_id)
+        _require_mhr_life_write_owner(life)
         try:
             return register_mhr_body_rig(
                 db, entity_id=entity_id, simulation_id=simulation_id,
@@ -2849,7 +2856,8 @@ def ingest_life_mhr_rig_frame(
     entity_id: str, simulation_id: str, rig_id: str, payload: MhrRigFrameRequest,
 ):
     with SessionLocal() as db:
-        _get_life(db, entity_id, lock=True)
+        life = _get_life(db, entity_id, lock=True)
+        _require_mhr_life_write_owner(life)
         simulation = db.scalar(select(SimulationSessionRecord).where(
             SimulationSessionRecord.simulation_id == simulation_id,
             SimulationSessionRecord.entity_id == entity_id,
