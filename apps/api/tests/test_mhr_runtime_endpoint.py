@@ -54,9 +54,11 @@ def _runtime_fixture(monkeypatch):
             db, runtime_id=runtime_id, entity_id=entity_id,
             simulation_id=simulation["simulation_id"], rig_id=rig["rig_id"],
             scopes=["pose_frame:write"],
+            actor_type="system_provisioner", actor_id="endpoint-test-provisioner",
         )
         register_runtime_key(
             db, runtime_id=runtime_id, key_id="key-v1", secret=RUNTIME_SECRET,
+            actor_type="system_provisioner", actor_id="endpoint-test-provisioner",
         )
         db.commit()
 
