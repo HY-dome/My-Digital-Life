@@ -211,3 +211,15 @@ def test_decision_requires_a_nonempty_audit_reason(db_session):
             db_session, review_id="review-1", entity_id="life-1",
             reviewer_user_id="reviewer", decision="rejected", note="   ",
         )
+
+
+def test_approval_rejects_source_model_digest_mismatch(db_session):
+    document = document_with_mapping()
+    document["source_model"]["sha256"] = "e" * 64
+    add_review(db_session, document=document)
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="source digest mismatch",
+        )
+    assert error.value.status_code == 422
