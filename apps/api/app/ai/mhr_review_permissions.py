@@ -176,6 +176,6 @@ def revoke_reviewer_access(
     grant.status = "revoked"
     grant.revoked_at = datetime.now(timezone.utc)
     grant.revoked_by = grantor.user_id
-    grant.grant_reason = f"{grant.grant_reason} | 撤销原因：{revoke_reason.strip()}"
+    grant.revocation_reason = revoke_reason.strip()
     db.flush()
     return grant
