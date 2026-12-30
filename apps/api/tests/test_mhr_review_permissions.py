@@ -1,0 +1,88 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.ai.mhr_review_permissions import (
+    MhrReviewPermissionError,
+    ensure_independent_reviewer,
+    require_active_reviewer_grant,
+)
+from app.models import MhrReviewerGrantRecord
+
+
+def _grant(db_session, **overrides):
+    values = {
+        "grant_id": "grant-permission-test",
+        "user_id": "reviewer-user",
+        "model_family": "MHR v1.2.2",
+        "granted_by": "owner-user",
+        "grant_reason": "Permission service fixture",
+    }
+    values.update(overrides)
+    grant = MhrReviewerGrantRecord(**values)
+    db_session.add(grant)
+    db_session.commit()
+    return grant
+
+
+def test_reviewer_must_have_active_model_scoped_grant(db_session):
+    _grant(db_session)
+    grant = require_active_reviewer_grant(
+        db_session,
+        "reviewer-user",
+        "MHR v1.2.2",
+        now=datetime.now(timezone.utc),
+    )
+    assert grant.grant_id == "grant-permission-test"
+
+
+def test_reviewer_grant_does_not_apply_to_another_model_family(db_session):
+    _grant(db_session)
+    with pytest.raises(MhrReviewPermissionError):
+        require_active_reviewer_grant(
+            db_session, "reviewer-user", "MHR v9.9.9"
+        )
+
+
+def test_expired_reviewer_grant_is_rejected(db_session):
+    _grant(
+        db_session,
+        expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+    )
+    with pytest.raises(MhrReviewPermissionError):
+        require_active_reviewer_grant(
+            db_session, "reviewer-user", "MHR v1.2.2"
+        )
+
+
+def test_revoked_reviewer_grant_is_rejected(db_session):
+    _grant(
+        db_session,
+        status="revoked",
+        revoked_at=datetime.now(timezone.utc),
+        revoked_by="owner-user",
+    )
+    with pytest.raises(MhrReviewPermissionError):
+        require_active_reviewer_grant(
+            db_session, "reviewer-user", "MHR v1.2.2"
+        )
+
+
+def test_inactive_user_cannot_review_even_with_active_grant(db_session):
+    _grant(db_session)
+    user = db_session.get(__import__("app.models", fromlist=["UserRecord"]).UserRecord, "reviewer-user")
+    user.is_active = False
+    db_session.commit()
+    with pytest.raises(MhrReviewPermissionError):
+        require_active_reviewer_grant(
+            db_session, "reviewer-user", "MHR v1.2.2"
+        )
+
+
+def test_mapping_submitter_cannot_review_own_mapping():
+    with pytest.raises(MhrReviewPermissionError):
+        ensure_independent_reviewer("owner-user", "owner-user")
+
+
+def test_different_reviewer_can_review_mapping():
+    ensure_independent_reviewer("owner-user", "reviewer-user")
