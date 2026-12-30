@@ -7,7 +7,7 @@ from app.ai.mhr_review_permissions import (
     ensure_independent_reviewer,
     require_active_reviewer_grant,
 )
-from app.models import MhrReviewerGrantRecord
+from app.models import MhrReviewerGrantRecord, UserRecord
 
 
 def _grant(db_session, **overrides):
@@ -70,7 +70,7 @@ def test_revoked_reviewer_grant_is_rejected(db_session):
 
 def test_inactive_user_cannot_review_even_with_active_grant(db_session):
     _grant(db_session)
-    user = db_session.get(__import__("app.models", fromlist=["UserRecord"]).UserRecord, "reviewer-user")
+    user = db_session.get(UserRecord, "reviewer-user")
     user.is_active = False
     db_session.commit()
     with pytest.raises(MhrReviewPermissionError):
