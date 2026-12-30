@@ -5449,11 +5449,17 @@ def _require_mhr_runtime_life_owner(db, entity_id: str) -> LifeRecord:
     owner_id = current_user_id.get()
     if not owner_id:
         raise HTTPException(status_code=401, detail="Runtime 管理操作必须使用 Life 所有者用户会话")
-    life = _get_life(db, entity_id, lock=True)
+    # 查找时不先套用 _get_life 的 owner filter，以便对 ownerless 记录执行显式拒绝；
+    # 对其他用户拥有的 Life 仍返回 404，保持现有跨用户资源隐藏策略。
+    life = db.scalar(
+        select(LifeRecord).where(LifeRecord.entity_id == entity_id).with_for_update()
+    )
+    if life is None:
+        raise HTTPException(status_code=404, detail="Digital life not found")
     if life.owner_user_id is None:
         raise HTTPException(status_code=403, detail="ownerless Life 尚未建立显式迁移授权，拒绝 Runtime 管理操作")
     if life.owner_user_id != owner_id:
-        raise HTTPException(status_code=403, detail="Runtime 管理操作必须由 Life 所有者本人授权")
+        raise HTTPException(status_code=404, detail="Digital life not found")
     return life
 
 
