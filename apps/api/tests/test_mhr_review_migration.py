@@ -78,3 +78,11 @@ def test_sqlite_mhr_review_migration_installs_append_only_event_triggers():
         migration.downgrade()
 
     engine.dispose()
+
+
+
+def test_postgresql_append_only_trigger_uses_dollar_quoted_function_body():
+    source = MIGRATION_PATH.read_text(encoding="utf-8")
+    assert "RETURNS trigger AS $$" in source
+    assert "$$ LANGUAGE plpgsql" in source
+    assert "RETURNS trigger AS $\n" not in source
