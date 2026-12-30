@@ -19,6 +19,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
+from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -4179,6 +4180,10 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Source simulation or body pose is unavailable")
         try:
+            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
             verify_body_action_approval(
                 record.plan, approved_plan_sha256=payload.approved_plan_sha256,
                 current_pose_revision=pose.revision, simulation_status=simulation.status,
@@ -4261,6 +4266,10 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
         try:
+            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
             response = _advance_body_action_plan_step(
                 db, record=record, life=life, simulation=simulation, pose=pose,
             )
@@ -4341,6 +4350,10 @@ def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         ).order_by(BodyPoseRecord.revision.desc()).limit(1))
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
             verify_body_action_approval(
                 record.plan, approved_plan_sha256=payload.approved_plan_sha256,
