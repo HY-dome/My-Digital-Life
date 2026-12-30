@@ -113,6 +113,8 @@ def grant_reviewer_access(
     grantor = resolve_trusted_grantor(db, supplied_admin_token)
     if not reviewer_user_id or not model_family or not grant_reason.strip():
         raise MhrReviewPermissionError("审核员、模型范围和授予原因均为必填项")
+    if reviewer_user_id == grantor.user_id:
+        raise MhrReviewPermissionError("审核员授权责任人不能自行授予自己审核权限")
     if len(model_family) > 256 or len(grant_reason) > 2000:
         raise MhrReviewPermissionError("模型范围或授予原因超过允许长度")
 
