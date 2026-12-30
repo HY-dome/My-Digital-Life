@@ -100,6 +100,66 @@ def upgrade():
                 SELECT RAISE(ABORT, 'MHR review events are append-only');
             END
         """)
+    if dialect == "sqlite":
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_evidence_immutable
+            BEFORE UPDATE OF entity_id, model_family, document_revision,
+                mapping_document_json, mapping_document_sha256,
+                source_model_sha256, source_reference_pose_sha256,
+                target_rig_sha256, metadata_revision, submitted_by, created_at
+            ON mhr_mapping_reviews
+            BEGIN
+                SELECT RAISE(ABORT, 'MHR mapping review evidence is immutable');
+            END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_no_delete
+            BEFORE DELETE ON mhr_mapping_reviews
+            BEGIN
+                SELECT RAISE(ABORT, 'MHR mapping review records cannot be deleted');
+            END
+        """)
+    elif dialect == "postgresql":
+        op.execute("""
+            CREATE FUNCTION reject_mhr_mapping_review_evidence_mutation()
+            RETURNS trigger AS $mhr$
+            BEGIN
+                IF OLD.entity_id IS DISTINCT FROM NEW.entity_id
+                    OR OLD.model_family IS DISTINCT FROM NEW.model_family
+                    OR OLD.document_revision IS DISTINCT FROM NEW.document_revision
+                    OR OLD.mapping_document_json IS DISTINCT FROM NEW.mapping_document_json
+                    OR OLD.mapping_document_sha256 IS DISTINCT FROM NEW.mapping_document_sha256
+                    OR OLD.source_model_sha256 IS DISTINCT FROM NEW.source_model_sha256
+                    OR OLD.source_reference_pose_sha256 IS DISTINCT FROM NEW.source_reference_pose_sha256
+                    OR OLD.target_rig_sha256 IS DISTINCT FROM NEW.target_rig_sha256
+                    OR OLD.metadata_revision IS DISTINCT FROM NEW.metadata_revision
+                    OR OLD.submitted_by IS DISTINCT FROM NEW.submitted_by
+                    OR OLD.created_at IS DISTINCT FROM NEW.created_at THEN
+                    RAISE EXCEPTION 'MHR mapping review evidence is immutable';
+                END IF;
+                RETURN NEW;
+            END;
+            $mhr$ LANGUAGE plpgsql
+        """)
+        op.execute("""
+            CREATE FUNCTION reject_mhr_mapping_review_delete()
+            RETURNS trigger AS $mhr$
+            BEGIN
+                RAISE EXCEPTION 'MHR mapping review records cannot be deleted';
+            END;
+            $mhr$ LANGUAGE plpgsql
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_evidence_immutable
+            BEFORE UPDATE ON mhr_mapping_reviews
+            FOR EACH ROW EXECUTE FUNCTION reject_mhr_mapping_review_evidence_mutation()
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_no_delete
+            BEFORE DELETE ON mhr_mapping_reviews
+            FOR EACH ROW EXECUTE FUNCTION reject_mhr_mapping_review_delete()
+        """)
+
     elif dialect == "postgresql":
         op.execute("""
             CREATE FUNCTION reject_mhr_review_event_mutation()
@@ -121,6 +181,14 @@ def downgrade():
     if dialect == "sqlite":
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_update")
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_delete")
+    if dialect == "sqlite":
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_evidence_immutable")
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_no_delete")
+    elif dialect == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_evidence_immutable ON mhr_mapping_reviews")
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_no_delete ON mhr_mapping_reviews")
+        op.execute("DROP FUNCTION IF EXISTS reject_mhr_mapping_review_evidence_mutation()")
+        op.execute("DROP FUNCTION IF EXISTS reject_mhr_mapping_review_delete()")
     elif dialect == "postgresql":
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_update_delete ON mhr_mapping_review_events")
         op.execute("DROP FUNCTION IF EXISTS reject_mhr_review_event_mutation()")
