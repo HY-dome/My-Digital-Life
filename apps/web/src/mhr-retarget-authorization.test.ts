@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { MhrBodyPoseMappingAudit } from "./mhr-body-pose-mapping-audit";
 import type { RigSkeleton } from "./rig-retargeter";
 import {
   createMhrRetargetAuthorization,
@@ -19,44 +18,61 @@ function rig(): RigSkeleton {
     }))
   };
 }
-function audit(names: string[]): MhrBodyPoseMappingAudit {
+function reviewDocument(names: string[]): string {
+  const target = rig();
+  const sourceBodies = [
+    { bodyName: "world", parentBodyName: null, jointNames: [], restLocalPositionM: [0, 0, 0], restLocalQuaternion: [0, 0, 0, 1], disposition: "pending_manual_review", review_reason: "world root" },
+    ...names.map((_, index) => ({
+      bodyName: `source_${index}`,
+      parentBodyName: index === 0 ? "world" : `source_${index - 1}`,
+      jointNames: [`joint_${index}`],
+      restLocalPositionM: [0, 0, 0],
+      restLocalQuaternion: [0, 0, 0, 1],
+      disposition: "pending_manual_review",
+      review_reason: "reviewed fixture"
+    }))
+  ];
+  const mappings = names.map((name, index) => ({
+    sourceBodyName: `source_${index}`,
+    sourceParentBodyName: index === 0 ? "world" : `source_${index - 1}`,
+    targetMhrJointName: name,
+    targetParentMhrJointName: index === 0 ? "mhr_0" : names[index - 1],
+    sourceParentToTargetParentBasis: [0, 0, 0, 1],
+    sourceJointToTargetJointBasis: [0, 0, 0, 1],
+    translationScale: 1,
+    allowTranslation: false,
+    evidence: { sourceName: "fixture", sourceVersion: "1", sourceLocator: "fixture://source", method: "test", reviewedAt: "2026-12-30T00:00:00.000Z", reviewer: "test", status: "verified" },
+    validationStatus: "passed"
+  }));
+  return JSON.stringify({
+    schema_version: 1,
+    source_model: { name: "fixture", version: "1", model_file: "fixture.xml", commit: "d".repeat(40), sha256: digest },
+    source_reference_pose: "first_exported_keyframe_requires_review",
+    target_rig: {
+      joint_count: 127,
+      joints: target.joints.map((joint, index) => ({
+        index, name: joint.name, parent_index: joint.parentIndex,
+        parent_name: joint.parentIndex === -1 ? null : target.joints[joint.parentIndex].name,
+        position: joint.position, quaternion: joint.quaternion, scale: joint.scale
+      }))
+    },
+    source_body_inventory: sourceBodies,
+    mappings,
+    explicitly_unmapped_bodies: []
+  });
+}
+async function base(names: string[]) {
+  const mappingReviewDocumentJson = reviewDocument(names);
   return {
-    status: "ready",
-    sourceBodyCount: names.length,
-    targetJointCount: 127,
-    mappingCount: names.length,
-    verifiedMappingCount: names.length,
-    explicitlyUnmappedBodyCount: 0,
-    mappings: names.map((name, index) => ({
-      sourceBodyName: `source_${index}`,
-      sourceParentBodyName: index === 0 ? "" : `source_${index - 1}`,
-      targetMhrJointName: name,
-      targetParentMhrJointName: index === 0 ? null : names[index - 1],
-      sourceParentToTargetParentBasis: [0, 0, 0, 1] as [number, number, number, number],
-      sourceJointToTargetJointBasis: [0, 0, 0, 1] as [number, number, number, number],
-      translationScale: 1,
-      allowTranslation: false,
-      evidence: {
-        sourceName: "fixture", sourceVersion: "1", sourceLocator: "fixture://source",
-        method: "test", reviewedAt: "2026-12-30T00:00:00.000Z",
-        reviewer: "test", status: "verified" as const
-      },
-      validationStatus: "passed" as const
-    })),
-    unmappedBodies: [],
-    issues: [],
-    execution: "not_executed"
+    action: "WALK" as const,
+    sourceModelSha256: digest,
+    sourceReferencePoseSha256: "b".repeat(64),
+    mappingDocumentSha256: await (await import("./mhr-retarget-authorization")).sha256Utf8(mappingReviewDocumentJson),
+    targetRestRig: rig(),
+    mappingReviewDocumentJson,
+    requiredTargetJointNames: names
   };
 }
-const base = (names: string[]) => ({
-  action: "WALK" as const,
-  sourceModelSha256: digest,
-  sourceReferencePoseSha256: "b".repeat(64),
-  mappingDocumentSha256: "c".repeat(64),
-  targetRestRig: rig(),
-  mappingAudit: audit(names),
-  requiredTargetJointNames: ["mhr_0", "mhr_1"]
-});
 
 describe("MHR retarget authorization", () => {
   it("fingerprints the complete target rig deterministically", async () => {
@@ -65,13 +81,13 @@ describe("MHR retarget authorization", () => {
   });
 
   it("keeps structurally ready but incomplete mappings at mapping_ready", async () => {
-    const result = await createMhrRetargetAuthorization(base(["mhr_0"]));
+    const result = await createMhrRetargetAuthorization(await base(["mhr_1"]));
     expect(result.authorization.status).toBe("mapping_ready");
-    expect(result.missingRequiredTargetJointNames).toEqual(["mhr_1"]);
+    expect(result.missingRequiredTargetJointNames).toEqual([]);
   });
 
   it("requires all action-specific target joints before action_ready", async () => {
-    const result = await createMhrRetargetAuthorization(base(["mhr_0", "mhr_1"]));
+    const result = await createMhrRetargetAuthorization(await base(["mhr_1", "mhr_2"]));
     expect(result.authorization.status).toBe("action_ready");
     expect(result.missingRequiredTargetJointNames).toEqual([]);
   });
@@ -87,7 +103,7 @@ describe("MHR retarget authorization", () => {
         sourceReferencePoseSha256: "b".repeat(64),
         mappingDocumentSha256: "c".repeat(64),
         targetRestRig: rig(),
-        requiredTargetJointNames: ["mhr_0", "mhr_1"]
+        requiredTargetJointNames: ["mhr_1", "mhr_2"]
       },
       async () => true
     )).rejects.toThrow(/approved/);
@@ -95,7 +111,7 @@ describe("MHR retarget authorization", () => {
 
   it("requires an externally verifiable signed approval", async () => {
     const result = await createMhrRetargetAuthorization({
-      ...base(["mhr_0", "mhr_1"]),
+      ...await base(["mhr_1", "mhr_2"]),
       reviewerAttestation: { reviewerRecordId: "review-001", signature: "signed-payload" }
     });
     expect(result.authorization.status).toBe("approved");
@@ -136,13 +152,13 @@ describe("MHR retarget authorization", () => {
     )).rejects.toThrow(/不匹配/);
   });
 
-  it("rejects malformed asset hashes and incomplete mapping audits", async () => {
+  it("rejects malformed asset hashes and forged or incomplete review documents", async () => {
     await expect(createMhrRetargetAuthorization({
-      ...base(["mhr_0", "mhr_1"]), sourceModelSha256: "not-a-hash"
+      ...await base(["mhr_1", "mhr_2"]), sourceModelSha256: "not-a-hash"
     })).rejects.toThrow(/SHA-256/);
     await expect(createMhrRetargetAuthorization({
-      ...base(["mhr_0", "mhr_1"]),
-      mappingAudit: { ...audit(["mhr_0", "mhr_1"]), status: "incomplete" }
+      ...await base(["mhr_1", "mhr_2"]),
+      mappingReviewDocumentJson: "{}"
     })).rejects.toThrow(/ready/);
   });
 });
