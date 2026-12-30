@@ -7,6 +7,8 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .mhr_mapping_document_schema import MhrMappingDocumentValidationError, validate_mhr_mapping_review_document
+
 from ..models import (
     LifeRecord,
     MhrMappingReviewEventRecord,
@@ -65,11 +67,9 @@ def submit_mapping_review(
         raise MhrMappingReviewSubmissionError("数字人实体不存在或不属于当前用户")
 
     try:
-        document = json.loads(mapping_document_json)
-    except (TypeError, json.JSONDecodeError) as exc:
-        raise MhrMappingReviewSubmissionError("映射审核文档不是有效 JSON") from exc
-    if not isinstance(document, dict):
-        raise MhrMappingReviewSubmissionError("映射审核文档顶层必须是 JSON 对象")
+        validate_mhr_mapping_review_document(mapping_document_json)
+    except MhrMappingDocumentValidationError as exc:
+        raise MhrMappingReviewSubmissionError(str(exc)) from exc
 
     actual_document_sha = hashlib.sha256(
         mapping_document_json.encode("utf-8")
