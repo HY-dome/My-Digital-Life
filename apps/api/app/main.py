@@ -18,6 +18,7 @@ from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
+from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -389,6 +390,13 @@ class MhrMappingReviewState(BaseModel):
     metadata_revision: str
     submitted_by: str
     created_at: datetime
+
+
+class MhrMappingReviewDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
 
 
 class MhrReviewerGrantCreateRequest(BaseModel):
@@ -1058,6 +1066,39 @@ def create_mhr_mapping_review(
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="映射审核版本冲突，请重新提交") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-reviews/{review_id}/decision",
+    response_model=MhrMappingReviewState,
+)
+def decide_mhr_mapping_review(
+    entity_id: str,
+    review_id: str,
+    payload: MhrMappingReviewDecisionRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="映射审核必须使用已登录的审核员会话")
+    with SessionLocal() as db:
+        try:
+            review = decide_mapping_review(
+                db,
+                review_id=review_id,
+                entity_id=entity_id,
+                reviewer_user_id=reviewer_user_id,
+                decision=payload.decision,
+                note=payload.note,
+            )
+            db.commit()
+            db.refresh(review)
+            return MhrMappingReviewState.model_validate(review)
+        except MhrMappingReviewDecisionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="审核决定发生并发冲突，请刷新后重试") from exc
 
 
 @app.post(
