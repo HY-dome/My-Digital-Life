@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -24,6 +24,7 @@ from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, requ
 from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
 from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
+from .ai.mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, register_trusted_asset, read_active_trusted_asset
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -51,7 +52,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -107,6 +108,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.url.path.endswith("/mhr/trusted-assets"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR 资产上传请求缺少有效长度或超过 100 MiB 限制"})
     if request.url.path.startswith("/api/v1/mhr-runtime-admin/"):
         raw_length = request.headers.get("content-length")
         try:
@@ -5568,3 +5577,102 @@ def revoke_mhr_runtime_key_endpoint(
         except MhrRuntimePrincipalError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _mhr_trusted_asset_store() -> MhrTrustedAssetStore:
+    root = os.getenv("MHR_TRUSTED_ASSET_ROOT", "/var/lib/my-digital-life/mhr-trusted-assets")
+    return MhrTrustedAssetStore(root)
+
+
+@app.post("/api/v1/life/{entity_id}/mhr/trusted-assets", status_code=201)
+async def upload_mhr_trusted_asset(
+    entity_id: str,
+    asset_kind: Literal["source_model", "reference_pose", "target_rig", "metadata"] = Form(...),
+    file: UploadFile = File(...),
+):
+    uploader_user_id = current_user_id.get()
+    if not uploader_user_id:
+        await file.close()
+        raise HTTPException(status_code=401, detail="可信 MHR 资产上传必须使用 Life 所有者用户会话")
+    content = bytearray()
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            if len(content) + len(chunk) > 100 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="MHR 资产文件超过 100 MiB 限制")
+            content.extend(chunk)
+    finally:
+        await file.close()
+    if not content:
+        raise HTTPException(status_code=422, detail="MHR 资产文件不能为空")
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id, lock=True)
+        try:
+            record = register_trusted_asset(
+                db, _mhr_trusted_asset_store(), entity_id=entity_id,
+                uploader_user_id=uploader_user_id, asset_kind=asset_kind,
+                content=bytes(content), media_type=file.content_type or "application/octet-stream",
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "asset_id": record.asset_id, "entity_id": record.entity_id,
+                "asset_kind": record.asset_kind, "revision": record.revision,
+                "sha256": record.sha256, "byte_size": record.byte_size,
+                "media_type": record.media_type, "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MhrTrustedAssetError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/mhr/trusted-assets")
+def list_mhr_trusted_assets(entity_id: str):
+    if not current_user_id.get():
+        raise HTTPException(status_code=401, detail="读取可信 MHR 资产必须使用用户会话")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        records = (
+            db.query(MhrTrustedAssetRecord)
+            .filter(MhrTrustedAssetRecord.entity_id == entity_id)
+            .order_by(MhrTrustedAssetRecord.asset_kind, MhrTrustedAssetRecord.revision.desc())
+            .all()
+        )
+        return [{
+            "asset_id": item.asset_id, "asset_kind": item.asset_kind,
+            "revision": item.revision, "sha256": item.sha256,
+            "byte_size": item.byte_size, "media_type": item.media_type,
+            "status": item.status, "created_at": item.created_at,
+        } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/mhr/trusted-assets/{asset_id}/content")
+def download_mhr_trusted_asset(entity_id: str, asset_id: str):
+    if not current_user_id.get():
+        raise HTTPException(status_code=401, detail="读取可信 MHR 资产必须使用用户会话")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.query(MhrTrustedAssetRecord).filter_by(
+            asset_id=asset_id, entity_id=entity_id
+        ).one_or_none()
+        if record is None:
+            raise HTTPException(status_code=404, detail="可信 MHR 资产不存在")
+        try:
+            active_record, content = read_active_trusted_asset(
+                db, _mhr_trusted_asset_store(), asset_id=asset_id,
+                entity_id=entity_id, asset_kind=record.asset_kind,
+            )
+        except MhrTrustedAssetError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(
+            content=content, media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="mhr-asset-{active_record.asset_id}.bin"',
+                "X-Content-Type-Options": "nosniff",
+                "ETag": f'"{active_record.sha256}"',
+            },
+        )
