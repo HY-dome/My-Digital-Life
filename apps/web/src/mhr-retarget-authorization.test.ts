@@ -148,8 +148,8 @@ describe("MHR retarget authorization", () => {
       result.authorization,
       {
         action: "WALK",
-        sourceModelSha256: result.authorization.sourceModelSha256,
-        sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
+        sourceModelBytes: modelBytes,
+        sourceReferencePoseBytes: referencePoseBytes,
         mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: changedRig,
         requiredTargetJointNames: input.requiredTargetJointNames
