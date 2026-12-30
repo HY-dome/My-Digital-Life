@@ -106,6 +106,7 @@ def test_mapping_review_version_and_events_are_separately_persisted(db_session):
         .order_by(MhrMappingReviewEventRecord.event_sequence)
         .all()
     )
+    assert stored.decision == "pending"
     assert stored.mapping_document_sha256 == "a" * 64
     assert stored.source_model_sha256 == "b" * 64
     assert [event.event_type for event in events] == ["submitted", "approved"]
@@ -159,3 +160,20 @@ def test_mapping_review_rejects_malformed_digest_lengths(db_session):
         db_session.add(invalid)
         db_session.commit()
     db_session.rollback()
+
+
+def test_mapping_review_rejects_unknown_decision(db_session):
+    invalid = _review()
+    invalid.decision = "self_approved"
+    with pytest.raises(IntegrityError):
+        db_session.add(invalid)
+        db_session.commit()
+    db_session.rollback()
+
+
+def test_mapping_review_defaults_to_pending_before_any_human_decision(db_session):
+    review = _review()
+    db_session.add(review)
+    db_session.commit()
+    stored = db_session.get(MhrMappingReviewRecord, review.review_id)
+    assert stored.decision == "pending"
