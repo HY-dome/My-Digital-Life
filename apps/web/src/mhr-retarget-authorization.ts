@@ -196,8 +196,8 @@ export async function validateMhrRetargetAuthorization(
   authorization: MhrRetargetAuthorization,
   current: {
     action: MhrRetargetAction;
-    sourceModelSha256: string;
-    sourceReferencePoseSha256: string;
+    sourceModelBytes: Uint8Array;
+    sourceReferencePoseBytes: Uint8Array;
     mappingDocumentSha256: string;
     targetRestRig: RigSkeleton;
     requiredTargetJointNames: string[];
@@ -213,11 +213,17 @@ export async function validateMhrRetargetAuthorization(
       !nonEmpty(authorization.reviewerAttestation.signature)) {
     throw new Error("只有具有审核签名的 approved 授权才能执行");
   }
+  if (!(current.sourceModelBytes instanceof Uint8Array) || current.sourceModelBytes.byteLength === 0 ||
+      !(current.sourceReferencePoseBytes instanceof Uint8Array) || current.sourceReferencePoseBytes.byteLength === 0) {
+    throw new Error("执行前必须提供当前源模型与参考姿态原始字节");
+  }
+  const currentSourceModelSha256 = await sha256Bytes(current.sourceModelBytes);
+  const currentSourceReferencePoseSha256 = await sha256Bytes(current.sourceReferencePoseBytes);
   const currentRigSha256 = await fingerprintMhrTargetRigSha256(current.targetRestRig);
   const exactMatch =
     authorization.action === current.action &&
-    authorization.sourceModelSha256 === current.sourceModelSha256.toLowerCase() &&
-    authorization.sourceReferencePoseSha256 === current.sourceReferencePoseSha256.toLowerCase() &&
+    authorization.sourceModelSha256 === currentSourceModelSha256 &&
+    authorization.sourceReferencePoseSha256 === currentSourceReferencePoseSha256 &&
     authorization.mappingDocumentSha256 === current.mappingDocumentSha256.toLowerCase() &&
     authorization.targetRigSha256 === currentRigSha256 &&
     JSON.stringify([...authorization.requiredTargetJointNames].sort()) ===
