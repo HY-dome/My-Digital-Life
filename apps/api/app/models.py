@@ -253,12 +253,27 @@ class MhrMappingReviewRecord(Base):
     source_reference_pose_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     target_rig_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_revision: Mapped[str] = mapped_column(String(128), nullable=False)
-    decision: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     submitted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
-    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
-    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MhrMappingReviewEventRecord(Base):
+    """追加式审核事件；提交、批准、拒绝和撤销分别记录，不覆盖历史决定。"""
+    __tablename__ = "mhr_mapping_review_events"
+    __table_args__ = (
+        UniqueConstraint("review_id", "event_sequence", name="uq_mhr_mapping_review_event_sequence"),
+        CheckConstraint("event_sequence >= 1", name="ck_mhr_mapping_review_event_sequence"),
+        CheckConstraint("event_type IN ('submitted', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_event_type"),
+        Index("ix_mhr_mapping_review_events_review_created", "review_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    review_id: Mapped[str] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=False)
+    event_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
 class PlanExecutionRecord(Base):
