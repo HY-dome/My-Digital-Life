@@ -86,6 +86,13 @@ def test_runtime_admin_principal_requires_dedicated_admin_and_life_owner(monkeyp
     url = f"/api/v1/mhr-runtime-admin/lives/{entity_id}/principals"
     payload = {"simulation_id": simulation_id, "rig_id": rig_id, "scopes": ["pose_frame:write"]}
 
+    monkeypatch.setenv(
+        "MHR_RUNTIME_ADMIN_KEYRING_JSON",
+        json.dumps([{
+            "operator_id": "operator-test-admin",
+            "token_sha256": hashlib.sha256(ADMIN_TOKEN.encode()).hexdigest(),
+        }]),
+    )
     missing_admin = client.post(url, headers=owner_headers, json=payload)
     assert missing_admin.status_code == 401
 
