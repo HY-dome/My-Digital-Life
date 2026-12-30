@@ -1,5 +1,6 @@
 """MHR 映射审核权限判定；不提供自助授予审核员权限的入口。"""
 from datetime import datetime, timezone
+from uuid import uuid4
 import hmac
 import os
 
@@ -97,3 +98,84 @@ def resolve_trusted_grantor(
             "配置的审核员授权责任人不存在或已停用"
         )
     return grantor
+
+
+
+def grant_reviewer_access(
+    db: Session,
+    supplied_admin_token: str,
+    reviewer_user_id: str,
+    model_family: str,
+    grant_reason: str,
+    expires_at: datetime | None = None,
+) -> MhrReviewerGrantRecord:
+    """由部署配置的可信责任人授予指定模型范围的审核权限。"""
+    grantor = resolve_trusted_grantor(db, supplied_admin_token)
+    if not reviewer_user_id or not model_family or not grant_reason.strip():
+        raise MhrReviewPermissionError("审核员、模型范围和授予原因均为必填项")
+    if len(model_family) > 256 or len(grant_reason) > 2000:
+        raise MhrReviewPermissionError("模型范围或授予原因超过允许长度")
+
+    reviewer = db.get(UserRecord, reviewer_user_id)
+    if reviewer is None or not reviewer.is_active:
+        raise MhrReviewPermissionError("目标审核员账户不存在或已停用")
+
+    current_time = datetime.now(timezone.utc)
+    normalized_expiry = _utc(expires_at) if expires_at is not None else None
+    if normalized_expiry is not None and normalized_expiry <= current_time:
+        raise MhrReviewPermissionError("审核员授权到期时间必须晚于当前时间")
+
+    active_grants = db.scalars(
+        select(MhrReviewerGrantRecord).where(
+            MhrReviewerGrantRecord.user_id == reviewer_user_id,
+            MhrReviewerGrantRecord.model_family == model_family,
+            MhrReviewerGrantRecord.status == "active",
+            MhrReviewerGrantRecord.revoked_at.is_(None),
+        )
+    ).all()
+    if any(
+        grant.expires_at is None or _utc(grant.expires_at) > current_time
+        for grant in active_grants
+    ):
+        raise MhrReviewPermissionError("该用户已具有此模型范围的有效审核员授权")
+
+    record = MhrReviewerGrantRecord(
+        grant_id=str(uuid4()),
+        user_id=reviewer_user_id,
+        model_family=model_family,
+        status="active",
+        granted_by=grantor.user_id,
+        grant_reason=grant_reason.strip(),
+        created_at=current_time,
+        expires_at=normalized_expiry,
+    )
+    db.add(record)
+    db.flush()
+    return record
+
+
+def revoke_reviewer_access(
+    db: Session,
+    supplied_admin_token: str,
+    grant_id: str,
+    revoke_reason: str,
+) -> MhrReviewerGrantRecord:
+    """由可信责任人撤销授权；保留原记录并写入撤销时间与责任人。"""
+    grantor = resolve_trusted_grantor(db, supplied_admin_token)
+    if not grant_id or not revoke_reason.strip():
+        raise MhrReviewPermissionError("授权编号和撤销原因均为必填项")
+    if len(revoke_reason) > 2000:
+        raise MhrReviewPermissionError("撤销原因超过允许长度")
+
+    grant = db.get(MhrReviewerGrantRecord, grant_id)
+    if grant is None:
+        raise MhrReviewPermissionError("审核员授权记录不存在")
+    if grant.status != "active" or grant.revoked_at is not None:
+        raise MhrReviewPermissionError("该审核员授权已经撤销或不可撤销")
+
+    grant.status = "revoked"
+    grant.revoked_at = datetime.now(timezone.utc)
+    grant.revoked_by = grantor.user_id
+    grant.grant_reason = f"{grant.grant_reason} | 撤销原因：{revoke_reason.strip()}"
+    db.flush()
+    return grant
