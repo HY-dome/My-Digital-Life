@@ -8,6 +8,8 @@ from app.ai.mhr_runtime_principals import (
     MhrRuntimePrincipalError,
     register_runtime_key,
     register_runtime_principal,
+    consume_runtime_nonce,
+    purge_expired_runtime_nonces,
     resolve_active_runtime_credential,
     revoke_runtime_key,
     revoke_runtime_principal,
@@ -196,3 +198,56 @@ def test_expired_key_is_rejected(runtime_db):
             db, runtime_id="runtime-1", key_id="key-v1",
             secret=SECRET_V1, required_scope="pose_frame:write", now=NOW,
         )
+
+
+
+def test_nonce_is_single_use_and_database_unique_constraint_rejects_replay(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    nonce = "A" * 22
+    consume_runtime_nonce(
+        db, runtime_id="runtime-1", key_id="key-v1", nonce=nonce,
+        request_sha256="a" * 64, now=NOW,
+    )
+    db.commit()
+    with pytest.raises(MhrRuntimePrincipalError, match="拒绝重放"):
+        consume_runtime_nonce(
+            db, runtime_id="runtime-1", key_id="key-v1", nonce=nonce,
+            request_sha256="b" * 64, now=NOW,
+        )
+    db.rollback()
+
+
+def test_nonce_consumption_rolls_back_with_callers_pose_transaction(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    nonce = "B" * 22
+    consume_runtime_nonce(
+        db, runtime_id="runtime-1", key_id="key-v1", nonce=nonce,
+        request_sha256="c" * 64, now=NOW,
+    )
+    db.rollback()
+    from app.models import MhrRuntimeNonceRecord
+    assert db.query(MhrRuntimeNonceRecord).filter_by(
+        runtime_id="runtime-1", nonce=nonce
+    ).count() == 0
+
+
+def test_expired_nonce_cleanup_only_removes_expired_records(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    consume_runtime_nonce(
+        db, runtime_id="runtime-1", key_id="key-v1", nonce="C" * 22,
+        request_sha256="d" * 64, now=NOW - timedelta(seconds=601),
+    )
+    consume_runtime_nonce(
+        db, runtime_id="runtime-1", key_id="key-v1", nonce="D" * 22,
+        request_sha256="e" * 64, now=NOW,
+    )
+    db.commit()
+    removed = purge_expired_runtime_nonces(db, now=NOW)
+    db.commit()
+    from app.models import MhrRuntimeNonceRecord
+    assert removed == 1
+    remaining = db.query(MhrRuntimeNonceRecord).all()
+    assert [item.nonce for item in remaining] == ["D" * 22]
