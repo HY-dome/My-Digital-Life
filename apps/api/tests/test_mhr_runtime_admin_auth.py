@@ -77,3 +77,16 @@ def test_runtime_admin_keyring_does_not_retain_plaintext_tokens():
     rendered = repr(keyring)
     assert TOKEN_A not in rendered
     assert TOKEN_B not in rendered
+
+
+def test_shared_api_auth_token_is_not_a_runtime_admin_credential():
+    shared_api_token = "shared-api-auth-token-" + "c" * 40
+    dedicated_keyring = parse_runtime_admin_keyring_json(json.dumps([
+        {
+            "operator_id": "operator-dedicated",
+            "token_sha256": hashlib.sha256(TOKEN_A.encode()).hexdigest(),
+        },
+    ]))
+    assert shared_api_token != TOKEN_A
+    with pytest.raises(MhrRuntimeAdminAuthError):
+        authenticate_runtime_admin_token(shared_api_token, dedicated_keyring)
