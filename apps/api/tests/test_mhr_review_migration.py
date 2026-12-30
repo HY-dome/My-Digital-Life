@@ -82,7 +82,7 @@ def test_sqlite_mhr_review_migration_installs_append_only_event_triggers():
         ))
         with pytest.raises(IntegrityError):
             connection.execute(text(
-                "UPDATE mhr_mapping_reviews SET mapping_document_json = '{\\"tampered\\":true}' "
+                "UPDATE mhr_mapping_reviews SET mapping_document_json = 'tampered' "
                 "WHERE review_id = 'review-1'"
             ))
         with pytest.raises(IntegrityError):
