@@ -225,7 +225,8 @@ def test_lifecycle_events_are_appended_with_actor_and_no_secret(runtime_db):
     assert all(event.actor_type == "system_provisioner" for event in events)
     assert all(event.actor_id == "test-provisioner" for event in events)
     assert all(SECRET_V1.decode("utf-8") not in str(event.details) for event in events)
-    assert events[-1].reason == "轮换结束"
+    revoked_event = next(event for event in events if event.action == "key_revoked")
+    assert revoked_event.reason == "轮换结束"
 
 
 def test_lifecycle_audit_events_rollback_with_runtime_mutations(runtime_db):
