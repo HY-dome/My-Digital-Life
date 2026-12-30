@@ -48,6 +48,13 @@ def _validate_future_expiry(expires_at: datetime | None, now: datetime) -> None:
         raise MhrRuntimePrincipalError("有效期必须晚于当前时间")
 
 
+def _validate_audit_actor(actor_type: str, actor_id: str) -> None:
+    if actor_type not in {"admin_operator", "system_provisioner"}:
+        raise MhrRuntimePrincipalError("Runtime 审计主体类型不受支持")
+    if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+        raise MhrRuntimePrincipalError("Runtime 审计责任主体不能为空且不得超过 128 字符")
+
+
 def _record_lifecycle_event(
     db: Session,
     *,
@@ -61,10 +68,7 @@ def _record_lifecycle_event(
     now: datetime,
 ) -> None:
     """追加审计事件；与主体/密钥变更共用调用方事务，不提交。"""
-    if actor_type not in {"admin_operator", "system_provisioner"}:
-        raise MhrRuntimePrincipalError("Runtime 审计主体类型不受支持")
-    if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
-        raise MhrRuntimePrincipalError("Runtime 审计责任主体不能为空且不得超过 128 字符")
+    _validate_audit_actor(actor_type, actor_id)
     db.add(MhrRuntimeAuditEventRecord(
         event_id=str(uuid4()),
         runtime_id=runtime_id,
@@ -93,6 +97,7 @@ def register_runtime_principal(
     now: datetime | None = None,
 ) -> MhrRuntimePrincipalRecord:
     """登记严格绑定单个 Life / Simulation / Rig 的 Runtime 主体。"""
+    _validate_audit_actor(actor_type, actor_id)
     _validate_identifier(runtime_id, "runtime_id")
     if not entity_id or not simulation_id or not rig_id:
         raise MhrRuntimePrincipalError("Life、Simulation 和 Rig 绑定字段不能为空")
@@ -156,6 +161,7 @@ def register_runtime_key(
     now: datetime | None = None,
 ) -> MhrRuntimeKeyRecord:
     """登记密钥版本元数据；数据库只保存 SHA-256 指纹，不保存密钥。"""
+    _validate_audit_actor(actor_type, actor_id)
     _validate_identifier(runtime_id, "runtime_id")
     _validate_identifier(key_id, "key_id")
     if not isinstance(secret, bytes) or len(secret) < 32:
@@ -238,6 +244,7 @@ def revoke_runtime_principal(
     actor_id: str,
     now: datetime | None = None,
 ) -> MhrRuntimePrincipalRecord:
+    _validate_audit_actor(actor_type, actor_id)
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
         raise MhrRuntimePrincipalError("Runtime 主体撤销原因必填且不得超过 2000 字符")
     principal = db.scalar(select(MhrRuntimePrincipalRecord).where(
@@ -268,6 +275,7 @@ def revoke_runtime_key(
     actor_id: str,
     now: datetime | None = None,
 ) -> MhrRuntimeKeyRecord:
+    _validate_audit_actor(actor_type, actor_id)
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
         raise MhrRuntimePrincipalError("Runtime 密钥撤销原因必填且不得超过 2000 字符")
     key = db.scalar(select(MhrRuntimeKeyRecord).where(
