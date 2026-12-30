@@ -199,6 +199,7 @@ export async function validateMhrRetargetAuthorization(
     sourceModelBytes: Uint8Array;
     sourceReferencePoseBytes: Uint8Array;
     mappingDocumentSha256: string;
+    mappingReviewDocumentJson: string;
     targetRestRig: RigSkeleton;
     requiredTargetJointNames: string[];
   },
@@ -222,8 +223,21 @@ export async function validateMhrRetargetAuthorization(
       current.requiredTargetJointNames.some(name => !authorization.mappedTargetJointNames.includes(name))) {
     throw new Error("授权或当前动作的关节需求清单无效，或授权映射未覆盖全部必需关节");
   }
-  if (!SHA256.test(current.mappingDocumentSha256)) {
-    throw new Error("当前映射审核文件 SHA-256 无效");
+  if (!SHA256.test(current.mappingDocumentSha256) ||
+      typeof current.mappingReviewDocumentJson !== "string" || !current.mappingReviewDocumentJson.trim()) {
+    throw new Error("执行前必须提供有效的映射审核文件 SHA-256 和原始 JSON");
+  }
+  const currentReview = parseMhrBodyPoseMappingReviewDocumentJson(current.mappingReviewDocumentJson);
+  const currentMappingDocumentSha256 = await sha256Utf8(current.mappingReviewDocumentJson);
+  if (currentMappingDocumentSha256 !== current.mappingDocumentSha256.toLowerCase() ||
+      currentReview.audit.status !== "ready" ||
+      currentReview.audit.verifiedMappingCount !== currentReview.audit.mappingCount ||
+      currentReview.audit.issues.length !== 0 || currentReview.audit.execution !== "not_executed") {
+    throw new Error("执行时映射审核文件哈希或重新计算的审核状态不合格");
+  }
+  const currentMappedNames = [...new Set(currentReview.audit.mappings.map(item => item.targetMhrJointName))].sort();
+  if (JSON.stringify(currentMappedNames) !== JSON.stringify([...authorization.mappedTargetJointNames].sort())) {
+    throw new Error("执行时映射审核文件与授权记录中的关节映射不一致");
   }
   if (!(current.sourceModelBytes instanceof Uint8Array) || current.sourceModelBytes.byteLength === 0 ||
       !(current.sourceReferencePoseBytes instanceof Uint8Array) || current.sourceReferencePoseBytes.byteLength === 0) {
@@ -236,7 +250,7 @@ export async function validateMhrRetargetAuthorization(
     authorization.action === current.action &&
     authorization.sourceModelSha256 === currentSourceModelSha256 &&
     authorization.sourceReferencePoseSha256 === currentSourceReferencePoseSha256 &&
-    authorization.mappingDocumentSha256 === current.mappingDocumentSha256.toLowerCase() &&
+    authorization.mappingDocumentSha256 === currentMappingDocumentSha256 &&
     authorization.targetRigSha256 === currentRigSha256 &&
     JSON.stringify([...authorization.requiredTargetJointNames].sort()) ===
       JSON.stringify([...current.requiredTargetJointNames].sort());
