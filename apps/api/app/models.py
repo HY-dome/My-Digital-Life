@@ -247,6 +247,7 @@ class MhrMappingReviewRecord(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
     model_family: Mapped[str] = mapped_column(String(256), nullable=False)
     document_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     mapping_document_json: Mapped[str] = mapped_column(Text, nullable=False)
     mapping_document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     source_model_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
