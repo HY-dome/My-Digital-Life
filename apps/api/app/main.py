@@ -21,7 +21,7 @@ from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
-from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce
+from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
@@ -2980,6 +2980,9 @@ async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
             if active_body_action is not None:
                 raise HTTPException(status_code=409, detail="Runtime frame ingestion is locked while a server-side body action checkpoint is active")
 
+            purge_expired_runtime_nonces(
+                db, now=datetime.now(timezone.utc), batch_size=100
+            )
             consume_runtime_nonce(
                 db,
                 runtime_id=runtime_id,
