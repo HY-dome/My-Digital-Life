@@ -140,3 +140,64 @@ def test_rejected_review_cannot_be_decided_twice(db_session):
     db_session.commit()
     with pytest.raises(MhrMappingReviewDecisionError):
         decide_mapping_review(db_session, review_id="review-1", entity_id="life-1", reviewer_user_id="reviewer", decision="approved", note="second decision")
+
+
+def test_inactive_reviewer_account_cannot_decide(db_session):
+    add_review(db_session)
+    reviewer = db_session.get(UserRecord, "reviewer")
+    reviewer.is_active = False
+    db_session.commit()
+    with pytest.raises(MhrMappingReviewDecisionError):
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="rejected", note="inactive",
+        )
+
+
+def test_review_cannot_be_decided_through_another_entity_id(db_session):
+    add_review(db_session)
+    with pytest.raises(MhrMappingReviewDecisionError):
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-other",
+            reviewer_user_id="reviewer", decision="rejected", note="wrong entity",
+        )
+
+
+def test_approval_rejects_tampered_mapping_document_digest(db_session):
+    add_review(db_session)
+    review = db_session.get(MhrMappingReviewRecord, "review-1")
+    review.mapping_document_json += " "
+    db_session.commit()
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="tampered",
+        )
+    assert error.value.status_code == 422
+
+
+def test_approval_rejects_unverified_mapping_evidence(db_session):
+    document = document_with_mapping()
+    document["mappings"][0]["evidence"]["status"] = "unverified"
+    add_review(db_session, document=document)
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="unverified",
+        )
+    assert error.value.status_code == 422
+
+
+def test_decision_and_audit_event_can_be_rolled_back_together(db_session):
+    add_review(db_session)
+    decide_mapping_review(
+        db_session, review_id="review-1", entity_id="life-1",
+        reviewer_user_id="reviewer", decision="rejected", note="rollback test",
+    )
+    db_session.rollback()
+    review = db_session.get(MhrMappingReviewRecord, "review-1")
+    events = db_session.query(MhrMappingReviewEventRecord).filter_by(
+        review_id="review-1"
+    ).order_by(MhrMappingReviewEventRecord.event_sequence).all()
+    assert review.decision == "pending"
+    assert [event.event_type for event in events] == ["submitted"]
