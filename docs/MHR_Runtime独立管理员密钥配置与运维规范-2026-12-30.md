@@ -12,7 +12,7 @@ MHR Runtime 生命周期管理必须使用独立的管理员 Bearer 令牌，并
 
 不得将 `API_AUTH_TOKEN` 自动回退为 Runtime 管理员凭证。管理员认证配置缺失或非法时必须 fail closed；管理接口应在配置缺失时返回 503，在令牌缺失、格式错误或不匹配时返回 401。
 
-当前代码已实现独立管理员密钥指纹解析与身份识别纯函数（`mhr_runtime_admin_auth.py`），尚未接入管理路由。本文是配置规范，不表示管理API已经开放。
+当前 PR 分支已实现独立管理员密钥指纹解析与身份识别纯函数（`mhr_runtime_admin_auth.py`），并已接入四个 Runtime 生命周期管理路由。PR #15 仍为 Draft，尚未合并；生产环境 Secret Manager 接入尚未完成。
 
 ## 2. 配置格式
 
@@ -73,7 +73,7 @@ print(json.dumps([entry], separators=(",", ":")))
 4. 缺失、JSON非法、条目字段不符、摘要格式错误或重复身份均应拒绝启用管理功能。
 5. 日志只记录认证结果类别和可审计的 `operator_id`；不得记录 Authorization 请求头、令牌或完整 keyring。
 
-目前独立认证模块是纯函数，尚未提供管理路由或自动环境注入器；接入路由前必须完成路由级认证、错误状态码和审计身份测试。
+管理路由已接入并通过 API CI 回归；生产环境的 Secret Manager 注入、轮换传播和多实例配置一致性仍需部署平台实现。
 
 ## 5. 轮换与撤销
 
@@ -134,13 +134,14 @@ Runtime HMAC 密钥轮换应使用新的 `key_id`，允许短期新旧版本并�
 
 **调用方必须使用 HTTPS**，并确保反向代理、APM、访问日志和错误追踪不会记录 `X-MHR-Runtime-Admin-Authorization`、`Authorization` 或完整密钥配置。不要将管理员令牌放入 URL、请求体、浏览器持久化存储或前端代码。
 
-## 9. 尚未实现的事项
+## 9. 尚未实现或尚未完成生产验收的事项
 
-- 管理API及其独立管理员认证依赖。
-- Life所有者二次授权/短期consent grant及ownerless迁移策略。
-- 从部署环境读取Runtime HMAC secret并安全登记指纹的管理流程。
-- Secret Manager、自动轮换、撤销传播与多实例一致性。
-- 外部不可变审计归档。
-- 可信模型/参考姿态/Rig/metadata资产库及服务端摘要重算。
+- Life 所有者显式 consent grant / 短期授权凭证；当前采用每次管理请求均需所有者 Bearer 会话与独立管理员令牌双重认证。
+- ownerless Life 的历史数据迁移与显式服务主体授权策略；当前管理接口一律拒绝 ownerless Life。
+- Secret Manager 自动注入、自动轮换、撤销传播、多实例配置一致性和灾难恢复演练；当前从 API 进程环境读取配置。
+- Runtime 生命周期审计事件的外部不可变归档与独立防篡改验证；当前数据库服务层只追加，但数据库高权限主体仍可篡改。
+- 可信模型/参考姿态/Rig/metadata 资产库、不可变版本引用及服务端摘要重算。
+- 映射审核签名凭证、动作需求清单版本绑定与完整撤销检查。
+- 生产 PostgreSQL 多 worker 并发、防重放压力测试及真实 Runtime 客户端端到端验收。
 
-在上述事项完成并通过测试前，MHR动作执行保持 fail closed；本配置规范不授予任何动作执行权限。
+在上述事项完成并通过测试前，MHR 动作执行保持 fail closed；当前管理接口只允许登记姿态输入 Runtime 身份，不授予动作执行、硬件控制或生产执行权限。
