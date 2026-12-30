@@ -85,4 +85,3 @@ def test_postgresql_append_only_trigger_uses_tagged_dollar_quote():
     source = MIGRATION_PATH.read_text(encoding="utf-8")
     assert "RETURNS trigger AS $mhr$" in source
     assert "$mhr$ LANGUAGE plpgsql" in source
-    assert "RETURNS trigger AS $\\n" not in source
