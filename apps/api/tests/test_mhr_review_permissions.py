@@ -1,6 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base
 
 from app.ai.mhr_review_permissions import (
     MhrReviewPermissionError,
@@ -8,6 +12,32 @@ from app.ai.mhr_review_permissions import (
     require_active_reviewer_grant,
 )
 from app.models import MhrReviewerGrantRecord, UserRecord
+
+
+
+@pytest.fixture
+def db_session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(bind=engine)
+    session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with session_factory() as session:
+        reviewer = UserRecord(
+            user_id="reviewer-user",
+            username="reviewer",
+            password_hash="scrypt$fixture",
+            is_active=True,
+        )
+        owner = UserRecord(
+            user_id="owner-user",
+            username="owner",
+            password_hash="scrypt$fixture",
+            is_active=True,
+        )
+        session.add_all([reviewer, owner])
+        session.commit()
+        yield session
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
 
 
 def _grant(db_session, **overrides):
