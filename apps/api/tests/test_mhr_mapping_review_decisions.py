@@ -1,3 +1,4 @@
+import hashlib
 import json
 from datetime import datetime, timezone
 
@@ -78,7 +79,7 @@ def add_review(db_session, *, document=None, decision="pending"):
     review = MhrMappingReviewRecord(
         review_id="review-1", entity_id="life-1", model_family="MHR v1.2.2",
         document_revision=1, decision=decision, mapping_document_json=raw,
-        mapping_document_sha256="a" * 64, source_model_sha256="b" * 64,
+        mapping_document_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(), source_model_sha256="b" * 64,
         source_reference_pose_sha256="c" * 64, target_rig_sha256="d" * 64,
         metadata_revision="runtime-v1", submitted_by="owner",
     )
