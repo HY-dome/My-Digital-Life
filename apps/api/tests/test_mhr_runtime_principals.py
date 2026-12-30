@@ -17,7 +17,7 @@ from app.ai.mhr_runtime_principals import (
 from app.ai.body_kinematics import register_mhr_body_rig
 from app.ai.simulation_world import add_world_object, create_simulation
 from app.database import Base
-from app.models import LifeRecord, MhrRuntimeKeyRecord, UserRecord
+from app.models import LifeRecord, MhrRuntimeAuditEventRecord, MhrRuntimeKeyRecord, UserRecord
 
 
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
@@ -200,6 +200,46 @@ def test_expired_key_is_rejected(runtime_db):
             secret=SECRET_V1, required_scope="pose_frame:write", now=NOW,
         )
 
+
+
+def test_lifecycle_events_are_appended_with_actor_and_no_secret(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    register_runtime_key(
+        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1,
+        actor_type="system_provisioner", actor_id="test-provisioner", now=NOW,
+    )
+    revoke_runtime_key(
+        db, runtime_id="runtime-1", key_id="key-v1", reason="轮换结束",
+        actor_type="system_provisioner", actor_id="test-provisioner", now=NOW,
+    )
+    db.commit()
+    events = db.query(MhrRuntimeAuditEventRecord).order_by(
+        MhrRuntimeAuditEventRecord.created_at,
+        MhrRuntimeAuditEventRecord.action,
+    ).all()
+    assert [event.action for event in events] == [
+        "principal_registered", "key_registered", "key_revoked"
+    ]
+    assert all(event.actor_type == "system_provisioner" for event in events)
+    assert all(event.actor_id == "test-provisioner" for event in events)
+    assert all(SECRET_V1.decode("utf-8") not in str(event.details) for event in events)
+    assert events[-1].reason == "轮换结束"
+
+
+def test_lifecycle_audit_events_rollback_with_runtime_mutations(runtime_db):
+    db, simulation_id, rig_id = runtime_db
+    register_fixture_principal(db, simulation_id, rig_id)
+    register_runtime_key(
+        db, runtime_id="runtime-1", key_id="key-v1", secret=SECRET_V1,
+        actor_type="system_provisioner", actor_id="test-provisioner", now=NOW,
+    )
+    db.rollback()
+    assert db.query(MhrRuntimeAuditEventRecord).count() == 0
+    from app.models import MhrRuntimePrincipalRecord
+    assert db.query(MhrRuntimePrincipalRecord).filter_by(
+        runtime_id="runtime-1"
+    ).count() == 0
 
 
 def test_nonce_is_single_use_and_database_unique_constraint_rejects_replay(runtime_db):
