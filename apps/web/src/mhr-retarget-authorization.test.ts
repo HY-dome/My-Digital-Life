@@ -103,8 +103,8 @@ describe("MHR retarget authorization", () => {
       result.authorization,
       {
         action: "WALK",
-        sourceModelSha256: result.authorization.sourceModelSha256,
-        sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
+        sourceModelBytes: modelBytes,
+        sourceReferencePoseBytes: referencePoseBytes,
         mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: rig(),
         requiredTargetJointNames: ["mhr_1", "mhr_2"]
@@ -122,8 +122,8 @@ describe("MHR retarget authorization", () => {
     expect(result.authorization.status).toBe("approved");
     const current = {
       action: "WALK" as const,
-      sourceModelSha256: result.authorization.sourceModelSha256,
-      sourceReferencePoseSha256: result.authorization.sourceReferencePoseSha256,
+      sourceModelBytes: modelBytes,
+      sourceReferencePoseBytes: referencePoseBytes,
       mappingDocumentSha256: input.mappingDocumentSha256,
       targetRestRig: rig(),
       requiredTargetJointNames: input.requiredTargetJointNames
