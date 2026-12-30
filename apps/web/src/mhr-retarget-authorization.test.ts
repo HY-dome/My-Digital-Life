@@ -32,7 +32,7 @@ function audit(names: string[]): MhrBodyPoseMappingAudit {
       sourceParentBodyName: index === 0 ? "" : `source_${index - 1}`,
       targetMhrJointName: name,
       targetParentMhrJointName: index === 0 ? null : names[index - 1],
-      sourceParentToTargetParentBasis: [0, 0, 0, 1],
+      sourceParentToTargetParentBasis: [0, 0, 0, 1] as [number, number, number, number],
       sourceJointToTargetJointBasis: [0, 0, 0, 1] as [number, number, number, number],
       translationScale: 1,
       allowTranslation: false,
