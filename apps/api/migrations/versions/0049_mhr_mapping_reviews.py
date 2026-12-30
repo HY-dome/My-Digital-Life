@@ -103,11 +103,11 @@ def upgrade():
     elif dialect == "postgresql":
         op.execute("""
             CREATE FUNCTION reject_mhr_review_event_mutation()
-            RETURNS trigger AS $
+            RETURNS trigger AS $mhr$
             BEGIN
                 RAISE EXCEPTION 'MHR review events are append-only';
             END;
-            $ LANGUAGE plpgsql
+            $mhr$ LANGUAGE plpgsql
         """)
         op.execute("""
             CREATE TRIGGER trg_mhr_review_events_no_update_delete
