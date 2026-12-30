@@ -122,7 +122,9 @@ def register_runtime_key(
         raise MhrRuntimePrincipalError("Runtime HMAC 密钥至少需要 32 字节")
     current_time = _utc(now or datetime.now(timezone.utc))
     _validate_future_expiry(expires_at, current_time)
-    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    principal = db.scalar(select(MhrRuntimePrincipalRecord).where(
+        MhrRuntimePrincipalRecord.runtime_id == runtime_id
+    ).with_for_update())
     if principal is None or principal.status != "active":
         raise MhrRuntimePrincipalError("Runtime 主体不存在或已撤销")
     if principal.expires_at is not None and _utc(principal.expires_at) <= current_time:
@@ -168,7 +170,7 @@ def resolve_active_runtime_credential(
     key = db.scalar(select(MhrRuntimeKeyRecord).where(
         MhrRuntimeKeyRecord.runtime_id == runtime_id,
         MhrRuntimeKeyRecord.key_id == key_id,
-    ))
+    ).with_for_update())
     if key is None or key.status != "active":
         raise MhrRuntimePrincipalError("Runtime 密钥版本不存在或已撤销")
     if key.expires_at is not None and _utc(key.expires_at) <= current_time:
@@ -190,7 +192,9 @@ def revoke_runtime_principal(
 ) -> MhrRuntimePrincipalRecord:
     if not isinstance(reason, str) or not reason.strip() or len(reason) > 2000:
         raise MhrRuntimePrincipalError("Runtime 主体撤销原因必填且不得超过 2000 字符")
-    principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+    principal = db.scalar(select(MhrRuntimePrincipalRecord).where(
+        MhrRuntimePrincipalRecord.runtime_id == runtime_id
+    ).with_for_update())
     if principal is None:
         raise MhrRuntimePrincipalError("Runtime 主体不存在")
     if principal.status != "active":
@@ -215,7 +219,7 @@ def revoke_runtime_key(
     key = db.scalar(select(MhrRuntimeKeyRecord).where(
         MhrRuntimeKeyRecord.runtime_id == runtime_id,
         MhrRuntimeKeyRecord.key_id == key_id,
-    ))
+    ).with_for_update())
     if key is None:
         raise MhrRuntimePrincipalError("Runtime 密钥版本不存在")
     if key.status != "active":
