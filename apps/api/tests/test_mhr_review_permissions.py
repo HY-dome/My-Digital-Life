@@ -203,3 +203,17 @@ def test_trusted_grantor_can_revoke_without_overwriting_grant_reason(
         require_active_reviewer_grant(
             db_session, "reviewer-user", "MHR v1.2.2"
         )
+
+
+
+def test_trusted_grantor_cannot_grant_reviewer_role_to_self(db_session, monkeypatch):
+    monkeypatch.setenv("API_AUTH_TOKEN", "x" * 48)
+    monkeypatch.setenv("MHR_REVIEW_GRANT_ADMIN_USER_ID", "owner-user")
+    with pytest.raises(MhrReviewPermissionError):
+        grant_reviewer_access(
+            db_session,
+            "x" * 48,
+            "owner-user",
+            "MHR v1.2.2",
+            "Self grant must be rejected",
+        )
