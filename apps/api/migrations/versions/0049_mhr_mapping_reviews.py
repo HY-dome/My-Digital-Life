@@ -42,15 +42,10 @@ def upgrade():
         sa.Column("source_reference_pose_sha256", sa.String(length=64), nullable=False),
         sa.Column("target_rig_sha256", sa.String(length=64), nullable=False),
         sa.Column("metadata_revision", sa.String(length=128), nullable=False),
-        sa.Column("decision", sa.String(length=16), nullable=False, server_default="pending"),
         sa.Column("submitted_by", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
-        sa.Column("reviewer_id", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True),
-        sa.Column("review_note", sa.Text(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("decided_at", sa.DateTime(timezone=True), nullable=True),
         sa.UniqueConstraint("entity_id", "model_family", "document_revision", name="uq_mhr_mapping_review_revision"),
         sa.CheckConstraint("document_revision >= 1", name="ck_mhr_mapping_review_revision"),
-        sa.CheckConstraint("decision IN ('pending', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_decision"),
         sa.CheckConstraint("length(mapping_document_sha256) = 64", name="ck_mhr_mapping_review_document_sha"),
         sa.CheckConstraint("length(source_model_sha256) = 64", name="ck_mhr_mapping_review_source_sha"),
         sa.CheckConstraint("length(source_reference_pose_sha256) = 64", name="ck_mhr_mapping_review_reference_sha"),
@@ -61,15 +56,29 @@ def upgrade():
         "mhr_mapping_reviews",
         ["entity_id", "model_family", "created_at"],
     )
+    op.create_table(
+        "mhr_mapping_review_events",
+        sa.Column("event_id", sa.String(length=36), primary_key=True),
+        sa.Column("review_id", sa.String(length=36), sa.ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("event_sequence", sa.Integer(), nullable=False),
+        sa.Column("event_type", sa.String(length=16), nullable=False),
+        sa.Column("actor_user_id", sa.String(length=36), sa.ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False),
+        sa.Column("note", sa.Text(), nullable=False, server_default=""),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.UniqueConstraint("review_id", "event_sequence", name="uq_mhr_mapping_review_event_sequence"),
+        sa.CheckConstraint("event_sequence >= 1", name="ck_mhr_mapping_review_event_sequence"),
+        sa.CheckConstraint("event_type IN ('submitted', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_event_type"),
+    )
     op.create_index(
-        "ix_mhr_mapping_reviews_decision_created",
-        "mhr_mapping_reviews",
-        ["decision", "created_at"],
+        "ix_mhr_mapping_review_events_review_created",
+        "mhr_mapping_review_events",
+        ["review_id", "created_at"],
     )
 
 
 def downgrade():
-    op.drop_index("ix_mhr_mapping_reviews_decision_created", table_name="mhr_mapping_reviews")
+    op.drop_index("ix_mhr_mapping_review_events_review_created", table_name="mhr_mapping_review_events")
+    op.drop_table("mhr_mapping_review_events")
     op.drop_index("ix_mhr_mapping_reviews_entity_model_created", table_name="mhr_mapping_reviews")
     op.drop_table("mhr_mapping_reviews")
     op.drop_index("ix_mhr_reviewer_grants_user_scope_status", table_name="mhr_reviewer_grants")
