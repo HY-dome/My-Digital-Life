@@ -40,8 +40,8 @@ def decide_mapping_review(
     """由具备模型范围授权的独立审核员对 pending 版本作一次性决定。"""
     if decision not in {"approved", "rejected"}:
         raise MhrMappingReviewDecisionError("审核决定只能是 approved 或 rejected")
-    if not isinstance(note, str) or len(note) > 2000:
-        raise MhrMappingReviewDecisionError("审核说明不得超过 2000 字符")
+    if not isinstance(note, str) or not note.strip() or len(note) > 2000:
+        raise MhrMappingReviewDecisionError("审核说明必须填写，且不得超过 2000 字符", status_code=422)
     review = db.scalar(
         select(MhrMappingReviewRecord)
         .where(
