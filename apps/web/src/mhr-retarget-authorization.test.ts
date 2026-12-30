@@ -138,6 +138,32 @@ describe("MHR retarget authorization", () => {
     )).rejects.toThrow(/签名验证失败/);
   });
 
+  it("rejects a changed mapping document even when the caller reuses the approved digest", async () => {
+    const input = await base(["mhr_1", "mhr_2"]);
+    const result = await createMhrRetargetAuthorization({
+      ...input,
+      reviewerAttestation: { reviewerRecordId: "review-003", signature: "signature" }
+    });
+    const tamperedDocument = input.mappingReviewDocumentJson.replace(
+      '"translationScale":1',
+      '"translationScale":1.25'
+    );
+    expect(tamperedDocument).not.toBe(input.mappingReviewDocumentJson);
+    await expect(validateMhrRetargetAuthorization(
+      result.authorization,
+      {
+        action: "WALK",
+        sourceModelBytes: modelBytes,
+        sourceReferencePoseBytes: referencePoseBytes,
+        mappingDocumentSha256: input.mappingDocumentSha256,
+        mappingReviewDocumentJson: tamperedDocument,
+        targetRestRig: rig(),
+        requiredTargetJointNames: input.requiredTargetJointNames
+      },
+      async () => true
+    )).rejects.toThrow(/哈希或重新计算的审核状态不合格/);
+  });
+
   it("invalidates authorization when the target rig changes", async () => {
     const input = await base(["mhr_1", "mhr_2"]);
     const result = await createMhrRetargetAuthorization({
