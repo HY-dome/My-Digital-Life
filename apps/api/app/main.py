@@ -3,13 +3,15 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -20,6 +22,8 @@ from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
+from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce
+from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -47,7 +51,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrRuntimePrincipalRecord, MhrRuntimeKeyRecord, MhrRuntimeNonceRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -73,6 +77,25 @@ async def require_api_bearer_token(request: Request, call_next):
     # Health checks stay public; every life/data API route fails closed when
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+    runtime_parts = request.url.path.split("/")
+    is_runtime_frame_route = (
+        request.method == "POST"
+        and len(runtime_parts) == 6
+        and runtime_parts[1:4] == ["api", "v1", "mhr-runtime"]
+        and runtime_parts[5] == "frames"
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", runtime_parts[4]) is not None
+    )
+    if is_runtime_frame_route:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 320 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Runtime frame request size is missing or exceeds the 320 KiB limit"})
+        if request.url.query:
+            return JSONResponse(status_code=400, content={"detail": "Runtime frame requests must not contain query parameters"})
         return await call_next(request)
     if request.url.path.endswith("/media") or request.url.path.endswith("/media/audio"):
         # Multipart parsing happens before the endpoint receives UploadFile.
@@ -2849,6 +2872,150 @@ def register_life_mhr_rig(
             )
         except BodyKinematicsError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+
+
+@app.post("/api/v1/mhr-runtime/{runtime_id}/frames")
+async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
+    """Runtime HMAC 专用姿态帧入口；只允许已登记主体写入绑定的沙盒 Rig。"""
+    if request.url.query:
+        raise HTTPException(status_code=400, detail="Runtime frame requests must not contain query parameters")
+    body = await request.body()
+    if not body or len(body) > 320 * 1024:
+        raise HTTPException(status_code=413, detail="Runtime frame body is empty or exceeds 320 KiB")
+
+    header_values = {
+        "runtime_id": request.headers.get("x-mhr-runtime-id", ""),
+        "key_id": request.headers.get("x-mhr-key-id", ""),
+        "timestamp": request.headers.get("x-mhr-timestamp", ""),
+        "nonce": request.headers.get("x-mhr-nonce", ""),
+        "signature": request.headers.get("x-mhr-signature", ""),
+    }
+    if (
+        header_values["runtime_id"] != runtime_id
+        or not header_values["key_id"]
+        or not header_values["timestamp"]
+        or not header_values["nonce"]
+        or not header_values["signature"]
+    ):
+        raise HTTPException(status_code=401, detail="Runtime authentication headers are missing or inconsistent")
+
+    try:
+        keyring = parse_keyring_json(os.getenv("MHR_RUNTIME_HMAC_KEYRING_JSON", ""))
+    except MhrRuntimeAuthConfigError as exc:
+        raise HTTPException(status_code=503, detail="Runtime authentication keyring is not configured correctly") from exc
+    runtime_key = keyring.get((runtime_id, header_values["key_id"]))
+    if runtime_key is None:
+        raise HTTPException(status_code=401, detail="Runtime credential is not recognized")
+
+    body_sha256 = hashlib.sha256(body).hexdigest()
+    try:
+        signature_valid = verify_request_signature(
+            secret=runtime_key.secret,
+            signature=header_values["signature"],
+            method="POST",
+            canonical_path=request.url.path,
+            body_sha256=body_sha256,
+            timestamp=header_values["timestamp"],
+            nonce=header_values["nonce"],
+            runtime_id=runtime_id,
+            key_id=header_values["key_id"],
+        )
+    except MhrRuntimeRequestAuthError as exc:
+        raise HTTPException(status_code=401, detail="Runtime request authentication failed") from exc
+    if not signature_valid:
+        raise HTTPException(status_code=401, detail="Runtime request signature is invalid")
+
+    try:
+        payload = MhrRigFrameRequest.model_validate_json(body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Runtime MHR frame payload is invalid") from exc
+
+    with SessionLocal() as db:
+        try:
+            principal, _key_record = resolve_active_runtime_credential(
+                db,
+                runtime_id=runtime_id,
+                key_id=header_values["key_id"],
+                secret=runtime_key.secret,
+                required_scope="pose_frame:write",
+            )
+            life = db.scalar(
+                select(LifeRecord)
+                .where(LifeRecord.entity_id == principal.entity_id)
+                .with_for_update()
+            )
+            simulation = db.scalar(
+                select(SimulationSessionRecord)
+                .where(
+                    SimulationSessionRecord.simulation_id == principal.simulation_id,
+                    SimulationSessionRecord.entity_id == principal.entity_id,
+                )
+                .with_for_update()
+            )
+            rig = db.scalar(
+                select(BodyRigRecord)
+                .where(
+                    BodyRigRecord.rig_id == principal.rig_id,
+                    BodyRigRecord.simulation_id == principal.simulation_id,
+                    BodyRigRecord.entity_id == principal.entity_id,
+                )
+                .with_for_update()
+            )
+            if life is None or simulation is None or rig is None or rig.rig_format != "mhr_global_converted_v1":
+                raise HTTPException(status_code=404, detail="Runtime principal asset binding is no longer valid")
+            if simulation.status != "running":
+                raise HTTPException(status_code=409, detail="Runtime frame ingestion requires a running simulation")
+            active_body_action = db.scalar(
+                select(BodyActionPlanRecord.plan_id)
+                .where(
+                    BodyActionPlanRecord.entity_id == principal.entity_id,
+                    BodyActionPlanRecord.rig_id == principal.rig_id,
+                    BodyActionPlanRecord.status.in_(["running", "paused"]),
+                )
+                .limit(1)
+            )
+            if active_body_action is not None:
+                raise HTTPException(status_code=409, detail="Runtime frame ingestion is locked while a server-side body action checkpoint is active")
+
+            consume_runtime_nonce(
+                db,
+                runtime_id=runtime_id,
+                key_id=header_values["key_id"],
+                nonce=header_values["nonce"],
+                request_sha256=body_sha256,
+                now=datetime.now(timezone.utc),
+                retention_seconds=600,
+            )
+            result = apply_mhr_skeleton_pose(
+                db,
+                entity_id=principal.entity_id,
+                simulation_id=principal.simulation_id,
+                rig_id=principal.rig_id,
+                skeleton=payload.skeleton,
+                expected_revision=payload.expected_revision,
+                commit=False,
+            )
+            db.commit()
+            result["runtime_ingestion"] = True
+            result["execution_scope"] = "sandbox_pose_input_only"
+            result["external_actuators_connected"] = False
+            return result
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            status_code = 409 if "nonce" in str(exc).lower() else 401
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        except BodyKinematicsError as exc:
+            db.rollback()
+            status_code = 409 if str(exc).startswith("MHR frame revision conflict") else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Runtime frame transaction conflict") from exc
+        except HTTPException:
+            db.rollback()
+            raise
 
 
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames")
