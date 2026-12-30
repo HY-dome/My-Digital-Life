@@ -1,4 +1,5 @@
 import math
+from uuid import uuid4
 
 import pytest
 
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.ai.body_kinematics import apply_body_pose, apply_mhr_skeleton_pose, register_mhr_body_rig
 from app.database import SessionLocal
+from app.models import LifeRecord, UserRecord
 from app.main import app
 from app.ai.simulation_world import add_world_object, create_simulation
 
@@ -297,3 +299,43 @@ def test_mhr_rig_registration_rejects_boolean_joint_count_and_index():
     }
     index_response = client.post(url, json={"skeleton": bad_index})
     assert index_response.status_code == 422
+
+
+def test_admin_bearer_cannot_register_or_ingest_mhr_for_owned_life():
+    response = client.post("/api/v1/life")
+    assert response.status_code == 200
+    entity_id = response.json()["entity_id"]
+    owner_id = str(uuid4())
+    with SessionLocal() as db:
+        db.add(UserRecord(
+            user_id=owner_id, username=f"mhr-owner-{owner_id[:8]}",
+            password_hash="test-only", is_active=True,
+        ))
+        life = db.get(LifeRecord, entity_id)
+        life.owner_user_id = owner_id
+        db.commit()
+
+    skeleton = {
+        "space": "global",
+        "coordinate_units": "meters",
+        "quaternion_order": "xyzw",
+        "scale_semantics": "uniform_multiplicative",
+        "joint_count": 1,
+        "joints": [{
+            "index": 0, "name": "root", "parent_index": -1,
+            "global_position_m": [0.0, 0.0, 0.0],
+            "global_rotation_xyzw": [0.0, 0.0, 0.0, 1.0],
+            "global_scale": 1.0,
+        }],
+    }
+    register = client.post(
+        f"/api/v1/life/{entity_id}/simulations/sim-owned/objects/object-owned/mhr-rig",
+        json={"skeleton": skeleton},
+    )
+    assert register.status_code == 403
+
+    ingest = client.post(
+        f"/api/v1/life/{entity_id}/simulations/sim-owned/mhr-rigs/rig-owned/frames",
+        json={"expected_revision": 0, "skeleton": skeleton},
+    )
+    assert ingest.status_code == 403
