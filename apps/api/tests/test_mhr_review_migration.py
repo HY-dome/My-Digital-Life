@@ -75,6 +75,21 @@ def test_sqlite_mhr_review_migration_installs_append_only_event_triggers():
                 "DELETE FROM mhr_mapping_review_events WHERE event_id = 'event-1'"
             ))
 
+        #审核决策允许通过受控服务改变，但原始映射证据不可覆盖。
+        connection.execute(text(
+            "UPDATE mhr_mapping_reviews SET decision = 'rejected' "
+            "WHERE review_id = 'review-1'"
+        ))
+        with pytest.raises(IntegrityError):
+            connection.execute(text(
+                "UPDATE mhr_mapping_reviews SET mapping_document_json = '{\\"tampered\\":true}' "
+                "WHERE review_id = 'review-1'"
+            ))
+        with pytest.raises(IntegrityError):
+            connection.execute(text(
+                "DELETE FROM mhr_mapping_reviews WHERE review_id = 'review-1'"
+            ))
+
         migration.downgrade()
 
     engine.dispose()
