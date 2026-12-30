@@ -1076,6 +1076,37 @@ class BodyActionExperienceCandidateRecord(Base):
 
 
 
+class MhrRuntimeAuditEventRecord(Base):
+    """不可变追加式 Runtime 生命周期审计事件。"""
+
+    __tablename__ = "mhr_runtime_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('admin_operator', 'system_provisioner')",
+            name="ck_mhr_runtime_audit_actor_type",
+        ),
+        CheckConstraint(
+            "action IN ('principal_registered', 'principal_revoked', 'key_registered', 'key_revoked')",
+            name="ck_mhr_runtime_audit_action",
+        ),
+        Index("ix_mhr_runtime_audit_runtime_created", "runtime_id", "created_at"),
+        Index("ix_mhr_runtime_audit_actor_created", "actor_type", "actor_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(
+        ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    key_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class MhrRuntimePrincipalRecord(Base):
     """绑定到单一 Life / Simulation / Rig 的 Runtime 服务主体。"""
 
