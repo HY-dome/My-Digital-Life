@@ -23,11 +23,16 @@ from .mhr_review_permissions import (
 class MhrMappingReviewDecisionError(ValueError):
     """审核决定不满足状态、权限或审核证据要求。"""
 
+    def __init__(self, message: str, status_code: int = 409):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def decide_mapping_review(
     db: Session,
     *,
     review_id: str,
+    entity_id: str,
     reviewer_user_id: str,
     decision: str,
     note: str,
@@ -39,7 +44,10 @@ def decide_mapping_review(
         raise MhrMappingReviewDecisionError("审核说明不得超过 2000 字符")
     review = db.scalar(
         select(MhrMappingReviewRecord)
-        .where(MhrMappingReviewRecord.review_id == review_id)
+        .where(
+            MhrMappingReviewRecord.review_id == review_id,
+            MhrMappingReviewRecord.entity_id == entity_id,
+        )
         .with_for_update()
     )
     if review is None:
@@ -50,21 +58,21 @@ def decide_mapping_review(
         ensure_independent_reviewer(review.submitted_by, reviewer_user_id)
         require_active_reviewer_grant(db, reviewer_user_id, review.model_family)
     except MhrReviewPermissionError as exc:
-        raise MhrMappingReviewDecisionError(str(exc)) from exc
+        raise MhrMappingReviewDecisionError(str(exc), status_code=403) from exc
 
     if decision == "approved":
         try:
             document = validate_mhr_mapping_review_document(review.mapping_document_json)
         except MhrMappingDocumentValidationError as exc:
-            raise MhrMappingReviewDecisionError(f"映射文档校验失败：{exc}") from exc
+            raise MhrMappingReviewDecisionError(f"映射文档校验失败：{exc}", status_code=422) from exc
         mappings = document.get("mappings", [])
         if not mappings:
-            raise MhrMappingReviewDecisionError("没有任何映射记录，不能批准")
+            raise MhrMappingReviewDecisionError("没有任何映射记录，不能批准", status_code=422)
         for index, mapping in enumerate(mappings):
             evidence = mapping.get("evidence", {})
             if evidence.get("status") != "verified" or mapping.get("validationStatus") != "passed":
                 raise MhrMappingReviewDecisionError(
-                    f"映射 {index} 尚未具备 verified 来源证据和 passed 验证状态"
+                    f"映射 {index} 尚未具备 verified 来源证据和 passed 验证状态", status_code=422
                 )
 
     changed = db.execute(
