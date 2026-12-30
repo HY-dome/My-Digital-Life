@@ -160,7 +160,6 @@ def upgrade():
             FOR EACH ROW EXECUTE FUNCTION reject_mhr_mapping_review_delete()
         """)
 
-    elif dialect == "postgresql":
         op.execute("""
             CREATE FUNCTION reject_mhr_review_event_mutation()
             RETURNS trigger AS $mhr$
@@ -189,7 +188,6 @@ def downgrade():
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_no_delete ON mhr_mapping_reviews")
         op.execute("DROP FUNCTION IF EXISTS reject_mhr_mapping_review_evidence_mutation()")
         op.execute("DROP FUNCTION IF EXISTS reject_mhr_mapping_review_delete()")
-    elif dialect == "postgresql":
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_events_no_update_delete ON mhr_mapping_review_events")
         op.execute("DROP FUNCTION IF EXISTS reject_mhr_review_event_mutation()")
     op.drop_index("ix_mhr_mapping_review_events_review_created", table_name="mhr_mapping_review_events")
