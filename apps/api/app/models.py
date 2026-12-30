@@ -551,6 +551,34 @@ class BodyRigRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+
+class MhrTrustedAssetRecord(Base):
+    """MHR 可信资产不可变内容版本的登记元数据；文件字节存放在内容寻址存储中。"""
+    __tablename__ = "mhr_trusted_assets"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "asset_kind", "revision", name="uq_mhr_trusted_asset_revision"),
+        UniqueConstraint("entity_id", "asset_kind", "sha256", name="uq_mhr_trusted_asset_digest"),
+        CheckConstraint("asset_kind IN ('source_model', 'reference_pose', 'target_rig', 'metadata')", name="ck_mhr_trusted_asset_kind"),
+        CheckConstraint("status IN ('active', 'superseded', 'revoked')", name="ck_mhr_trusted_asset_status"),
+        CheckConstraint("revision >= 1", name="ck_mhr_trusted_asset_revision"),
+        CheckConstraint("byte_size > 0 AND byte_size <= 104857600", name="ck_mhr_trusted_asset_size"),
+        CheckConstraint("length(sha256) = 64", name="ck_mhr_trusted_asset_sha256"),
+        Index("ix_mhr_trusted_assets_entity_kind_status", "entity_id", "asset_kind", "status"),
+    )
+
+    asset_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    asset_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class BodyPoseRecord(Base):
     __tablename__ = "body_poses"
     __table_args__ = (
