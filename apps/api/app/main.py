@@ -82,6 +82,17 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.url.path.endswith("/mhr/mapping-reviews"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 1_200_000:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "MHR mapping review request size is missing or exceeds the 1.2 MB limit"},
+            )
     if request.url.path.endswith("/mhr-rig") or request.url.path.endswith("/frames"):
         raw_length = request.headers.get("content-length")
         try:
