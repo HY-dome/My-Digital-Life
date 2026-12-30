@@ -60,8 +60,13 @@ def register_runtime_principal(
     _validate_identifier(runtime_id, "runtime_id")
     if not entity_id or not simulation_id or not rig_id:
         raise MhrRuntimePrincipalError("Life、Simulation 和 Rig 绑定字段不能为空")
-    if not isinstance(scopes, list) or not scopes or len(scopes) != len(set(scopes)):
-        raise MhrRuntimePrincipalError("Runtime scopes 必须是非空且无重复的数组")
+    if (
+        not isinstance(scopes, list)
+        or not scopes
+        or any(not isinstance(scope, str) for scope in scopes)
+        or len(scopes) != len(set(scopes))
+    ):
+        raise MhrRuntimePrincipalError("Runtime scopes 必须是非空、字符串且无重复的数组")
     if any(scope not in _ALLOWED_SCOPES for scope in scopes):
         raise MhrRuntimePrincipalError("Runtime 当前只允许 pose_frame:write 授权范围")
     current_time = _utc(now or datetime.now(timezone.utc))
