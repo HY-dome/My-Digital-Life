@@ -61,7 +61,7 @@ function reviewDocument(names: string[]): string {
     explicitly_unmapped_bodies: []
   });
 }
-async function base(names: string[]) {
+async function base(names: string[], requiredTargetJointNames = ["mhr_1", "mhr_2"]) {
   const mappingReviewDocumentJson = reviewDocument(names);
   return {
     action: "WALK" as const,
@@ -70,7 +70,7 @@ async function base(names: string[]) {
     mappingDocumentSha256: await (await import("./mhr-retarget-authorization")).sha256Utf8(mappingReviewDocumentJson),
     targetRestRig: rig(),
     mappingReviewDocumentJson,
-    requiredTargetJointNames: names
+    requiredTargetJointNames
   };
 }
 
@@ -83,7 +83,7 @@ describe("MHR retarget authorization", () => {
   it("keeps structurally ready but incomplete mappings at mapping_ready", async () => {
     const result = await createMhrRetargetAuthorization(await base(["mhr_1"]));
     expect(result.authorization.status).toBe("mapping_ready");
-    expect(result.missingRequiredTargetJointNames).toEqual([]);
+    expect(result.missingRequiredTargetJointNames).toEqual(["mhr_2"]);
   });
 
   it("requires all action-specific target joints before action_ready", async () => {
@@ -93,7 +93,8 @@ describe("MHR retarget authorization", () => {
   });
 
   it("does not treat a reviewer name or ready audit as an approval signature", async () => {
-    const result = await createMhrRetargetAuthorization(base(["mhr_0", "mhr_1"]));
+    const input = await base(["mhr_1", "mhr_2"]);
+    const result = await createMhrRetargetAuthorization(input);
     expect(result.authorization.status).toBe("action_ready");
     await expect(validateMhrRetargetAuthorization(
       result.authorization,
@@ -101,7 +102,7 @@ describe("MHR retarget authorization", () => {
         action: "WALK",
         sourceModelSha256: digest,
         sourceReferencePoseSha256: "b".repeat(64),
-        mappingDocumentSha256: "c".repeat(64),
+        mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: rig(),
         requiredTargetJointNames: ["mhr_1", "mhr_2"]
       },
@@ -110,8 +111,9 @@ describe("MHR retarget authorization", () => {
   });
 
   it("requires an externally verifiable signed approval", async () => {
+    const input = await base(["mhr_1", "mhr_2"]);
     const result = await createMhrRetargetAuthorization({
-      ...await base(["mhr_1", "mhr_2"]),
+      ...input,
       reviewerAttestation: { reviewerRecordId: "review-001", signature: "signed-payload" }
     });
     expect(result.authorization.status).toBe("approved");
@@ -119,9 +121,9 @@ describe("MHR retarget authorization", () => {
       action: "WALK" as const,
       sourceModelSha256: digest,
       sourceReferencePoseSha256: "b".repeat(64),
-      mappingDocumentSha256: "c".repeat(64),
+      mappingDocumentSha256: input.mappingDocumentSha256,
       targetRestRig: rig(),
-      requiredTargetJointNames: ["mhr_0", "mhr_1"]
+      requiredTargetJointNames: input.requiredTargetJointNames
     };
     await expect(validateMhrRetargetAuthorization(
       result.authorization, current, async input => input.reviewerRecordId === "review-001"
@@ -132,8 +134,9 @@ describe("MHR retarget authorization", () => {
   });
 
   it("invalidates authorization when the target rig changes", async () => {
+    const input = await base(["mhr_1", "mhr_2"]);
     const result = await createMhrRetargetAuthorization({
-      ...base(["mhr_0", "mhr_1"]),
+      ...input,
       reviewerAttestation: { reviewerRecordId: "review-002", signature: "signature" }
     });
     const changedRig = rig();
@@ -144,9 +147,9 @@ describe("MHR retarget authorization", () => {
         action: "WALK",
         sourceModelSha256: digest,
         sourceReferencePoseSha256: "b".repeat(64),
-        mappingDocumentSha256: "c".repeat(64),
+        mappingDocumentSha256: input.mappingDocumentSha256,
         targetRestRig: changedRig,
-        requiredTargetJointNames: ["mhr_0", "mhr_1"]
+        requiredTargetJointNames: input.requiredTargetJointNames
       },
       async () => true
     )).rejects.toThrow(/不匹配/);
