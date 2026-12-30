@@ -15,6 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -346,6 +347,44 @@ class PlanCreate(BaseModel):
 
 class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
+
+
+class MhrReviewerGrantCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_user_id: str = Field(min_length=1, max_length=36)
+    model_family: str = Field(min_length=1, max_length=256)
+    grant_reason: str = Field(min_length=1, max_length=2000)
+    expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("expires_at 必须包含时区")
+        return value
+
+
+class MhrReviewerGrantRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revoke_reason: str = Field(min_length=1, max_length=2000)
+
+
+class MhrReviewerGrantState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    grant_id: str
+    user_id: str
+    model_family: str
+    status: str
+    granted_by: str
+    grant_reason: str
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    revoked_by: str | None
+    revocation_reason: str | None
 
 
 class MhrActionRegistryWrite(BaseModel):
@@ -932,6 +971,66 @@ def _get_life(db, entity_id: str, *, lock: bool = False) -> LifeRecord:
 
 def _snapshot(state: LifeRecord) -> LifeState:
     return LifeState.model_validate(state)
+
+
+def _mhr_admin_bearer_token(request: Request) -> str:
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not supplied_token:
+        raise HTTPException(status_code=401, detail="需要有效的管理员 Bearer 令牌")
+    return supplied_token
+
+
+@app.post(
+    "/api/v1/admin/mhr/reviewer-grants",
+    response_model=MhrReviewerGrantState,
+    status_code=201,
+)
+def create_mhr_reviewer_grant(
+    payload: MhrReviewerGrantCreateRequest,
+    request: Request,
+):
+    with SessionLocal() as db:
+        try:
+            grant = grant_reviewer_access(
+                db,
+                _mhr_admin_bearer_token(request),
+                payload.reviewer_user_id,
+                payload.model_family,
+                payload.grant_reason,
+                payload.expires_at,
+            )
+            db.commit()
+            db.refresh(grant)
+            return MhrReviewerGrantState.model_validate(grant)
+        except MhrReviewPermissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/admin/mhr/reviewer-grants/{grant_id}/revoke",
+    response_model=MhrReviewerGrantState,
+)
+def revoke_mhr_reviewer_grant(
+    grant_id: str,
+    payload: MhrReviewerGrantRevokeRequest,
+    request: Request,
+):
+    with SessionLocal() as db:
+        try:
+            grant = revoke_reviewer_access(
+                db,
+                _mhr_admin_bearer_token(request),
+                grant_id,
+                payload.revoke_reason,
+            )
+            db.commit()
+            db.refresh(grant)
+            return MhrReviewerGrantState.model_validate(grant)
+        except MhrReviewPermissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/auth/register", response_model=AuthUserState)
