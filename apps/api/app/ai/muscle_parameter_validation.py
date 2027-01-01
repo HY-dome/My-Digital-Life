@@ -1,7 +1,6 @@
 """肌肉参数验证证据登记；创建记录不等于验证通过。"""
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import re
@@ -65,7 +64,9 @@ def _require_nonempty(value: dict, field: str) -> dict:
 def _validate_numeric_tree(value, field: str, *, depth: int = 0) -> None:
     if depth > 12:
         raise MuscleParameterValidationError(f"{field}嵌套层级过深")
-    if isinstance(value, bool) or value is None or isinstance(value, str):
+    if isinstance(value, bool):
+        raise MuscleParameterValidationError(f"{field}不允许布尔值充当数值")
+    if value is None or isinstance(value, str):
         return
     if isinstance(value, (int, float)):
         if not math.isfinite(float(value)):
@@ -124,6 +125,7 @@ def create_muscle_parameter_validation(
         MuscleExperimentProtocolRecord.protocol_id == protocol_id,
         MuscleExperimentProtocolRecord.dataset_id == dataset_id,
         MuscleExperimentProtocolRecord.entity_id == entity_id,
+        MuscleExperimentProtocolRecord.created_by_user_id == owner_user_id,
     ).with_for_update())
     if protocol is None or protocol.status in {"restricted", "withdrawn"}:
         raise MuscleParameterValidationError("实验协议不存在或已受限/撤回")
@@ -158,9 +160,11 @@ def create_muscle_parameter_validation(
 
     split_method = split_value.get("method")
     grouping_key = split_value.get("grouping_key")
-    if split_method not in {"subject_grouped", "session_grouped", "temporal", "random"}:
+    if not isinstance(split_method, str) or split_method not in {"subject_grouped", "session_grouped", "temporal", "random"}:
         raise MuscleParameterValidationError("划分方法必须明确声明")
-    if split_method in {"subject_grouped", "session_grouped"} and not isinstance(grouping_key, str):
+    if split_method in {"subject_grouped", "session_grouped"} and (
+        not isinstance(grouping_key, str) or not grouping_key.strip()
+    ):
         raise MuscleParameterValidationError("分组划分必须明确声明 grouping_key")
     if split_method == "random" and split_value.get("leakage_control") != "explicitly_reviewed":
         raise MuscleParameterValidationError("随机划分必须明确记录泄漏控制审查")
@@ -175,7 +179,7 @@ def create_muscle_parameter_validation(
         if not isinstance(item, dict) or set(item) != {"file_id", "evidence_role"}:
             raise MuscleParameterValidationError("证据文件仅允许 file_id 与 evidence_role")
         file_id, role = item["file_id"], item["evidence_role"]
-        if not isinstance(file_id, str) or role not in _FILE_ROLE_MAP:
+        if not isinstance(file_id, str) or not isinstance(role, str) or role not in _FILE_ROLE_MAP:
             raise MuscleParameterValidationError("证据文件标识或角色无效")
         if (file_id, role) in seen:
             raise MuscleParameterValidationError("证据文件关联不能重复")
@@ -246,6 +250,20 @@ def list_owned_muscle_parameter_validations(
         raise MuscleParameterValidationError("Life 不存在或不属于当前所有者")
     return list(db.scalars(
         select(MuscleParameterValidationRecord)
-        .where(MuscleParameterValidationRecord.entity_id == entity_id)
+        .join(
+            MuscleExperimentalDatasetRecord,
+            MuscleExperimentalDatasetRecord.dataset_id == MuscleParameterValidationRecord.dataset_id,
+        )
+        .join(
+            MuscleExperimentProtocolRecord,
+            MuscleExperimentProtocolRecord.protocol_id == MuscleParameterValidationRecord.protocol_id,
+        )
+        .where(
+            MuscleParameterValidationRecord.entity_id == entity_id,
+            MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+            MuscleExperimentalDatasetRecord.status.in_({"draft", "source_reviewed", "available"}),
+            MuscleExperimentProtocolRecord.created_by_user_id == owner_user_id,
+            MuscleExperimentProtocolRecord.status.notin_({"restricted", "withdrawn"}),
+        )
         .order_by(MuscleParameterValidationRecord.created_at.desc())
     ).all())

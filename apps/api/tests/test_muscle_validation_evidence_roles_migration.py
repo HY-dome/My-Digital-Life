@@ -6,7 +6,6 @@ import pytest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
 
 
 MIGRATION_PATH = (

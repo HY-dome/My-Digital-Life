@@ -14,9 +14,10 @@ from app.ai.muscle_experimental_data_files import (
 from app.ai.muscle_experiment_protocols import create_experiment_protocol
 from app.ai.muscle_parameter_validation import (
     MuscleParameterValidationError, create_muscle_parameter_validation,
+    list_owned_muscle_parameter_validations,
 )
 from app.models import (
-    LifeRecord, MuscleParameterValidationFileRecord, MuscleProfileRecord, UserRecord,
+    LifeRecord, MuscleExperimentalDatasetRecord, MuscleExperimentProtocolRecord, MuscleParameterValidationFileRecord, MuscleProfileRecord, UserRecord,
 )
 
 
@@ -123,6 +124,9 @@ def test_validation_registers_immutable_snapshot_and_verified_files(validation_c
     ({"dependency_lock_sha256": "c" * 64}, "依赖锁文件摘要"),
     ({"split_rule": {"method": "random"}}, "随机划分"),
     ({"statistics": {"rmse": float("nan")}}, "无效或非有限 JSON"),
+    ({"statistics": {"rmse": True}}, "不允许布尔值"),
+    ({"split_rule": {"method": []}}, "划分方法"),
+    ({"evidence_files": [{"file_id": "x", "evidence_role": []}]}, "标识或角色无效"),
     ({"evidence_files": []}, "1–128 项"),
 ])
 def test_validation_rejects_incomplete_or_invalid_evidence(validation_context, changes, message):
@@ -136,3 +140,26 @@ def test_validation_rejects_wrong_muscle_or_missing_code_evidence(validation_con
     ctx = validation_context
     with pytest.raises(MuscleParameterValidationError, match="缺少必需证据角色"):
         _register(ctx, evidence_files=[{"file_id": ctx[5], "evidence_role": "raw_input"}])
+
+
+def test_validation_listing_hides_restricted_dataset_and_withdrawn_protocol(validation_context):
+    ctx = validation_context
+    record = _register(ctx)
+    ctx[0].commit()
+    visible = list_owned_muscle_parameter_validations(
+        ctx[0], entity_id="life", owner_user_id="owner",
+    )
+    assert [item.validation_id for item in visible] == [record.validation_id]
+    dataset = ctx[0].get(MuscleExperimentalDatasetRecord, ctx[2])
+    dataset.status = "restricted"
+    ctx[0].flush()
+    assert list_owned_muscle_parameter_validations(
+        ctx[0], entity_id="life", owner_user_id="owner",
+    ) == []
+    dataset.status = "available"
+    protocol = ctx[0].get(MuscleExperimentProtocolRecord, ctx[3])
+    protocol.status = "withdrawn"
+    ctx[0].flush()
+    assert list_owned_muscle_parameter_validations(
+        ctx[0], entity_id="life", owner_user_id="owner",
+    ) == []
