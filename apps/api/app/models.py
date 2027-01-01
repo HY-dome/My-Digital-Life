@@ -282,6 +282,28 @@ class MhrMappingReviewEventRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class MhrReviewCredentialRecord(Base):
+    """由服务端签名的映射审核凭证；签名载荷不可覆盖，只允许撤销状态变化。"""
+    __tablename__ = "mhr_review_credentials"
+    __table_args__ = (
+        UniqueConstraint("review_id", name="uq_mhr_review_credential_review"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_review_credential_status"),
+        CheckConstraint("length(signature) = 43", name="ck_mhr_review_credential_signature"),
+        Index("ix_mhr_review_credentials_entity_status", "entity_id", "status"),
+    )
+    credential_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    review_id: Mapped[str] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    signature: Mapped[str] = mapped_column(String(43), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class PlanExecutionRecord(Base):
     __tablename__ = "plan_executions"
     __table_args__ = (
