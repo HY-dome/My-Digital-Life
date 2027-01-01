@@ -11,6 +11,8 @@ from app.ai.muscle_analysis_worker_auth import (
     authenticate_analysis_worker_request,
     parse_analysis_worker_keyring,
     register_analysis_worker_credential,
+    revoke_analysis_worker_credential,
+    purge_expired_analysis_worker_nonces,
     sign_analysis_worker_request,
 )
 from app.database import Base
