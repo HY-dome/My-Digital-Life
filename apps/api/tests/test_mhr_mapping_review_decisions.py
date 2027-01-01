@@ -12,6 +12,7 @@ from app.ai.mhr_mapping_review_decisions import (
 )
 from app.database import Base
 from app.ai.mhr_trusted_assets import MhrTrustedAssetStore, register_trusted_asset
+from app.ai.mhr_review_credentials import MhrReviewCredentialKeyring, verify_review_credential
 from app.models import MhrTrustedAssetRecord
 from app.models import (
     LifeRecord,
@@ -28,6 +29,10 @@ def db_session(tmp_path):
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(bind=engine)
     asset_store = MhrTrustedAssetStore(tmp_path / "trusted-assets")
+    credential_keyring = MhrReviewCredentialKeyring.from_json(json.dumps({
+        "active_key_id": "test-k1",
+        "keys": [{"key_id": "test-k1", "secret_base64": __import__("base64").b64encode(b"test-review-credential-key-32-bytes!!").decode("ascii")}],
+    }))
     with factory() as session:
         session.add_all([
             UserRecord(user_id="owner", username="owner", password_hash="x", is_active=True),
@@ -37,6 +42,7 @@ def db_session(tmp_path):
         session.add(LifeRecord(entity_id="life-1", owner_user_id="owner"))
         session.flush()
         session.info["mhr_trusted_asset_store"] = asset_store
+        session.info["mhr_review_credential_keyring"] = credential_keyring
         yield session
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
@@ -117,6 +123,12 @@ def test_independent_authorized_reviewer_can_approve_and_event_is_appended(db_se
     events = db_session.query(MhrMappingReviewEventRecord).filter_by(review_id="review-1").order_by(MhrMappingReviewEventRecord.event_sequence).all()
     assert [event.event_type for event in events] == ["submitted", "approved"]
     assert events[1].actor_user_id == "reviewer"
+    from app.models import MhrReviewCredentialRecord
+    credential = db_session.query(MhrReviewCredentialRecord).filter_by(review_id="review-1").one()
+    payload = verify_review_credential(credential, db_session.info["mhr_review_credential_keyring"])
+    assert payload["review_id"] == "review-1"
+    assert payload["decision"] == "approved"
+    assert set(payload["asset_bindings"]) == {"source_model", "reference_pose", "target_rig", "metadata"}
 
 
 def test_submitter_cannot_review_own_mapping(db_session):

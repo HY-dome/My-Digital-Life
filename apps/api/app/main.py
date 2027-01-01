@@ -20,6 +20,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
+from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
 from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
@@ -1089,6 +1090,13 @@ def _snapshot(state: LifeRecord) -> LifeState:
     return LifeState.model_validate(state)
 
 
+def _mhr_review_credential_keyring() -> MhrReviewCredentialKeyring:
+    try:
+        return MhrReviewCredentialKeyring.from_json(os.getenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", ""))
+    except MhrReviewCredentialError as exc:
+        raise HTTPException(status_code=503, detail=f"MHR 审核凭证签名配置不可用：{exc}") from exc
+
+
 def _mhr_admin_bearer_token(request: Request) -> str:
     authorization = request.headers.get("authorization", "")
     scheme, separator, supplied_token = authorization.partition(" ")
@@ -1161,6 +1169,7 @@ def decide_mhr_mapping_review(
                 decision=payload.decision,
                 note=payload.note,
                 asset_store=_mhr_trusted_asset_store(),
+                credential_keyring=_mhr_review_credential_keyring() if payload.decision == "approved" else None,
             )
             db.commit()
             db.refresh(review)

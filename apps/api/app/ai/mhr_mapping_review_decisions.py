@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from ..models import LifeRecord, MhrMappingReviewEventRecord, MhrMappingReviewRecord
 from .mhr_mapping_document_schema import MhrMappingDocumentValidationError, validate_mhr_mapping_review_document
 from .mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, read_active_trusted_asset
+from .mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, issue_review_credential
 from .mhr_review_permissions import (
     MhrReviewPermissionError,
     ensure_independent_reviewer,
@@ -61,6 +62,7 @@ def decide_mapping_review(
     decision: str,
     note: str,
     asset_store: MhrTrustedAssetStore | None = None,
+    credential_keyring: MhrReviewCredentialKeyring | None = None,
 ) -> MhrMappingReviewRecord:
     """独立审核员作出一次性决定；批准时重新读取并验证四类可信资产。"""
     if decision not in {"approved", "rejected"}:
@@ -134,5 +136,13 @@ def decide_mapping_review(
         actor_user_id=reviewer_user_id, note=note.strip(),
     ))
     db.flush()
+    if decision == "approved":
+        keyring = credential_keyring or db.info.get("mhr_review_credential_keyring")
+        if keyring is None:
+            raise MhrMappingReviewDecisionError("MHR 审核凭证签名密钥未配置，拒绝批准", status_code=503)
+        try:
+            issue_review_credential(db, review=review, verified_assets=verified_assets, keyring=keyring)
+        except MhrReviewCredentialError as exc:
+            raise MhrMappingReviewDecisionError(f"审核凭证签发失败：{exc}", status_code=503) from exc
     db.refresh(review)
     return review
