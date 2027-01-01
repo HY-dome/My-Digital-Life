@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -888,6 +888,13 @@ class MuscleParameterCalibrationRecord(Base):
             name="ck_muscle_calibration_revocation_shape",
         ),
         Index("ix_muscle_calibration_entity_muscle_status", "entity_id", "muscle_id", "status"),
+        Index(
+            "uq_muscle_calibration_active_approved_evidence",
+            "muscle_id", "parameter_snapshot_sha256", "evidence_sha256",
+            unique=True,
+            sqlite_where=text("status = 'active' AND decision = 'approved'"),
+            postgresql_where=text("status = 'active' AND decision = 'approved'"),
+        ),
     )
 
     calibration_id: Mapped[str] = mapped_column(String(36), primary_key=True)

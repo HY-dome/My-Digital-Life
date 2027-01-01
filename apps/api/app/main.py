@@ -4268,6 +4268,9 @@ def create_muscle_parameter_calibration_review(
         except MuscleCalibrationReviewError as exc:
             db.rollback()
             raise HTTPException(status_code=403 if "审核员" in str(exc) or "提交人" in str(exc) else 409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="当前参数快照已存在有效的独立来源审阅记录") from exc
 
 
 @app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/calibration-reviews/{calibration_id}/revoke")
