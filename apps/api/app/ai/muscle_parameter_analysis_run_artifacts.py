@@ -73,7 +73,7 @@ def register_analysis_run_artifact(
         raise AnalysisRunArtifactError("分析运行标识无效")
     if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
         raise AnalysisRunArtifactError("执行器身份无效")
-    if artifact_role not in ARTIFACT_ROLES:
+    if not isinstance(artifact_role, str) or artifact_role not in ARTIFACT_ROLES:
         raise AnalysisRunArtifactError("不支持的分析结果产物角色")
     if not isinstance(schema_version, str) or not schema_version.strip() or len(schema_version) > 64:
         raise AnalysisRunArtifactError("产物 schema_version 无效")
@@ -85,12 +85,17 @@ def register_analysis_run_artifact(
     ):
         raise AnalysisRunArtifactError("产物媒体类型无效")
 
-    metadata_bytes = _canonical_json(metadata or {})
+    metadata_bytes = _canonical_json({} if metadata is None else metadata)
     metadata_value = json.loads(metadata_bytes)
     if artifact_role in JSON_ARTIFACT_ROLES:
         try:
-            decoded = json.loads(content.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            decoded = json.loads(
+                content.decode("utf-8"),
+                parse_constant=lambda value: (_ for _ in ()).throw(
+                    ValueError(f"非有限 JSON 常量：{value}")
+                ),
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
             raise AnalysisRunArtifactError("JSON 产物必须是有效 UTF-8 JSON") from exc
         if not isinstance(decoded, dict):
             raise AnalysisRunArtifactError("JSON 产物顶层必须是对象")
@@ -119,6 +124,7 @@ def register_analysis_run_artifact(
             existing.schema_version != schema_version
             or existing.byte_length != len(content)
             or existing.metadata_json != metadata_value
+            or existing.media_type != media_type
         ):
             raise AnalysisRunArtifactError("相同产物内容摘要已登记，但元数据不一致")
         try:
