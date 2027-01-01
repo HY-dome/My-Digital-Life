@@ -38,7 +38,7 @@ def upgrade():
                 ["asset_id"],
                 ondelete="RESTRICT",
             )
-    elif dialect == "postgresql":
+    if dialect == "postgresql":
         # 0049's evidence trigger predates these four columns. Protect their
         # immutability independently rather than relying on the old function.
         op.execute("""
