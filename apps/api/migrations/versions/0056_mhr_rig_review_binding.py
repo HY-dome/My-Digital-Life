@@ -57,6 +57,18 @@ def upgrade():
                 ) THEN
                     RAISE EXCEPTION 'MHR Rig review binding is immutable';
                 END IF;
+                IF NEW.mapping_credential_id IS NOT NULL AND (
+                    NOT EXISTS (SELECT 1 FROM mhr_mapping_reviews r
+                        WHERE r.review_id = NEW.mapping_review_id AND r.entity_id = NEW.entity_id)
+                    OR NOT EXISTS (SELECT 1 FROM mhr_review_credentials c
+                        WHERE c.credential_id = NEW.mapping_credential_id
+                        AND c.review_id = NEW.mapping_review_id AND c.entity_id = NEW.entity_id)
+                    OR NOT EXISTS (SELECT 1 FROM mhr_trusted_assets a
+                        WHERE a.asset_id = NEW.target_rig_asset_id
+                        AND a.entity_id = NEW.entity_id AND a.asset_kind = 'target_rig')
+                ) THEN
+                    RAISE EXCEPTION 'MHR Rig binding references do not match';
+                END IF;
                 RETURN NEW;
             END;
             $mhr$ LANGUAGE plpgsql
@@ -104,20 +116,45 @@ def upgrade():
             WHEN OLD.mapping_credential_id IS NOT NULL
             BEGIN SELECT RAISE(ABORT, 'MHR Rig review binding is immutable'); END
         """)
-        op.execute("""
-            CREATE TRIGGER trg_body_rig_mhr_binding_reference_check
-            BEFORE UPDATE OF mapping_credential_id ON body_rigs
-            WHEN NEW.mapping_credential_id IS NOT NULL AND (
-                NOT EXISTS (SELECT 1 FROM mhr_mapping_reviews r
-                    WHERE r.review_id = NEW.mapping_review_id AND r.entity_id = NEW.entity_id)
-                OR NOT EXISTS (SELECT 1 FROM mhr_review_credentials c
-                    WHERE c.credential_id = NEW.mapping_credential_id
-                    AND c.review_id = NEW.mapping_review_id AND c.entity_id = NEW.entity_id)
-                OR NOT EXISTS (SELECT 1 FROM mhr_trusted_assets a
-                    WHERE a.asset_id = NEW.target_rig_asset_id
-                    AND a.entity_id = NEW.entity_id AND a.asset_kind = 'target_rig')
-            )
+        reference_predicate = """
+            NOT EXISTS (SELECT 1 FROM mhr_mapping_reviews r
+                WHERE r.review_id = NEW.mapping_review_id AND r.entity_id = NEW.entity_id)
+            OR NOT EXISTS (SELECT 1 FROM mhr_review_credentials c
+                WHERE c.credential_id = NEW.mapping_credential_id
+                AND c.review_id = NEW.mapping_review_id AND c.entity_id = NEW.entity_id)
+            OR NOT EXISTS (SELECT 1 FROM mhr_trusted_assets a
+                WHERE a.asset_id = NEW.target_rig_asset_id
+                AND a.entity_id = NEW.entity_id AND a.asset_kind = 'target_rig')
+        """
+        op.execute(f"""
+            CREATE TRIGGER trg_body_rig_mhr_binding_reference_insert
+            BEFORE INSERT ON body_rigs
+            WHEN NEW.mapping_credential_id IS NOT NULL AND ({reference_predicate})
             BEGIN SELECT RAISE(ABORT, 'MHR Rig binding references do not match'); END
+        """)
+        op.execute(f"""
+            CREATE TRIGGER trg_body_rig_mhr_binding_reference_check
+            BEFORE UPDATE OF mapping_credential_id, mapping_review_id, target_rig_asset_id ON body_rigs
+            WHEN NEW.mapping_credential_id IS NOT NULL AND ({reference_predicate})
+            BEGIN SELECT RAISE(ABORT, 'MHR Rig binding references do not match'); END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_review_credential_no_bound_delete
+            BEFORE DELETE ON mhr_review_credentials
+            WHEN EXISTS (SELECT 1 FROM body_rigs WHERE mapping_credential_id = OLD.credential_id)
+            BEGIN SELECT RAISE(ABORT, 'MHR review credential is bound to a Rig'); END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_no_bound_delete
+            BEFORE DELETE ON mhr_mapping_reviews
+            WHEN EXISTS (SELECT 1 FROM body_rigs WHERE mapping_review_id = OLD.review_id)
+            BEGIN SELECT RAISE(ABORT, 'MHR mapping review is bound to a Rig'); END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_target_asset_no_bound_delete
+            BEFORE DELETE ON mhr_trusted_assets
+            WHEN EXISTS (SELECT 1 FROM body_rigs WHERE target_rig_asset_id = OLD.asset_id)
+            BEGIN SELECT RAISE(ABORT, 'MHR target Rig asset is bound to a Rig'); END
         """)
 
 
@@ -125,7 +162,11 @@ def downgrade():
     dialect = op.get_bind().dialect.name
     if dialect == "sqlite":
         for trigger in (
+            "trg_mhr_target_asset_no_bound_delete",
+            "trg_mhr_mapping_review_no_bound_delete",
+            "trg_mhr_review_credential_no_bound_delete",
             "trg_body_rig_mhr_binding_reference_check",
+            "trg_body_rig_mhr_binding_reference_insert",
             "trg_body_rig_mhr_binding_immutable",
             "trg_body_rig_mhr_binding_shape_update",
             "trg_body_rig_mhr_binding_shape_insert",

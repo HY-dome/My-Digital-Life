@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session
 
 from ..models import (
     BodyRigRecord, MhrMappingReviewRecord, MhrReviewCredentialRecord,
-    MhrTrustedAssetRecord,
 )
 from .mhr_review_credentials import (
     MhrReviewCredentialError, MhrReviewCredentialKeyring, verify_review_credential,
@@ -69,8 +68,10 @@ def bind_mhr_rig_review_credential(
     ).with_for_update())
     if review is None or review.decision != "approved":
         raise MhrExecutionAuthorizationError("凭证对应的映射审核记录不存在或未批准")
-    if payload.get("mapping_document_sha256") != review.mapping_document_sha256:
-        raise MhrExecutionAuthorizationError("审核文档摘要与签名凭证不一致")
+    if (payload.get("mapping_document_sha256") != review.mapping_document_sha256
+        or payload.get("model_family") != review.model_family
+        or payload.get("document_revision") != review.document_revision):
+        raise MhrExecutionAuthorizationError("审核文档摘要、模型范围或修订版本与签名凭证不一致")
     expected_asset_ids = {
         "source_model": review.source_model_asset_id,
         "reference_pose": review.reference_pose_asset_id,
@@ -144,6 +145,8 @@ def require_mhr_execution_credential(
         if review is None or review.decision != "approved":
             raise MhrExecutionAuthorizationError("Rig 对应映射审核已撤销或未批准")
         if (payload.get("mapping_document_sha256") != review.mapping_document_sha256
+            or payload.get("model_family") != review.model_family
+            or payload.get("document_revision") != review.document_revision
             or review.mapping_document_sha256 != rig.mapping_document_sha256
             or review.target_rig_asset_id != rig.target_rig_asset_id):
             raise MhrExecutionAuthorizationError("Rig、审核文档或目标资产绑定不一致")

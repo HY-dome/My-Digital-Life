@@ -118,6 +118,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
             return JSONResponse(status_code=413, content={"detail": "MHR 资产上传请求缺少有效长度或超过 100 MiB 限制"})
+    if request.method == "POST" and request.url.path.endswith("/mapping-credential"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR Rig 凭证绑定请求缺少有效长度或超过 8 KiB"})
     if request.method == "POST" and "/mhr/mapping-review-credentials/" in request.url.path and request.url.path.endswith("/revoke"):
         raw_length = request.headers.get("content-length")
         try:
