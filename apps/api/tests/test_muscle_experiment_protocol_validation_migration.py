@@ -145,7 +145,8 @@ def test_postgresql_migration_declares_protocol_validation_guards():
     assert "BEFORE UPDATE ON muscle_experiment_protocols" in source
     assert "BEFORE DELETE ON muscle_experiment_protocols" in source
     assert "BEFORE UPDATE ON muscle_parameter_validations" in source
-    assert "BEFORE DELETE ON muscle_parameter_validations" in source\n    assert "reviewer identity is immutable once assigned" in source
+    assert "BEFORE DELETE ON muscle_parameter_validations" in source
+    assert "reviewer identity is immutable once assigned" in source
     assert "BEFORE UPDATE OR DELETE ON muscle_parameter_validation_files" in source
     assert "NEW.device_configuration_json::text" in source
     assert "NEW.scope_json::text" in source
