@@ -17,6 +17,7 @@ concurrency:
 jobs:
   api:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       PYTHONPATH: ${{ github.workspace }}/apps/api
       DATABASE_URL: sqlite:///./ci_migrations.db
