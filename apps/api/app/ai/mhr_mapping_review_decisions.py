@@ -29,7 +29,8 @@ def _trusted_asset_store(db: Session, supplied: MhrTrustedAssetStore | None) -> 
     return store
 
 
-def _verify_review_assets(db: Session, store: MhrTrustedAssetStore, review: MhrMappingReviewRecord) -> None:
+def _verify_review_assets(db: Session, store: MhrTrustedAssetStore, review: MhrMappingReviewRecord) -> dict[str, object]:
+    verified = {}
     bindings = (
         (review.source_model_asset_id, "source_model", review.source_model_sha256),
         (review.reference_pose_asset_id, "reference_pose", review.source_reference_pose_sha256),
@@ -47,6 +48,8 @@ def _verify_review_assets(db: Session, store: MhrTrustedAssetStore, review: MhrM
             raise MhrMappingReviewDecisionError(f"{kind} 可信资产复核失败：{exc}", status_code=422) from exc
         if expected_digest is not None and record.sha256 != expected_digest:
             raise MhrMappingReviewDecisionError(f"{kind} 可信资产摘要与审核记录不一致", status_code=422)
+        verified[kind] = record
+    return verified
 
 
 def decide_mapping_review(
@@ -92,7 +95,20 @@ def decide_mapping_review(
         life = db.scalar(select(LifeRecord).where(LifeRecord.entity_id == review.entity_id).with_for_update())
         if life is None:
             raise MhrMappingReviewDecisionError("映射审核对应的 Life 不存在", status_code=422)
-        _verify_review_assets(db, _trusted_asset_store(db, asset_store), review)
+        verified_assets = _verify_review_assets(db, _trusted_asset_store(db, asset_store), review)
+        provenance = document.get("provenance")
+        provenance_bindings = {
+            "mujoco_trajectory_sha256": verified_assets["reference_pose"].sha256,
+            "mhr_rest_rig_sha256": verified_assets["target_rig"].sha256,
+            "mhr_export_report_sha256": verified_assets["metadata"].sha256,
+        }
+        if not isinstance(provenance, dict) or any(
+            provenance.get(field) != digest for field, digest in provenance_bindings.items()
+        ):
+            raise MhrMappingReviewDecisionError(
+                "映射文档 provenance 与参考轨迹、MHR Rest Rig 或导出报告可信资产不匹配",
+                status_code=422,
+            )
         mappings = document.get("mappings", [])
         if not mappings:
             raise MhrMappingReviewDecisionError("没有任何映射记录，不能批准", status_code=422)

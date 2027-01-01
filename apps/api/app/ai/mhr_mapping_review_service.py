@@ -131,6 +131,18 @@ def submit_mapping_review(
         raise MhrMappingReviewSubmissionError("审核请求中的模型、参考姿态或目标 Rig 摘要与可信资产不匹配")
     if document["source_model"].get("sha256") != records["source_model_asset_id"].sha256:
         raise MhrMappingReviewSubmissionError("映射文档 source_model.sha256 与可信源模型资产不匹配")
+    provenance = document.get("provenance")
+    provenance_bindings = {
+        "mujoco_trajectory_sha256": records["reference_pose_asset_id"].sha256,
+        "mhr_rest_rig_sha256": records["target_rig_asset_id"].sha256,
+        "mhr_export_report_sha256": records["metadata_asset_id"].sha256,
+    }
+    if not isinstance(provenance, dict) or any(
+        provenance.get(field) != digest for field, digest in provenance_bindings.items()
+    ):
+        raise MhrMappingReviewSubmissionError(
+            "映射文档 provenance 中的轨迹、MHR Rest Rig 或导出报告摘要与对应可信资产不匹配"
+        )
 
     latest_revision = db.scalar(select(func.max(MhrMappingReviewRecord.document_revision)).where(
         MhrMappingReviewRecord.entity_id == entity_id,

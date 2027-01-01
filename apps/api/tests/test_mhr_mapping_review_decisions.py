@@ -86,6 +86,11 @@ def add_review(db_session, *, document=None, decision="pending"):
         document = document_with_mapping(assets["source_model"].sha256)
     elif document["source_model"].get("sha256") == "b" * 64:
         document["source_model"]["sha256"] = assets["source_model"].sha256
+    document["provenance"] = {
+        "mujoco_trajectory_sha256": assets["reference_pose"].sha256,
+        "mhr_rest_rig_sha256": assets["target_rig"].sha256,
+        "mhr_export_report_sha256": assets["metadata"].sha256,
+    }
     raw = json.dumps(document, separators=(",", ":"))
     review = MhrMappingReviewRecord(
         review_id="review-1", entity_id="life-1", model_family="MHR v1.2.2", document_revision=1, decision=decision, mapping_document_json=raw,

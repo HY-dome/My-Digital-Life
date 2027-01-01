@@ -52,6 +52,11 @@ def valid_document():
             },
         ],
         "mappings": [],
+        "provenance": {
+            "mujoco_trajectory_sha256": "c" * 64,
+            "mhr_rest_rig_sha256": "d" * 64,
+            "mhr_export_report_sha256": "e" * 64,
+        },
         "explicitly_unmapped_bodies": [
             {"sourceBodyName": "torso", "reason": "not mapped in schema fixture"}
         ],
@@ -100,5 +105,17 @@ def test_rejects_non_json_top_level_array():
 def test_rejects_duplicate_source_joint_names():
     document = valid_document()
     document["source_body_inventory"][1]["jointNames"] = ["same", "same"]
+    with pytest.raises(MhrMappingDocumentValidationError):
+        validate_mhr_mapping_review_document(encoded(document))
+
+
+def test_requires_valid_source_asset_provenance_hashes():
+    document = valid_document()
+    del document["provenance"]["mhr_rest_rig_sha256"]
+    with pytest.raises(MhrMappingDocumentValidationError):
+        validate_mhr_mapping_review_document(encoded(document))
+
+    document = valid_document()
+    document["provenance"]["mhr_export_report_sha256"] = "not-a-digest"
     with pytest.raises(MhrMappingDocumentValidationError):
         validate_mhr_mapping_review_document(encoded(document))

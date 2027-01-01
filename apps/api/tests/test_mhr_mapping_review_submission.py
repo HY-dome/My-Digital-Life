@@ -116,6 +116,13 @@ def _trusted_assets(db_session):
 def _submit(db_session, **overrides):
     assets = _trusted_assets(db_session)
     document = _valid_document(assets["source_model"].sha256)
+    document_value = __import__("json").loads(document)
+    document_value["provenance"] = {
+        "mujoco_trajectory_sha256": assets["reference_pose"].sha256,
+        "mhr_rest_rig_sha256": assets["target_rig"].sha256,
+        "mhr_export_report_sha256": assets["metadata"].sha256,
+    }
+    document = __import__("json").dumps(document_value, separators=(",", ":"))
     values = {
         "entity_id": "life-1", "submitter_user_id": "owner-user", "model_family": "MHR v1.2.2",
         "mapping_document_json": document, "mapping_document_sha256": hashlib.sha256(document.encode()).hexdigest(),

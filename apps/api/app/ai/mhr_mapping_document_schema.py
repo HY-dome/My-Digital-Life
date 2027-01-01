@@ -239,6 +239,9 @@ def validate_mhr_mapping_review_document(raw_json: str) -> dict:
             if parent_mapping is None or parent_mapping["targetMhrJointName"] != target_parent:
                 _fail(f"源 body {mapping['sourceBodyName']} 的父级映射闭包不成立")
 
-    if "provenance" in document:
-        _object(document["provenance"], "provenance")
+    provenance = _object(document.get("provenance"), "provenance")
+    for key in ("mujoco_trajectory_sha256", "mhr_rest_rig_sha256", "mhr_export_report_sha256"):
+        digest = provenance.get(key)
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            _fail(f"provenance.{key} 必须是 64 位 SHA-256")
     return document
