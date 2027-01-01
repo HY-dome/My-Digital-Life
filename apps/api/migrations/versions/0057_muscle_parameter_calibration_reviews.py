@@ -38,7 +38,7 @@ def upgrade():
         sa.CheckConstraint(
             "(status = 'active' AND revoked_at IS NULL AND revoked_by IS NULL AND revocation_reason IS NULL) "
             "OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL "
-            "AND length(trim(revocation_reason)) >= 8)",
+            "AND revocation_reason IS NOT NULL AND length(trim(revocation_reason)) >= 8)",
             name="ck_muscle_calibration_revocation_shape",
         ),
     )
@@ -66,7 +66,8 @@ def upgrade():
                 OLD.status = 'active' AND NEW.status = 'revoked'
                 AND OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
                 AND OLD.revoked_by IS NULL AND NEW.revoked_by IS NOT NULL
-                AND OLD.revocation_reason IS NULL AND length(trim(NEW.revocation_reason)) >= 8
+                AND OLD.revocation_reason IS NULL AND NEW.revocation_reason IS NOT NULL
+                    AND length(trim(NEW.revocation_reason)) >= 8
             )
             BEGIN SELECT RAISE(ABORT, 'Muscle calibration review may only be revoked once'); END
         """)
