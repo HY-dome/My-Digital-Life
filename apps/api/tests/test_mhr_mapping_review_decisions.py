@@ -11,6 +11,8 @@ from app.ai.mhr_mapping_review_decisions import (
     decide_mapping_review,
 )
 from app.database import Base
+from app.ai.mhr_trusted_assets import MhrTrustedAssetStore, register_trusted_asset
+from app.models import MhrTrustedAssetRecord
 from app.models import (
     LifeRecord,
     MhrMappingReviewEventRecord,
@@ -21,10 +23,11 @@ from app.models import (
 
 
 @pytest.fixture
-def db_session():
+def db_session(tmp_path):
     engine = create_engine("sqlite://")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     Base.metadata.create_all(bind=engine)
+    asset_store = MhrTrustedAssetStore(tmp_path / "trusted-assets")
     with factory() as session:
         session.add_all([
             UserRecord(user_id="owner", username="owner", password_hash="x", is_active=True),
@@ -33,12 +36,13 @@ def db_session():
         session.flush()
         session.add(LifeRecord(entity_id="life-1", owner_user_id="owner"))
         session.flush()
+        session.info["mhr_trusted_asset_store"] = asset_store
         yield session
     Base.metadata.drop_all(bind=engine)
     engine.dispose()
 
 
-def document_with_mapping():
+def document_with_mapping(source_sha256="b" * 64):
     joints = [{
         "index": index,
         "name": f"joint-{index}",
@@ -50,7 +54,7 @@ def document_with_mapping():
     } for index in range(127)]
     return {
         "schema_version": 1,
-        "source_model": {"name": "MS-Human-700", "version": "fixture", "model_file": "model.xml", "commit": "a" * 40, "sha256": "b" * 64},
+        "source_model": {"name": "MS-Human-700", "version": "fixture", "model_file": "model.xml", "commit": "a" * 40, "sha256": source_sha256},
         "source_reference_pose": "first_exported_keyframe_requires_review",
         "target_rig": {"joint_count": 127, "joints": joints},
         "source_body_inventory": [
@@ -75,28 +79,27 @@ def document_with_mapping():
 
 
 def add_review(db_session, *, document=None, decision="pending"):
-    raw = json.dumps(document or document_with_mapping(), separators=(",", ":"))
+    assets = {}
+    for kind in ("source_model", "reference_pose", "target_rig", "metadata"):
+        assets[kind] = register_trusted_asset(db_session, db_session.info["mhr_trusted_asset_store"], entity_id="life-1", uploader_user_id="owner", asset_kind=kind, content=(kind + "-decision-fixture").encode())
+    if document is None:
+        document = document_with_mapping(assets["source_model"].sha256)
+    elif document["source_model"].get("sha256") == "b" * 64:
+        document["source_model"]["sha256"] = assets["source_model"].sha256
+    raw = json.dumps(document, separators=(",", ":"))
     review = MhrMappingReviewRecord(
-        review_id="review-1", entity_id="life-1", model_family="MHR v1.2.2",
-        document_revision=1, decision=decision, mapping_document_json=raw,
-        mapping_document_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(), source_model_sha256="b" * 64,
-        source_reference_pose_sha256="c" * 64, target_rig_sha256="d" * 64,
-        metadata_revision="runtime-v1", submitted_by="owner",
+        review_id="review-1", entity_id="life-1", model_family="MHR v1.2.2", document_revision=1, decision=decision, mapping_document_json=raw,
+        mapping_document_sha256=hashlib.sha256(raw.encode("utf-8")).hexdigest(), source_model_sha256=assets["source_model"].sha256,
+        source_reference_pose_sha256=assets["reference_pose"].sha256, target_rig_sha256=assets["target_rig"].sha256, metadata_revision="runtime-v1",
+        source_model_asset_id=assets["source_model"].asset_id, reference_pose_asset_id=assets["reference_pose"].asset_id,
+        target_rig_asset_id=assets["target_rig"].asset_id, metadata_asset_id=assets["metadata"].asset_id, submitted_by="owner",
     )
     db_session.add(review)
     db_session.flush()
-    db_session.add(MhrMappingReviewEventRecord(
-        event_id="event-1", review_id="review-1", event_sequence=1,
-        event_type="submitted", actor_user_id="owner", note="submitted",
-    ))
-    db_session.add(MhrReviewerGrantRecord(
-        grant_id="grant-1", user_id="reviewer", model_family="MHR v1.2.2",
-        status="active", granted_by="owner", grant_reason="test grant",
-        created_at=datetime.now(timezone.utc),
-    ))
+    db_session.add(MhrMappingReviewEventRecord(event_id="event-1", review_id="review-1", event_sequence=1, event_type="submitted", actor_user_id="owner", note="submitted"))
+    db_session.add(MhrReviewerGrantRecord(grant_id="grant-1", user_id="reviewer", model_family="MHR v1.2.2", status="active", granted_by="owner", grant_reason="test grant", created_at=datetime.now(timezone.utc)))
     db_session.commit()
     return review
-
 
 def test_independent_authorized_reviewer_can_approve_and_event_is_appended(db_session):
     add_review(db_session)
@@ -221,5 +224,47 @@ def test_approval_rejects_source_model_digest_mismatch(db_session):
         decide_mapping_review(
             db_session, review_id="review-1", entity_id="life-1",
             reviewer_user_id="reviewer", decision="approved", note="source digest mismatch",
+        )
+    assert error.value.status_code == 422
+
+
+def test_approval_rejects_legacy_review_without_asset_bindings(db_session):
+    add_review(db_session)
+    review = db_session.get(MhrMappingReviewRecord, "review-1")
+    review.source_model_asset_id = None
+    db_session.commit()
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="legacy no assets",
+        )
+    assert error.value.status_code == 422
+
+
+def test_approval_rejects_asset_file_tampering(db_session):
+    add_review(db_session)
+    review = db_session.get(MhrMappingReviewRecord, "review-1")
+    asset = db_session.get(MhrTrustedAssetRecord, review.source_model_asset_id)
+    path = db_session.info["mhr_trusted_asset_store"].root / asset.storage_key
+    path.write_bytes(b"tampered")
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="tampered asset",
+        )
+    assert error.value.status_code == 422
+
+
+def test_approval_rejects_superseded_asset(db_session):
+    add_review(db_session)
+    register_trusted_asset(
+        db_session, db_session.info["mhr_trusted_asset_store"],
+        entity_id="life-1", uploader_user_id="owner",
+        asset_kind="source_model", content=b"new-source-model",
+    )
+    with pytest.raises(MhrMappingReviewDecisionError) as error:
+        decide_mapping_review(
+            db_session, review_id="review-1", entity_id="life-1",
+            reviewer_user_id="reviewer", decision="approved", note="superseded source",
         )
     assert error.value.status_code == 422
