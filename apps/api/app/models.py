@@ -1447,7 +1447,7 @@ class MuscleParameterValidationFileRecord(Base):
     """验证记录与不可变实验文件之间的证据关联。"""
     __tablename__ = "muscle_parameter_validation_files"
     __table_args__ = (
-        CheckConstraint("evidence_role IN ('raw_input', 'processed_input', 'protocol', 'calibration')", name="ck_muscle_validation_file_role"),
+        CheckConstraint("evidence_role IN ('raw_input', 'processed_input', 'protocol', 'calibration', 'analysis_code', 'dependency_lock')", name="ck_muscle_validation_file_role"),
         Index("ix_muscle_validation_files_file", "file_id"),
     )
 

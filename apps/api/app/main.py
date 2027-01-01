@@ -37,6 +37,10 @@ from .ai.muscle_experiment_protocols import (
     MuscleExperimentProtocolError, create_experiment_protocol,
     list_owned_experiment_protocols,
 )
+from .ai.muscle_parameter_validation import (
+    MuscleParameterValidationError, create_muscle_parameter_validation,
+    list_owned_muscle_parameter_validations,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -124,6 +128,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and request.url.path.endswith("/muscle-parameter-validations"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 768 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "参数验证请求缺少有效长度或超过 768 KiB 限制"})
     if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/protocols"):
         raw_length = request.headers.get("content-length")
         try:
@@ -527,6 +539,23 @@ class MuscleExperimentProtocolCreateRequest(BaseModel):
     missing_data: dict = Field(default_factory=dict)
     exclusion_criteria: str | None = Field(default=None, max_length=4000)
     measurement_uncertainty: dict = Field(default_factory=dict)
+
+
+class MuscleParameterValidationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str = Field(min_length=1, max_length=36)
+    protocol_id: str = Field(min_length=1, max_length=36)
+    muscle_id: str = Field(min_length=1, max_length=36)
+    analysis_code_commit: str = Field(min_length=40, max_length=64, pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
+    dependency_lock_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    split_rule: dict
+    target_metrics: dict
+    statistics: dict
+    uncertainty: dict
+    acceptance_thresholds: dict
+    scope: dict
+    evidence_files: list[dict] = Field(min_length=1, max_length=128)
 
 
 class MhrMappingReviewSubmitRequest(BaseModel):
@@ -6182,6 +6211,7 @@ def create_muscle_experiment_protocol(
                 entity_id=entity_id,
                 dataset_id=dataset_id,
                 owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store(),
                 **payload.model_dump(),
             )
             db.commit()
@@ -6255,6 +6285,76 @@ def list_muscle_experiment_protocols(entity_id: str, dataset_id: str):
             "measurement_uncertainty": item.measurement_uncertainty_json,
             "status": item.status,
             "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations", status_code=201)
+def create_muscle_parameter_validation_api(
+    entity_id: str,
+    payload: MuscleParameterValidationCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="参数验证登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            record = create_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                owner_user_id=owner_user_id,
+                **payload.model_dump(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "entity_id": record.entity_id,
+                "dataset_id": record.dataset_id,
+                "protocol_id": record.protocol_id,
+                "muscle_id": record.muscle_id,
+                "parameter_snapshot_sha256": record.parameter_snapshot_sha256,
+                "analysis_code_commit": record.analysis_code_commit,
+                "dependency_lock_sha256": record.dependency_lock_sha256,
+                "status": record.status,
+                "scope": record.scope_json,
+                "created_at": record.created_at,
+                "review_required": True,
+                "scientific_validation_confirmed": False,
+                "real_world_clearance": False,
+            }
+        except MuscleParameterValidationError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证证据登记发生并发或引用冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-parameter-validations")
+def list_muscle_parameter_validations_api(entity_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取参数验证记录必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            records = list_owned_muscle_parameter_validations(
+                db, entity_id=entity_id, owner_user_id=owner_user_id,
+            )
+        except MuscleParameterValidationError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "validation_id": item.validation_id,
+            "dataset_id": item.dataset_id,
+            "protocol_id": item.protocol_id,
+            "muscle_id": item.muscle_id,
+            "parameter_snapshot_sha256": item.parameter_snapshot_sha256,
+            "analysis_code_commit": item.analysis_code_commit,
+            "dependency_lock_sha256": item.dependency_lock_sha256,
+            "status": item.status,
+            "scope": item.scope_json,
+            "decision_reason": item.decision_reason,
+            "created_at": item.created_at,
+            "reviewed_at": item.reviewed_at,
         } for item in records]
 
 
