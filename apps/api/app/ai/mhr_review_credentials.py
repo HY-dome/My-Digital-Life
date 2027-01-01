@@ -73,8 +73,11 @@ def issue_review_credential(db: Session, *, review: MhrMappingReviewRecord,
         raise MhrReviewCredentialError("Only approved mapping reviews can receive credentials")
     if not isinstance(ttl, timedelta) or ttl <= timedelta(0) or ttl > timedelta(days=90):
         raise MhrReviewCredentialError("Credential TTL must be greater than zero and at most 90 days")
-    if db.scalar(select(MhrReviewCredentialRecord).where(MhrReviewCredentialRecord.review_id == review.review_id)):
-        raise MhrReviewCredentialError("A credential already exists for this review")
+    if db.scalar(select(MhrReviewCredentialRecord).where(
+        MhrReviewCredentialRecord.review_id == review.review_id,
+        MhrReviewCredentialRecord.status == "active",
+    )):
+        raise MhrReviewCredentialError("An active credential already exists for this review; revoke it before reissuing")
     issued = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     expires = issued + ttl
     assets = {kind: {"asset_id": record.asset_id, "sha256": record.sha256, "revision": record.revision}
