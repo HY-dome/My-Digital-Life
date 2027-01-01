@@ -20,7 +20,7 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
-from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, MhrReviewCredentialRecord, revoke_review_credential
+from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, revoke_review_credential
 from .ai.mhr_review_credential_admin_auth import MhrReviewCredentialAdminAuthError, authenticate_review_credential_admin_authorization, parse_review_credential_admin_keyring_json
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
 from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
@@ -1212,15 +1212,15 @@ def decide_mhr_mapping_review(
 
 
 def _mhr_review_credential_admin_operator(request: Request) -> str:
+    raw_keyring = os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "")
+    try:
+        keyring = parse_review_credential_admin_keyring_json(raw_keyring)
+    except MhrReviewCredentialAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="MHR 凭证管理员密钥环未配置或配置无效") from exc
     authorization = request.headers.get("x-mhr-review-credential-admin-authorization", "")
     try:
-        keyring = parse_review_credential_admin_keyring_json(
-            os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "")
-        )
         return authenticate_review_credential_admin_authorization(authorization, keyring)
     except MhrReviewCredentialAdminAuthError as exc:
-        if not os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "").strip():
-            raise HTTPException(status_code=503, detail="MHR 凭证管理员密钥环未配置") from exc
         raise HTTPException(status_code=401, detail="MHR 凭证管理员身份验证失败") from exc
 
 
