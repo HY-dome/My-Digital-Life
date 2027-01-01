@@ -562,6 +562,7 @@ class BodyRigRecord(Base):
     __table_args__ = (
         UniqueConstraint("simulation_id", "object_id", name="uq_body_rig_simulation_object"),
         CheckConstraint("joint_count >= 1 AND joint_count <= 512", name="ck_body_rig_joint_count"),
+        CheckConstraint("(mapping_review_id IS NULL AND mapping_credential_id IS NULL AND target_rig_asset_id IS NULL AND target_rig_asset_sha256 IS NULL AND mapping_document_sha256 IS NULL AND rig_definition_sha256 IS NULL) OR (mapping_review_id IS NOT NULL AND mapping_credential_id IS NOT NULL AND target_rig_asset_id IS NOT NULL AND length(target_rig_asset_sha256) = 64 AND length(mapping_document_sha256) = 64 AND length(rig_definition_sha256) = 64)", name="ck_body_rig_mhr_review_binding_all_or_none"),
         Index("ix_body_rigs_entity_created", "entity_id", "created_at"),
     )
 
@@ -574,6 +575,12 @@ class BodyRigRecord(Base):
     hierarchy: Mapped[list] = mapped_column(JSON, nullable=False)
     rest_pose: Mapped[list] = mapped_column(JSON, nullable=False)
     joint_limits: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    mapping_review_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=True)
+    mapping_credential_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_review_credentials.credential_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mapping_document_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rig_definition_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
