@@ -34,3 +34,19 @@ def test_verifier_rejects_expired_or_revoked_credential():
     record=SimpleNamespace(status="revoked",expires_at=now+timedelta(days=1),key_id="k1",payload_json="{}",signature="",credential_id="c",review_id="r",entity_id="e")
     with pytest.raises(MhrReviewCredentialError):
         verify_review_credential(record,ring,now=now)
+
+
+def test_verifier_rejects_expired_credential_and_unknown_key():
+    ring = keyring()
+    now = datetime(2027, 1, 1, tzinfo=timezone.utc)
+    payload = {"credential_version": 1, "credential_id": "c", "review_id": "r",
+               "entity_id": "e", "decision": "approved", "key_id": "k1"}
+    raw = canonical_payload(payload)
+    record = SimpleNamespace(status="active", expires_at=now, key_id="k1",
+        payload_json=raw, signature=_signature(ring.keys["k1"], raw),
+        credential_id="c", review_id="r", entity_id="e")
+    with pytest.raises(MhrReviewCredentialError):
+        verify_review_credential(record, ring, now=now)
+    record.expires_at = now + timedelta(days=1)
+    with pytest.raises(MhrReviewCredentialError):
+        verify_review_credential(record, keyring("other"), now=now)

@@ -1,4 +1,4 @@
-"""MHR 映射审核决定服务；审核批准不签发动作执行凭证。"""
+"""MHR 映射审核决定服务；批准后签发映射审核凭证，但不授予动作执行权限。"""
 import hashlib
 from uuid import uuid4
 
@@ -127,7 +127,7 @@ def decide_mapping_review(
     ).values(decision=decision))
     if changed.rowcount != 1:
         raise MhrMappingReviewDecisionError("审核记录已被其他请求处理，请刷新后重试")
-    latest_sequence = db.scalar(select(func.max(MhrMappingReviewEventRecord.event_sequence)).where(
+    review.decision = decision\n    latest_sequence = db.scalar(select(func.max(MhrMappingReviewEventRecord.event_sequence)).where(
         MhrMappingReviewEventRecord.review_id == review_id
     )) or 0
     db.add(MhrMappingReviewEventRecord(
