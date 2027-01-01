@@ -100,10 +100,10 @@ def test_sqlite_dataset_and_file_identity_is_immutable_but_status_can_change():
         with pytest.raises(IntegrityError):
             connection.execute(text("""
                 INSERT INTO muscle_experimental_data_files (
-                    file_id, dataset_id, original_filename, file_role, storage_key,
+                    file_id, ingested_by_user_id, dataset_id, original_filename, file_role, storage_key,
                     sha256, byte_length, status, created_at
                 ) VALUES (
-                    'bad-file', 'dataset-1', 'empty.csv', 'raw_measurement', 'empty',
+                    'bad-file', 'user-1', 'dataset-1', 'empty.csv', 'raw_measurement', 'empty',
                     'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd',
                     0, 'active', CURRENT_TIMESTAMP
                 )
