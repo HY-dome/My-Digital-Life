@@ -28,6 +28,11 @@ from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRe
 from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
 from .ai.mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, register_trusted_asset, read_active_trusted_asset
 from .ai.muscle_experimental_dataset import MuscleExperimentalDatasetError, register_experimental_dataset, list_owned_experimental_datasets
+from .ai.muscle_experimental_data_files import (
+    MuscleExperimentalDataFileError, MuscleExperimentalDataFileStore,
+    register_experimental_data_file, read_active_experimental_data_file,
+    list_experimental_data_files,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -115,6 +120,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/files"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if raw_length is None or request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "实验数据文件上传请求缺少有效长度或超过 100 MiB 限制"})
     if request.method == "POST" and request.url.path.endswith("/muscle-experimental-datasets"):
         raw_length = request.headers.get("content-length")
         try:
@@ -5894,6 +5907,175 @@ def revoke_mhr_runtime_key_endpoint(
         except MhrRuntimePrincipalError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _muscle_experimental_data_file_store() -> MuscleExperimentalDataFileStore:
+    root = os.getenv(
+        "MUSCLE_EXPERIMENTAL_DATA_ROOT",
+        "/var/lib/my-digital-life/muscle-experimental-data",
+    )
+    return MuscleExperimentalDataFileStore(root)
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files",
+    status_code=201,
+)
+async def upload_muscle_experimental_data_file(
+    entity_id: str,
+    dataset_id: str,
+    file_role: Literal[
+        "raw_measurement", "protocol", "calibration", "metadata",
+        "processed_derivative", "analysis_code",
+    ] = Form(...),
+    file: UploadFile = File(...),
+    content_encoding: str | None = Form(default=None),
+    derived_from_file_id: str | None = Form(default=None),
+    processing_code_commit: str | None = Form(default=None),
+    processing_parameters_json: str = Form(default="{}"),
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        await file.close()
+        raise HTTPException(status_code=401, detail="实验数据文件上传必须使用 Life 所有者用户会话")
+    if len(processing_parameters_json.encode("utf-8")) > 64 * 1024:
+        await file.close()
+        raise HTTPException(status_code=413, detail="处理参数超过 64 KiB 限制")
+    try:
+        processing_parameters = json.loads(processing_parameters_json)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        await file.close()
+        raise HTTPException(status_code=422, detail="处理参数必须是有效 JSON 对象") from exc
+    content = bytearray()
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            if len(content) + len(chunk) > 100 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="实验数据文件超过 100 MiB 限制")
+            content.extend(chunk)
+    finally:
+        await file.close()
+    if not content:
+        raise HTTPException(status_code=422, detail="实验数据文件不能为空")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
+            MuscleExperimentalDatasetRecord.dataset_id == dataset_id,
+            MuscleExperimentalDatasetRecord.entity_id == entity_id,
+            MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+        ).with_for_update())
+        if dataset is None:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        try:
+            record = register_experimental_data_file(
+                db,
+                _muscle_experimental_data_file_store(),
+                dataset_id=dataset_id,
+                uploader_user_id=owner_user_id,
+                original_filename=file.filename or "",
+                file_role=file_role,
+                content=bytes(content),
+                media_type=file.content_type,
+                content_encoding=content_encoding,
+                derived_from_file_id=derived_from_file_id,
+                processing_code_commit=processing_code_commit,
+                processing_parameters=processing_parameters,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "file_id": record.file_id,
+                "dataset_id": record.dataset_id,
+                "original_filename": record.original_filename,
+                "file_role": record.file_role,
+                "sha256": record.sha256,
+                "byte_length": record.byte_length,
+                "media_type": record.media_type,
+                "content_encoding": record.content_encoding,
+                "derived_from_file_id": record.derived_from_file_id,
+                "processing_code_commit": record.processing_code_commit,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentalDataFileError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验数据文件登记发生并发冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files")
+def list_muscle_experimental_data_files(entity_id: str, dataset_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验数据文件必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            records = list_experimental_data_files(
+                db, dataset_id=dataset_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDataFileError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        dataset = db.get(MuscleExperimentalDatasetRecord, dataset_id)
+        if dataset is None or dataset.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        return [{
+            "file_id": item.file_id,
+            "dataset_id": item.dataset_id,
+            "original_filename": item.original_filename,
+            "file_role": item.file_role,
+            "sha256": item.sha256,
+            "byte_length": item.byte_length,
+            "media_type": item.media_type,
+            "content_encoding": item.content_encoding,
+            "derived_from_file_id": item.derived_from_file_id,
+            "processing_code_commit": item.processing_code_commit,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files/{file_id}/content")
+def download_muscle_experimental_data_file(entity_id: str, dataset_id: str, file_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="下载实验数据文件必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
+            MuscleExperimentalDatasetRecord.dataset_id == dataset_id,
+            MuscleExperimentalDatasetRecord.entity_id == entity_id,
+            MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+        ))
+        if dataset is None:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        try:
+            record, content = read_active_experimental_data_file(
+                db, _muscle_experimental_data_file_store(),
+                dataset_id=dataset_id, file_id=file_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDataFileError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(
+            content=content,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="muscle-data-{record.file_id}.bin"',
+                "X-Content-Type-Options": "nosniff",
+                "ETag": f'"{record.sha256}"',
+            },
+        )
 
 
 @app.post(
