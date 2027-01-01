@@ -68,7 +68,7 @@ def test_sqlite_retains_review_records_and_blocks_cascade_deletes():
         with pytest.raises(IntegrityError):
             connection.execute(text("""
                 INSERT INTO muscle_parameter_calibration_reviews VALUES
-                ('review-duplicate', 'muscle-1', 'life-1', 'approved', 'active', 'snap-a', 'evidence-a')
+                ('review-duplicate', 'muscle-1', 'life-1', 'approved', 'active', 'snap-a', 'evidence-b')
             """))
         connection.execute(text("""
             UPDATE muscle_parameter_calibration_reviews SET status='revoked'

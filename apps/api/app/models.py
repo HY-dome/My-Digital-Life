@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -889,8 +889,8 @@ class MuscleParameterCalibrationRecord(Base):
         ),
         Index("ix_muscle_calibration_entity_muscle_status", "entity_id", "muscle_id", "status"),
         Index(
-            "uq_muscle_calibration_active_approved_evidence",
-            "muscle_id", "parameter_snapshot_sha256", "evidence_sha256",
+            "uq_muscle_calibration_active_approved_snapshot",
+            "entity_id", "muscle_id", "parameter_snapshot_sha256",
             unique=True,
             sqlite_where=text("status = 'active' AND decision = 'approved'"),
             postgresql_where=text("status = 'active' AND decision = 'approved'"),
@@ -1275,3 +1275,70 @@ class MhrRuntimeNonceRecord(Base):
     request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MuscleExperimentalDatasetRecord(Base):
+    """实验数据来源登记；来源审阅与生物力学验证分离。"""
+    __tablename__ = "muscle_experimental_datasets"
+    __table_args__ = (
+        CheckConstraint("license_review_status IN ('pending', 'approved', 'restricted', 'rejected')", name="ck_muscle_dataset_license_review_status"),
+        CheckConstraint("privacy_review_status IN ('pending', 'approved', 'restricted', 'rejected')", name="ck_muscle_dataset_privacy_review_status"),
+        CheckConstraint("status IN ('draft', 'source_reviewed', 'available', 'restricted', 'withdrawn')", name="ck_muscle_dataset_status"),
+        CheckConstraint("length(manifest_sha256) = 64", name="ck_muscle_dataset_manifest_sha256"),
+        Index("ix_muscle_dataset_entity_status", "entity_id", "status"),
+        Index("ix_muscle_dataset_doi", "source_doi"),
+    )
+
+    dataset_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    source_title: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_authors: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    source_doi: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    source_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    license_identifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    license_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    license_review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    ethics_statement: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_statement: Mapped[str | None] = mapped_column(Text, nullable=True)
+    privacy_review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    dataset_scope: Mapped[str] = mapped_column(Text, nullable=False)
+    target_muscles: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    measurement_modalities: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    source_manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class MuscleExperimentalDataFileRecord(Base):
+    """实验数据文件目录；对象不可覆盖，状态变化不改写文件身份。"""
+    __tablename__ = "muscle_experimental_data_files"
+    __table_args__ = (
+        CheckConstraint("file_role IN ('raw_measurement', 'protocol', 'calibration', 'metadata', 'processed_derivative', 'analysis_code')", name="ck_muscle_data_file_role"),
+        CheckConstraint("status IN ('active', 'superseded', 'restricted', 'revoked')", name="ck_muscle_data_file_status"),
+        CheckConstraint("byte_length > 0", name="ck_muscle_data_file_byte_length"),
+        CheckConstraint("length(sha256) = 64", name="ck_muscle_data_file_sha256"),
+        Index("ix_muscle_data_file_dataset_status", "dataset_id", "status"),
+        Index("ix_muscle_data_file_sha256", "sha256"),
+    )
+
+    file_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ingested_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    content_encoding: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    derived_from_file_id: Mapped[str | None] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), nullable=True)
+    processing_code_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    processing_parameters_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

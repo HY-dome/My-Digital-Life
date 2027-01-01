@@ -12,22 +12,22 @@ def upgrade():
     bind = op.get_bind()
     dialect = bind.dialect.name
     duplicate = bind.execute(sa.text("""
-        SELECT muscle_id, parameter_snapshot_sha256, evidence_sha256, COUNT(*) AS n
+        SELECT entity_id, muscle_id, parameter_snapshot_sha256, COUNT(*) AS n
         FROM muscle_parameter_calibration_reviews
         WHERE status = 'active' AND decision = 'approved'
-        GROUP BY muscle_id, parameter_snapshot_sha256, evidence_sha256
+        GROUP BY entity_id, muscle_id, parameter_snapshot_sha256
         HAVING COUNT(*) > 1
         LIMIT 1
     """)).first()
     if duplicate is not None:
         raise RuntimeError(
-            "Duplicate active approved muscle calibration evidence exists; "
+            "Duplicate active approved muscle parameter snapshot exists; "
             "reconcile records before applying migration 0058."
         )
     op.create_index(
-        "uq_muscle_calibration_active_approved_evidence",
+        "uq_muscle_calibration_active_approved_snapshot",
         "muscle_parameter_calibration_reviews",
-        ["muscle_id", "parameter_snapshot_sha256", "evidence_sha256"],
+        ["entity_id", "muscle_id", "parameter_snapshot_sha256"],
         unique=True,
         sqlite_where=sa.text("status = 'active' AND decision = 'approved'"),
         postgresql_where=sa.text("status = 'active' AND decision = 'approved'"),
@@ -128,6 +128,6 @@ def downgrade():
             op.execute(f"DROP TRIGGER IF EXISTS {trigger} ON {table}")
             op.execute(f"DROP FUNCTION IF EXISTS {function}()")
     op.drop_index(
-        "uq_muscle_calibration_active_approved_evidence",
+        "uq_muscle_calibration_active_approved_snapshot",
         table_name="muscle_parameter_calibration_reviews",
     )
