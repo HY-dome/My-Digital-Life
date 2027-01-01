@@ -20,7 +20,8 @@ from .ai.auth import InvalidCredentials, authenticate_user, create_access_token,
 from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
 from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
-from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring
+from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, MhrReviewCredentialRecord, revoke_review_credential
+from .ai.mhr_review_credential_admin_auth import MhrReviewCredentialAdminAuthError, authenticate_review_credential_admin_authorization, parse_review_credential_admin_keyring_json
 from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
 from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
@@ -53,7 +54,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -117,6 +118,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
             return JSONResponse(status_code=413, content={"detail": "MHR 资产上传请求缺少有效长度或超过 100 MiB 限制"})
+    if request.method == "POST" and "/mhr/mapping-review-credentials/" in request.url.path and request.url.path.endswith("/revoke"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR 凭证撤销请求缺少有效长度或超过 8 KiB"})
     if request.url.path.startswith("/api/v1/mhr-runtime-admin/"):
         raw_length = request.headers.get("content-length")
         try:
@@ -458,6 +467,26 @@ class MhrMappingReviewDecisionRequest(BaseModel):
 
     decision: Literal["approved", "rejected"]
     note: str = Field(default="", max_length=2000)
+
+
+class MhrReviewCredentialRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1800)
+
+
+class MhrReviewCredentialState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    credential_id: str
+    review_id: str
+    entity_id: str
+    key_id: str
+    status: str
+    issued_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    revocation_reason: str | None
 
 
 class MhrReviewerGrantCreateRequest(BaseModel):
@@ -1180,6 +1209,75 @@ def decide_mhr_mapping_review(
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="审核决定发生并发冲突，请刷新后重试") from exc
+
+
+def _mhr_review_credential_admin_operator(request: Request) -> str:
+    authorization = request.headers.get("x-mhr-review-credential-admin-authorization", "")
+    try:
+        keyring = parse_review_credential_admin_keyring_json(
+            os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "")
+        )
+        return authenticate_review_credential_admin_authorization(authorization, keyring)
+    except MhrReviewCredentialAdminAuthError as exc:
+        if not os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "").strip():
+            raise HTTPException(status_code=503, detail="MHR 凭证管理员密钥环未配置") from exc
+        raise HTTPException(status_code=401, detail="MHR 凭证管理员身份验证失败") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-review-credentials/{credential_id}/revoke",
+    response_model=MhrReviewCredentialState,
+)
+def revoke_mhr_mapping_review_credential(
+    entity_id: str,
+    credential_id: str,
+    payload: MhrReviewCredentialRevokeRequest,
+    request: Request,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="撤销 MHR 审核凭证必须使用生命所有者用户会话")
+    operator_id = _mhr_review_credential_admin_operator(request)
+    with SessionLocal() as db:
+        try:
+            life = _get_life(db, entity_id, lock=True)
+            _require_mhr_life_write_owner(life)
+            credential = db.scalar(select(MhrReviewCredentialRecord).where(
+                MhrReviewCredentialRecord.credential_id == credential_id,
+                MhrReviewCredentialRecord.entity_id == entity_id,
+            ).with_for_update())
+            if credential is None:
+                raise HTTPException(status_code=404, detail="MHR 审核凭证不存在")
+            review = db.scalar(select(MhrMappingReviewRecord).where(
+                MhrMappingReviewRecord.review_id == credential.review_id,
+                MhrMappingReviewRecord.entity_id == entity_id,
+            ).with_for_update())
+            if review is None:
+                raise HTTPException(status_code=404, detail="MHR 映射审核记录不存在")
+            revoked = revoke_review_credential(
+                db, credential_id=credential_id, reason=payload.reason,
+            )
+            latest_sequence = db.scalar(select(MhrMappingReviewEventRecord.event_sequence).where(
+                MhrMappingReviewEventRecord.review_id == review.review_id,
+            ).order_by(MhrMappingReviewEventRecord.event_sequence.desc()).limit(1)) or 0
+            db.add(MhrMappingReviewEventRecord(
+                event_id=str(uuid4()), review_id=review.review_id,
+                event_sequence=latest_sequence + 1, event_type="revoked",
+                actor_user_id=owner_user_id,
+                note=f"凭证撤销操作员：{operator_id}；原因：{payload.reason.strip()}",
+            ))
+            db.commit()
+            db.refresh(revoked)
+            return MhrReviewCredentialState.model_validate(revoked)
+        except MhrReviewCredentialError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except HTTPException:
+            db.rollback()
+            raise
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="凭证撤销发生并发冲突，请刷新后重试") from exc
 
 
 @app.post(
