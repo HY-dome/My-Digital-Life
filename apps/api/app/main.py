@@ -22,7 +22,7 @@ from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, subm
 from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
 from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, revoke_review_credential
 from .ai.mhr_review_credential_admin_auth import MhrReviewCredentialAdminAuthError, authenticate_review_credential_admin_authorization, parse_review_credential_admin_keyring_json
-from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, require_mhr_execution_credential
+from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, bind_mhr_rig_review_credential, require_mhr_execution_credential
 from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
 from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
@@ -853,6 +853,12 @@ class MhrRigRegisterRequest(BaseModel):
     @classmethod
     def validate_skeleton(cls, value: dict) -> dict:
         return _validate_mhr_skeleton_payload(value)
+
+
+class MhrRigReviewCredentialBindRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    credential_id: str = Field(min_length=36, max_length=36)
 
 
 class MhrRigFrameRequest(BaseModel):
@@ -3012,6 +3018,63 @@ def register_life_mhr_rig(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/mapping-credential"
+)
+def bind_life_mhr_rig_mapping_credential(
+    entity_id: str, simulation_id: str, rig_id: str,
+    payload: MhrRigReviewCredentialBindRequest,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=401, detail="绑定 MHR 审核凭证必须使用生命所有者用户会话")
+    try:
+        keyring = MhrReviewCredentialKeyring.from_json(
+            os.getenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", "")
+        )
+    except MhrReviewCredentialError as exc:
+        raise HTTPException(status_code=503, detail="MHR 审核凭证验签密钥环未配置或无效") from exc
+    asset_root = os.getenv("MHR_TRUSTED_ASSET_ROOT", "")
+    if not asset_root:
+        raise HTTPException(status_code=503, detail="MHR 可信资产存储根目录未配置")
+    try:
+        store = MhrTrustedAssetStore(asset_root)
+    except (OSError, MhrTrustedAssetError) as exc:
+        raise HTTPException(status_code=503, detail="MHR 可信资产存储不可用") from exc
+    with SessionLocal() as db:
+        try:
+            life = _get_life(db, entity_id, lock=True)
+            _require_mhr_life_write_owner(life)
+            rig = bind_mhr_rig_review_credential(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                rig_id=rig_id, credential_id=payload.credential_id,
+                keyring=keyring, asset_store=store,
+            )
+            db.commit()
+            return {
+                "rig_id": rig.rig_id,
+                "entity_id": rig.entity_id,
+                "simulation_id": rig.simulation_id,
+                "mapping_review_id": rig.mapping_review_id,
+                "mapping_credential_id": rig.mapping_credential_id,
+                "target_rig_asset_id": rig.target_rig_asset_id,
+                "target_rig_asset_sha256": rig.target_rig_asset_sha256,
+                "mapping_document_sha256": rig.mapping_document_sha256,
+                "rig_definition_sha256": rig.rig_definition_sha256,
+                "execution_authorized": False,
+                "execution_scope": "credential_binding_only",
+            }
+        except MhrExecutionAuthorizationError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except HTTPException:
+            db.rollback()
+            raise
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Rig 审核凭证绑定发生并发或完整性冲突") from exc
 
 
 @app.post("/api/v1/mhr-runtime/{runtime_id}/frames")
