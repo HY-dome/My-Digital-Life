@@ -131,8 +131,11 @@ def create_muscle_calibration_review(
 def find_active_muscle_calibration(
     db: Session, profile: MuscleProfileRecord,
 ) -> MuscleParameterCalibrationRecord | None:
-    snapshot_digest = muscle_parameter_evidence_sha256(muscle_parameter_evidence_snapshot(profile))
-    manifest = _evidence_manifest(profile)
+    try:
+        snapshot_digest = muscle_parameter_evidence_sha256(muscle_parameter_evidence_snapshot(profile))
+        manifest = _evidence_manifest(profile)
+    except (MuscleCalibrationReviewError, AttributeError, TypeError, ValueError):
+        return None
     records = db.scalars(select(MuscleParameterCalibrationRecord).where(
         MuscleParameterCalibrationRecord.entity_id == profile.entity_id,
         MuscleParameterCalibrationRecord.muscle_id == profile.muscle_id,

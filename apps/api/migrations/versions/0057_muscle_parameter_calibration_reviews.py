@@ -75,8 +75,14 @@ def upgrade():
             CREATE FUNCTION guard_muscle_calibration_review_mutation()
             RETURNS trigger AS $mcal$
             BEGIN
-                IF ROW({immutable_columns.replace(", ", ", OLD.")})
-                   IS DISTINCT FROM ROW({immutable_columns.replace(", ", ", NEW.")}) THEN
+                IF ROW(OLD.muscle_id, OLD.entity_id, OLD.reviewer_user_id, OLD.idempotency_key,
+                    OLD.parameter_snapshot, OLD.parameter_snapshot_sha256, OLD.evidence_manifest,
+                    OLD.evidence_sha256, OLD.reviewer_attestation, OLD.decision, OLD.validation_level,
+                    OLD.review_scope, OLD.note, OLD.created_at)
+                   IS DISTINCT FROM ROW(NEW.muscle_id, NEW.entity_id, NEW.reviewer_user_id, NEW.idempotency_key,
+                    NEW.parameter_snapshot, NEW.parameter_snapshot_sha256, NEW.evidence_manifest,
+                    NEW.evidence_sha256, NEW.reviewer_attestation, NEW.decision, NEW.validation_level,
+                    NEW.review_scope, NEW.note, NEW.created_at) THEN
                     RAISE EXCEPTION 'Muscle calibration review evidence is immutable';
                 END IF;
                 IF NOT (

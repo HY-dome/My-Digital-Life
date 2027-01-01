@@ -881,6 +881,12 @@ class MuscleParameterCalibrationRecord(Base):
         CheckConstraint("status IN ('active', 'revoked')", name="ck_muscle_calibration_status"),
         CheckConstraint("validation_level = 'source_review_only'", name="ck_muscle_calibration_validation_level"),
         CheckConstraint("review_scope = 'independent_source_review_only'", name="ck_muscle_calibration_review_scope"),
+        CheckConstraint(
+            "(status = 'active' AND revoked_at IS NULL AND revoked_by IS NULL AND revocation_reason IS NULL) "
+            "OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL "
+            "AND length(trim(revocation_reason)) >= 8)",
+            name="ck_muscle_calibration_revocation_shape",
+        ),
         Index("ix_muscle_calibration_entity_muscle_status", "entity_id", "muscle_id", "status"),
     )
 

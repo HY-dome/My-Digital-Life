@@ -191,6 +191,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 32 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
+    if "/calibration-reviews" in request.url.path and request.method in {"POST", "PUT", "PATCH"}:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Muscle calibration review request size is missing or exceeds 8 KiB"})
     if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path or "/body-action-experience-candidates/" in request.url.path:
         raw_length = request.headers.get("content-length")
         try:
