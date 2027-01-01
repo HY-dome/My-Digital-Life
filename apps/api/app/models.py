@@ -1344,6 +1344,31 @@ class MuscleExperimentalDataFileRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class MuscleExperimentalDataAccessEventRecord(Base):
+    """实验数据访问审计事件；记录成功操作，不保存文件内容或凭据。"""
+    __tablename__ = "muscle_experimental_data_access_events"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('file_uploaded', 'file_listed', 'file_downloaded')",
+            name="ck_muscle_data_access_action",
+        ),
+        Index("ix_muscle_data_access_dataset_created", "dataset_id", "created_at"),
+        Index("ix_muscle_data_access_actor_created", "actor_user_id", "created_at"),
+        Index("ix_muscle_data_access_file_created", "file_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    file_id: Mapped[str | None] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), nullable=True)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    byte_length: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class MuscleExperimentProtocolRecord(Base):
     """不可变实验条件记录；只保存匿名化研究编号，不保存直接身份信息。"""
     __tablename__ = "muscle_experiment_protocols"

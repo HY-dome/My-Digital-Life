@@ -64,7 +64,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, MuscleExperimentalDatasetRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, MuscleExperimentalDatasetRecord, MuscleExperimentalDataAccessEventRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -5909,6 +5909,32 @@ def revoke_mhr_runtime_key_endpoint(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _record_muscle_experimental_data_access(
+    db,
+    *,
+    entity_id: str,
+    dataset_id: str,
+    actor_user_id: str,
+    action: str,
+    file_id: str | None = None,
+    file_sha256: str | None = None,
+    byte_length: int | None = None,
+    details: dict | None = None,
+) -> None:
+    db.add(MuscleExperimentalDataAccessEventRecord(
+        event_id=str(uuid4()),
+        entity_id=entity_id,
+        dataset_id=dataset_id,
+        file_id=file_id,
+        actor_user_id=actor_user_id,
+        action=action,
+        file_sha256=file_sha256,
+        byte_length=byte_length,
+        details_json=details or {},
+        created_at=utc_now(),
+    ))
+
+
 def _muscle_experimental_data_file_store() -> MuscleExperimentalDataFileStore:
     root = os.getenv(
         "MUSCLE_EXPERIMENTAL_DATA_ROOT",
@@ -5986,6 +6012,13 @@ async def upload_muscle_experimental_data_file(
                 processing_code_commit=processing_code_commit,
                 processing_parameters=processing_parameters,
             )
+            _record_muscle_experimental_data_access(
+                db, entity_id=entity_id, dataset_id=dataset_id,
+                actor_user_id=owner_user_id, action="file_uploaded",
+                file_id=record.file_id, file_sha256=record.sha256,
+                byte_length=record.byte_length,
+                details={"file_role": record.file_role},
+            )
             db.commit()
             db.refresh(record)
             return {
@@ -6028,6 +6061,12 @@ def list_muscle_experimental_data_files(entity_id: str, dataset_id: str):
         dataset = db.get(MuscleExperimentalDatasetRecord, dataset_id)
         if dataset is None or dataset.entity_id != entity_id:
             raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        _record_muscle_experimental_data_access(
+            db, entity_id=entity_id, dataset_id=dataset_id,
+            actor_user_id=owner_user_id, action="file_listed",
+            details={"result_count": len(records)},
+        )
+        db.commit()
         return [{
             "file_id": item.file_id,
             "dataset_id": item.dataset_id,
@@ -6067,6 +6106,13 @@ def download_muscle_experimental_data_file(entity_id: str, dataset_id: str, file
             )
         except MuscleExperimentalDataFileError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _record_muscle_experimental_data_access(
+            db, entity_id=entity_id, dataset_id=dataset_id,
+            actor_user_id=owner_user_id, action="file_downloaded",
+            file_id=record.file_id, file_sha256=record.sha256,
+            byte_length=record.byte_length,
+        )
+        db.commit()
         return Response(
             content=content,
             media_type="application/octet-stream",

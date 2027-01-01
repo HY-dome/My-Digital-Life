@@ -2,6 +2,10 @@ import hashlib
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.database import SessionLocal
+from app.models import MuscleExperimentalDataAccessEventRecord
 
 from app.main import app
 
@@ -67,6 +71,19 @@ def test_file_api_upload_list_and_verified_download(monkeypatch, tmp_path):
     assert downloaded.content == content
     assert downloaded.headers["etag"] == f'"{record["sha256"]}"'
     assert downloaded.headers["content-type"] == "application/octet-stream"
+    with SessionLocal() as db:
+        events = list(db.scalars(
+            select(MuscleExperimentalDataAccessEventRecord)
+            .where(MuscleExperimentalDataAccessEventRecord.dataset_id == dataset_id)
+            .order_by(MuscleExperimentalDataAccessEventRecord.created_at)
+        ).all())
+        assert [event.action for event in events] == [
+            "file_uploaded", "file_listed", "file_downloaded",
+        ]
+        assert events[0].file_id == record["file_id"]
+        assert events[2].file_sha256 == record["sha256"]
+        assert events[2].byte_length == len(content)
+        assert events[1].details_json == {"result_count": 1}
 
 
 def test_file_api_enforces_owner_and_filename_boundaries(monkeypatch, tmp_path):
