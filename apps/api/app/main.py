@@ -27,6 +27,7 @@ from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_
 from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
 from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
 from .ai.mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, register_trusted_asset, read_active_trusted_asset
+from .ai.muscle_experimental_dataset import MuscleExperimentalDatasetError, register_experimental_dataset, list_owned_experimental_datasets
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -58,7 +59,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, MuscleExperimentalDatasetRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -114,6 +115,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and request.url.path.endswith("/muscle-experimental-datasets"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 1_200_000:
+            return JSONResponse(status_code=413, content={"detail": "肌肉实验数据集登记请求缺少有效长度或超过 1.2 MiB 限制"})
     if request.method == "POST" and request.url.path.endswith("/mhr/trusted-assets"):
         raw_length = request.headers.get("content-length")
         try:
@@ -443,6 +452,32 @@ class PlanCreate(BaseModel):
 
 class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
+
+
+class MuscleExperimentalDatasetCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_title: str = Field(min_length=1, max_length=512)
+    source_authors: list[str] = Field(min_length=1, max_length=100)
+    source_doi: str | None = Field(default=None, max_length=256)
+    source_url: str = Field(min_length=1, max_length=2048)
+    source_version: str = Field(min_length=1, max_length=128)
+    published_at: datetime | None = None
+    license_identifier: str = Field(min_length=1, max_length=128)
+    license_url: str | None = Field(default=None, max_length=2048)
+    ethics_statement: str | None = Field(default=None, max_length=10000)
+    consent_statement: str | None = Field(default=None, max_length=10000)
+    dataset_scope: str = Field(min_length=1, max_length=10000)
+    target_muscles: list[str] = Field(min_length=1, max_length=256)
+    measurement_modalities: list[str] = Field(min_length=1, max_length=64)
+    source_manifest: dict
+
+    @field_validator("published_at")
+    @classmethod
+    def published_at_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("published_at 必须包含时区")
+        return value
 
 
 class MhrMappingReviewSubmitRequest(BaseModel):
@@ -5859,6 +5894,110 @@ def revoke_mhr_runtime_key_endpoint(
         except MhrRuntimePrincipalError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets",
+    status_code=201,
+)
+def create_muscle_experimental_dataset(
+    entity_id: str,
+    payload: MuscleExperimentalDatasetCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="实验数据集登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=403, detail="实验数据集登记仅允许 Life 所有者执行")
+        try:
+            record = register_experimental_dataset(
+                db,
+                entity_id=entity_id,
+                owner_user_id=owner_user_id,
+                source_title=payload.source_title,
+                source_authors=payload.source_authors,
+                source_doi=payload.source_doi,
+                source_url=payload.source_url,
+                source_version=payload.source_version,
+                published_at=payload.published_at,
+                license_identifier=payload.license_identifier,
+                license_url=payload.license_url,
+                ethics_statement=payload.ethics_statement,
+                consent_statement=payload.consent_statement,
+                dataset_scope=payload.dataset_scope,
+                target_muscles=payload.target_muscles,
+                measurement_modalities=payload.measurement_modalities,
+                source_manifest=payload.source_manifest,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "dataset_id": record.dataset_id,
+                "entity_id": record.entity_id,
+                "source_title": record.source_title,
+                "source_authors": record.source_authors,
+                "source_doi": record.source_doi,
+                "source_url": record.source_url,
+                "source_version": record.source_version,
+                "published_at": record.published_at,
+                "retrieved_at": record.retrieved_at,
+                "license_identifier": record.license_identifier,
+                "license_url": record.license_url,
+                "license_review_status": record.license_review_status,
+                "privacy_review_status": record.privacy_review_status,
+                "dataset_scope": record.dataset_scope,
+                "target_muscles": record.target_muscles,
+                "measurement_modalities": record.measurement_modalities,
+                "manifest_sha256": record.manifest_sha256,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentalDatasetError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验数据集登记发生并发冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets")
+def list_muscle_experimental_datasets(entity_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验数据集必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=403, detail="实验数据集仅允许 Life 所有者读取")
+        try:
+            records = list_owned_experimental_datasets(
+                db, entity_id=entity_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDatasetError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "dataset_id": item.dataset_id,
+            "entity_id": item.entity_id,
+            "source_title": item.source_title,
+            "source_authors": item.source_authors,
+            "source_doi": item.source_doi,
+            "source_url": item.source_url,
+            "source_version": item.source_version,
+            "published_at": item.published_at,
+            "retrieved_at": item.retrieved_at,
+            "license_identifier": item.license_identifier,
+            "license_url": item.license_url,
+            "license_review_status": item.license_review_status,
+            "privacy_review_status": item.privacy_review_status,
+            "dataset_scope": item.dataset_scope,
+            "target_muscles": item.target_muscles,
+            "measurement_modalities": item.measurement_modalities,
+            "manifest_sha256": item.manifest_sha256,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
 
 
 def _mhr_trusted_asset_store() -> MhrTrustedAssetStore:
