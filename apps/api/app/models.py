@@ -1503,3 +1503,35 @@ class MuscleParameterAnalysisRunRecord(Base):
     analysis_code_commit: Mapped[str] = mapped_column(String(64), nullable=False)
     dependency_lock_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleParameterAnalysisRunArtifactRecord(Base):
+    """分析运行的不可变结果产物目录；文件字节存放在内容寻址对象存储。"""
+    __tablename__ = "muscle_parameter_analysis_run_artifacts"
+    __table_args__ = (
+        CheckConstraint("length(sha256) = 64", name="ck_muscle_analysis_artifact_sha256"),
+        CheckConstraint("byte_length > 0", name="ck_muscle_analysis_artifact_byte_length"),
+        UniqueConstraint(
+            "run_id", "artifact_role", "sha256",
+            name="uq_muscle_analysis_artifact_run_role_sha256",
+        ),
+        Index(
+            "ix_muscle_analysis_artifacts_run_role_created",
+            "run_id", "artifact_role", "created_at",
+        ),
+    )
+
+    artifact_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_parameter_analysis_runs.run_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    artifact_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
