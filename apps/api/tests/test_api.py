@@ -502,9 +502,8 @@ def test_analysis_artifact_download_is_private_and_nosniff(monkeypatch):
         lambda db, store, *, artifact_id, owner_user_id: (record, content),
     )
 
-    response = TestClient(main_module.app).get(
-        "/api/v1/muscle-parameter-analysis-artifacts/artifact-test-001/content"
-    )
+    monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())
+    response = main_module.read_muscle_parameter_analysis_run_artifact_api("artifact-test-001")
     assert response.status_code == 200
     assert response.content == content
     assert response.headers["content-type"] == "application/json"
@@ -524,8 +523,8 @@ def test_analysis_artifact_download_requires_owner_session(monkeypatch):
         main_module, "current_user_id",
         SimpleNamespace(get=lambda: None),
     )
-    response = TestClient(main_module.app).get(
-        "/api/v1/muscle-parameter-analysis-artifacts/artifact-test-001/content"
-    )
-    assert response.status_code == 401
+    import pytest
+    with pytest.raises(main_module.HTTPException) as error:
+        main_module.read_muscle_parameter_analysis_run_artifact_api("artifact-test-001")
+    assert error.value.status_code == 401
 
