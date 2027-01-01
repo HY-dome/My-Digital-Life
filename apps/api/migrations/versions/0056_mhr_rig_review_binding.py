@@ -75,7 +75,7 @@ def upgrade():
         """)
         op.execute("""
             CREATE TRIGGER trg_body_rig_mhr_binding_immutable
-            BEFORE UPDATE ON body_rigs
+            BEFORE INSERT OR UPDATE ON body_rigs
             FOR EACH ROW EXECUTE FUNCTION reject_body_rig_mhr_binding_mutation()
         """)
     elif dialect == "sqlite":

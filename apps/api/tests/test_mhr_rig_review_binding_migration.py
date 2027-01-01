@@ -42,6 +42,16 @@ def test_sqlite_mhr_rig_binding_requires_complete_existing_references_and_is_imm
                     rig_definition_sha256=:sha WHERE rig_id='rig-1'
             """), {"sha": "a" * 64})
 
+        with pytest.raises(IntegrityError):
+            conn.execute(text("""
+                INSERT INTO body_rigs (
+                    rig_id, entity_id, mapping_review_id, mapping_credential_id,
+                    target_rig_asset_id, target_rig_asset_sha256,
+                    mapping_document_sha256, rig_definition_sha256
+                ) VALUES ('rig-invalid', 'life-1', 'review-1', 'missing',
+                    'asset-1', :sha, :sha, :sha)
+            """), {"sha": "b" * 64})
+
         conn.execute(text("""
             UPDATE body_rigs SET mapping_review_id='review-1',
                 mapping_credential_id='credential-1', target_rig_asset_id='asset-1',
@@ -50,5 +60,11 @@ def test_sqlite_mhr_rig_binding_requires_complete_existing_references_and_is_imm
         """), {"sha": "a" * 64})
         with pytest.raises(IntegrityError):
             conn.execute(text("UPDATE body_rigs SET mapping_review_id='review-2' WHERE rig_id='rig-1'"))
+        with pytest.raises(IntegrityError):
+            conn.execute(text("DELETE FROM mhr_review_credentials WHERE credential_id='credential-1'"))
+        with pytest.raises(IntegrityError):
+            conn.execute(text("DELETE FROM mhr_mapping_reviews WHERE review_id='review-1'"))
+        with pytest.raises(IntegrityError):
+            conn.execute(text("DELETE FROM mhr_trusted_assets WHERE asset_id='asset-1'"))
         module.downgrade()
     engine.dispose()
