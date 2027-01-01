@@ -1535,3 +1535,49 @@ class MuscleParameterAnalysisRunArtifactRecord(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+class MuscleAnalysisWorkerCredentialRecord(Base):
+    """独立分析 Worker 凭证登记；数据库仅保存密钥指纹。"""
+    __tablename__ = "muscle_analysis_worker_credentials"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "key_id", name="uq_muscle_analysis_worker_key"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_muscle_analysis_worker_credential_status"),
+        CheckConstraint("length(secret_fingerprint) = 64", name="ck_muscle_analysis_worker_fingerprint"),
+        Index("ix_muscle_analysis_worker_credentials_status", "status"),
+    )
+
+    credential_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    secret_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    scopes_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MuscleAnalysisWorkerNonceRecord(Base):
+    """分析 Worker 已消费请求 nonce；唯一约束跨进程阻止请求重放。"""
+    __tablename__ = "muscle_analysis_worker_nonces"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "nonce", name="uq_muscle_analysis_worker_nonce_once"),
+        CheckConstraint("length(nonce) >= 22", name="ck_muscle_analysis_worker_nonce_length"),
+        CheckConstraint("expires_at > created_at", name="ck_muscle_analysis_worker_nonce_expiry"),
+        Index("ix_muscle_analysis_worker_nonces_expiry", "expires_at"),
+        Index("ix_muscle_analysis_worker_nonces_worker_created", "worker_id", "created_at"),
+    )
+
+    nonce_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    credential_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_analysis_worker_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
