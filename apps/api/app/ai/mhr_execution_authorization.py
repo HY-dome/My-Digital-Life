@@ -88,6 +88,8 @@ def _verify_target_rig_asset_matches_registered_rig(
             if any(
                 isinstance(a, bool) or not isinstance(a, (int, float))
                 or not math.isfinite(float(a))
+                or isinstance(e, bool) or not isinstance(e, (int, float))
+                or not math.isfinite(float(e))
                 or not math.isclose(float(a), float(e), rel_tol=1e-8, abs_tol=1e-8)
                 for a, e in zip(actual, expected)
             ):

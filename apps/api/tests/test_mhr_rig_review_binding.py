@@ -98,8 +98,12 @@ def bundle(tmp_path):
         rig = BodyRigRecord(
             rig_id="rig-1", simulation_id="sim-1", entity_id="life-1",
             object_id="object-1", rig_format="mhr_global_converted_v1", joint_count=1,
-            hierarchy=[{"name": "root", "parent": None}],
-            rest_pose=[{"position": [0, 0, 0], "quaternion": [0, 0, 0, 1]}],
+            hierarchy=[{"index": 0, "name": "root", "parent_index": -1}],
+            rest_pose=[{
+                "local_position_m": [0, 0, 0],
+                "local_rotation_xyzw": [0, 0, 0, 1],
+                "local_scale": 1.0,
+            }],
             joint_limits={},
         )
         db.add(rig)
@@ -183,7 +187,11 @@ def test_execution_gate_rejects_changed_rig_definition(bundle, monkeypatch):
         credential_id=bundle["credential"].credential_id,
         keyring=bundle["keyring"], asset_store=bundle["store"],
     )
-    bundle["rig"].rest_pose = [{"position": [1, 0, 0], "quaternion": [0, 0, 0, 1]}]
+    bundle["rig"].rest_pose = [{
+        "local_position_m": [1, 0, 0],
+        "local_rotation_xyzw": [0, 0, 0, 1],
+        "local_scale": 1.0,
+    }]
     bundle["db"].commit()
     monkeypatch.setenv("MHR_TRUSTED_ASSET_ROOT", str(bundle["tmp_path"] / "trusted-assets"))
     monkeypatch.setenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", json.dumps({
@@ -193,7 +201,7 @@ def test_execution_gate_rejects_changed_rig_definition(bundle, monkeypatch):
             "secret_base64": base64.b64encode(bundle["keyring"].keys["test-key"]).decode("ascii"),
         }],
     }))
-    with pytest.raises(MhrExecutionAuthorizationError, match="Rig 定义"):
+    with pytest.raises(MhrExecutionAuthorizationError, match="目标 Rig 资产与已注册 Rig"):
         require_mhr_execution_credential(
             bundle["db"], entity_id="life-1", rig_id="rig-1",
         )
