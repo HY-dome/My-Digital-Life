@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 
 from sqlalchemy import select
@@ -34,6 +35,65 @@ def _rig_definition_sha256(rig: BodyRigRecord) -> str:
         "joint_limits": rig.joint_limits or {},
     }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _verify_target_rig_asset_matches_registered_rig(
+    content: bytes, rig: BodyRigRecord,
+) -> None:
+    """将可信 Rest Rig JSON 与已注册 Rig 的完整局部骨架逐关节比对。"""
+    try:
+        document = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MhrExecutionAuthorizationError("目标 Rig 可信资产不是有效 UTF-8 JSON") from exc
+    joints = document.get("joints") if isinstance(document, dict) else None
+    if not isinstance(joints, list) or len(joints) != rig.joint_count:
+        raise MhrExecutionAuthorizationError("目标 Rig 可信资产关节数量与已注册 Rig 不一致")
+    if len(rig.hierarchy) != rig.joint_count or len(rig.rest_pose) != rig.joint_count:
+        raise MhrExecutionAuthorizationError("已注册 Rig 的层级或静止姿态记录不完整")
+    for index, (asset_joint, hierarchy, rest) in enumerate(
+        zip(joints, rig.hierarchy, rig.rest_pose)
+    ):
+        if not isinstance(asset_joint, dict):
+            raise MhrExecutionAuthorizationError(f"目标 Rig 资产第 {index} 项关节格式无效")
+        if (
+            asset_joint.get("name") != hierarchy.get("name")
+            or asset_joint.get("parentIndex") != hierarchy.get("parent_index")
+        ):
+            raise MhrExecutionAuthorizationError(
+                f"目标 Rig 资产与已注册 Rig 的关节身份/层级不一致（索引 {index}）"
+            )
+        position = asset_joint.get("position")
+        quaternion = asset_joint.get("quaternion")
+        scale = asset_joint.get("scale")
+        expected_position = rest.get("local_position_m")
+        expected_quaternion = rest.get("local_rotation_xyzw")
+        expected_scale = rest.get("local_scale")
+        if not (
+            isinstance(position, list) and len(position) == 3
+            and isinstance(quaternion, list) and len(quaternion) == 4
+            and isinstance(scale, list) and len(scale) == 3
+            and isinstance(expected_position, list) and len(expected_position) == 3
+            and isinstance(expected_quaternion, list) and len(expected_quaternion) == 4
+            and isinstance(expected_scale, (int, float)) and not isinstance(expected_scale, bool)
+        ):
+            raise MhrExecutionAuthorizationError(
+                f"目标 Rig 资产与已注册 Rig 的静止变换字段不完整（索引 {index}）"
+            )
+        pairs = [
+            (position, expected_position),
+            (quaternion, expected_quaternion),
+            (scale, [expected_scale] * 3),
+        ]
+        for actual, expected in pairs:
+            if any(
+                isinstance(a, bool) or not isinstance(a, (int, float))
+                or not math.isfinite(float(a))
+                or not math.isclose(float(a), float(e), rel_tol=1e-8, abs_tol=1e-8)
+                for a, e in zip(actual, expected)
+            ):
+                raise MhrExecutionAuthorizationError(
+                    f"目标 Rig 资产与已注册 Rig 的静止变换不一致（索引 {index}）"
+                )
 
 
 def bind_mhr_rig_review_credential(
@@ -86,7 +146,7 @@ def bind_mhr_rig_review_credential(
         if not isinstance(binding, dict) or binding.get("asset_id") != asset_id:
             raise MhrExecutionAuthorizationError(f"{kind} 资产 ID 与审核记录不一致")
         try:
-            asset, _content = read_active_trusted_asset(
+            asset, content = read_active_trusted_asset(
                 db, asset_store, asset_id=asset_id, entity_id=entity_id, asset_kind=kind,
             )
         except (MhrTrustedAssetError, TypeError) as exc:
@@ -94,6 +154,8 @@ def bind_mhr_rig_review_credential(
         if (binding.get("sha256") != asset.sha256
             or binding.get("revision") != asset.revision):
             raise MhrExecutionAuthorizationError(f"{kind} 资产摘要或版本与凭证不一致")
+        if kind == "target_rig":
+            _verify_target_rig_asset_matches_registered_rig(content, rig)
     target_binding = bindings["target_rig"]
     rig.mapping_review_id = review.review_id
     rig.mapping_credential_id = credential.credential_id
@@ -161,11 +223,13 @@ def require_mhr_execution_credential(
             binding = bindings.get(kind) if isinstance(bindings, dict) else None
             if not isinstance(binding, dict) or binding.get("asset_id") != asset_id:
                 raise MhrExecutionAuthorizationError(f"{kind} 凭证资产绑定不一致")
-            asset, _content = read_active_trusted_asset(
+            asset, content = read_active_trusted_asset(
                 db, store, asset_id=asset_id, entity_id=entity_id, asset_kind=kind,
             )
             if binding.get("sha256") != asset.sha256 or binding.get("revision") != asset.revision:
                 raise MhrExecutionAuthorizationError(f"{kind} 可信资产版本已变化")
+            if kind == "target_rig":
+                _verify_target_rig_asset_matches_registered_rig(content, rig)
         if (bindings["target_rig"]["sha256"] != rig.target_rig_asset_sha256
             or _rig_definition_sha256(rig) != rig.rig_definition_sha256):
             raise MhrExecutionAuthorizationError("Rig 定义或目标资产摘要已变化")

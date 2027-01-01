@@ -56,10 +56,17 @@ def bundle(tmp_path):
         db.flush()
 
         assets = {}
+        target_rig_content = json.dumps({
+            "joints": [{
+                "name": "root", "parentIndex": -1, "position": [0, 0, 0],
+                "quaternion": [0, 0, 0, 1], "scale": [1, 1, 1],
+            }],
+            "roundtrip_validation": {"status": "passed"},
+        }, separators=(",", ":")).encode("utf-8")
         for kind, content in (
             ("source_model", b"source-model"),
             ("reference_pose", b"reference-pose"),
-            ("target_rig", b"target-rig"),
+            ("target_rig", target_rig_content),
             ("metadata", b"export-metadata"),
         ):
             assets[kind] = register_trusted_asset(
@@ -190,3 +197,38 @@ def test_execution_gate_rejects_changed_rig_definition(bundle, monkeypatch):
         require_mhr_execution_credential(
             bundle["db"], entity_id="life-1", rig_id="rig-1",
         )
+
+
+def test_binding_rejects_rig_that_does_not_match_trusted_rest_rig_asset(bundle):
+    bundle["rig"].hierarchy = [{"index": 0, "name": "forged-root", "parent_index": -1}]
+    bundle["db"].commit()
+    with pytest.raises(MhrExecutionAuthorizationError, match="目标 Rig 资产与已注册 Rig"):
+        bind_mhr_rig_review_credential(
+            bundle["db"], entity_id="life-1", simulation_id="sim-1", rig_id="rig-1",
+            credential_id=bundle["credential"].credential_id,
+            keyring=bundle["keyring"], asset_store=bundle["store"],
+        )
+
+
+def test_execution_gate_rejects_rest_pose_changed_from_trusted_asset(bundle, monkeypatch):
+    bind_mhr_rig_review_credential(
+        bundle["db"], entity_id="life-1", simulation_id="sim-1", rig_id="rig-1",
+        credential_id=bundle["credential"].credential_id,
+        keyring=bundle["keyring"], asset_store=bundle["store"],
+    )
+    bundle["rig"].rest_pose = [{
+        "local_position_m": [0.01, 0, 0],
+        "local_rotation_xyzw": [0, 0, 0, 1],
+        "local_scale": 1.0,
+    }]
+    bundle["db"].commit()
+    monkeypatch.setenv("MHR_TRUSTED_ASSET_ROOT", str(bundle["tmp_path"] / "trusted-assets"))
+    monkeypatch.setenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", json.dumps({
+        "active_key_id": "test-key",
+        "keys": [{
+            "key_id": "test-key",
+            "secret_base64": base64.b64encode(bundle["keyring"].keys["test-key"]).decode("ascii"),
+        }],
+    }))
+    with pytest.raises(MhrExecutionAuthorizationError, match="目标 Rig 资产与已注册 Rig"):
+        require_mhr_execution_credential(bundle["db"], entity_id="life-1", rig_id="rig-1")
