@@ -476,3 +476,56 @@ def test_audio_upload_rejects_actual_duration_over_ten_seconds():
         data={"source":"microphone","captured_at":"2026-12-26T12:00:00+00:00","consent_granted":"true"},
     )
     assert uploaded.status_code == 422
+
+def test_analysis_artifact_download_is_private_and_nosniff(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    import hashlib
+
+    import app.main as main_module
+
+    content = b'{"metrics":"synthetic"}'
+    digest = hashlib.sha256(content).hexdigest()
+    record = SimpleNamespace(
+        artifact_id="artifact-test-001",
+        sha256=digest,
+        byte_length=len(content),
+        media_type="application/json",
+    )
+    monkeypatch.setattr(
+        main_module, "current_user_id",
+        SimpleNamespace(get=lambda: "owner-test"),
+    )
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: nullcontext(object()))
+    monkeypatch.setattr(
+        main_module, "read_owned_analysis_run_artifact",
+        lambda db, store, *, artifact_id, owner_user_id: (record, content),
+    )
+
+    response = TestClient(main_module.app).get(
+        "/api/v1/muscle-parameter-analysis-artifacts/artifact-test-001/content"
+    )
+    assert response.status_code == 200
+    assert response.content == content
+    assert response.headers["content-type"] == "application/json"
+    assert response.headers["x-content-sha256"] == digest
+    assert response.headers["x-content-length"] == str(len(content))
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "private, no-store, max-age=0"
+    assert response.headers["pragma"] == "no-cache"
+    assert response.headers["referrer-policy"] == "no-referrer"
+
+
+def test_analysis_artifact_download_requires_owner_session(monkeypatch):
+    from types import SimpleNamespace
+    import app.main as main_module
+
+    monkeypatch.setattr(
+        main_module, "current_user_id",
+        SimpleNamespace(get=lambda: None),
+    )
+    response = TestClient(main_module.app).get(
+        "/api/v1/muscle-parameter-analysis-artifacts/artifact-test-001/content"
+    )
+    assert response.status_code == 401
+
