@@ -107,6 +107,22 @@ def append_analysis_run_event(
             f"不允许分析运行状态从 {from_status} 转换为 {to_status}"
         )
 
+    if to_status == "completed":
+        artifact_roles = set(db.execute(
+            text("""
+                SELECT DISTINCT artifact_role
+                FROM muscle_parameter_analysis_run_artifacts
+                WHERE run_id = :run_id
+            """),
+            {"run_id": run_id},
+        ).scalars().all())
+        required_roles = {"metrics_json", "validation_report_json"}
+        if not required_roles.issubset(artifact_roles):
+            missing = ", ".join(sorted(required_roles - artifact_roles))
+            raise AnalysisRunLifecycleError(
+                f"分析运行缺少完成验收所需结果产物：{missing}"
+            )
+
     created_at = now or datetime.now(timezone.utc)
     event = {
         "event_id": str(uuid4()),
