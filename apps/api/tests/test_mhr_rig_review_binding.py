@@ -56,12 +56,16 @@ def bundle(tmp_path):
         db.flush()
 
         assets = {}
+        target_joints = [{
+            "name": "body_world" if index == 0 else f"joint_{index}",
+            "parentIndex": -1 if index == 0 else index - 1,
+            "position": [0, 0, 0],
+            "quaternion": [0, 0, 0, 1],
+            "scale": [1, 1, 1],
+        } for index in range(127)]
         target_rig_content = json.dumps({
-            "joints": [{
-                "name": "root", "parentIndex": -1, "position": [0, 0, 0],
-                "quaternion": [0, 0, 0, 1], "scale": [1, 1, 1],
-            }],
-            "roundtrip_validation": {"status": "passed"},
+            "joints": target_joints,
+            "roundtrip_validation": {"status": "passed", "joint_count": 127},
         }, separators=(",", ":")).encode("utf-8")
         for kind, content in (
             ("source_model", b"source-model"),
@@ -97,13 +101,17 @@ def bundle(tmp_path):
         )
         rig = BodyRigRecord(
             rig_id="rig-1", simulation_id="sim-1", entity_id="life-1",
-            object_id="object-1", rig_format="mhr_global_converted_v1", joint_count=1,
-            hierarchy=[{"index": 0, "name": "root", "parent_index": -1}],
+            object_id="object-1", rig_format="mhr_global_converted_v1", joint_count=127,
+            hierarchy=[{
+                "index": index,
+                "name": "body_world" if index == 0 else f"joint_{index}",
+                "parent_index": -1 if index == 0 else index - 1,
+            } for index in range(127)],
             rest_pose=[{
                 "local_position_m": [0, 0, 0],
                 "local_rotation_xyzw": [0, 0, 0, 1],
                 "local_scale": 1.0,
-            }],
+            } for _ in range(127)],
             joint_limits={},
         )
         db.add(rig)
@@ -187,11 +195,11 @@ def test_execution_gate_rejects_changed_rig_definition(bundle, monkeypatch):
         credential_id=bundle["credential"].credential_id,
         keyring=bundle["keyring"], asset_store=bundle["store"],
     )
-    bundle["rig"].rest_pose = [{
+    bundle["rig"].rest_pose[1] = {
         "local_position_m": [1, 0, 0],
         "local_rotation_xyzw": [0, 0, 0, 1],
         "local_scale": 1.0,
-    }]
+    }
     bundle["db"].commit()
     monkeypatch.setenv("MHR_TRUSTED_ASSET_ROOT", str(bundle["tmp_path"] / "trusted-assets"))
     monkeypatch.setenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", json.dumps({
@@ -224,11 +232,11 @@ def test_execution_gate_rejects_rest_pose_changed_from_trusted_asset(bundle, mon
         credential_id=bundle["credential"].credential_id,
         keyring=bundle["keyring"], asset_store=bundle["store"],
     )
-    bundle["rig"].rest_pose = [{
+    bundle["rig"].rest_pose[1] = {
         "local_position_m": [0.01, 0, 0],
         "local_rotation_xyzw": [0, 0, 0, 1],
         "local_scale": 1.0,
-    }]
+    }
     bundle["db"].commit()
     monkeypatch.setenv("MHR_TRUSTED_ASSET_ROOT", str(bundle["tmp_path"] / "trusted-assets"))
     monkeypatch.setenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", json.dumps({

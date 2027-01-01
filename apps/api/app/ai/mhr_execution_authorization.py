@@ -46,8 +46,17 @@ def _verify_target_rig_asset_matches_registered_rig(
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise MhrExecutionAuthorizationError("目标 Rig 可信资产不是有效 UTF-8 JSON") from exc
     joints = document.get("joints") if isinstance(document, dict) else None
-    if not isinstance(joints, list) or len(joints) != rig.joint_count:
-        raise MhrExecutionAuthorizationError("目标 Rig 可信资产关节数量与已注册 Rig 不一致")
+    if (
+        rig.joint_count != 127 or not isinstance(joints, list)
+        or len(joints) != 127 or len(joints) != rig.joint_count
+    ):
+        raise MhrExecutionAuthorizationError("MHR 目标 Rig 可信资产与已注册 Rig 必须恰好包含127个关节")
+    if (
+        not isinstance(joints[0], dict)
+        or joints[0].get("name") != "body_world"
+        or joints[0].get("parentIndex") != -1
+    ):
+        raise MhrExecutionAuthorizationError("MHR 目标 Rig 可信资产必须以 body_world 作为唯一根关节")
     if len(rig.hierarchy) != rig.joint_count or len(rig.rest_pose) != rig.joint_count:
         raise MhrExecutionAuthorizationError("已注册 Rig 的层级或静止姿态记录不完整")
     for index, (asset_joint, hierarchy, rest) in enumerate(
