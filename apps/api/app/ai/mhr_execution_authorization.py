@@ -24,6 +24,12 @@ from .mhr_action_requirements import (
     MhrActionRequirementError, resolve_mhr_action_requirement,
     verify_mhr_action_requirement_coverage,
 )
+from .muscle_parameter_calibration import (
+    find_active_muscle_calibration,
+)
+from .muscle_parameter_review import (
+    muscle_parameter_evidence_sha256, muscle_parameter_evidence_snapshot,
+)
 
 
 class MhrExecutionAuthorizationError(PermissionError):
@@ -260,13 +266,24 @@ def require_mhr_execution_credential(
             MuscleProfileRecord.entity_id == entity_id,
             MuscleProfileRecord.rig_id == rig_id,
         )).all()
-        profile_index = {
-            item.name: {
-                "calibration_status": item.calibration_status,
+        profile_index = {}
+        for item in profiles:
+            calibration = find_active_muscle_calibration(db, item)
+            profile_index[item.name] = {
                 "parameter_source_type": item.parameter_source_type,
+                "parameter_source_sha256": item.parameter_source_sha256,
+                "parameter_snapshot_sha256": muscle_parameter_evidence_sha256(
+                    muscle_parameter_evidence_snapshot(item)
+                ),
+                "calibration_record": ({
+                    "decision": calibration.decision,
+                    "status": calibration.status,
+                    "validation_level": calibration.validation_level,
+                    "review_scope": calibration.review_scope,
+                    "parameter_snapshot_sha256": calibration.parameter_snapshot_sha256,
+                    "evidence_sha256": calibration.evidence_sha256,
+                } if calibration is not None else None),
             }
-            for item in profiles
-        }
         verify_mhr_action_requirement_coverage(
             requirement,
             mapping_document=mapping_document,

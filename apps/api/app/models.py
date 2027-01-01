@@ -872,6 +872,39 @@ class MuscleParameterReviewRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class MuscleParameterCalibrationRecord(Base):
+    """独立审核肌肉参数来源的追加记录；来源审阅不等同生物力学验证。"""
+    __tablename__ = "muscle_parameter_calibration_reviews"
+    __table_args__ = (
+        UniqueConstraint("muscle_id", "idempotency_key", name="uq_muscle_calibration_idempotency"),
+        CheckConstraint("decision IN ('approved', 'rejected')", name="ck_muscle_calibration_decision"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_muscle_calibration_status"),
+        CheckConstraint("validation_level = 'source_review_only'", name="ck_muscle_calibration_validation_level"),
+        CheckConstraint("review_scope = 'independent_source_review_only'", name="ck_muscle_calibration_review_scope"),
+        Index("ix_muscle_calibration_entity_muscle_status", "entity_id", "muscle_id", "status"),
+    )
+
+    calibration_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    muscle_id: Mapped[str] = mapped_column(ForeignKey("muscle_profiles.muscle_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    parameter_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    parameter_snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_manifest: Mapped[dict] = mapped_column(JSON, nullable=False)
+    evidence_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    reviewer_attestation: Mapped[str] = mapped_column(Text, nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    validation_level: Mapped[str] = mapped_column(String(32), nullable=False, default="source_review_only")
+    review_scope: Mapped[str] = mapped_column(String(40), nullable=False, default="independent_source_review_only")
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class MuscleActivationFrameRecord(Base):
     __tablename__ = "muscle_activation_frames"
     __table_args__ = (

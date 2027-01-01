@@ -99,8 +99,15 @@ def verify_mhr_action_requirement_coverage(
         profile = muscle_profiles.get(muscle_name)
         if muscle_name not in excitations or not isinstance(profile, Mapping):
             raise MhrActionRequirementError(f"动作必需肌肉未配置：{muscle_name}")
+        calibration = profile.get("calibration_record")
         if (
-            profile.get("calibration_status") != "validated"
-            or profile.get("parameter_source_type") not in {"literature", "measured"}
+            profile.get("parameter_source_type") not in {"literature", "measured"}
+            or not isinstance(calibration, Mapping)
+            or calibration.get("decision") != "approved"
+            or calibration.get("status") != "active"
+            or calibration.get("validation_level") != "biomechanical_validation"
+            or calibration.get("review_scope") != "independent_biomechanical_validation"
+            or calibration.get("parameter_snapshot_sha256") != profile.get("parameter_snapshot_sha256")
+            or calibration.get("evidence_sha256") != profile.get("parameter_source_sha256")
         ):
-            raise MhrActionRequirementError(f"动作必需肌肉尚未完成独立参数校准：{muscle_name}")
+            raise MhrActionRequirementError(f"动作必需肌肉尚未完成独立生物力学参数验证：{muscle_name}")

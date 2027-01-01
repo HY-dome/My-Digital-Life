@@ -35,6 +35,10 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
+from .ai.muscle_parameter_calibration import (
+    CALIBRATION_REVIEWER_SCOPE, MuscleCalibrationReviewError,
+    create_muscle_calibration_review, revoke_muscle_calibration_review,
+)
 from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle, triangulate_synchronized_pose_skeleton)
 from .ai.simulation_world import (
     SimulationWorldError,
@@ -54,7 +58,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, MuscleParameterCalibrationRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -1007,6 +1011,21 @@ class MuscleParameterReviewCreate(BaseModel):
     evidence_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
     idempotency_key: str = Field(min_length=12, max_length=96, pattern=r"^[a-zA-Z0-9._:-]+$")
     note: str = Field(min_length=8, max_length=2000)
+
+
+class MuscleParameterCalibrationReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    evidence_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
+    idempotency_key: str = Field(min_length=12, max_length=96, pattern=r"^[a-zA-Z0-9._:-]+$")
+    reviewer_attestation: str = Field(min_length=100, max_length=4000)
+    note: str = Field(min_length=8, max_length=2000)
+
+
+class MuscleParameterCalibrationRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=8, max_length=2000)
 
 
 class BodyActionPlanExecute(BaseModel):
@@ -4211,6 +4230,60 @@ def create_muscle_parameter_review(entity_id: str, muscle_id: str, payload: Musc
             "calibration_status": profile.calibration_status,
             "real_world_clearance": False,
         }
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/calibration-reviews", status_code=201)
+def create_muscle_parameter_calibration_review(
+    entity_id: str, muscle_id: str, payload: MuscleParameterCalibrationReviewCreate,
+):
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="独立校准审核必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record = create_muscle_calibration_review(
+                db, entity_id=entity_id, muscle_id=muscle_id, reviewer_user_id=reviewer_id,
+                decision=payload.decision, evidence_sha256=payload.evidence_sha256,
+                idempotency_key=payload.idempotency_key,
+                reviewer_attestation=payload.reviewer_attestation, note=payload.note,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "calibration_id": record.calibration_id, "muscle_id": record.muscle_id,
+                "decision": record.decision, "status": record.status,
+                "validation_level": record.validation_level, "review_scope": record.review_scope,
+                "parameter_snapshot_sha256": record.parameter_snapshot_sha256,
+                "evidence_sha256": record.evidence_sha256, "created_at": record.created_at,
+                "real_world_clearance": False,
+            }
+        except MuscleCalibrationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403 if "审核员" in str(exc) or "提交人" in str(exc) else 409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/calibration-reviews/{calibration_id}/revoke")
+def revoke_muscle_parameter_calibration_review(
+    entity_id: str, muscle_id: str, calibration_id: str, payload: MuscleParameterCalibrationRevoke,
+):
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="撤销来源审阅必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record = revoke_muscle_calibration_review(
+                db, entity_id=entity_id, muscle_id=muscle_id, calibration_id=calibration_id,
+                reviewer_user_id=reviewer_id, reason=payload.reason,
+            )
+            db.commit()
+            return {
+                "calibration_id": record.calibration_id, "status": record.status,
+                "revoked_at": record.revoked_at, "revoked_by": record.revoked_by,
+                "revocation_reason": record.revocation_reason, "real_world_clearance": False,
+            }
+        except MuscleCalibrationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403 if "审核员" in str(exc) or "提交人" in str(exc) else 409, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/review")
