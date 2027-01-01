@@ -30,10 +30,23 @@ class AnalysisRunLifecycleError(ValueError):
 
 
 def _timestamp_text(value: datetime) -> str:
-    """SQLite 会移除时区信息；统一以 UTC +00:00 形式参与摘要。"""
+    """统一以 UTC +00:00 ISO 8601 形式参与事件摘要。"""
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat()
+
+
+def _timestamp_value_text(value: datetime | str) -> str:
+    """兼容 SQLAlchemy typed datetime 与 text SQL 返回的 SQLite 时间字符串。"""
+    if isinstance(value, datetime):
+        return _timestamp_text(value)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise AnalysisRunLifecycleError("分析运行事件时间戳格式无效") from exc
+        return _timestamp_text(parsed)
+    raise AnalysisRunLifecycleError("分析运行事件时间戳类型无效")
 
 
 def _canonical_event(event: dict) -> bytes:
@@ -66,28 +79,28 @@ def append_analysis_run_event(
     if to_status not in TRANSITIONS:
         raise AnalysisRunLifecycleError("未知的分析运行目标状态")
 
+    # PostgreSQL 使用行锁串行化同一运行的追加；SQLite 不支持 FOR UPDATE，
+    # 由唯一约束保护 sequence，发生并发冲突时由调用方回滚并重试。
+    lock_clause = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
     run = db.execute(
-        text("SELECT run_id FROM muscle_parameter_analysis_runs WHERE run_id = :run_id FOR UPDATE"),
+        text(
+            "SELECT run_id FROM muscle_parameter_analysis_runs "
+            "WHERE run_id = :run_id" + lock_clause
+        ),
         {"run_id": run_id},
     ).first()
     if run is None:
         raise AnalysisRunLifecycleError("分析运行记录不存在")
 
-    latest = db.execute(
-        text("""
-            SELECT sequence, to_status, event_sha256
-            FROM muscle_parameter_analysis_run_events
-            WHERE run_id = :run_id
-            ORDER BY sequence DESC LIMIT 1
-        """),
-        {"run_id": run_id},
-    ).first()
-    if latest is None:
+    # 不允许在已损坏的链尾继续追加；先完整验证历史事件，再派生下一序号。
+    chain = read_analysis_run_event_chain(db, run_id=run_id)
+    if not chain:
         sequence, from_status, previous_sha256 = 1, "prepared", ZERO_SHA256
     else:
-        sequence = int(latest.sequence) + 1
-        from_status = latest.to_status
-        previous_sha256 = latest.event_sha256
+        latest = chain[-1]
+        sequence = int(latest["sequence"]) + 1
+        from_status = latest["to_status"]
+        previous_sha256 = latest["event_sha256"]
 
     if to_status not in TRANSITIONS[from_status]:
         raise AnalysisRunLifecycleError(
@@ -138,12 +151,7 @@ def read_analysis_run_event_chain(db: Session, *, run_id: str) -> list[dict]:
     result = []
     for row in rows:
         event = dict(row)
-        created_at = event["created_at"]
-        event["created_at"] = (
-            _timestamp_text(created_at)
-            if isinstance(created_at, datetime)
-            else str(created_at)
-        )
+        event["created_at"] = _timestamp_value_text(event["created_at"])
         if (
             event["sequence"] != expected_sequence
             or event["from_status"] != previous_status
