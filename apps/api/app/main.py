@@ -48,6 +48,10 @@ from .ai.muscle_parameter_validation_review import (
 from .ai.muscle_parameter_analysis_runs import (
     MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
 )
+from .ai.muscle_parameter_analysis_run_artifacts import (
+    AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
+    read_owned_analysis_run_artifact,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -6424,6 +6428,55 @@ def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
+
+
+@app.get("/api/v1/muscle-parameter-analysis-runs/{run_id}/artifacts")
+def list_muscle_parameter_analysis_run_artifacts_api(run_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取分析结果必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            records = list_owned_analysis_run_artifacts(
+                db, run_id=run_id, owner_user_id=owner_user_id,
+            )
+            return [{
+                "artifact_id": item.artifact_id,
+                "run_id": item.run_id,
+                "artifact_role": item.artifact_role,
+                "schema_version": item.schema_version,
+                "sha256": item.sha256,
+                "byte_length": item.byte_length,
+                "media_type": item.media_type,
+                "metadata": item.metadata_json,
+                "created_at": item.created_at,
+            } for item in records]
+        except AnalysisRunArtifactError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/muscle-parameter-analysis-artifacts/{artifact_id}/content")
+def read_muscle_parameter_analysis_run_artifact_api(artifact_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="下载分析结果必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            record, content = read_owned_analysis_run_artifact(
+                db, _muscle_experimental_data_file_store(),
+                artifact_id=artifact_id, owner_user_id=owner_user_id,
+            )
+            return Response(
+                content=content,
+                media_type=record.media_type or "application/octet-stream",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{record.artifact_id}"',
+                    "X-Content-SHA256": record.sha256,
+                    "X-Content-Length": str(record.byte_length),
+                },
+            )
+        except AnalysisRunArtifactError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/decision")
