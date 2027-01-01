@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -223,3 +223,44 @@ def authenticate_analysis_worker_request(
     except IntegrityError as exc:
         raise AnalysisWorkerAuthError("Worker nonce 已使用，拒绝重放请求") from exc
     return record
+
+
+
+def revoke_analysis_worker_credential(
+    db: Session, *, worker_id: str, key_id: str,
+    actor_id: str, now: datetime | None = None,
+) -> MuscleAnalysisWorkerCredentialRecord:
+    """由可信管理流程撤销指定 Worker 密钥；调用方负责提交事务。"""
+    _identifier(worker_id, "worker_id")
+    _identifier(key_id, "key_id")
+    if not isinstance(actor_id, str) or not actor_id.strip() or len(actor_id) > 128:
+        raise AnalysisWorkerAuthError("Worker 凭证撤销责任主体无效")
+    record = db.scalar(select(MuscleAnalysisWorkerCredentialRecord).where(
+        MuscleAnalysisWorkerCredentialRecord.worker_id == worker_id,
+        MuscleAnalysisWorkerCredentialRecord.key_id == key_id,
+    ).with_for_update())
+    if record is None:
+        raise AnalysisWorkerAuthError("Worker 凭证不存在")
+    if record.status != "revoked":
+        record.status = "revoked"
+        record.revoked_at = _utc(now or datetime.now(timezone.utc))
+    return record
+
+
+def purge_expired_analysis_worker_nonces(
+    db: Session, *, now: datetime | None = None, batch_size: int = 500,
+) -> int:
+    """按批次清理已过期 nonce；不提交调用方事务，不触碰仍有效记录。"""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 10_000:
+        raise AnalysisWorkerAuthError("nonce 清理批次大小必须在 1 至 10000 之间")
+    current = _utc(now or datetime.now(timezone.utc))
+    expired_ids = select(MuscleAnalysisWorkerNonceRecord.nonce_record_id).where(
+        MuscleAnalysisWorkerNonceRecord.expires_at < current
+    ).order_by(
+        MuscleAnalysisWorkerNonceRecord.expires_at.asc(),
+        MuscleAnalysisWorkerNonceRecord.nonce_record_id.asc(),
+    ).limit(batch_size)
+    result = db.execute(delete(MuscleAnalysisWorkerNonceRecord).where(
+        MuscleAnalysisWorkerNonceRecord.nonce_record_id.in_(expired_ids)
+    ))
+    return max(0, int(result.rowcount or 0))

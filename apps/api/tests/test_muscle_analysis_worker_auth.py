@@ -166,7 +166,7 @@ def test_worker_nonce_rolls_back_with_callers_transaction(worker_db):
     assert worker_db.query(MuscleAnalysisWorkerNonceRecord).count() == 0
 
 
-def test_worker_credential_expiry_and_revocation_fail_closed(worker_db):
+def test_worker_credential_expiry_fails_closed(worker_db):
     keyring = _setup(worker_db)
     record = worker_db.query(__import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord).one()
     record.expires_at = NOW - timedelta(seconds=1)
@@ -180,3 +180,76 @@ def test_worker_credential_expiry_and_revocation_fail_closed(worker_db):
             timestamp=fields["timestamp"], nonce=fields["nonce"],
             signature=signature, now=NOW,
         )
+
+
+
+def test_worker_credential_revocation_is_auditable_and_fails_closed(worker_db):
+    from app.models import MuscleAnalysisWorkerCredentialRecord
+
+    keyring = _setup(worker_db)
+    record = worker_db.query(MuscleAnalysisWorkerCredentialRecord).one()
+    revoked = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW,
+    )
+    assert revoked.credential_id == record.credential_id
+    assert revoked.status == "revoked"
+    assert revoked.revoked_at == NOW
+    worker_db.commit()
+
+    fields, signature = _signed_fields(nonce="YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4")
+    with pytest.raises(AnalysisWorkerAuthError, match="已撤销"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring=keyring, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method=fields["method"],
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW,
+        )
+
+
+def test_worker_credential_revocation_is_idempotent_and_unknown_key_fails(worker_db):
+    keyring = _setup(worker_db)
+    first = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW,
+    )
+    second = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW + timedelta(seconds=1),
+    )
+    assert second.revoked_at == first.revoked_at
+    with pytest.raises(AnalysisWorkerAuthError, match="凭证不存在"):
+        revoke_analysis_worker_credential(
+            worker_db, worker_id="missing-worker", key_id="key-v1",
+            actor_id="security-operator", now=NOW,
+        )
+
+
+def test_worker_nonce_cleanup_deletes_only_expired_rows_in_bounded_batches(worker_db):
+    from app.models import MuscleAnalysisWorkerCredentialRecord
+
+    _setup(worker_db)
+    credential = worker_db.query(MuscleAnalysisWorkerCredentialRecord).one()
+    expired = MuscleAnalysisWorkerNonceRecord(
+        nonce_record_id="expired-nonce-001", credential_id=credential.credential_id,
+        worker_id="analysis-worker-a", key_id="key-v1",
+        nonce="MDEyMzQ1Njc4OWFiY2RlZg", request_sha256="a" * 64,
+        created_at=NOW - timedelta(minutes=20), expires_at=NOW - timedelta(minutes=10),
+    )
+    current = MuscleAnalysisWorkerNonceRecord(
+        nonce_record_id="active-nonce-001", credential_id=credential.credential_id,
+        worker_id="analysis-worker-a", key_id="key-v1",
+        nonce="QUJDREVGR0hJSktMTU5PUFFSU1RVVldY", request_sha256="b" * 64,
+        created_at=NOW - timedelta(minutes=1), expires_at=NOW + timedelta(minutes=9),
+    )
+    worker_db.add_all([expired, current])
+    worker_db.commit()
+
+    assert purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=1) == 1
+    worker_db.commit()
+    remaining = worker_db.query(MuscleAnalysisWorkerNonceRecord).all()
+    assert [row.nonce_record_id for row in remaining] == ["active-nonce-001"]
+    assert purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=1) == 0
+    with pytest.raises(AnalysisWorkerAuthError, match="批次大小"):
+        purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=0)
