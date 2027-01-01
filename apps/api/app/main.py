@@ -6473,6 +6473,10 @@ def read_muscle_parameter_analysis_run_artifact_api(artifact_id: str):
                     "Content-Disposition": f'attachment; filename="{record.artifact_id}"',
                     "X-Content-SHA256": record.sha256,
                     "X-Content-Length": str(record.byte_length),
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "private, no-store, max-age=0",
+                    "Pragma": "no-cache",
+                    "Referrer-Policy": "no-referrer",
                 },
             )
         except AnalysisRunArtifactError as exc:
