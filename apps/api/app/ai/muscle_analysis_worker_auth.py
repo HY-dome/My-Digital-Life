@@ -244,6 +244,7 @@ def revoke_analysis_worker_credential(
     if record.status != "revoked":
         record.status = "revoked"
         record.revoked_at = _utc(now or datetime.now(timezone.utc))
+        record.revoked_by_actor_id = actor_id.strip()
     return record
 
 

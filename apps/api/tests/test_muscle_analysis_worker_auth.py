@@ -197,6 +197,7 @@ def test_worker_credential_revocation_is_auditable_and_fails_closed(worker_db):
     assert revoked.credential_id == record.credential_id
     assert revoked.status == "revoked"
     assert revoked.revoked_at == NOW
+    assert revoked.revoked_by_actor_id == "security-operator"
     worker_db.commit()
 
     fields, signature = _signed_fields(nonce="YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4")

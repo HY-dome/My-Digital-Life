@@ -225,6 +225,7 @@ class MhrReviewerGrantRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
     revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
