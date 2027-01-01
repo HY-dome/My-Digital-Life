@@ -286,7 +286,7 @@ class MhrReviewCredentialRecord(Base):
     """由服务端签名的映射审核凭证；签名载荷不可覆盖，只允许撤销状态变化。"""
     __tablename__ = "mhr_review_credentials"
     __table_args__ = (
-        UniqueConstraint("review_id", name="uq_mhr_review_credential_review"),
+        Index("ix_mhr_review_credentials_review_status", "review_id", "status"),
         CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_review_credential_status"),
         CheckConstraint("length(signature) = 43", name="ck_mhr_review_credential_signature"),
         Index("ix_mhr_review_credentials_entity_status", "entity_id", "status"),
