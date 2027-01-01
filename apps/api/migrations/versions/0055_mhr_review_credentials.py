@@ -20,11 +20,11 @@ def upgrade():
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revocation_reason", sa.Text(), nullable=True),
-        sa.UniqueConstraint("review_id", name="uq_mhr_review_credential_review"),
         sa.CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_review_credential_status"),
         sa.CheckConstraint("length(signature) = 43", name="ck_mhr_review_credential_signature"),
     )
     op.create_index("ix_mhr_review_credentials_entity_status", "mhr_review_credentials", ["entity_id", "status"])
+    op.create_index("ix_mhr_review_credentials_review_status", "mhr_review_credentials", ["review_id", "status"])
     dialect = op.get_bind().dialect.name
     if dialect == "sqlite":
         op.execute("""
@@ -65,5 +65,6 @@ def downgrade():
     elif dialect == "postgresql":
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_review_credential_immutable ON mhr_review_credentials")
         op.execute("DROP FUNCTION IF EXISTS reject_mhr_review_credential_mutation()")
+    op.drop_index("ix_mhr_review_credentials_review_status", table_name="mhr_review_credentials")
     op.drop_index("ix_mhr_review_credentials_entity_status", table_name="mhr_review_credentials")
     op.drop_table("mhr_review_credentials")
