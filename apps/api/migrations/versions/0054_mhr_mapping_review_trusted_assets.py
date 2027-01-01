@@ -38,6 +38,30 @@ def upgrade():
                 ["asset_id"],
                 ondelete="RESTRICT",
             )
+    elif dialect == "postgresql":
+        # 0049's evidence trigger predates these four columns. Protect their
+        # immutability independently rather than relying on the old function.
+        op.execute("""
+            CREATE FUNCTION reject_mhr_mapping_review_asset_binding_mutation()
+            RETURNS trigger AS $mhr$
+            BEGIN
+                IF OLD.source_model_asset_id IS DISTINCT FROM NEW.source_model_asset_id
+                    OR OLD.reference_pose_asset_id IS DISTINCT FROM NEW.reference_pose_asset_id
+                    OR OLD.target_rig_asset_id IS DISTINCT FROM NEW.target_rig_asset_id
+                    OR OLD.metadata_asset_id IS DISTINCT FROM NEW.metadata_asset_id THEN
+                    RAISE EXCEPTION 'MHR mapping review trusted asset bindings are immutable';
+                END IF;
+                RETURN NEW;
+            END;
+            $mhr$ LANGUAGE plpgsql
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_mhr_mapping_review_assets_immutable
+            BEFORE UPDATE OF source_model_asset_id, reference_pose_asset_id,
+                target_rig_asset_id, metadata_asset_id
+            ON mhr_mapping_reviews
+            FOR EACH ROW EXECUTE FUNCTION reject_mhr_mapping_review_asset_binding_mutation()
+        """)
     elif dialect == "sqlite":
         references = " OR ".join(
             f"(NEW.{column} IS NOT NULL AND NOT EXISTS "
@@ -97,6 +121,8 @@ def downgrade():
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_trusted_asset_no_delete_when_reviewed")
         op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_assets_immutable")
     elif dialect == "postgresql":
+        op.execute("DROP TRIGGER IF EXISTS trg_mhr_mapping_review_assets_immutable ON mhr_mapping_reviews")
+        op.execute("DROP FUNCTION IF EXISTS reject_mhr_mapping_review_asset_binding_mutation()")
         for column in reversed(_ASSET_COLUMNS):
             op.drop_constraint(
                 f"fk_mhr_mapping_reviews_{column}",
