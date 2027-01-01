@@ -44,6 +44,13 @@ def _database():
     migration = _load_module("muscle_analysis_run_events_for_lifecycle_test", MIGRATION_PATH)
     migration.op = Operations(MigrationContext.configure(connection))
     migration.upgrade()
+    artifacts_migration = _load_module(
+        "muscle_analysis_run_artifacts_for_lifecycle_test",
+        Path(__file__).parents[1] / "migrations" / "versions"
+        / "0066_muscle_analysis_run_artifacts.py",
+    )
+    artifacts_migration.op = Operations(MigrationContext.configure(connection))
+    artifacts_migration.upgrade()
     return engine, connection, Session(bind=connection, expire_on_commit=False)
 
 
@@ -83,6 +90,20 @@ def test_sqlite_event_append_and_read_round_trip_normalizes_timestamp():
         reason="worker accepted", now=fixed_time,
     )
     db.commit()
+    # 完成状态必须同时具备指标与验证报告两类验收产物。
+    connection = db.connection()
+    for role, artifact_id in (
+        ("metrics_json", "artifact-metrics"),
+        ("validation_report_json", "artifact-report"),
+    ):
+        connection.execute(text("""
+            INSERT INTO muscle_parameter_analysis_run_artifacts
+            (artifact_id, run_id, artifact_role, schema_version, storage_key,
+             sha256, byte_length, media_type, metadata_json, created_by_actor_id, created_at)
+            VALUES (:artifact_id, 'run-1', :role, 'test-v1', 'aa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                    :digest, 1, 'application/json', '{}', 'worker', CURRENT_TIMESTAMP)
+        """), {"artifact_id": artifact_id, "role": role, "digest": "a" * 64})
+    db.flush()
     completed = module.append_analysis_run_event(
         db, run_id="run-1", actor_id="worker", to_status="completed",
         reason="result verified", now=fixed_time,
