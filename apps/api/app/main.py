@@ -41,6 +41,10 @@ from .ai.muscle_parameter_validation import (
     MuscleParameterValidationError, create_muscle_parameter_validation,
     list_owned_muscle_parameter_validations,
 )
+from .ai.muscle_parameter_validation_review import (
+    MuscleParameterValidationReviewError, decide_muscle_parameter_validation,
+    revoke_muscle_parameter_validation,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -128,6 +132,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and "/muscle-parameter-validations/" in request.url.path and request.url.path.endswith(("/decision", "/revoke")):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "参数验证审核请求缺少有效长度或超过 8 KiB 限制"})
     if request.method == "POST" and request.url.path.endswith("/muscle-parameter-validations"):
         raw_length = request.headers.get("content-length")
         try:
@@ -556,6 +568,20 @@ class MuscleParameterValidationCreateRequest(BaseModel):
     acceptance_thresholds: dict
     scope: dict
     evidence_files: list[dict] = Field(min_length=1, max_length=128)
+
+
+class MuscleParameterValidationDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["passed_for_scope", "insufficient_data", "failed"]
+    reason: str = Field(min_length=8, max_length=2000)
+    reviewer_attestation: str = Field(min_length=100, max_length=4000)
+
+
+class MuscleParameterValidationRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=8, max_length=2000)
 
 
 class MhrMappingReviewSubmitRequest(BaseModel):
@@ -6356,6 +6382,86 @@ def list_muscle_parameter_validations_api(entity_id: str):
             "created_at": item.created_at,
             "reviewed_at": item.reviewed_at,
         } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/decision")
+def decide_muscle_parameter_validation_api(
+    entity_id: str,
+    validation_id: str,
+    payload: MuscleParameterValidationDecisionRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="独立审核必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record, event = decide_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                reviewer_user_id=reviewer_user_id,
+                decision=payload.decision,
+                reason=payload.reason,
+                reviewer_attestation=payload.reviewer_attestation,
+                store=_muscle_experimental_data_file_store(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "status": record.status,
+                "reviewer_user_id": record.reviewer_user_id,
+                "reviewed_at": record.reviewed_at,
+                "decision_reason": record.decision_reason,
+                "audit_event_id": event.event_id,
+                "evidence_manifest_sha256": event.evidence_manifest_sha256,
+                "review_scope": "independent_human_evidence_review_only",
+                "scientific_validation_claim": False,
+                "clinical_or_real_world_clearance": False,
+            }
+        except MuscleParameterValidationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证审核发生并发或审计写入冲突") from exc
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/revoke")
+def revoke_muscle_parameter_validation_api(
+    entity_id: str,
+    validation_id: str,
+    payload: MuscleParameterValidationRevokeRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="验证结果撤销必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record, event = revoke_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                reviewer_user_id=reviewer_user_id,
+                reason=payload.reason,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "status": record.status,
+                "audit_event_id": event.event_id,
+                "evidence_manifest_sha256": event.evidence_manifest_sha256,
+                "review_scope": "independent_human_evidence_review_only",
+                "scientific_validation_claim": False,
+                "clinical_or_real_world_clearance": False,
+            }
+        except MuscleParameterValidationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证撤销发生并发或审计写入冲突") from exc
 
 
 @app.post(

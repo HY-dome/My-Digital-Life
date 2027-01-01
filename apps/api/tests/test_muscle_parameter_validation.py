@@ -16,8 +16,16 @@ from app.ai.muscle_parameter_validation import (
     MuscleParameterValidationError, create_muscle_parameter_validation,
     list_owned_muscle_parameter_validations,
 )
+from app.ai.muscle_parameter_validation_review import (
+    MUSCLE_PARAMETER_VALIDATION_REVIEWER_SCOPE,
+    MuscleParameterValidationReviewError,
+    decide_muscle_parameter_validation,
+    revoke_muscle_parameter_validation,
+)
 from app.models import (
-    LifeRecord, MuscleExperimentalDatasetRecord, MuscleExperimentProtocolRecord, MuscleParameterValidationFileRecord, MuscleProfileRecord, UserRecord,
+    LifeRecord, MhrReviewerGrantRecord, MuscleExperimentalDataFileRecord, MuscleExperimentalDatasetRecord,
+    MuscleExperimentProtocolRecord, MuscleParameterValidationAuditEventRecord,
+    MuscleParameterValidationFileRecord, MuscleProfileRecord, UserRecord,
 )
 
 
@@ -28,7 +36,10 @@ def validation_context(tmp_path):
     Base.metadata.create_all(bind=engine)
     store = MuscleExperimentalDataFileStore(tmp_path / "objects")
     with factory() as db:
-        db.add(UserRecord(user_id="owner", username="owner", password_hash="x", is_active=True))
+        db.add_all([
+            UserRecord(user_id="owner", username="owner", password_hash="x", is_active=True),
+            UserRecord(user_id="reviewer", username="reviewer", password_hash="x", is_active=True),
+        ])
         db.flush()
         db.add(LifeRecord(entity_id="life", owner_user_id="owner"))
         db.flush()
@@ -163,3 +174,160 @@ def test_validation_listing_hides_restricted_dataset_and_withdrawn_protocol(vali
     assert list_owned_muscle_parameter_validations(
         ctx[0], entity_id="life", owner_user_id="owner",
     ) == []
+
+
+def _grant_reviewer(db, user_id="reviewer"):
+    db.add(MhrReviewerGrantRecord(
+        grant_id="grant-" + user_id,
+        user_id=user_id,
+        model_family=MUSCLE_PARAMETER_VALIDATION_REVIEWER_SCOPE,
+        status="active",
+        granted_by="owner" if user_id != "owner" else "reviewer",
+        grant_reason="独立肌肉参数验证证据审核权限",
+        created_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
+    ))
+    db.flush()
+
+
+def _review(ctx, *, decision="passed_for_scope", reviewer_id="reviewer"):
+    db, store, dataset_id, protocol_id, muscle_id, *_ = ctx
+    validation = _register(ctx)
+    dataset = db.get(MuscleExperimentalDatasetRecord, dataset_id)
+    protocol = db.get(MuscleExperimentProtocolRecord, protocol_id)
+    dataset.status = "available"
+    protocol.status = "reviewed"
+    _grant_reviewer(db, reviewer_id)
+    record, event = decide_muscle_parameter_validation(
+        db,
+        entity_id="life",
+        validation_id=validation.validation_id,
+        reviewer_user_id=reviewer_id,
+        decision=decision,
+        reason="独立复核证据完整性、实验范围与预先声明的验收阈值。",
+        reviewer_attestation=("我已独立检查本次固定参数快照、原始输入、分析代码、依赖锁文件、实验协议、统计摘要、不确定度与适用范围；" * 3),
+        store=store,
+        now=datetime(2027, 1, 2, tzinfo=timezone.utc),
+    )
+    return record, event
+
+
+def test_independent_review_passes_only_after_full_evidence_recheck(validation_context):
+    ctx = validation_context
+    record, event = _review(ctx)
+    ctx[0].commit()
+    assert record.status == "passed_for_scope"
+    assert record.reviewer_user_id == "reviewer"
+    assert event.event_type == "decision"
+    assert event.from_status == "not_evaluated"
+    assert event.evidence_manifest_sha256
+    assert event.details_json["review_scope"] == "independent_human_evidence_review_only"
+    assert event.details_json["scientific_validation_claim"] is False
+    assert ctx[0].query(MuscleParameterValidationAuditEventRecord).filter_by(
+        validation_id=record.validation_id,
+    ).count() == 1
+
+
+def test_independent_review_rejects_self_review(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    _grant_reviewer(ctx[0], "owner")
+    with pytest.raises(MuscleParameterValidationReviewError, match="不能审批自己的映射|不能审核自己的"):
+        decide_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            reviewer_user_id="owner", decision="failed",
+            reason="自审不得通过此操作执行。",
+            reviewer_attestation="我已独立检查本次验证证据包及相关实验记录。" * 5,
+            store=ctx[1],
+        )
+
+
+def test_independent_review_rejects_missing_reviewer_grant(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    with pytest.raises(MuscleParameterValidationReviewError, match="有效且匹配"):
+        decide_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            reviewer_user_id="reviewer", decision="failed",
+            reason="当前缺少审核员专用授权。",
+            reviewer_attestation="我已检查本次验证证据包，但当前账户没有对应审核授权。" * 4,
+            store=ctx[1],
+        )
+
+
+def test_independent_review_rejects_parameter_snapshot_drift(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    profile = ctx[0].get(MuscleProfileRecord, ctx[4])
+    profile.max_isometric_force_n = 150
+    ctx[0].flush()
+    _grant_reviewer(ctx[0])
+    with pytest.raises(MuscleParameterValidationReviewError, match="参数快照"):
+        decide_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            reviewer_user_id="reviewer", decision="failed",
+            reason="检查发现参数快照已经发生变化。",
+            reviewer_attestation="我已检查验证记录的参数快照与当前肌肉配置，发现二者不一致。" * 4,
+            store=ctx[1],
+        )
+
+
+def test_independent_review_rejects_tampered_evidence_bytes(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    raw_record = ctx[0].query(MuscleExperimentalDataFileRecord).filter_by(
+        original_filename="raw.csv",
+    ).one()
+    object_path = ctx[1].root / raw_record.storage_key
+    object_path.write_bytes(b"tampered")
+    _grant_reviewer(ctx[0])
+    with pytest.raises(MuscleParameterValidationReviewError, match="回读校验失败"):
+        decide_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            reviewer_user_id="reviewer", decision="failed",
+            reason="检查发现原始输入证据内容已损坏。",
+            reviewer_attestation="我已复核原始数据文件并发现其实际字节与登记摘要不一致。" * 4,
+            store=ctx[1],
+        )
+
+
+def test_pass_requires_available_dataset_and_reviewed_protocol(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    _grant_reviewer(ctx[0])
+    with pytest.raises(MuscleParameterValidationReviewError, match="已发布可用"):
+        decide_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            reviewer_user_id="reviewer", decision="passed_for_scope",
+            reason="数据集和实验协议尚未达到通过条件。",
+            reviewer_attestation="我已复核数据集与实验协议的状态，二者尚未满足通过条件。" * 4,
+            store=ctx[1],
+        )
+
+
+def test_independent_reviewer_can_revoke_with_append_only_audit(validation_context):
+    ctx = validation_context
+    record, _ = _review(ctx)
+    ctx[0].commit()
+    raw_record = ctx[0].query(MuscleExperimentalDataFileRecord).filter_by(
+        original_filename="raw.csv",
+    ).one()
+    (ctx[1].root / raw_record.storage_key).write_bytes(b"corrupted-after-approval")
+    revoked, event = revoke_muscle_parameter_validation(
+        ctx[0], entity_id="life", validation_id=record.validation_id,
+        reviewer_user_id="reviewer", reason="复核后发现当前证据不再足以支持原有适用范围。",
+        now=datetime(2027, 1, 3, tzinfo=timezone.utc),
+    )
+    ctx[0].commit()
+    assert revoked.status == "revoked"
+    assert event.event_type == "revoked"
+    assert event.from_status == "passed_for_scope"
+    assert event.to_status == "revoked"
+    assert event.details_json["evidence_recheck_performed"] is False
+    assert ctx[0].query(MuscleParameterValidationAuditEventRecord).filter_by(
+        validation_id=record.validation_id,
+    ).count() == 2
+    with pytest.raises(MuscleParameterValidationReviewError, match="不能撤销"):
+        revoke_muscle_parameter_validation(
+            ctx[0], entity_id="life", validation_id=record.validation_id,
+            reviewer_user_id="reviewer", reason="重复撤销不允许再次写入。",
+        )

@@ -1455,3 +1455,25 @@ class MuscleParameterValidationFileRecord(Base):
     file_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), primary_key=True)
     evidence_role: Mapped[str] = mapped_column(String(24), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MuscleParameterValidationAuditEventRecord(Base):
+    """肌肉参数验证审核与撤销事件；只追加，不允许修改或删除。"""
+    __tablename__ = "muscle_parameter_validation_audit_events"
+    __table_args__ = (
+        CheckConstraint("event_type IN ('decision', 'revoked')", name="ck_muscle_validation_audit_event_type"),
+        CheckConstraint("length(evidence_manifest_sha256) = 64", name="ck_muscle_validation_audit_evidence_sha256"),
+        Index("ix_muscle_validation_audit_validation_created", "validation_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    validation_id: Mapped[str] = mapped_column(ForeignKey("muscle_parameter_validations.validation_id", ondelete="RESTRICT"), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    from_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    details_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
