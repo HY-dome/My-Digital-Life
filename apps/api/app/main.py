@@ -48,6 +48,10 @@ from .ai.muscle_parameter_validation_review import (
 from .ai.muscle_parameter_analysis_runs import (
     MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
 )
+from .ai.muscle_analysis_worker_auth import (
+    AnalysisWorkerAuthError, authenticate_analysis_worker_request,
+    parse_analysis_worker_keyring,
+)
 from .ai.muscle_parameter_analysis_run_artifacts import (
     AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
     read_owned_analysis_run_artifact,
@@ -109,6 +113,28 @@ async def require_api_bearer_token(request: Request, call_next):
     # Health checks stay public; every life/data API route fails closed when
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
+        return await call_next(request)
+    worker_parts = request.url.path.split("/")
+    is_analysis_worker_artifact_route = (
+        request.method == "POST"
+        and len(worker_parts) == 7
+        and worker_parts[1:4] == ["api", "v1", "muscle-analysis-worker"]
+        and worker_parts[4] == "runs"
+        and worker_parts[6] == "artifacts"
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+    )
+    if is_analysis_worker_artifact_route:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 1 or request_length > 16 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "分析 Worker 请求必须提供有效长度且不得超过 16 MiB"})
+        if request.url.query:
+            return JSONResponse(status_code=400, content={"detail": "分析 Worker 签名请求不得包含 query 参数"})
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return JSONResponse(status_code=415, content={"detail": "分析 Worker 上传仅接受 application/json"})
         return await call_next(request)
     runtime_parts = request.url.path.split("/")
     is_runtime_frame_route = (
@@ -6428,6 +6454,112 @@ def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/artifacts", status_code=201)
+async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Request):
+    """仅接受独立 HMAC Worker 身份；nonce 与产物登记共用一个事务。"""
+    header_names = {
+        "worker_id": "x-analysis-worker-id",
+        "key_id": "x-analysis-worker-key-id",
+        "timestamp": "x-analysis-worker-timestamp",
+        "nonce": "x-analysis-worker-nonce",
+        "signature": "x-analysis-worker-signature",
+    }
+    headers = {key: request.headers.get(name, "") for key, name in header_names.items()}
+    if any(not value for value in headers.values()):
+        raise HTTPException(status_code=401, detail="分析 Worker 身份签名头不完整")
+    raw_body = await request.body()
+    if not raw_body or len(raw_body) > 16 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="分析 Worker 上传请求为空或超过 16 MiB")
+    try:
+        payload = json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=lambda pairs: _reject_duplicate_json_keys(pairs),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"非法 JSON 常量：{value}")),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="分析 Worker 请求体必须是无重复键的有效 UTF-8 JSON") from exc
+    allowed_fields = {"artifact_role", "content_base64", "schema_version", "media_type", "metadata"}
+    if not isinstance(payload, dict) or set(payload) - allowed_fields:
+        raise HTTPException(status_code=422, detail="分析 Worker 请求字段不符合规范")
+    if not {"artifact_role", "content_base64", "schema_version"}.issubset(payload):
+        raise HTTPException(status_code=422, detail="分析 Worker 请求缺少必要字段")
+    if (
+        not isinstance(payload["artifact_role"], str)
+        or not isinstance(payload["content_base64"], str)
+        or not isinstance(payload["schema_version"], str)
+        or ("media_type" in payload and payload["media_type"] is not None and not isinstance(payload["media_type"], str))
+        or ("metadata" in payload and not isinstance(payload["metadata"], dict))
+    ):
+        raise HTTPException(status_code=422, detail="分析 Worker 产物字段类型无效")
+    try:
+        content = base64.b64decode(payload["content_base64"].encode("ascii"), validate=True)
+    except (UnicodeEncodeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="分析 Worker 产物内容必须使用标准 Base64") from exc
+    if not content or len(content) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="单个 Worker 产物必须为非空且不超过 12 MiB")
+    try:
+        keyring = parse_analysis_worker_keyring(
+            os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "")
+        )
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+
+    with SessionLocal() as db:
+        try:
+            credential = authenticate_analysis_worker_request(
+                db,
+                keyring=keyring,
+                worker_id=headers["worker_id"],
+                key_id=headers["key_id"],
+                method=request.method,
+                canonical_path=request.url.path,
+                body=raw_body,
+                timestamp=headers["timestamp"],
+                nonce=headers["nonce"],
+                signature=headers["signature"],
+            )
+            artifact = register_analysis_run_artifact(
+                db,
+                _muscle_experimental_data_file_store(),
+                run_id=run_id,
+                actor_id=credential.worker_id,
+                artifact_role=payload["artifact_role"],
+                content=content,
+                schema_version=payload["schema_version"],
+                media_type=payload.get("media_type"),
+                metadata=payload.get("metadata"),
+            )
+            db.commit()
+            db.refresh(artifact)
+            return {
+                "artifact_id": artifact.artifact_id,
+                "run_id": artifact.run_id,
+                "artifact_role": artifact.artifact_role,
+                "sha256": artifact.sha256,
+                "byte_length": artifact.byte_length,
+                "worker_id": credential.worker_id,
+                "registered": True,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="分析 Worker 身份验证或授权失败") from exc
+        except AnalysisRunArtifactError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析 Worker 产物登记发生并发冲突") from exc
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("JSON 对象包含重复字段")
+        result[key] = value
+    return result
 
 
 @app.get("/api/v1/muscle-parameter-analysis-runs/{run_id}/artifacts")

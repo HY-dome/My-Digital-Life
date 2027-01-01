@@ -528,3 +528,101 @@ def test_analysis_artifact_download_requires_owner_session(monkeypatch):
         main_module.read_muscle_parameter_analysis_run_artifact_api("artifact-test-001")
     assert error.value.status_code == 401
 
+def test_analysis_worker_upload_uses_hmac_identity_without_bearer(monkeypatch):
+    import base64
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+        def refresh(self, record): return None
+
+    fake_db = FakeSession()
+    artifact = SimpleNamespace(
+        artifact_id="artifact-worker-001", run_id="run-worker-001",
+        artifact_role="metrics_json", sha256="a" * 64, byte_length=7,
+    )
+    credential = SimpleNamespace(worker_id="analysis-worker-a")
+    observed = {}
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda db, **kwargs: observed.setdefault("auth", kwargs) or credential)
+    monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda db, store, **kwargs: (observed.setdefault("artifact", kwargs), artifact)[1])
+    monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())
+    monkeypatch.setenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", '[{"worker_id":"analysis-worker-a","key_id":"key-v1","secret_base64":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg="}]')
+    body = {
+        "artifact_role": "metrics_json",
+        "content_base64": base64.b64encode(b'{"ok":1}').decode(),
+        "schema_version": "metrics-v1",
+    }
+    response = TestClient(main_module.app).post(
+        "/api/v1/muscle-analysis-worker/runs/run-worker-001/artifacts",
+        json=body,
+        headers={
+            "X-Analysis-Worker-ID": "analysis-worker-a",
+            "X-Analysis-Worker-Key-ID": "key-v1",
+            "X-Analysis-Worker-Timestamp": "1798891200",
+            "X-Analysis-Worker-Nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature": "A" * 43,
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["worker_id"] == "analysis-worker-a"
+    assert fake_db.committed is True
+    assert observed["auth"]["method"] == "POST"
+    assert observed["auth"]["canonical_path"].endswith("/run-worker-001/artifacts")
+    assert observed["auth"]["body"]
+    assert observed["artifact"]["actor_id"] == "analysis-worker-a"
+
+
+def test_analysis_worker_upload_rolls_back_when_artifact_registration_fails(monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self): self.committed = False; self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+    fake_db = FakeSession()
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda *args, **kwargs: SimpleNamespace(worker_id="analysis-worker-a"))
+    monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda *args, **kwargs: (_ for _ in ()).throw(AnalysisRunArtifactError("synthetic registration failure")))
+    monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())
+    monkeypatch.setenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", '[{"worker_id":"analysis-worker-a","key_id":"key-v1","secret_base64":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg="}]')
+    response = TestClient(main_module.app).post(
+        "/api/v1/muscle-analysis-worker/runs/run-worker-001/artifacts",
+        json={"artifact_role":"metrics_json","content_base64":base64.b64encode(b'{"ok":1}').decode(),"schema_version":"metrics-v1"},
+        headers={
+            "X-Analysis-Worker-ID":"analysis-worker-a","X-Analysis-Worker-Key-ID":"key-v1",
+            "X-Analysis-Worker-Timestamp":"1798891200","X-Analysis-Worker-Nonce":"MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature":"A"*43,
+        },
+    )
+    assert response.status_code == 409
+    assert fake_db.rolled_back is True
+    assert fake_db.committed is False
+
+
+def test_analysis_worker_upload_rejects_missing_hmac_headers_without_bearer():
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    response = TestClient(main_module.app).post(
+        "/api/v1/muscle-analysis-worker/runs/run-worker-001/artifacts",
+        json={"artifact_role":"metrics_json","content_base64":"e30=","schema_version":"metrics-v1"},
+    )
+    assert response.status_code == 401
+
