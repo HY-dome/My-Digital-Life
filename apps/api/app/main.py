@@ -1,4 +1,5 @@
 from uuid import uuid4
+import base64
 import hashlib
 import json
 import math
