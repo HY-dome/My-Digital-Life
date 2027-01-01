@@ -5,7 +5,7 @@ from uuid import uuid4
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from ..models import MhrMappingReviewEventRecord, MhrMappingReviewRecord
+from ..models import LifeRecord, MhrMappingReviewEventRecord, MhrMappingReviewRecord
 from .mhr_mapping_document_schema import MhrMappingDocumentValidationError, validate_mhr_mapping_review_document
 from .mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, read_active_trusted_asset
 from .mhr_review_permissions import (
@@ -88,6 +88,10 @@ def decide_mapping_review(
             raise MhrMappingReviewDecisionError(f"映射文档校验失败：{exc}", status_code=422) from exc
         if document["source_model"].get("sha256") != review.source_model_sha256:
             raise MhrMappingReviewDecisionError("源模型文档摘要与审核记录摘要不一致，拒绝批准", status_code=422)
+        # Serialize approval with trusted-asset replacement, which locks the same Life row.
+        life = db.scalar(select(LifeRecord).where(LifeRecord.entity_id == review.entity_id).with_for_update())
+        if life is None:
+            raise MhrMappingReviewDecisionError("映射审核对应的 Life 不存在", status_code=422)
         _verify_review_assets(db, _trusted_asset_store(db, asset_store), review)
         mappings = document.get("mappings", [])
         if not mappings:
