@@ -76,13 +76,13 @@ def upgrade():
             RETURNS trigger AS $mcal$
             BEGIN
                 IF ROW(OLD.muscle_id, OLD.entity_id, OLD.reviewer_user_id, OLD.idempotency_key,
-                    OLD.parameter_snapshot, OLD.parameter_snapshot_sha256, OLD.evidence_manifest,
-                    OLD.evidence_sha256, OLD.reviewer_attestation, OLD.decision, OLD.validation_level,
-                    OLD.review_scope, OLD.note, OLD.created_at)
+                    OLD.parameter_snapshot_sha256, OLD.evidence_sha256, OLD.reviewer_attestation,
+                    OLD.decision, OLD.validation_level, OLD.review_scope, OLD.note, OLD.created_at)
                    IS DISTINCT FROM ROW(NEW.muscle_id, NEW.entity_id, NEW.reviewer_user_id, NEW.idempotency_key,
-                    NEW.parameter_snapshot, NEW.parameter_snapshot_sha256, NEW.evidence_manifest,
-                    NEW.evidence_sha256, NEW.reviewer_attestation, NEW.decision, NEW.validation_level,
-                    NEW.review_scope, NEW.note, NEW.created_at) THEN
+                    NEW.parameter_snapshot_sha256, NEW.evidence_sha256, NEW.reviewer_attestation,
+                    NEW.decision, NEW.validation_level, NEW.review_scope, NEW.note, NEW.created_at)
+                   OR OLD.parameter_snapshot::text IS DISTINCT FROM NEW.parameter_snapshot::text
+                   OR OLD.evidence_manifest::text IS DISTINCT FROM NEW.evidence_manifest::text THEN
                     RAISE EXCEPTION 'Muscle calibration review evidence is immutable';
                 END IF;
                 IF NOT (
