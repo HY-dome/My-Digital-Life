@@ -7,6 +7,7 @@ services:
       API_AUTH_TOKEN: ${API_AUTH_TOKEN:?请在 .env 文件中设置 API_AUTH_TOKEN（至少 32 个字符）}
       AUTONOMY_DEFAULT_ENABLED: "false"
       MHR_TRUSTED_ASSET_ROOT: /var/lib/my-digital-life/mhr-trusted-assets
+      MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON: ${MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON:-}
       DATABASE_URL: ${DATABASE_URL:?请在 .env 文件中设置 DATABASE_URL}
     volumes:
       - mhr_trusted_assets:/var/lib/my-digital-life/mhr-trusted-assets
