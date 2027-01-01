@@ -14,12 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..models import (
-    BodyRigRecord, MhrMappingReviewRecord, MhrReviewCredentialRecord,
+    BodyRigRecord, MhrMappingReviewRecord, MhrReviewCredentialRecord, MuscleProfileRecord,
 )
 from .mhr_review_credentials import (
     MhrReviewCredentialError, MhrReviewCredentialKeyring, verify_review_credential,
 )
 from .mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, read_active_trusted_asset
+from .mhr_action_requirements import (
+    MhrActionRequirementError, resolve_mhr_action_requirement,
+    verify_mhr_action_requirement_coverage,
+)
 
 
 class MhrExecutionAuthorizationError(PermissionError):
@@ -179,7 +183,7 @@ def bind_mhr_rig_review_credential(
 
 
 def require_mhr_execution_credential(
-    db: Session, *, entity_id: str, rig_id: str
+    db: Session, *, entity_id: str, rig_id: str, action_plan: dict | None = None
 ) -> None:
     rig = db.scalar(select(BodyRigRecord).where(
         BodyRigRecord.rig_id == rig_id,
@@ -248,8 +252,28 @@ def require_mhr_execution_credential(
         if isinstance(exc, MhrExecutionAuthorizationError):
             raise
         raise MhrExecutionAuthorizationError(f"MHR 执行凭证/资产复核失败：{exc}") from exc
-    # Credential and asset integrity are now checked. Execution remains denied
-    # until a versioned, server-owned action requirement registry is enforced.
-    raise MhrExecutionAuthorizationError(
-        "MHR 动作执行仍保持安全锁定：服务端版本化动作需求清单尚未接入"
-    )
+    # 动作需求仅来自服务端版本化清单；客户端注册表和请求体中的关节清单不可信。
+    try:
+        requirement = resolve_mhr_action_requirement(action_plan)
+        mapping_document = json.loads(review.mapping_document_json)
+        profiles = db.scalars(select(MuscleProfileRecord).where(
+            MuscleProfileRecord.entity_id == entity_id,
+            MuscleProfileRecord.rig_id == rig_id,
+        )).all()
+        profile_index = {
+            item.name: {
+                "calibration_status": item.calibration_status,
+                "parameter_source_type": item.parameter_source_type,
+            }
+            for item in profiles
+        }
+        verify_mhr_action_requirement_coverage(
+            requirement,
+            mapping_document=mapping_document,
+            action_plan=action_plan,
+            muscle_profiles=profile_index,
+            rig_joint_names={item["name"] for item in rig.hierarchy if isinstance(item, dict)},
+        )
+    except (MhrActionRequirementError, json.JSONDecodeError) as exc:
+        raise MhrExecutionAuthorizationError(f"MHR 动作需求核验失败：{exc}") from exc
+    # 只有覆盖验证通过后，后续独立动作安全门才可评估；此模块不执行致动器。

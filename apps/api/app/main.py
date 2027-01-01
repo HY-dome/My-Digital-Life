@@ -4570,7 +4570,9 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Source simulation or body pose is unavailable")
         try:
-            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
         except MhrExecutionAuthorizationError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
@@ -4656,7 +4658,9 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
         try:
-            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
         except MhrExecutionAuthorizationError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
@@ -4741,7 +4745,9 @@ def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
         try:
-            require_mhr_execution_credential(db, entity_id=entity_id, rig_id=record.rig_id)
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
         except MhrExecutionAuthorizationError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
