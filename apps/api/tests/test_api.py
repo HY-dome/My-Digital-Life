@@ -554,7 +554,10 @@ def test_analysis_worker_upload_uses_hmac_identity_without_bearer(monkeypatch):
     observed = {}
     monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
     monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
-    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda db, **kwargs: observed.setdefault("auth", kwargs) or credential)
+    def fake_authenticate(db, **kwargs):
+        observed["auth"] = kwargs
+        return credential
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", fake_authenticate)
     monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda db, store, **kwargs: (observed.setdefault("artifact", kwargs), artifact)[1])
     monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())
     monkeypatch.setenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", '[{"worker_id":"analysis-worker-a","key_id":"key-v1","secret_base64":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg="}]')
@@ -599,7 +602,7 @@ def test_analysis_worker_upload_rolls_back_when_artifact_registration_fails(monk
     monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
     monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
     monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda *args, **kwargs: SimpleNamespace(worker_id="analysis-worker-a"))
-    monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda *args, **kwargs: (_ for _ in ()).throw(AnalysisRunArtifactError("synthetic registration failure")))
+    monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda *args, **kwargs: (_ for _ in ()).throw(main_module.AnalysisRunArtifactError("synthetic registration failure")))
     monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())
     monkeypatch.setenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", '[{"worker_id":"analysis-worker-a","key_id":"key-v1","secret_base64":"eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg="}]')
     response = TestClient(main_module.app).post(

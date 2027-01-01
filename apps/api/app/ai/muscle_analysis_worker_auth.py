@@ -99,6 +99,7 @@ def register_analysis_worker_credential(
     selected_scopes = [WORKER_SCOPE_ARTIFACT_WRITE] if scopes is None else scopes
     if (
         not isinstance(selected_scopes, list) or not selected_scopes
+        or any(not isinstance(scope, str) for scope in selected_scopes)
         or len(selected_scopes) != len(set(selected_scopes))
         or any(scope not in _ALLOWED_SCOPES for scope in selected_scopes)
     ):
