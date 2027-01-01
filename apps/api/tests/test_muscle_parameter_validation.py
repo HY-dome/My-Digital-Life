@@ -1,5 +1,6 @@
 """肌肉参数验证证据登记测试；不把登记状态误当成科学验证通过。"""
 import hashlib
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -16,6 +17,9 @@ from app.ai.muscle_parameter_validation import (
     MuscleParameterValidationError, create_muscle_parameter_validation,
     list_owned_muscle_parameter_validations,
 )
+from app.ai.muscle_parameter_analysis_runs import (
+    MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
+)
 from app.ai.muscle_parameter_validation_review import (
     MUSCLE_PARAMETER_VALIDATION_REVIEWER_SCOPE,
     MuscleParameterValidationReviewError,
@@ -24,6 +28,7 @@ from app.ai.muscle_parameter_validation_review import (
 )
 from app.models import (
     LifeRecord, MhrReviewerGrantRecord, MuscleExperimentalDataFileRecord, MuscleExperimentalDatasetRecord,
+    MuscleParameterAnalysisRunRecord,
     MuscleExperimentProtocolRecord, MuscleParameterValidationAuditEventRecord,
     MuscleParameterValidationFileRecord, MuscleProfileRecord, UserRecord,
 )
@@ -330,4 +335,76 @@ def test_independent_reviewer_can_revoke_with_append_only_audit(validation_conte
         revoke_muscle_parameter_validation(
             ctx[0], entity_id="life", validation_id=record.validation_id,
             reviewer_user_id="reviewer", reason="重复撤销不允许再次写入。",
+        )
+
+
+def test_prepare_analysis_run_persists_canonical_immutable_input_manifest(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    run = prepare_muscle_parameter_analysis_run(
+        ctx[0], entity_id="life", validation_id=validation.validation_id,
+        owner_user_id="owner", store=ctx[1],
+        now=datetime(2027, 1, 4, tzinfo=timezone.utc),
+    )
+    ctx[0].commit()
+    assert run.status == "prepared"
+    assert run.manifest_schema_version == "muscle-analysis-input-manifest-v1"
+    assert hashlib.sha256(
+        json.dumps(
+            run.input_manifest_json, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    ).hexdigest() == run.input_manifest_sha256
+    assert run.input_manifest_json["analysis_code_commit"] == ctx[8]
+    assert run.input_manifest_json["dependency_lock_sha256"] == ctx[9]
+    roles = {item["evidence_role"] for item in run.input_manifest_json["files"]}
+    assert {"raw_input", "analysis_code", "dependency_lock"}.issubset(roles)
+    assert "statistics" not in run.input_manifest_json
+    assert ctx[0].get(MuscleParameterAnalysisRunRecord, run.run_id) is not None
+
+
+def test_prepare_analysis_run_rejects_corrupted_source_bytes(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    raw_record = ctx[0].get(MuscleExperimentalDataFileRecord, ctx[5])
+    (ctx[1].root / raw_record.storage_key).write_bytes(b"changed-after-registration")
+    with pytest.raises(MuscleParameterAnalysisRunError, match="回读校验失败"):
+        prepare_muscle_parameter_analysis_run(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            owner_user_id="owner", store=ctx[1],
+        )
+
+
+def test_prepare_analysis_run_rejects_parameter_snapshot_drift(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    profile = ctx[0].get(MuscleProfileRecord, ctx[4])
+    profile.max_isometric_force_n = 999
+    ctx[0].flush()
+    with pytest.raises(MuscleParameterAnalysisRunError, match="参数快照"):
+        prepare_muscle_parameter_analysis_run(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            owner_user_id="owner", store=ctx[1],
+        )
+
+
+def test_prepare_analysis_run_rejects_revoked_validation(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    validation.status = "revoked"
+    ctx[0].flush()
+    with pytest.raises(MuscleParameterAnalysisRunError, match="撤销或已被替代"):
+        prepare_muscle_parameter_analysis_run(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            owner_user_id="owner", store=ctx[1],
+        )
+
+
+def test_prepare_analysis_run_rejects_wrong_owner(validation_context):
+    ctx = validation_context
+    validation = _register(ctx)
+    with pytest.raises(MuscleParameterAnalysisRunError, match="Life 不存在或不属于"):
+        prepare_muscle_parameter_analysis_run(
+            ctx[0], entity_id="life", validation_id=validation.validation_id,
+            owner_user_id="reviewer", store=ctx[1],
         )

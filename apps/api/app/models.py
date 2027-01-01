@@ -1477,3 +1477,29 @@ class MuscleParameterValidationAuditEventRecord(Base):
     evidence_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     details_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MuscleParameterAnalysisRunRecord(Base):
+    """固定输入清单的分析运行准备记录；当前状态仅允许 prepared。"""
+    __tablename__ = "muscle_parameter_analysis_runs"
+    __table_args__ = (
+        CheckConstraint("status = 'prepared'", name="ck_muscle_analysis_run_status"),
+        CheckConstraint("length(input_manifest_sha256) = 64", name="ck_muscle_analysis_run_manifest_sha256"),
+        CheckConstraint("length(dependency_lock_sha256) = 64", name="ck_muscle_analysis_run_lock_sha256"),
+        CheckConstraint("length(analysis_code_commit) IN (40, 64)", name="ck_muscle_analysis_run_commit_length"),
+        Index("ix_muscle_analysis_runs_validation_created", "validation_id", "created_at"),
+        Index("ix_muscle_analysis_runs_owner_created", "owner_user_id", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    validation_id: Mapped[str] = mapped_column(ForeignKey("muscle_parameter_validations.validation_id", ondelete="RESTRICT"), nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="prepared")
+    manifest_schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    input_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    analysis_code_commit: Mapped[str] = mapped_column(String(64), nullable=False)
+    dependency_lock_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

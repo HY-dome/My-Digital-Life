@@ -45,6 +45,9 @@ from .ai.muscle_parameter_validation_review import (
     MuscleParameterValidationReviewError, decide_muscle_parameter_validation,
     revoke_muscle_parameter_validation,
 )
+from .ai.muscle_parameter_analysis_runs import (
+    MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -6382,6 +6385,45 @@ def list_muscle_parameter_validations_api(entity_id: str):
             "created_at": item.created_at,
             "reviewed_at": item.reviewed_at,
         } for item in records]
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/analysis-runs/prepare",
+    status_code=201,
+)
+def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="分析输入清单准备必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            run = prepare_muscle_parameter_analysis_run(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store(),
+            )
+            db.commit()
+            db.refresh(run)
+            return {
+                "run_id": run.run_id,
+                "validation_id": run.validation_id,
+                "status": run.status,
+                "manifest_schema_version": run.manifest_schema_version,
+                "input_manifest_sha256": run.input_manifest_sha256,
+                "analysis_code_commit": run.analysis_code_commit,
+                "dependency_lock_sha256": run.dependency_lock_sha256,
+                "execution_started": False,
+                "user_code_executed": False,
+                "scientific_validation_claim": False,
+            }
+        except MuscleParameterAnalysisRunError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
 
 
 @app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/decision")
