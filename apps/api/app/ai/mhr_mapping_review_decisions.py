@@ -127,7 +127,8 @@ def decide_mapping_review(
     ).values(decision=decision))
     if changed.rowcount != 1:
         raise MhrMappingReviewDecisionError("审核记录已被其他请求处理，请刷新后重试")
-    review.decision = decision\n    latest_sequence = db.scalar(select(func.max(MhrMappingReviewEventRecord.event_sequence)).where(
+    review.decision = decision
+    latest_sequence = db.scalar(select(func.max(MhrMappingReviewEventRecord.event_sequence)).where(
         MhrMappingReviewEventRecord.review_id == review_id
     )) or 0
     db.add(MhrMappingReviewEventRecord(
