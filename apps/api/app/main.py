@@ -425,6 +425,10 @@ class MhrMappingReviewSubmitRequest(BaseModel):
     source_reference_pose_sha256: str = Field(min_length=64, max_length=64)
     target_rig_sha256: str = Field(min_length=64, max_length=64)
     metadata_revision: str = Field(min_length=1, max_length=128)
+    source_model_asset_id: str = Field(min_length=1, max_length=36)
+    reference_pose_asset_id: str = Field(min_length=1, max_length=36)
+    target_rig_asset_id: str = Field(min_length=1, max_length=36)
+    metadata_asset_id: str = Field(min_length=1, max_length=36)
 
 
 class MhrMappingReviewState(BaseModel):
@@ -440,6 +444,10 @@ class MhrMappingReviewState(BaseModel):
     source_reference_pose_sha256: str
     target_rig_sha256: str
     metadata_revision: str
+    source_model_asset_id: str | None = None
+    reference_pose_asset_id: str | None = None
+    target_rig_asset_id: str | None = None
+    metadata_asset_id: str | None = None
     submitted_by: str
     created_at: datetime
 
@@ -1114,6 +1122,11 @@ def create_mhr_mapping_review(
                 source_reference_pose_sha256=payload.source_reference_pose_sha256,
                 target_rig_sha256=payload.target_rig_sha256,
                 metadata_revision=payload.metadata_revision,
+                source_model_asset_id=payload.source_model_asset_id,
+                reference_pose_asset_id=payload.reference_pose_asset_id,
+                target_rig_asset_id=payload.target_rig_asset_id,
+                metadata_asset_id=payload.metadata_asset_id,
+                asset_store=_mhr_trusted_asset_store(),
             )
             db.commit()
             db.refresh(review)
@@ -1147,6 +1160,7 @@ def decide_mhr_mapping_review(
                 reviewer_user_id=reviewer_user_id,
                 decision=payload.decision,
                 note=payload.note,
+                asset_store=_mhr_trusted_asset_store(),
             )
             db.commit()
             db.refresh(review)

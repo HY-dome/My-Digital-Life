@@ -255,6 +255,10 @@ class MhrMappingReviewRecord(Base):
     source_reference_pose_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     target_rig_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_revision: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_model_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    reference_pose_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    metadata_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
     submitted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
