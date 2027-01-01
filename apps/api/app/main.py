@@ -33,6 +33,10 @@ from .ai.muscle_experimental_data_files import (
     register_experimental_data_file, read_active_experimental_data_file,
     list_experimental_data_files,
 )
+from .ai.muscle_experiment_protocols import (
+    MuscleExperimentProtocolError, create_experiment_protocol,
+    list_owned_experiment_protocols,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -120,6 +124,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/protocols"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "实验协议请求缺少有效长度或超过 256 KiB 限制"})
     if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/files"):
         raw_length = request.headers.get("content-length")
         try:
@@ -491,6 +503,30 @@ class MuscleExperimentalDatasetCreateRequest(BaseModel):
         if value is not None and (value.tzinfo is None or value.utcoffset() is None):
             raise ValueError("published_at 必须包含时区")
         return value
+
+
+class MuscleExperimentProtocolCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pseudonymous_subject_code: str = Field(min_length=1, max_length=128)
+    target_muscle: str = Field(min_length=1, max_length=128)
+    task_type: str = Field(min_length=1, max_length=128)
+    measurement_kind: Literal["direct_measurement", "researcher_estimate", "model_derived"]
+    device_name: str = Field(min_length=1, max_length=255)
+    device_configuration: dict = Field(default_factory=dict)
+    calibration_file_id: str | None = Field(default=None, max_length=36)
+    sampling_rate_hz: float | None = Field(default=None, gt=0, le=1_000_000, allow_inf_nan=False)
+    posture_description: str | None = Field(default=None, max_length=4000)
+    joint_angles: dict
+    external_load_value: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    external_load_unit: str | None = Field(default=None, max_length=64)
+    mvc_percent: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    time_sync_method: str | None = Field(default=None, max_length=255)
+    units: dict
+    processing_steps: list[dict] = Field(default_factory=list, max_length=64)
+    missing_data: dict = Field(default_factory=dict)
+    exclusion_criteria: str | None = Field(default=None, max_length=4000)
+    measurement_uncertainty: dict = Field(default_factory=dict)
 
 
 class MhrMappingReviewSubmitRequest(BaseModel):
@@ -6122,6 +6158,104 @@ def download_muscle_experimental_data_file(entity_id: str, dataset_id: str, file
                 "ETag": f'"{record.sha256}"',
             },
         )
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/protocols",
+    status_code=201,
+)
+def create_muscle_experiment_protocol(
+    entity_id: str,
+    dataset_id: str,
+    payload: MuscleExperimentProtocolCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="实验协议登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            record = create_experiment_protocol(
+                db,
+                entity_id=entity_id,
+                dataset_id=dataset_id,
+                owner_user_id=owner_user_id,
+                **payload.model_dump(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "protocol_id": record.protocol_id,
+                "entity_id": record.entity_id,
+                "dataset_id": record.dataset_id,
+                "pseudonymous_subject_code": record.pseudonymous_subject_code,
+                "target_muscle": record.target_muscle,
+                "task_type": record.task_type,
+                "measurement_kind": record.measurement_kind,
+                "device_name": record.device_name,
+                "device_configuration": record.device_configuration_json,
+                "calibration_file_id": record.calibration_file_id,
+                "sampling_rate_hz": record.sampling_rate_hz,
+                "posture_description": record.posture_description,
+                "joint_angles": record.joint_angles_json,
+                "external_load_value": record.external_load_value,
+                "external_load_unit": record.external_load_unit,
+                "mvc_percent": record.mvc_percent,
+                "time_sync_method": record.time_sync_method,
+                "units": record.units_json,
+                "processing_steps": record.processing_steps_json,
+                "missing_data": record.missing_data_json,
+                "exclusion_criteria": record.exclusion_criteria,
+                "measurement_uncertainty": record.measurement_uncertainty_json,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentProtocolError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验协议登记发生并发或引用冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/protocols")
+def list_muscle_experiment_protocols(entity_id: str, dataset_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验协议必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            records = list_owned_experiment_protocols(
+                db, entity_id=entity_id, dataset_id=dataset_id,
+                owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentProtocolError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "protocol_id": item.protocol_id,
+            "dataset_id": item.dataset_id,
+            "pseudonymous_subject_code": item.pseudonymous_subject_code,
+            "target_muscle": item.target_muscle,
+            "task_type": item.task_type,
+            "measurement_kind": item.measurement_kind,
+            "device_name": item.device_name,
+            "sampling_rate_hz": item.sampling_rate_hz,
+            "joint_angles": item.joint_angles_json,
+            "external_load_value": item.external_load_value,
+            "external_load_unit": item.external_load_unit,
+            "mvc_percent": item.mvc_percent,
+            "units": item.units_json,
+            "processing_steps": item.processing_steps_json,
+            "missing_data": item.missing_data_json,
+            "measurement_uncertainty": item.measurement_uncertainty_json,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
 
 
 @app.post(

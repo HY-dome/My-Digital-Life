@@ -155,3 +155,35 @@ def test_file_api_rejects_empty_and_oversized_processing_metadata(monkeypatch, t
         files={"file": ("meta.json", b"{}", "application/json")},
     )
     assert oversized.status_code == 413
+
+
+def test_protocol_api_registers_owner_scoped_experiment_metadata(monkeypatch):
+    headers, entity_id = _create_owned_life(monkeypatch)
+    dataset_id = _create_dataset(headers, entity_id)
+    base = f"/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/protocols"
+    payload = {
+        "pseudonymous_subject_code": "SUBJ-001",
+        "target_muscle": "vastus_lateralis",
+        "task_type": "isometric_knee_extension",
+        "measurement_kind": "direct_measurement",
+        "device_name": "EMG Device A",
+        "device_configuration": {"channels": 8},
+        "sampling_rate_hz": 2000,
+        "joint_angles": {"knee_flexion": 30.0},
+        "units": {"emg": "mV", "knee_flexion": "degree"},
+        "processing_steps": [{"step": "bandpass", "low_hz": 20, "high_hz": 450}],
+        "missing_data": {"strategy": "none"},
+        "measurement_uncertainty": {"emg_standard_error_mV": 0.02},
+    }
+    created = client.post(base, headers=headers, json=payload)
+    assert created.status_code == 201, created.text
+    record = created.json()
+    assert record["status"] == "draft"
+    assert record["pseudonymous_subject_code"] == "SUBJ-001"
+    listing = client.get(base, headers=headers)
+    assert listing.status_code == 200
+    assert [item["protocol_id"] for item in listing.json()] == [record["protocol_id"]]
+
+    invalid = dict(payload, target_muscle="biceps_brachii")
+    rejected = client.post(base, headers=headers, json=invalid)
+    assert rejected.status_code == 422

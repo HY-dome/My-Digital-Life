@@ -267,9 +267,10 @@ def list_experimental_data_files(
     dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
         MuscleExperimentalDatasetRecord.dataset_id == dataset_id,
         MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+        MuscleExperimentalDatasetRecord.status.in_({"draft", "source_reviewed", "available"}),
     ))
     if dataset is None:
-        raise MuscleExperimentalDataFileError("数据集不存在或不属于当前用户")
+        raise MuscleExperimentalDataFileError("数据集不存在、不属于当前用户或当前状态不可读取")
     return list(db.scalars(
         select(MuscleExperimentalDataFileRecord)
         .where(MuscleExperimentalDataFileRecord.dataset_id == dataset_id)
