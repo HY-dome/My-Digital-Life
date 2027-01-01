@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 from ..models import MuscleAnalysisWorkerCredentialRecord, MuscleAnalysisWorkerNonceRecord
 
 WORKER_SCOPE_ARTIFACT_WRITE = "analysis_artifact:write"
-_ALLOWED_SCOPES = frozenset({WORKER_SCOPE_ARTIFACT_WRITE})
+WORKER_SCOPE_TASK_CLAIM = "analysis_task:claim"
+_ALLOWED_SCOPES = frozenset({WORKER_SCOPE_ARTIFACT_WRITE, WORKER_SCOPE_TASK_CLAIM})
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _SIGNATURE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")

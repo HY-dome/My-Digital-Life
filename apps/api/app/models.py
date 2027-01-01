@@ -1560,6 +1560,34 @@ class MuscleAnalysisWorkerCredentialRecord(Base):
     revoked_by_actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
 
+class MuscleAnalysisWorkerTaskLeaseRecord(Base):
+    """每个分析运行唯一租约；只保存一次性租约令牌的 SHA-256 摘要。"""
+    __tablename__ = "muscle_analysis_worker_task_leases"
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_muscle_analysis_worker_lease_run"),
+        CheckConstraint("length(lease_token_sha256) = 64", name="ck_muscle_analysis_worker_lease_token_sha256"),
+        CheckConstraint("attempt_count >= 1", name="ck_muscle_analysis_worker_lease_attempt"),
+        Index("ix_muscle_analysis_worker_leases_expiry", "expires_at"),
+    )
+
+    lease_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_parameter_analysis_runs.run_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    credential_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_analysis_worker_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    lease_token_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class MuscleAnalysisWorkerNonceRecord(Base):
     """分析 Worker 已消费请求 nonce；唯一约束跨进程阻止请求重放。"""
     __tablename__ = "muscle_analysis_worker_nonces"

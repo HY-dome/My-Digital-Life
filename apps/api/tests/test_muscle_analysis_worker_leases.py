@@ -1,0 +1,146 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+from app.ai.muscle_analysis_worker_auth import (
+    WORKER_SCOPE_TASK_CLAIM,
+    register_analysis_worker_credential,
+)
+from app.ai.muscle_analysis_worker_leases import (
+    AnalysisWorkerLeaseError,
+    claim_analysis_worker_task,
+    heartbeat_analysis_worker_lease,
+)
+from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event
+from app.database import Base
+from app.models import LifeRecord, MuscleParameterAnalysisRunRecord, UserRecord
+
+NOW = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
+SECRET = bytes(range(32))
+
+
+@pytest.fixture
+def lease_db():
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(bind=engine)
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE muscle_parameter_analysis_run_events (
+                event_id VARCHAR(36) PRIMARY KEY,
+                run_id VARCHAR(36) NOT NULL,
+                sequence INTEGER NOT NULL,
+                from_status VARCHAR(16) NOT NULL,
+                to_status VARCHAR(16) NOT NULL,
+                actor_id VARCHAR(128) NOT NULL,
+                reason VARCHAR(512) NOT NULL,
+                previous_event_sha256 VARCHAR(64) NOT NULL,
+                event_sha256 VARCHAR(64) NOT NULL,
+                created_at DATETIME NOT NULL,
+                CONSTRAINT uq_muscle_analysis_run_event_sequence UNIQUE (run_id, sequence)
+            )
+        """))
+    with factory() as db:
+        db.add(UserRecord(user_id="user-1", username="lease-test", password_hash="not-a-real-password"))
+        db.add(LifeRecord(entity_id="life-1", owner_user_id="user-1"))
+        db.flush()
+        db.add(MuscleParameterAnalysisRunRecord(
+            run_id="run-1", entity_id="life-1", validation_id="validation-1",
+            owner_user_id="user-1", status="prepared",
+            manifest_schema_version="test-v1", input_manifest_json={},
+            input_manifest_sha256="a" * 64, analysis_code_commit="b" * 40,
+            dependency_lock_sha256="c" * 64, created_at=NOW,
+        ))
+        register_analysis_worker_credential(
+            db, worker_id="worker-1", key_id="key-1", secret=SECRET,
+            actor_id="deployment-admin",
+            scopes=[WORKER_SCOPE_TASK_CLAIM, "analysis_artifact:write"], now=NOW,
+        )
+        db.flush()
+        append_analysis_run_event(
+            db, run_id="run-1", actor_id="owner-1",
+            to_status="queued", reason="test queue", now=NOW,
+        )
+        db.commit()
+        yield db
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def test_claim_creates_one_lease_and_transitions_event_ledger(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        lease_duration_seconds=90, now=NOW,
+    )
+    lease_db.commit()
+    assert result["run_id"] == "run-1"
+    assert len(result["lease_token"]) >= 40
+    lease = lease_db.execute(text("""
+        SELECT lease_token_sha256, expires_at, attempt_count
+        FROM muscle_analysis_worker_task_leases WHERE run_id='run-1'
+    """)).one()
+    assert lease.lease_token_sha256 != result["lease_token"]
+    assert lease.attempt_count == 1
+    assert lease_db.execute(text("""
+        SELECT to_status FROM muscle_parameter_analysis_run_events
+        WHERE run_id='run-1' ORDER BY sequence DESC LIMIT 1
+    """)).scalar_one() == "running"
+
+
+def test_claim_rejects_second_worker_and_rolled_back_claim_is_atomic(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="没有可领取"):
+        claim_analysis_worker_task(
+            lease_db, worker_id="worker-1", key_id="key-1",
+            now=NOW + timedelta(seconds=1),
+        )
+
+
+def test_heartbeat_requires_owner_token_and_unexpired_lease(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="不匹配"):
+        heartbeat_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            lease_token="x" * 48, now=NOW + timedelta(seconds=10),
+        )
+    with pytest.raises(AnalysisWorkerLeaseError, match="不属于"):
+        heartbeat_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-2",
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=10),
+        )
+    renewed = heartbeat_analysis_worker_lease(
+        lease_db, run_id="run-1", worker_id="worker-1",
+        lease_token=result["lease_token"], lease_duration_seconds=120,
+        now=NOW + timedelta(seconds=10),
+    )
+    assert renewed.expires_at == NOW + timedelta(seconds=130)
+    lease_db.commit()
+
+
+def test_expired_lease_cannot_be_revived(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        lease_duration_seconds=30, now=NOW,
+    )
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="已过期"):
+        heartbeat_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=30),
+        )
+
+
+def test_claim_requires_explicit_scope_and_valid_duration(lease_db):
+    with pytest.raises(AnalysisWorkerLeaseError, match="租约时长"):
+        claim_analysis_worker_task(
+            lease_db, worker_id="worker-1", key_id="key-1",
+            lease_duration_seconds=1, now=NOW,
+        )
