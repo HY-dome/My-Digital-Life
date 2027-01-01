@@ -69,6 +69,11 @@ def test_sqlite_protocol_and_validation_evidence_are_immutable():
         """))
         with pytest.raises(IntegrityError):
             connection.execute(text("""
+                UPDATE muscle_experiment_protocols SET status='draft'
+                WHERE protocol_id='protocol-1'
+            """))
+        with pytest.raises(IntegrityError):
+            connection.execute(text("""
                 INSERT INTO muscle_experiment_protocols (
                     protocol_id, entity_id, dataset_id, created_by_user_id, pseudonymous_subject_code,
                     target_muscle, task_type, measurement_kind, device_name, device_configuration_json,
@@ -100,20 +105,22 @@ def test_sqlite_protocol_and_validation_evidence_are_immutable():
             """))
         with pytest.raises(IntegrityError):
             connection.execute(text("DELETE FROM muscle_parameter_validations WHERE validation_id='validation-1'"))
-        connection.execute(text("""
-            UPDATE muscle_parameter_validations SET status='insufficient_data'
-            WHERE validation_id='validation-1'
-        """))
         with pytest.raises(IntegrityError):
             connection.execute(text("""
-                UPDATE muscle_parameter_validations SET reviewer_user_id='user-1'
+                UPDATE muscle_parameter_validations SET status='insufficient_data'
                 WHERE validation_id='validation-1'
             """))
         connection.execute(text("""
             UPDATE muscle_parameter_validations
-            SET reviewer_user_id='user-2', status='failed', reviewed_at=CURRENT_TIMESTAMP
+            SET reviewer_user_id='user-2', status='failed',
+                decision_reason='Independent review completed', reviewed_at=CURRENT_TIMESTAMP
             WHERE validation_id='validation-1'
         """))
+        with pytest.raises(IntegrityError):
+            connection.execute(text("""
+                UPDATE muscle_parameter_validations SET status='passed_for_scope'
+                WHERE validation_id='validation-1'
+            """))
         with pytest.raises(IntegrityError):
             connection.execute(text("""
                 UPDATE muscle_parameter_validations SET reviewer_user_id='user-1'
@@ -147,6 +154,9 @@ def test_postgresql_migration_declares_protocol_validation_guards():
     assert "BEFORE UPDATE ON muscle_parameter_validations" in source
     assert "BEFORE DELETE ON muscle_parameter_validations" in source
     assert "reviewer identity is immutable once assigned" in source
+    assert "Invalid muscle experiment protocol status transition" in source
+    assert "Invalid muscle parameter validation status transition" in source
+    assert "decision requires an independent reviewer and reason" in source
     assert "BEFORE UPDATE OR DELETE ON muscle_parameter_validation_files" in source
     assert "NEW.device_configuration_json::text" in source
     assert "NEW.scope_json::text" in source

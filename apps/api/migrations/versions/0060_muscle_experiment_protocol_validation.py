@@ -104,6 +104,17 @@ def upgrade():
             BEGIN SELECT RAISE(ABORT, 'Muscle experiment protocol identity is immutable'); END
         """)
         op.execute("""
+            CREATE TRIGGER trg_muscle_protocol_status_transition
+            BEFORE UPDATE OF status ON muscle_experiment_protocols
+            WHEN NOT (
+                OLD.status = NEW.status
+                OR (OLD.status = 'draft' AND NEW.status IN ('reviewed', 'restricted', 'withdrawn'))
+                OR (OLD.status = 'reviewed' AND NEW.status IN ('restricted', 'withdrawn'))
+                OR (OLD.status = 'restricted' AND NEW.status = 'withdrawn')
+            )
+            BEGIN SELECT RAISE(ABORT, 'Invalid muscle experiment protocol status transition'); END
+        """)
+        op.execute("""
             CREATE TRIGGER trg_muscle_validation_no_delete
             BEFORE DELETE ON muscle_parameter_validations
             BEGIN SELECT RAISE(ABORT, 'Muscle parameter validation records cannot be deleted'); END
@@ -122,6 +133,28 @@ def upgrade():
             BEFORE UPDATE OF reviewer_user_id ON muscle_parameter_validations
             WHEN OLD.reviewer_user_id IS NOT NULL AND NEW.reviewer_user_id IS NOT OLD.reviewer_user_id
             BEGIN SELECT RAISE(ABORT, 'Muscle validation reviewer identity is immutable once assigned'); END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_muscle_validation_status_transition
+            BEFORE UPDATE OF status ON muscle_parameter_validations
+            WHEN NOT (
+                OLD.status = NEW.status
+                OR (OLD.status = 'not_evaluated' AND NEW.status IN ('insufficient_data', 'passed_for_scope', 'failed'))
+                OR (OLD.status NOT IN ('superseded', 'revoked') AND NEW.status IN ('superseded', 'revoked'))
+            )
+            BEGIN SELECT RAISE(ABORT, 'Invalid muscle parameter validation status transition'); END
+        """)
+        op.execute("""
+            CREATE TRIGGER trg_muscle_validation_decision_requires_reviewer
+            BEFORE UPDATE OF status ON muscle_parameter_validations
+            WHEN OLD.status = 'not_evaluated'
+                AND NEW.status IN ('insufficient_data', 'passed_for_scope', 'failed')
+                AND (
+                    NEW.reviewer_user_id IS NULL
+                    OR NEW.reviewed_at IS NULL
+                    OR length(trim(coalesce(NEW.decision_reason, ''))) = 0
+                )
+            BEGIN SELECT RAISE(ABORT, 'Muscle validation decision requires an independent reviewer and reason'); END
         """)
         op.execute("""
             CREATE TRIGGER trg_muscle_validation_files_no_update
@@ -165,6 +198,12 @@ def upgrade():
                     OLD.processing_steps_json::text, OLD.missing_data_json::text, OLD.exclusion_criteria,
                     OLD.measurement_uncertainty_json::text, OLD.created_at)
                 THEN RAISE EXCEPTION 'Muscle experiment protocol identity is immutable'; END IF;
+                IF NOT (
+                    OLD.status = NEW.status
+                    OR (OLD.status = 'draft' AND NEW.status IN ('reviewed', 'restricted', 'withdrawn'))
+                    OR (OLD.status = 'reviewed' AND NEW.status IN ('restricted', 'withdrawn'))
+                    OR (OLD.status = 'restricted' AND NEW.status = 'withdrawn')
+                ) THEN RAISE EXCEPTION 'Invalid muscle experiment protocol status transition'; END IF;
                 RETURN NEW;
             END;
             $mval$ LANGUAGE plpgsql
@@ -204,6 +243,15 @@ def upgrade():
                 IF OLD.reviewer_user_id IS NOT NULL AND NEW.reviewer_user_id IS DISTINCT FROM OLD.reviewer_user_id THEN
                     RAISE EXCEPTION 'Muscle validation reviewer identity is immutable once assigned';
                 END IF;
+                IF NOT (
+                    OLD.status = NEW.status
+                    OR (OLD.status = 'not_evaluated' AND NEW.status IN ('insufficient_data', 'passed_for_scope', 'failed'))
+                    OR (OLD.status NOT IN ('superseded', 'revoked') AND NEW.status IN ('superseded', 'revoked'))
+                ) THEN RAISE EXCEPTION 'Invalid muscle parameter validation status transition'; END IF;
+                IF OLD.status = 'not_evaluated'
+                    AND NEW.status IN ('insufficient_data', 'passed_for_scope', 'failed')
+                    AND (NEW.reviewer_user_id IS NULL OR NEW.reviewed_at IS NULL OR length(trim(coalesce(NEW.decision_reason, ''))) = 0)
+                THEN RAISE EXCEPTION 'Muscle validation decision requires an independent reviewer and reason'; END IF;
                 RETURN NEW;
             END;
             $mval$ LANGUAGE plpgsql
@@ -231,8 +279,10 @@ def downgrade():
     if dialect == "sqlite":
         for trigger in (
             "trg_muscle_protocol_no_delete", "trg_muscle_protocol_identity_immutable",
+            "trg_muscle_protocol_status_transition",
             "trg_muscle_validation_no_delete", "trg_muscle_validation_identity_immutable",
             "trg_muscle_validation_reviewer_immutable",
+            "trg_muscle_validation_status_transition", "trg_muscle_validation_decision_requires_reviewer",
             "trg_muscle_validation_files_no_update", "trg_muscle_validation_files_no_delete",
         ):
             op.execute(f"DROP TRIGGER IF EXISTS {trigger}")
@@ -240,6 +290,7 @@ def downgrade():
         for trigger, table in (
             ("trg_muscle_protocol_no_delete", "muscle_experiment_protocols"),
             ("trg_muscle_protocol_identity_immutable", "muscle_experiment_protocols"),
+            ("trg_muscle_protocol_status_transition", "muscle_experiment_protocols"),
             ("trg_muscle_validation_no_delete", "muscle_parameter_validations"),
             ("trg_muscle_validation_identity_immutable", "muscle_parameter_validations"),
             ("trg_muscle_validation_files_immutable", "muscle_parameter_validation_files"),
