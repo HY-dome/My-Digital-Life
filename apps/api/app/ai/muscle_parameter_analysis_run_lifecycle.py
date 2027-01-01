@@ -29,6 +29,13 @@ class AnalysisRunLifecycleError(ValueError):
     """分析运行生命周期操作无效。"""
 
 
+def _timestamp_text(value: datetime) -> str:
+    """SQLite 会移除时区信息；统一以 UTC +00:00 形式参与摘要。"""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
 def _canonical_event(event: dict) -> bytes:
     return json.dumps(
         event, ensure_ascii=False, sort_keys=True,
@@ -97,7 +104,7 @@ def append_analysis_run_event(
         "actor_id": actor_id.strip(),
         "reason": reason,
         "previous_event_sha256": previous_sha256,
-        "created_at": created_at.isoformat(),
+        "created_at": _timestamp_text(created_at),
     }
     digest = _event_sha256(event)
     db.execute(
@@ -133,7 +140,9 @@ def read_analysis_run_event_chain(db: Session, *, run_id: str) -> list[dict]:
         event = dict(row)
         created_at = event["created_at"]
         event["created_at"] = (
-            created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+            _timestamp_text(created_at)
+            if isinstance(created_at, datetime)
+            else str(created_at)
         )
         if (
             event["sequence"] != expected_sequence
