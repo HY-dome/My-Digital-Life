@@ -208,3 +208,69 @@ def test_artifact_database_rows_are_append_only(artifact_context):
             WHERE artifact_id = :id
         """), {"id": artifact.artifact_id})
     connection.rollback()
+
+def test_orphan_object_audit_checks_both_directories_and_never_deletes(artifact_context):
+    from datetime import datetime, timedelta, timezone
+    import os
+
+    from app.ai.muscle_analysis_orphan_object_audit import (
+        audit_unreferenced_content_objects,
+    )
+
+    db, connection, _, store = artifact_context
+    connection.execute(text(
+        "CREATE TABLE muscle_experimental_data_files (storage_key VARCHAR(512) NOT NULL)"
+    ))
+    connection.execute(text(
+        "INSERT INTO muscle_parameter_analysis_run_artifacts "
+        "(artifact_id, run_id, artifact_role, schema_version, storage_key, sha256, "
+        "byte_length, media_type, metadata_json, created_by_actor_id, created_at) "
+        "VALUES ('artifact-ref', 'run-1', 'stdout_log', 'v1', :key, :sha, 4, "
+        "'text/plain', '{}', 'worker-1', CURRENT_TIMESTAMP)"
+    ), {"key": "placeholder", "sha": "a" * 64})
+    db.commit()
+
+    referenced_experimental = b"referenced experimental data"
+    referenced_artifact = b"referenced analysis output"
+    orphan = b"orphaned object"
+    recent_orphan = b"recent object"
+    keys = [store.put(value)[1] for value in (
+        referenced_experimental, referenced_artifact, orphan, recent_orphan
+    )]
+    connection.execute(
+        text("INSERT INTO muscle_experimental_data_files (storage_key) VALUES (:key)"),
+        {"key": keys[0]},
+    )
+    connection.execute(
+        text("UPDATE muscle_parameter_analysis_run_artifacts SET storage_key=:key "
+             "WHERE artifact_id='artifact-ref'"),
+        {"key": keys[1]},
+    )
+    connection.commit()
+
+    old_time = (datetime.now(timezone.utc) - timedelta(days=8)).timestamp()
+    os.utime(store.root / keys[0], (old_time, old_time))
+    os.utime(store.root / keys[1], (old_time, old_time))
+    os.utime(store.root / keys[2], (old_time, old_time))
+
+    report = audit_unreferenced_content_objects(
+        db, store, grace_seconds=7 * 24 * 60 * 60,
+    )
+    assert report["mode"] == "read_only_audit"
+    assert report["deletion_performed"] is False
+    assert report["deletion_enabled"] is False
+    assert report["candidate_count"] == 1
+    assert report["candidates"][0]["storage_key"] == keys[2]
+    assert (store.root / keys[2]).read_bytes() == orphan
+    assert (store.root / keys[3]).read_bytes() == recent_orphan
+
+
+def test_orphan_object_audit_rejects_short_grace_period(artifact_context):
+    from app.ai.muscle_analysis_orphan_object_audit import (
+        audit_unreferenced_content_objects,
+    )
+
+    db, _, _, store = artifact_context
+    with pytest.raises(ValueError, match="不得少于 7 天"):
+        audit_unreferenced_content_objects(db, store, grace_seconds=60)
+

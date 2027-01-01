@@ -123,6 +123,39 @@ class MuscleExperimentalDataFileStore:
                 pass
         return digest, f"{digest[:2]}/{digest[2:]}", len(content)
 
+
+    def list_content_objects(self) -> list[dict]:
+        """列出符合 SHA-256 布局的普通对象文件；只读扫描，不执行删除。"""
+        objects = []
+        try:
+            buckets = list(os.scandir(self.root))
+        except OSError as exc:
+            raise MuscleExperimentalDataFileError("无法扫描内容寻址对象根目录") from exc
+        for bucket in buckets:
+            if not re.fullmatch(r"[0-9a-f]{2}", bucket.name):
+                continue
+            if bucket.is_symlink() or not bucket.is_dir(follow_symlinks=False):
+                continue
+            try:
+                entries = list(os.scandir(bucket.path))
+            except OSError as exc:
+                raise MuscleExperimentalDataFileError("无法扫描内容寻址分片目录") from exc
+            for entry in entries:
+                if not re.fullmatch(r"[0-9a-f]{62}", entry.name):
+                    continue
+                if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                    continue
+                try:
+                    stat = entry.stat(follow_symlinks=False)
+                except OSError as exc:
+                    raise MuscleExperimentalDataFileError("无法读取内容寻址对象元数据") from exc
+                objects.append({
+                    "storage_key": f"{bucket.name}/{entry.name}",
+                    "byte_length": stat.st_size,
+                    "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc),
+                })
+        return sorted(objects, key=lambda item: item["storage_key"])
+
     def read_verified(self, storage_key: str, expected_sha256: str, expected_size: int) -> bytes:
         if not isinstance(expected_size, int) or expected_size <= 0 or expected_size > MAX_DATA_FILE_BYTES:
             raise MuscleExperimentalDataFileError("文件长度元数据无效")
