@@ -127,3 +127,40 @@ def test_action_requirement_rejects_muscle_without_independent_calibration():
             }},
             rig_joint_names={"left_hip"},
         )
+
+
+def test_action_requirement_rejects_source_review_only_even_when_approved():
+    registry = {
+        "muscle_excitation": {
+            "required_source_body_names": ("left_thigh",),
+            "required_muscle_names": ("quadriceps",),
+        }
+    }
+    plan = {
+        "schema": "digital-life.body-action-plan.v1",
+        "control": "muscle_excitation",
+        "excitations": {"quadriceps": 0.6},
+    }
+    requirement = resolve_mhr_action_requirement(plan, registry=registry)
+    with pytest.raises(MhrActionRequirementError, match="独立生物力学参数验证"):
+        verify_mhr_action_requirement_coverage(
+            requirement,
+            mapping_document={"mappings": [{
+                "sourceBodyName": "left_thigh", "targetMhrJointName": "left_hip",
+                "evidence": {"status": "verified"}, "validationStatus": "passed",
+            }]},
+            action_plan=plan,
+            muscle_profiles={"quadriceps": {
+                "parameter_source_type": "literature",
+                "parameter_source_sha256": "a" * 64,
+                "parameter_snapshot_sha256": "b" * 64,
+                "calibration_record": {
+                    "decision": "approved", "status": "active",
+                    "validation_level": "source_review_only",
+                    "review_scope": "independent_source_review_only",
+                    "parameter_snapshot_sha256": "b" * 64,
+                    "evidence_sha256": "a" * 64,
+                },
+            }},
+            rig_joint_names={"left_hip"},
+        )

@@ -36,7 +36,7 @@ from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
 from .ai.muscle_parameter_calibration import (
-    CALIBRATION_REVIEWER_SCOPE, MuscleCalibrationReviewError,
+    MuscleCalibrationReviewError,
     create_muscle_calibration_review, revoke_muscle_calibration_review,
 )
 from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle, triangulate_synchronized_pose_skeleton)
@@ -58,7 +58,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, MuscleParameterCalibrationRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are

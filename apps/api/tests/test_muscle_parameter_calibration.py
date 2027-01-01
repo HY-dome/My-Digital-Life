@@ -1,6 +1,4 @@
 """肌肉参数独立来源审阅服务的权限、快照与撤销测试。"""
-from datetime import datetime, timezone
-
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -13,7 +11,7 @@ from app.ai.muscle_parameter_calibration import (
 )
 from app.ai.muscle_parameter_review import muscle_parameter_evidence_sha256, muscle_parameter_evidence_snapshot
 from app.models import (
-    LifeRecord, MhrReviewerGrantRecord, MuscleParameterCalibrationRecord,
+    LifeRecord, MhrReviewerGrantRecord,
     MuscleParameterReviewRecord, MuscleProfileRecord, UserRecord,
 )
 

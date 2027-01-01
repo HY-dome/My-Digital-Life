@@ -142,7 +142,7 @@ def find_active_muscle_calibration(
         MuscleParameterCalibrationRecord.decision == "approved",
         MuscleParameterCalibrationRecord.status == "active",
         MuscleParameterCalibrationRecord.parameter_snapshot_sha256 == snapshot_digest,
-        MuscleParameterCalibrationRecord.evidence_sha256 == profile.parameter_source_sha256,
+        MuscleParameterCalibrationRecord.evidence_sha256 == profile.parameter_source_sha256.lower(),
     ).order_by(MuscleParameterCalibrationRecord.created_at.desc())).all()
     return next((record for record in records if record.evidence_manifest == manifest), None)
 
