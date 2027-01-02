@@ -128,7 +128,7 @@ def test_archived_memory_cannot_be_recalled():
     assert recalled.status_code == 409
 
 
-def test_completed_action_creates_short_term_episodic_memory():
+def test_client_reported_completed_action_creates_unverified_short_term_memory():
     entity_id = create_life()
     started = client.post(
         f"/api/v1/life/{entity_id}/commands",
@@ -154,7 +154,12 @@ def test_completed_action_creates_short_term_episodic_memory():
     assert memories.status_code == 200
     assert len(memories.json()) == 1
     memory = memories.json()[0]
-    assert memory["source"] == "action_execution"
-    assert memory["content"] == "Action WALK completed."
+    assert memory["source"] == "client_reported_action_execution"
+    assert memory["content"] == "客户端报告动作 WALK 状态为 completed，尚未经过独立验证。"
+    assert memory["confidence"] == 0.35
+    assert memory["context"]["status"] == "completed"
+    assert memory["context"]["reported_status"] == "completed"
+    assert memory["context"]["verification_status"] == "not_verified"
+    assert memory["context"]["reporter"] == "authenticated_client"
     assert memory["context"]["detail"] == "Reached the river."
     assert memory["expires_at"] is not None
