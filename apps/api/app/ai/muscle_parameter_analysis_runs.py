@@ -220,6 +220,19 @@ def queue_muscle_parameter_analysis_run(db: Session, *, entity_id: str, validati
     ).with_for_update())
     if validation is None or validation.status in {"revoked", "superseded"}:
         raise MuscleParameterAnalysisRunError("验证记录不存在、已撤销或已被替代")
+    if (manifest.get("muscle_id") != validation.muscle_id
+        or manifest.get("parameter_snapshot_sha256") != validation.parameter_snapshot_sha256
+        or manifest.get("analysis_code_commit") != validation.analysis_code_commit
+        or manifest.get("dependency_lock_sha256") != validation.dependency_lock_sha256
+        or run.analysis_code_commit != validation.analysis_code_commit
+        or run.dependency_lock_sha256 != validation.dependency_lock_sha256):
+        raise MuscleParameterAnalysisRunError("固定参数快照、分析代码或依赖锁与验证记录不一致")
+    profile = db.scalar(select(MuscleProfileRecord).where(
+        MuscleProfileRecord.muscle_id == validation.muscle_id,
+        MuscleProfileRecord.entity_id == entity_id,
+    ).with_for_update())
+    if profile is None or muscle_parameter_evidence_sha256(muscle_parameter_evidence_snapshot(profile)) != validation.parameter_snapshot_sha256:
+        raise MuscleParameterAnalysisRunError("当前肌肉参数快照已变化，不能提交旧运行")
     dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
         MuscleExperimentalDatasetRecord.dataset_id == validation.dataset_id,
         MuscleExperimentalDatasetRecord.entity_id == entity_id,
@@ -238,6 +251,14 @@ def queue_muscle_parameter_analysis_run(db: Session, *, entity_id: str, validati
     entries = manifest.get("files")
     if not isinstance(entries, list) or not entries:
         raise MuscleParameterAnalysisRunError("分析输入清单没有文件条目")
+    expected_links = {(item.get("file_id"), item.get("evidence_role")) for item in entries if isinstance(item, dict)}
+    actual_links = {(link.file_id, link.evidence_role) for link in db.scalars(
+        select(MuscleParameterValidationFileRecord).where(
+            MuscleParameterValidationFileRecord.validation_id == validation_id,
+        )
+    ).all()}
+    if expected_links != actual_links or len(expected_links) != len(entries):
+        raise MuscleParameterAnalysisRunError("固定输入清单未完整、唯一地覆盖验证记录证据集合")
     seen, roles, total_bytes = set(), set(), 0
     for item in entries:
         if not isinstance(item, dict):
