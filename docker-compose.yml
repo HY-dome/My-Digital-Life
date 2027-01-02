@@ -92,7 +92,7 @@ services:
         - CMD
         - python
         - -c
-        - "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=3)); assert data['status']=='ready'"
+        - "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=3)); assert data['status']=='ready' and data['executor_configured'] is True"
       interval: 10s
       timeout: 5s
       retries: 3
