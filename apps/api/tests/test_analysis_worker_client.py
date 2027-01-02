@@ -127,12 +127,13 @@ def test_executor_runner_executes_only_configured_trusted_module(tmp_path):
     plugin_root = tmp_path / "plugins"
     plugin_root.mkdir()
     (plugin_root / "fixture_engine.py").write_text(
+        "import json\n"
         "def execute(manifest, inputs):\n"
         "    assert manifest['schema_version'] == 'muscle-analysis-input-manifest-v1'\n"
         "    assert inputs['input-1'] == b'fixture-input'\n"
         "    return [\n"
-        "        {'artifact_role': 'metrics_json', 'content': b'{\\\"result\\\": \\\"fixture-only\\\"}', 'schema_version': '1'},\n"
-        "        {'artifact_role': 'validation_report_json', 'content': b'{\\\"validation_status\\\": \\\"not_validated\\\"}', 'schema_version': '1'},\n"
+        "        {'artifact_role': 'metrics_json', 'content': json.dumps({'result': 'fixture-only'}).encode(), 'schema_version': '1'},\n"
+        "        {'artifact_role': 'validation_report_json', 'content': json.dumps({'validation_status': 'not_validated'}).encode(), 'schema_version': '1'},\n"
         "    ]\n",
         encoding="utf-8",
     )
