@@ -5157,6 +5157,17 @@ def create_memory(entity_id: str, memory: MemoryCreate):
     with SessionLocal() as db:
         _get_life(db, entity_id)
         values = memory.model_dump()
+        # Client-supplied provenance and confidence are claims, not trusted evidence.
+        # Keep the claimed source for audit, but assign authoritative trust metadata here.
+        claimed_source = values["source"]
+        values["source"] = "user_submitted"
+        values["confidence"] = 0.5
+        values["context"] = {
+            **values["context"],
+            "claimed_source": claimed_source,
+            "evidence_status": "user_asserted_unverified",
+            "reporter": "authenticated_user" if current_user_id.get() else "authenticated_api_client",
+        }
         now = utc_now()
         if values["memory_type"] == "episodic" and values["occurred_at"] is None:
             values["occurred_at"] = now
