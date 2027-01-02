@@ -20,6 +20,8 @@ def test_public_env_template_leaves_credentials_unset() -> None:
     assert values.get("API_AUTH_TOKEN") == ""
     assert values.get("POSTGRES_PASSWORD") == ""
     assert values.get("DATABASE_URL") == ""
+    assert values.get("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "") == ""
+    assert values.get("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", "") == ""
 
 
 def test_compose_allows_explicit_environment_selection() -> None:
@@ -28,6 +30,8 @@ def test_compose_allows_explicit_environment_selection() -> None:
     assert "${POSTGRES_PASSWORD:?" in compose
     assert "${DATABASE_URL:?" in compose
     assert "${API_AUTH_TOKEN:?" in compose
+    assert "ANALYSIS_WORKER_HMAC_KEYRING_JSON: ${ANALYSIS_WORKER_HMAC_KEYRING_JSON:-}" in compose
+    assert "ANALYSIS_WORKER_ADMIN_KEYRING_JSON: ${ANALYSIS_WORKER_ADMIN_KEYRING_JSON:-}" in compose
 
 
 def test_api_runtime_image_excludes_test_only_dependencies() -> None:

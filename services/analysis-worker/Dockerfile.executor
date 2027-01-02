@@ -1,0 +1,8 @@
+FROM python:3.11-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp PYTHONPATH=/opt/worker
+WORKDIR /opt/worker
+COPY executor_service.py executor_runner.py ./
+RUN python -m py_compile /opt/worker/executor_service.py /opt/worker/executor_runner.py && groupadd --system --gid 10003 executor && useradd --system --uid 10003 --gid executor --no-create-home executor
+USER 10003:10003
+EXPOSE 8090
+ENTRYPOINT ["python", "/opt/worker/executor_service.py"]

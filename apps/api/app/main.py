@@ -1,20 +1,77 @@
 from uuid import uuid4
+import base64
 import hashlib
 import json
 import math
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
 from .database import Base, SessionLocal, engine
 from .ai.auth import InvalidCredentials, authenticate_user, create_access_token, current_session_id, current_user_id, hash_password, verify_access_token
+from .ai.mhr_review_permissions import MhrReviewPermissionError, grant_reviewer_access, revoke_reviewer_access
+from .ai.mhr_mapping_review_service import MhrMappingReviewSubmissionError, submit_mapping_review
+from .ai.mhr_mapping_review_decisions import MhrMappingReviewDecisionError, decide_mapping_review
+from .ai.mhr_review_credentials import MhrReviewCredentialError, MhrReviewCredentialKeyring, revoke_review_credential
+from .ai.mhr_review_credential_admin_auth import MhrReviewCredentialAdminAuthError, authenticate_review_credential_admin_authorization, parse_review_credential_admin_keyring_json
+from .ai.mhr_execution_authorization import MhrExecutionAuthorizationError, bind_mhr_rig_review_credential, require_mhr_execution_credential
+from .ai.mhr_runtime_principals import MhrRuntimePrincipalError, resolve_active_runtime_credential, consume_runtime_nonce, purge_expired_runtime_nonces, register_runtime_principal, register_runtime_key, revoke_runtime_principal, revoke_runtime_key
+from .ai.mhr_runtime_request_auth import MhrRuntimeAuthConfigError, MhrRuntimeRequestAuthError, parse_keyring_json, verify_request_signature
+from .ai.mhr_runtime_admin_auth import MhrRuntimeAdminAuthError, authenticate_runtime_admin_authorization, parse_runtime_admin_keyring_json
+from .ai.mhr_trusted_assets import MhrTrustedAssetError, MhrTrustedAssetStore, register_trusted_asset, read_active_trusted_asset
+from .ai.muscle_experimental_dataset import MuscleExperimentalDatasetError, register_experimental_dataset, list_owned_experimental_datasets
+from .ai.muscle_experimental_data_files import (
+    MuscleExperimentalDataFileError, MuscleExperimentalDataFileStore,
+    register_experimental_data_file, read_active_experimental_data_file,
+    list_experimental_data_files,
+)
+from .ai.muscle_experiment_protocols import (
+    MuscleExperimentProtocolError, create_experiment_protocol,
+    list_owned_experiment_protocols,
+)
+from .ai.muscle_parameter_validation import (
+    MuscleParameterValidationError, create_muscle_parameter_validation,
+    list_owned_muscle_parameter_validations,
+)
+from .ai.muscle_parameter_validation_review import (
+    MuscleParameterValidationReviewError, decide_muscle_parameter_validation,
+    revoke_muscle_parameter_validation,
+)
+from .ai.muscle_parameter_analysis_runs import (
+    MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
+    queue_muscle_parameter_analysis_run,
+)
+from .ai.muscle_analysis_worker_auth import (
+    AnalysisWorkerAuthError, authenticate_analysis_worker_request,
+    parse_analysis_worker_keyring, register_analysis_worker_credential,
+    revoke_analysis_worker_credential,
+)
+from .ai.muscle_analysis_worker_inputs import (
+    AnalysisWorkerInputError, read_worker_run_manifest, read_worker_run_input_file,
+)
+from .ai.muscle_analysis_worker_admin_auth import (
+    AnalysisWorkerAdminAuthError, authenticate_analysis_worker_admin_authorization,
+    parse_analysis_worker_admin_keyring_json,
+)
+from .ai.muscle_analysis_worker_leases import (
+    AnalysisWorkerLeaseError, claim_analysis_worker_task,
+    heartbeat_analysis_worker_lease, validate_analysis_worker_lease,
+    fail_expired_analysis_worker_leases, complete_analysis_worker_task,
+    fail_analysis_worker_task,
+)
+from .ai.muscle_parameter_analysis_run_artifacts import (
+    AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
+    read_owned_analysis_run_artifact, register_analysis_run_artifact,
+)
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
 from .ai.body_action_safety import BodyActionSafetyError, evaluate_body_action_safety
@@ -23,6 +80,10 @@ from .ai.body_balance import BodyBalanceError, evaluate_body_balance
 from .ai.joint_dynamics import JointDynamicsError, step_body_control
 from .ai.muscle_dynamics import MuscleDynamicsError, configure_muscle_profile, step_muscle_activation
 from .ai.muscle_parameter_review import muscle_parameter_evidence_snapshot
+from .ai.muscle_parameter_calibration import (
+    MuscleCalibrationReviewError,
+    create_muscle_calibration_review, revoke_muscle_calibration_review,
+)
 from .ai.camera_geometry import (CameraGeometryError, validate_camera_calibration, project_world_point_to_camera_pixel, evaluate_reprojection_quality, triangulate_camera_observations, select_synchronized_pose_landmark_bundle, triangulate_synchronized_pose_skeleton)
 from .ai.simulation_world import (
     SimulationWorldError,
@@ -42,7 +103,7 @@ from .ai.cognition_safety import cognition_proposal_sha256
 from .ai.router import build_router_from_environment
 from .ai.contracts import ModelProviderError, PerceptionInput
 from .ai.media import MediaValidationError, discard_temporary_media, read_validated_audio, read_validated_image, store_temporary_media, validated_audio_duration_ms
-from .models import MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, utc_now
+from .models import MhrRuntimePrincipalRecord, MhrReviewerGrantRecord, MhrMappingReviewRecord, MhrMappingReviewEventRecord, MhrReviewCredentialRecord, MuscleActivationFrameRecord, MuscleParameterReviewRecord, AgentCycleRecord, AgentProposalRecord, AgentProposalReviewRecord, BodyActionPlanRecord, BodyActionExperienceCandidateRecord, BodyBalanceFrameRecord, BodyPoseRecord, BodyRigRecord, DriveEventRecord, DriveStateRecord, ExecutionEvent, GoalRecord, LifeRecord, MemoryRecord, MuscleProfileRecord, MhrActionRegistryRecord, PlanExecutionRecord, PlanRecord, PlanReviewRecord, PlanStepRecord, SimulationSessionRecord, SimulationTickRecord, WorldObjectRecord, WorldObservationRecord, WorldObjectTrackRecord, CameraCalibrationRecord, CameraSourceHeartbeatRecord, UserRecord, UserSessionRecord, MhrTrustedAssetRecord, MuscleExperimentalDatasetRecord, MuscleExperimentalDataAccessEventRecord, utc_now
 
 
 # SQLite is the lightweight local/test backend. PostgreSQL schema changes are
@@ -69,6 +130,59 @@ async def require_api_bearer_token(request: Request, call_next):
     # the deployment has not been configured with a server-side secret.
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
         return await call_next(request)
+    worker_parts = request.url.path.split("/")
+    is_analysis_worker_route = (
+        request.method == "POST"
+        and worker_parts[1:4] == ["api", "v1", "muscle-analysis-worker"]
+        and (
+            worker_parts[4:] == ["tasks", "claim"]
+            or (
+                len(worker_parts) == 7
+                and worker_parts[4] == "runs"
+                and worker_parts[6] in {"artifacts", "heartbeat", "manifest", "complete", "fail"}
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+            )
+            or (
+                len(worker_parts) == 8
+                and worker_parts[4] == "runs"
+                and worker_parts[6] == "inputs"
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[7]) is not None
+            )
+        )
+    )
+    if is_analysis_worker_route:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 1 or request_length > 17 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "分析 Worker 请求必须提供有效长度且不得超过 17 MiB"})
+        if request.url.query:
+            return JSONResponse(status_code=400, content={"detail": "分析 Worker 签名请求不得包含 query 参数"})
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return JSONResponse(status_code=415, content={"detail": "分析 Worker 请求仅接受 application/json"})
+        # Worker 路由只豁免通用请求体限制；仍必须通过下面的全局 API Bearer 校验。
+    runtime_parts = request.url.path.split("/")
+    is_runtime_frame_route = (
+        request.method == "POST"
+        and len(runtime_parts) == 6
+        and runtime_parts[1:4] == ["api", "v1", "mhr-runtime"]
+        and runtime_parts[5] == "frames"
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", runtime_parts[4]) is not None
+    )
+    if is_runtime_frame_route:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 320 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Runtime frame request size is missing or exceeds the 320 KiB limit"})
+        if request.url.query:
+            return JSONResponse(status_code=400, content={"detail": "Runtime frame requests must not contain query parameters"})
+        return await call_next(request)
     if request.url.path.endswith("/media") or request.url.path.endswith("/media/audio"):
         # Multipart parsing happens before the endpoint receives UploadFile.
         # Require a bounded Content-Length to prevent unbounded parser spooling.
@@ -79,6 +193,110 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024 * 1024 + 128 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Media request size is missing or exceeds the upload limit"})
+    if request.method == "POST" and "/muscle-parameter-validations/" in request.url.path and request.url.path.endswith(("/decision", "/revoke")):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "参数验证审核请求缺少有效长度或超过 8 KiB 限制"})
+    if request.method == "POST" and request.url.path.endswith("/muscle-parameter-validations"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 768 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "参数验证请求缺少有效长度或超过 768 KiB 限制"})
+    if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/protocols"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "实验协议请求缺少有效长度或超过 256 KiB 限制"})
+    if request.method == "POST" and "/muscle-experimental-datasets/" in request.url.path and request.url.path.endswith("/files"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if raw_length is None or request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "实验数据文件上传请求缺少有效长度或超过 100 MiB 限制"})
+    if request.method == "POST" and request.url.path.endswith("/muscle-experimental-datasets"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 1_200_000:
+            return JSONResponse(status_code=413, content={"detail": "肌肉实验数据集登记请求缺少有效长度或超过 1.2 MiB 限制"})
+    if request.method == "POST" and request.url.path.endswith("/mhr/trusted-assets"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 100 * 1024 * 1024 + 256 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR 资产上传请求缺少有效长度或超过 100 MiB 限制"})
+    if request.method == "POST" and request.url.path.endswith("/mapping-credential"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR Rig 凭证绑定请求缺少有效长度或超过 8 KiB"})
+    if request.method == "POST" and "/mhr/mapping-review-credentials/" in request.url.path and request.url.path.endswith("/revoke"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "MHR 凭证撤销请求缺少有效长度或超过 8 KiB"})
+    if request.url.path.startswith("/api/v1/muscle-analysis-worker-admin/"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else (
+                0 if request.url.path.endswith("/revoke") else -1
+            )
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Worker 管理请求缺少有效长度或超过 8 KiB 限制"})
+    if request.url.path.startswith("/api/v1/mhr-runtime-admin/"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Runtime 管理请求缺少有效长度或超过 8 KiB"})
+    if request.url.path.endswith("/mhr/mapping-reviews"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 1_200_000:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "MHR mapping review request size is missing or exceeds the 1.2 MB limit"},
+            )
+    if "/mhr/mapping-reviews/" in request.url.path and request.url.path.endswith("/decision"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": "MHR review decision request size is missing or exceeds the 8 KiB limit"},
+            )
     if request.url.path.endswith("/mhr-rig") or request.url.path.endswith("/frames"):
         raw_length = request.headers.get("content-length")
         try:
@@ -102,6 +320,14 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 32 * 1024:
             return JSONResponse(status_code=413, content={"detail": "Simulation setup request size is missing or exceeds the 32 KiB limit"})
+    if "/calibration-reviews" in request.url.path and request.method in {"POST", "PUT", "PATCH"}:
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else -1
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Muscle calibration review request size is missing or exceeds 8 KiB"})
     if request.url.path.endswith("/action-plans") or "/body-action-plans/" in request.url.path or "/body-action-experience-candidates/" in request.url.path:
         raw_length = request.headers.get("content-length")
         try:
@@ -346,6 +572,189 @@ class PlanCreate(BaseModel):
 
 class PlanReviewCreate(CognitionProposalReviewCreate):
     pass
+
+
+class MuscleExperimentalDatasetCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source_title: str = Field(min_length=1, max_length=512)
+    source_authors: list[str] = Field(min_length=1, max_length=100)
+    source_doi: str | None = Field(default=None, max_length=256)
+    source_url: str = Field(min_length=1, max_length=2048)
+    source_version: str = Field(min_length=1, max_length=128)
+    published_at: datetime | None = None
+    license_identifier: str = Field(min_length=1, max_length=128)
+    license_url: str | None = Field(default=None, max_length=2048)
+    ethics_statement: str | None = Field(default=None, max_length=10000)
+    consent_statement: str | None = Field(default=None, max_length=10000)
+    dataset_scope: str = Field(min_length=1, max_length=10000)
+    target_muscles: list[str] = Field(min_length=1, max_length=256)
+    measurement_modalities: list[str] = Field(min_length=1, max_length=64)
+    source_manifest: dict
+
+    @field_validator("published_at")
+    @classmethod
+    def published_at_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("published_at 必须包含时区")
+        return value
+
+
+class MuscleExperimentProtocolCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pseudonymous_subject_code: str = Field(min_length=1, max_length=128)
+    target_muscle: str = Field(min_length=1, max_length=128)
+    task_type: str = Field(min_length=1, max_length=128)
+    measurement_kind: Literal["direct_measurement", "researcher_estimate", "model_derived"]
+    device_name: str = Field(min_length=1, max_length=255)
+    device_configuration: dict = Field(default_factory=dict)
+    calibration_file_id: str | None = Field(default=None, max_length=36)
+    sampling_rate_hz: float | None = Field(default=None, gt=0, le=1_000_000, allow_inf_nan=False)
+    posture_description: str | None = Field(default=None, max_length=4000)
+    joint_angles: dict
+    external_load_value: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    external_load_unit: str | None = Field(default=None, max_length=64)
+    mvc_percent: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    time_sync_method: str | None = Field(default=None, max_length=255)
+    units: dict
+    processing_steps: list[dict] = Field(default_factory=list, max_length=64)
+    missing_data: dict = Field(default_factory=dict)
+    exclusion_criteria: str | None = Field(default=None, max_length=4000)
+    measurement_uncertainty: dict = Field(default_factory=dict)
+
+
+class MuscleParameterValidationCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_id: str = Field(min_length=1, max_length=36)
+    protocol_id: str = Field(min_length=1, max_length=36)
+    muscle_id: str = Field(min_length=1, max_length=36)
+    analysis_code_commit: str = Field(min_length=40, max_length=64, pattern=r"^(?:[a-f0-9]{40}|[a-f0-9]{64})$")
+    dependency_lock_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-f0-9]{64}$")
+    split_rule: dict
+    target_metrics: dict
+    statistics: dict
+    uncertainty: dict
+    acceptance_thresholds: dict
+    scope: dict
+    evidence_files: list[dict] = Field(min_length=1, max_length=128)
+
+
+class MuscleParameterValidationDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["passed_for_scope", "insufficient_data", "failed"]
+    reason: str = Field(min_length=8, max_length=2000)
+    reviewer_attestation: str = Field(min_length=100, max_length=4000)
+
+
+class MuscleParameterValidationRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=8, max_length=2000)
+
+
+class MhrMappingReviewSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_family: str = Field(min_length=1, max_length=256)
+    mapping_document_json: str = Field(min_length=1, max_length=1_048_576)
+    mapping_document_sha256: str = Field(min_length=64, max_length=64)
+    source_model_sha256: str = Field(min_length=64, max_length=64)
+    source_reference_pose_sha256: str = Field(min_length=64, max_length=64)
+    target_rig_sha256: str = Field(min_length=64, max_length=64)
+    metadata_revision: str = Field(min_length=1, max_length=128)
+    source_model_asset_id: str = Field(min_length=1, max_length=36)
+    reference_pose_asset_id: str = Field(min_length=1, max_length=36)
+    target_rig_asset_id: str = Field(min_length=1, max_length=36)
+    metadata_asset_id: str = Field(min_length=1, max_length=36)
+
+
+class MhrMappingReviewState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    review_id: str
+    entity_id: str
+    model_family: str
+    document_revision: int
+    decision: str
+    mapping_document_sha256: str
+    source_model_sha256: str
+    source_reference_pose_sha256: str
+    target_rig_sha256: str
+    metadata_revision: str
+    source_model_asset_id: str | None = None
+    reference_pose_asset_id: str | None = None
+    target_rig_asset_id: str | None = None
+    metadata_asset_id: str | None = None
+    submitted_by: str
+    created_at: datetime
+
+
+class MhrMappingReviewDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
+
+
+class MhrReviewCredentialRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=1800)
+
+
+class MhrReviewCredentialState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    credential_id: str
+    review_id: str
+    entity_id: str
+    key_id: str
+    status: str
+    issued_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None
+    revocation_reason: str | None
+
+
+class MhrReviewerGrantCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_user_id: str = Field(min_length=1, max_length=36)
+    model_family: str = Field(min_length=1, max_length=256)
+    grant_reason: str = Field(min_length=1, max_length=2000)
+    expires_at: datetime | None = None
+
+    @field_validator("expires_at")
+    @classmethod
+    def expiry_must_be_timezone_aware(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("expires_at 必须包含时区")
+        return value
+
+
+class MhrReviewerGrantRevokeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revoke_reason: str = Field(min_length=1, max_length=2000)
+
+
+class MhrReviewerGrantState(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    grant_id: str
+    user_id: str
+    model_family: str
+    status: str
+    granted_by: str
+    grant_reason: str
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    revoked_by: str | None
+    revocation_reason: str | None
 
 
 class MhrActionRegistryWrite(BaseModel):
@@ -676,6 +1085,12 @@ class MhrRigRegisterRequest(BaseModel):
         return _validate_mhr_skeleton_payload(value)
 
 
+class MhrRigReviewCredentialBindRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    credential_id: str = Field(min_length=36, max_length=36)
+
+
 class MhrRigFrameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -816,6 +1231,21 @@ class MuscleParameterReviewCreate(BaseModel):
     note: str = Field(min_length=8, max_length=2000)
 
 
+class MuscleParameterCalibrationReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approved", "rejected"]
+    evidence_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[a-fA-F0-9]{64}$")
+    idempotency_key: str = Field(min_length=12, max_length=96, pattern=r"^[a-zA-Z0-9._:-]+$")
+    reviewer_attestation: str = Field(min_length=100, max_length=4000)
+    note: str = Field(min_length=8, max_length=2000)
+
+
+class MuscleParameterCalibrationRevoke(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=8, max_length=2000)
+
+
 class BodyActionPlanExecute(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -929,9 +1359,228 @@ def _get_life(db, entity_id: str, *, lock: bool = False) -> LifeRecord:
         raise HTTPException(status_code=404, detail="Digital life not found")
     return state
 
+def _require_mhr_life_write_owner(life: LifeRecord) -> None:
+    """MHR Rig 注册与姿态写入不得由全局管理员令牌代替生命所有者会话。"""
+    caller_id = current_user_id.get()
+    if life.owner_user_id is not None and caller_id != life.owner_user_id:
+        raise HTTPException(status_code=403, detail="MHR 骨架注册和姿态写入必须由生命所有者账户执行")
+
 
 def _snapshot(state: LifeRecord) -> LifeState:
     return LifeState.model_validate(state)
+
+
+def _mhr_review_credential_keyring() -> MhrReviewCredentialKeyring:
+    try:
+        return MhrReviewCredentialKeyring.from_json(os.getenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", ""))
+    except MhrReviewCredentialError as exc:
+        raise HTTPException(status_code=503, detail=f"MHR 审核凭证签名配置不可用：{exc}") from exc
+
+
+def _mhr_admin_bearer_token(request: Request) -> str:
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied_token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not supplied_token:
+        raise HTTPException(status_code=401, detail="需要有效的管理员 Bearer 令牌")
+    return supplied_token
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-reviews",
+    response_model=MhrMappingReviewState,
+    status_code=201,
+)
+def create_mhr_mapping_review(
+    entity_id: str,
+    payload: MhrMappingReviewSubmitRequest,
+):
+    submitter_user_id = current_user_id.get()
+    if not submitter_user_id:
+        raise HTTPException(status_code=401, detail="映射审核提交必须使用已登录的用户会话")
+    with SessionLocal() as db:
+        try:
+            review = submit_mapping_review(
+                db,
+                entity_id=entity_id,
+                submitter_user_id=submitter_user_id,
+                model_family=payload.model_family,
+                mapping_document_json=payload.mapping_document_json,
+                mapping_document_sha256=payload.mapping_document_sha256,
+                source_model_sha256=payload.source_model_sha256,
+                source_reference_pose_sha256=payload.source_reference_pose_sha256,
+                target_rig_sha256=payload.target_rig_sha256,
+                metadata_revision=payload.metadata_revision,
+                source_model_asset_id=payload.source_model_asset_id,
+                reference_pose_asset_id=payload.reference_pose_asset_id,
+                target_rig_asset_id=payload.target_rig_asset_id,
+                metadata_asset_id=payload.metadata_asset_id,
+                asset_store=_mhr_trusted_asset_store(),
+            )
+            db.commit()
+            db.refresh(review)
+            return MhrMappingReviewState.model_validate(review)
+        except MhrMappingReviewSubmissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="映射审核版本冲突，请重新提交") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-reviews/{review_id}/decision",
+    response_model=MhrMappingReviewState,
+)
+def decide_mhr_mapping_review(
+    entity_id: str,
+    review_id: str,
+    payload: MhrMappingReviewDecisionRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="映射审核必须使用已登录的审核员会话")
+    with SessionLocal() as db:
+        try:
+            review = decide_mapping_review(
+                db,
+                review_id=review_id,
+                entity_id=entity_id,
+                reviewer_user_id=reviewer_user_id,
+                decision=payload.decision,
+                note=payload.note,
+                asset_store=_mhr_trusted_asset_store(),
+                credential_keyring=_mhr_review_credential_keyring() if payload.decision == "approved" else None,
+            )
+            db.commit()
+            db.refresh(review)
+            return MhrMappingReviewState.model_validate(review)
+        except MhrMappingReviewDecisionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="审核决定发生并发冲突，请刷新后重试") from exc
+
+
+def _mhr_review_credential_admin_operator(request: Request) -> str:
+    raw_keyring = os.getenv("MHR_REVIEW_CREDENTIAL_ADMIN_KEYRING_JSON", "")
+    try:
+        keyring = parse_review_credential_admin_keyring_json(raw_keyring)
+    except MhrReviewCredentialAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="MHR 凭证管理员密钥环未配置或配置无效") from exc
+    authorization = request.headers.get("x-mhr-review-credential-admin-authorization", "")
+    try:
+        return authenticate_review_credential_admin_authorization(authorization, keyring)
+    except MhrReviewCredentialAdminAuthError as exc:
+        raise HTTPException(status_code=401, detail="MHR 凭证管理员身份验证失败") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/mhr/mapping-review-credentials/{credential_id}/revoke",
+    response_model=MhrReviewCredentialState,
+)
+def revoke_mhr_mapping_review_credential(
+    entity_id: str,
+    credential_id: str,
+    payload: MhrReviewCredentialRevokeRequest,
+    request: Request,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="撤销 MHR 审核凭证必须使用生命所有者用户会话")
+    operator_id = _mhr_review_credential_admin_operator(request)
+    with SessionLocal() as db:
+        try:
+            life = _get_life(db, entity_id, lock=True)
+            _require_mhr_life_write_owner(life)
+            credential = db.scalar(select(MhrReviewCredentialRecord).where(
+                MhrReviewCredentialRecord.credential_id == credential_id,
+                MhrReviewCredentialRecord.entity_id == entity_id,
+            ).with_for_update())
+            if credential is None:
+                raise HTTPException(status_code=404, detail="MHR 审核凭证不存在")
+            review = db.scalar(select(MhrMappingReviewRecord).where(
+                MhrMappingReviewRecord.review_id == credential.review_id,
+                MhrMappingReviewRecord.entity_id == entity_id,
+            ).with_for_update())
+            if review is None:
+                raise HTTPException(status_code=404, detail="MHR 映射审核记录不存在")
+            revoked = revoke_review_credential(
+                db, credential_id=credential_id, reason=payload.reason,
+            )
+            latest_sequence = db.scalar(select(MhrMappingReviewEventRecord.event_sequence).where(
+                MhrMappingReviewEventRecord.review_id == review.review_id,
+            ).order_by(MhrMappingReviewEventRecord.event_sequence.desc()).limit(1)) or 0
+            db.add(MhrMappingReviewEventRecord(
+                event_id=str(uuid4()), review_id=review.review_id,
+                event_sequence=latest_sequence + 1, event_type="revoked",
+                actor_user_id=owner_user_id,
+                note=f"凭证撤销操作员：{operator_id}；原因：{payload.reason.strip()}",
+            ))
+            db.commit()
+            db.refresh(revoked)
+            return MhrReviewCredentialState.model_validate(revoked)
+        except MhrReviewCredentialError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except HTTPException:
+            db.rollback()
+            raise
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="凭证撤销发生并发冲突，请刷新后重试") from exc
+
+
+@app.post(
+    "/api/v1/admin/mhr/reviewer-grants",
+    response_model=MhrReviewerGrantState,
+    status_code=201,
+)
+def create_mhr_reviewer_grant(
+    payload: MhrReviewerGrantCreateRequest,
+    request: Request,
+):
+    with SessionLocal() as db:
+        try:
+            grant = grant_reviewer_access(
+                db,
+                _mhr_admin_bearer_token(request),
+                payload.reviewer_user_id,
+                payload.model_family,
+                payload.grant_reason,
+                payload.expires_at,
+            )
+            db.commit()
+            db.refresh(grant)
+            return MhrReviewerGrantState.model_validate(grant)
+        except MhrReviewPermissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@app.post(
+    "/api/v1/admin/mhr/reviewer-grants/{grant_id}/revoke",
+    response_model=MhrReviewerGrantState,
+)
+def revoke_mhr_reviewer_grant(
+    grant_id: str,
+    payload: MhrReviewerGrantRevokeRequest,
+    request: Request,
+):
+    with SessionLocal() as db:
+        try:
+            grant = revoke_reviewer_access(
+                db,
+                _mhr_admin_bearer_token(request),
+                grant_id,
+                payload.revoke_reason,
+            )
+            db.commit()
+            db.refresh(grant)
+            return MhrReviewerGrantState.model_validate(grant)
+        except MhrReviewPermissionError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @app.post("/api/v1/auth/register", response_model=AuthUserState)
@@ -1171,16 +1820,22 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
                 entity_id=entity_id,
                 memory_type="episodic",
                 memory_tier="short_term",
-                content=f"Action {state.last_action} {update.status}.",
+                content=(
+                    f"客户端报告动作 {state.last_action} 状态为 {update.status}，"
+                    "尚未经过独立验证。"
+                ),
                 importance=memory_importance,
-                confidence=1.0,
-                source="action_execution",
+                confidence=0.35,
+                source="client_reported_action_execution",
                 occurred_at=event_time,
                 expires_at=event_time + timedelta(days=30),
                 context={
                     "action": state.last_action,
                     "execution_id": request_id,
                     "status": update.status,
+                    "reported_status": update.status,
+                    "verification_status": "not_verified",
+                    "reporter": "authenticated_client",
                     "revision": update.revision,
                     "detail": update.detail,
                 },
@@ -2602,7 +3257,8 @@ def register_life_mhr_rig(
     entity_id: str, simulation_id: str, object_id: str, payload: MhrRigRegisterRequest,
 ):
     with SessionLocal() as db:
-        _get_life(db, entity_id)
+        life = _get_life(db, entity_id)
+        _require_mhr_life_write_owner(life)
         try:
             return register_mhr_body_rig(
                 db, entity_id=entity_id, simulation_id=simulation_id,
@@ -2613,12 +3269,220 @@ def register_life_mhr_rig(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/mapping-credential"
+)
+def bind_life_mhr_rig_mapping_credential(
+    entity_id: str, simulation_id: str, rig_id: str,
+    payload: MhrRigReviewCredentialBindRequest,
+):
+    owner_id = current_user_id.get()
+    if owner_id is None:
+        raise HTTPException(status_code=401, detail="绑定 MHR 审核凭证必须使用生命所有者用户会话")
+    try:
+        keyring = MhrReviewCredentialKeyring.from_json(
+            os.getenv("MHR_REVIEW_CREDENTIAL_HMAC_KEYRING_JSON", "")
+        )
+    except MhrReviewCredentialError as exc:
+        raise HTTPException(status_code=503, detail="MHR 审核凭证验签密钥环未配置或无效") from exc
+    asset_root = os.getenv("MHR_TRUSTED_ASSET_ROOT", "")
+    if not asset_root:
+        raise HTTPException(status_code=503, detail="MHR 可信资产存储根目录未配置")
+    try:
+        store = MhrTrustedAssetStore(asset_root)
+    except (OSError, MhrTrustedAssetError) as exc:
+        raise HTTPException(status_code=503, detail="MHR 可信资产存储不可用") from exc
+    with SessionLocal() as db:
+        try:
+            life = _get_life(db, entity_id, lock=True)
+            _require_mhr_life_write_owner(life)
+            rig = bind_mhr_rig_review_credential(
+                db, entity_id=entity_id, simulation_id=simulation_id,
+                rig_id=rig_id, credential_id=payload.credential_id,
+                keyring=keyring, asset_store=store,
+            )
+            db.commit()
+            return {
+                "rig_id": rig.rig_id,
+                "entity_id": rig.entity_id,
+                "simulation_id": rig.simulation_id,
+                "mapping_review_id": rig.mapping_review_id,
+                "mapping_credential_id": rig.mapping_credential_id,
+                "target_rig_asset_id": rig.target_rig_asset_id,
+                "target_rig_asset_sha256": rig.target_rig_asset_sha256,
+                "mapping_document_sha256": rig.mapping_document_sha256,
+                "rig_definition_sha256": rig.rig_definition_sha256,
+                "execution_authorized": False,
+                "execution_scope": "credential_binding_only",
+            }
+        except MhrExecutionAuthorizationError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except HTTPException:
+            db.rollback()
+            raise
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Rig 审核凭证绑定发生并发或完整性冲突") from exc
+
+
+@app.post("/api/v1/mhr-runtime/{runtime_id}/frames")
+async def ingest_mhr_runtime_frame(runtime_id: str, request: Request):
+    """Runtime HMAC 专用姿态帧入口；只允许已登记主体写入绑定的沙盒 Rig。"""
+    if request.url.query:
+        raise HTTPException(status_code=400, detail="Runtime frame requests must not contain query parameters")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise HTTPException(status_code=415, detail="Runtime frame requests must use application/json")
+    body = await request.body()
+    if not body or len(body) > 320 * 1024:
+        raise HTTPException(status_code=413, detail="Runtime frame body is empty or exceeds 320 KiB")
+
+    header_values = {
+        "runtime_id": request.headers.get("x-mhr-runtime-id", ""),
+        "key_id": request.headers.get("x-mhr-key-id", ""),
+        "timestamp": request.headers.get("x-mhr-timestamp", ""),
+        "nonce": request.headers.get("x-mhr-nonce", ""),
+        "signature": request.headers.get("x-mhr-signature", ""),
+    }
+    if (
+        header_values["runtime_id"] != runtime_id
+        or not header_values["key_id"]
+        or not header_values["timestamp"]
+        or not header_values["nonce"]
+        or not header_values["signature"]
+    ):
+        raise HTTPException(status_code=401, detail="Runtime authentication headers are missing or inconsistent")
+
+    try:
+        keyring = parse_keyring_json(os.getenv("MHR_RUNTIME_HMAC_KEYRING_JSON", ""))
+    except MhrRuntimeAuthConfigError as exc:
+        raise HTTPException(status_code=503, detail="Runtime authentication keyring is not configured correctly") from exc
+    runtime_key = keyring.get((runtime_id, header_values["key_id"]))
+    if runtime_key is None:
+        raise HTTPException(status_code=401, detail="Runtime credential is not recognized")
+
+    body_sha256 = hashlib.sha256(body).hexdigest()
+    try:
+        signature_valid = verify_request_signature(
+            secret=runtime_key.secret,
+            signature=header_values["signature"],
+            method="POST",
+            canonical_path=request.url.path,
+            body_sha256=body_sha256,
+            timestamp=header_values["timestamp"],
+            nonce=header_values["nonce"],
+            runtime_id=runtime_id,
+            key_id=header_values["key_id"],
+        )
+    except MhrRuntimeRequestAuthError as exc:
+        raise HTTPException(status_code=401, detail="Runtime request authentication failed") from exc
+    if not signature_valid:
+        raise HTTPException(status_code=401, detail="Runtime request signature is invalid")
+
+    try:
+        payload = MhrRigFrameRequest.model_validate_json(body)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail="Runtime MHR frame payload is invalid") from exc
+
+    with SessionLocal() as db:
+        try:
+            principal, _key_record = resolve_active_runtime_credential(
+                db,
+                runtime_id=runtime_id,
+                key_id=header_values["key_id"],
+                secret=runtime_key.secret,
+                required_scope="pose_frame:write",
+            )
+            life = db.scalar(
+                select(LifeRecord)
+                .where(LifeRecord.entity_id == principal.entity_id)
+                .with_for_update()
+            )
+            simulation = db.scalar(
+                select(SimulationSessionRecord)
+                .where(
+                    SimulationSessionRecord.simulation_id == principal.simulation_id,
+                    SimulationSessionRecord.entity_id == principal.entity_id,
+                )
+                .with_for_update()
+            )
+            rig = db.scalar(
+                select(BodyRigRecord)
+                .where(
+                    BodyRigRecord.rig_id == principal.rig_id,
+                    BodyRigRecord.simulation_id == principal.simulation_id,
+                    BodyRigRecord.entity_id == principal.entity_id,
+                )
+                .with_for_update()
+            )
+            if life is None or simulation is None or rig is None or rig.rig_format != "mhr_global_converted_v1":
+                raise HTTPException(status_code=404, detail="Runtime principal asset binding is no longer valid")
+            if simulation.status != "running":
+                raise HTTPException(status_code=409, detail="Runtime frame ingestion requires a running simulation")
+            active_body_action = db.scalar(
+                select(BodyActionPlanRecord.plan_id)
+                .where(
+                    BodyActionPlanRecord.entity_id == principal.entity_id,
+                    BodyActionPlanRecord.rig_id == principal.rig_id,
+                    BodyActionPlanRecord.status.in_(["running", "paused"]),
+                )
+                .limit(1)
+            )
+            if active_body_action is not None:
+                raise HTTPException(status_code=409, detail="Runtime frame ingestion is locked while a server-side body action checkpoint is active")
+
+            purge_expired_runtime_nonces(
+                db, now=datetime.now(timezone.utc), batch_size=100
+            )
+            consume_runtime_nonce(
+                db,
+                runtime_id=runtime_id,
+                key_id=header_values["key_id"],
+                nonce=header_values["nonce"],
+                request_sha256=body_sha256,
+                now=datetime.now(timezone.utc),
+                retention_seconds=600,
+            )
+            result = apply_mhr_skeleton_pose(
+                db,
+                entity_id=principal.entity_id,
+                simulation_id=principal.simulation_id,
+                rig_id=principal.rig_id,
+                skeleton=payload.skeleton,
+                expected_revision=payload.expected_revision,
+                commit=False,
+            )
+            db.commit()
+            result["runtime_ingestion"] = True
+            result["execution_scope"] = "sandbox_pose_input_only"
+            result["external_actuators_connected"] = False
+            return result
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            message = str(exc).lower()
+            status_code = 409 if "nonce" in message else (403 if "scope" in message or "权限" in message or "操作范围" in message else 401)
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        except BodyKinematicsError as exc:
+            db.rollback()
+            status_code = 409 if str(exc).startswith("MHR frame revision conflict") else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Runtime frame transaction conflict") from exc
+        except HTTPException:
+            db.rollback()
+            raise
+
+
 @app.post("/api/v1/life/{entity_id}/simulations/{simulation_id}/mhr-rigs/{rig_id}/frames")
 def ingest_life_mhr_rig_frame(
     entity_id: str, simulation_id: str, rig_id: str, payload: MhrRigFrameRequest,
 ):
     with SessionLocal() as db:
-        _get_life(db, entity_id, lock=True)
+        life = _get_life(db, entity_id, lock=True)
+        _require_mhr_life_write_owner(life)
         simulation = db.scalar(select(SimulationSessionRecord).where(
             SimulationSessionRecord.simulation_id == simulation_id,
             SimulationSessionRecord.entity_id == entity_id,
@@ -3592,6 +4456,63 @@ def create_muscle_parameter_review(entity_id: str, muscle_id: str, payload: Musc
         }
 
 
+@app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/calibration-reviews", status_code=201)
+def create_muscle_parameter_calibration_review(
+    entity_id: str, muscle_id: str, payload: MuscleParameterCalibrationReviewCreate,
+):
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="独立校准审核必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record = create_muscle_calibration_review(
+                db, entity_id=entity_id, muscle_id=muscle_id, reviewer_user_id=reviewer_id,
+                decision=payload.decision, evidence_sha256=payload.evidence_sha256,
+                idempotency_key=payload.idempotency_key,
+                reviewer_attestation=payload.reviewer_attestation, note=payload.note,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "calibration_id": record.calibration_id, "muscle_id": record.muscle_id,
+                "decision": record.decision, "status": record.status,
+                "validation_level": record.validation_level, "review_scope": record.review_scope,
+                "parameter_snapshot_sha256": record.parameter_snapshot_sha256,
+                "evidence_sha256": record.evidence_sha256, "created_at": record.created_at,
+                "real_world_clearance": False,
+            }
+        except MuscleCalibrationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403 if "审核员" in str(exc) or "提交人" in str(exc) else 409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="当前参数快照已存在有效的独立来源审阅记录") from exc
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-profiles/{muscle_id}/calibration-reviews/{calibration_id}/revoke")
+def revoke_muscle_parameter_calibration_review(
+    entity_id: str, muscle_id: str, calibration_id: str, payload: MuscleParameterCalibrationRevoke,
+):
+    reviewer_id = current_user_id.get()
+    if reviewer_id is None:
+        raise HTTPException(status_code=403, detail="撤销来源审阅必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record = revoke_muscle_calibration_review(
+                db, entity_id=entity_id, muscle_id=muscle_id, calibration_id=calibration_id,
+                reviewer_user_id=reviewer_id, reason=payload.reason,
+            )
+            db.commit()
+            return {
+                "calibration_id": record.calibration_id, "status": record.status,
+                "revoked_at": record.revoked_at, "revoked_by": record.revoked_by,
+                "revocation_reason": record.revocation_reason, "real_world_clearance": False,
+            }
+        except MuscleCalibrationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=403 if "审核员" in str(exc) or "提交人" in str(exc) else 409, detail=str(exc)) from exc
+
+
 @app.post("/api/v1/life/{entity_id}/body-action-plans/{plan_id}/review")
 def review_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPlanReview):
     owner_id = current_user_id.get()
@@ -3949,6 +4870,12 @@ def execute_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPl
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Source simulation or body pose is unavailable")
         try:
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
             verify_body_action_approval(
                 record.plan, approved_plan_sha256=payload.approved_plan_sha256,
                 current_pose_revision=pose.revision, simulation_status=simulation.status,
@@ -4031,6 +4958,12 @@ def continue_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionP
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
         try:
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        try:
             response = _advance_body_action_plan_step(
                 db, record=record, life=life, simulation=simulation, pose=pose,
             )
@@ -4111,6 +5044,12 @@ def resume_body_action_plan(entity_id: str, plan_id: str, payload: BodyActionPla
         ).order_by(BodyPoseRecord.revision.desc()).limit(1))
         if simulation is None or pose is None:
             raise HTTPException(status_code=409, detail="Execution checkpoint is unavailable")
+        try:
+            require_mhr_execution_credential(
+                db, entity_id=entity_id, rig_id=record.rig_id, action_plan=record.plan,
+            )
+        except MhrExecutionAuthorizationError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         try:
             verify_body_action_approval(
                 record.plan, approved_plan_sha256=payload.approved_plan_sha256,
@@ -4218,6 +5157,17 @@ def create_memory(entity_id: str, memory: MemoryCreate):
     with SessionLocal() as db:
         _get_life(db, entity_id)
         values = memory.model_dump()
+        # Client-supplied provenance and confidence are claims, not trusted evidence.
+        # Keep the claimed source for audit, but assign authoritative trust metadata here.
+        claimed_source = values["source"]
+        values["source"] = "user_submitted"
+        values["confidence"] = 0.5
+        values["context"] = {
+            **values["context"],
+            "claimed_source": claimed_source,
+            "evidence_status": "user_asserted_unverified",
+            "reporter": "authenticated_user" if current_user_id.get() else "authenticated_api_client",
+        }
         now = utc_now()
         if values["memory_type"] == "episodic" and values["occurred_at"] is None:
             values["occurred_at"] = now
@@ -4973,3 +5923,1404 @@ def list_drive_events(
             DriveEventRecord.entity_id == entity_id
         ).order_by(DriveEventRecord.revision.desc()).limit(limit)
         return [DriveEventState.model_validate(event) for event in db.scalars(statement).all()]
+
+class MhrRuntimePrincipalProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    simulation_id: str = Field(min_length=1, max_length=128)
+    rig_id: str = Field(min_length=1, max_length=128)
+    scopes: list[Literal["pose_frame:write"]] = Field(min_length=1, max_length=1)
+    expires_at: datetime | None = None
+
+
+class MhrRuntimeKeyProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key_id: str = Field(min_length=1, max_length=128)
+    expires_at: datetime | None = None
+
+
+class MhrRuntimeRevocationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=1, max_length=2000)
+
+
+def _require_mhr_runtime_admin(request: Request) -> str:
+    raw_keyring = os.getenv("MHR_RUNTIME_ADMIN_KEYRING_JSON", "")
+    if not raw_keyring:
+        raise HTTPException(status_code=503, detail="MHR Runtime 独立管理员认证未配置")
+    try:
+        keyring = parse_runtime_admin_keyring_json(raw_keyring)
+    except MhrRuntimeAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="MHR Runtime 独立管理员认证配置无效") from exc
+    try:
+        return authenticate_runtime_admin_authorization(
+            request.headers.get("x-mhr-runtime-admin-authorization", ""), keyring
+        )
+    except MhrRuntimeAdminAuthError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="需要有效的独立 MHR Runtime 管理员令牌",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def _require_mhr_runtime_life_owner(db, entity_id: str) -> LifeRecord:
+    owner_id = current_user_id.get()
+    if not owner_id:
+        raise HTTPException(status_code=401, detail="Runtime 管理操作必须使用 Life 所有者用户会话")
+    # 查找时不先套用 _get_life 的 owner filter，以便对 ownerless 记录执行显式拒绝；
+    # 对其他用户拥有的 Life 仍返回 404，保持现有跨用户资源隐藏策略。
+    life = db.scalar(
+        select(LifeRecord).where(LifeRecord.entity_id == entity_id).with_for_update()
+    )
+    if life is None:
+        raise HTTPException(status_code=404, detail="Digital life not found")
+    if life.owner_user_id is None:
+        raise HTTPException(status_code=403, detail="ownerless Life 尚未建立显式迁移授权，拒绝 Runtime 管理操作")
+    if life.owner_user_id != owner_id:
+        raise HTTPException(status_code=404, detail="Digital life not found")
+    return life
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals", status_code=201)
+def provision_mhr_runtime_principal(
+    entity_id: str, payload: MhrRuntimePrincipalProvisionRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        runtime_id = "mhr-" + uuid4().hex
+        try:
+            record = register_runtime_principal(
+                db, runtime_id=runtime_id, entity_id=entity_id,
+                simulation_id=payload.simulation_id, rig_id=payload.rig_id,
+                scopes=list(payload.scopes), actor_type="admin_operator",
+                actor_id=operator_id, expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "runtime_id": record.runtime_id, "entity_id": record.entity_id,
+                "simulation_id": record.simulation_id, "rig_id": record.rig_id,
+                "scopes": record.scopes, "status": record.status,
+                "expires_at": record.expires_at,
+            }
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys", status_code=201)
+def provision_mhr_runtime_key(
+    entity_id: str, runtime_id: str, payload: MhrRuntimeKeyProvisionRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    try:
+        keyring = parse_keyring_json(os.getenv("MHR_RUNTIME_HMAC_KEYRING_JSON", ""))
+    except MhrRuntimeAuthConfigError as exc:
+        raise HTTPException(status_code=503, detail="Runtime HMAC 密钥配置缺失或无效") from exc
+    runtime_key = keyring.get((runtime_id, payload.key_id))
+    if runtime_key is None:
+        raise HTTPException(status_code=409, detail="部署密钥环中不存在对应 runtime_id/key_id")
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = register_runtime_key(
+                db, runtime_id=runtime_id, key_id=payload.key_id,
+                secret=runtime_key.secret, actor_type="admin_operator",
+                actor_id=operator_id, expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "runtime_id": record.runtime_id, "key_id": record.key_id,
+                "secret_fingerprint": record.secret_fingerprint,
+                "status": record.status, "expires_at": record.expires_at,
+            }
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/revoke")
+def revoke_mhr_runtime_principal_endpoint(
+    entity_id: str, runtime_id: str, payload: MhrRuntimeRevocationRequest, request: Request
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = revoke_runtime_principal(
+                db, runtime_id=runtime_id, reason=payload.reason,
+                actor_type="admin_operator", actor_id=operator_id,
+            )
+            db.commit()
+            return {"runtime_id": record.runtime_id, "status": record.status, "revoked_at": record.revoked_at}
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mhr-runtime-admin/lives/{entity_id}/principals/{runtime_id}/keys/{key_id}/revoke")
+def revoke_mhr_runtime_key_endpoint(
+    entity_id: str, runtime_id: str, key_id: str,
+    payload: MhrRuntimeRevocationRequest, request: Request,
+):
+    operator_id = _require_mhr_runtime_admin(request)
+    with SessionLocal() as db:
+        _require_mhr_runtime_life_owner(db, entity_id)
+        principal = db.get(MhrRuntimePrincipalRecord, runtime_id)
+        if principal is None or principal.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="Runtime 主体不存在或不属于指定 Life")
+        try:
+            record = revoke_runtime_key(
+                db, runtime_id=runtime_id, key_id=key_id,
+                reason=payload.reason, actor_type="admin_operator",
+                actor_id=operator_id,
+            )
+            db.commit()
+            return {"runtime_id": record.runtime_id, "key_id": record.key_id, "status": record.status, "revoked_at": record.revoked_at}
+        except MhrRuntimePrincipalError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+def _record_muscle_experimental_data_access(
+    db,
+    *,
+    entity_id: str,
+    dataset_id: str,
+    actor_user_id: str,
+    action: str,
+    file_id: str | None = None,
+    file_sha256: str | None = None,
+    byte_length: int | None = None,
+    details: dict | None = None,
+) -> None:
+    db.add(MuscleExperimentalDataAccessEventRecord(
+        event_id=str(uuid4()),
+        entity_id=entity_id,
+        dataset_id=dataset_id,
+        file_id=file_id,
+        actor_user_id=actor_user_id,
+        action=action,
+        file_sha256=file_sha256,
+        byte_length=byte_length,
+        details_json=details or {},
+        created_at=utc_now(),
+    ))
+
+
+def _muscle_experimental_data_file_store() -> MuscleExperimentalDataFileStore:
+    root = os.getenv(
+        "MUSCLE_EXPERIMENTAL_DATA_ROOT",
+        "/var/lib/my-digital-life/muscle-experimental-data",
+    )
+    return MuscleExperimentalDataFileStore(root)
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files",
+    status_code=201,
+)
+async def upload_muscle_experimental_data_file(
+    entity_id: str,
+    dataset_id: str,
+    file_role: Literal[
+        "raw_measurement", "protocol", "calibration", "metadata",
+        "processed_derivative", "analysis_code",
+    ] = Form(...),
+    file: UploadFile = File(...),
+    content_encoding: str | None = Form(default=None),
+    derived_from_file_id: str | None = Form(default=None),
+    processing_code_commit: str | None = Form(default=None),
+    processing_parameters_json: str = Form(default="{}"),
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        await file.close()
+        raise HTTPException(status_code=401, detail="实验数据文件上传必须使用 Life 所有者用户会话")
+    if len(processing_parameters_json.encode("utf-8")) > 64 * 1024:
+        await file.close()
+        raise HTTPException(status_code=413, detail="处理参数超过 64 KiB 限制")
+    try:
+        processing_parameters = json.loads(processing_parameters_json)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        await file.close()
+        raise HTTPException(status_code=422, detail="处理参数必须是有效 JSON 对象") from exc
+    content = bytearray()
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            if len(content) + len(chunk) > 100 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="实验数据文件超过 100 MiB 限制")
+            content.extend(chunk)
+    finally:
+        await file.close()
+    if not content:
+        raise HTTPException(status_code=422, detail="实验数据文件不能为空")
+
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
+            MuscleExperimentalDatasetRecord.dataset_id == dataset_id,
+            MuscleExperimentalDatasetRecord.entity_id == entity_id,
+            MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+        ).with_for_update())
+        if dataset is None:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        try:
+            record = register_experimental_data_file(
+                db,
+                _muscle_experimental_data_file_store(),
+                dataset_id=dataset_id,
+                uploader_user_id=owner_user_id,
+                original_filename=file.filename or "",
+                file_role=file_role,
+                content=bytes(content),
+                media_type=file.content_type,
+                content_encoding=content_encoding,
+                derived_from_file_id=derived_from_file_id,
+                processing_code_commit=processing_code_commit,
+                processing_parameters=processing_parameters,
+            )
+            _record_muscle_experimental_data_access(
+                db, entity_id=entity_id, dataset_id=dataset_id,
+                actor_user_id=owner_user_id, action="file_uploaded",
+                file_id=record.file_id, file_sha256=record.sha256,
+                byte_length=record.byte_length,
+                details={"file_role": record.file_role},
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "file_id": record.file_id,
+                "dataset_id": record.dataset_id,
+                "original_filename": record.original_filename,
+                "file_role": record.file_role,
+                "sha256": record.sha256,
+                "byte_length": record.byte_length,
+                "media_type": record.media_type,
+                "content_encoding": record.content_encoding,
+                "derived_from_file_id": record.derived_from_file_id,
+                "processing_code_commit": record.processing_code_commit,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentalDataFileError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验数据文件登记发生并发冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files")
+def list_muscle_experimental_data_files(entity_id: str, dataset_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验数据文件必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            records = list_experimental_data_files(
+                db, dataset_id=dataset_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDataFileError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        dataset = db.get(MuscleExperimentalDatasetRecord, dataset_id)
+        if dataset is None or dataset.entity_id != entity_id:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        _record_muscle_experimental_data_access(
+            db, entity_id=entity_id, dataset_id=dataset_id,
+            actor_user_id=owner_user_id, action="file_listed",
+            details={"result_count": len(records)},
+        )
+        db.commit()
+        return [{
+            "file_id": item.file_id,
+            "dataset_id": item.dataset_id,
+            "original_filename": item.original_filename,
+            "file_role": item.file_role,
+            "sha256": item.sha256,
+            "byte_length": item.byte_length,
+            "media_type": item.media_type,
+            "content_encoding": item.content_encoding,
+            "derived_from_file_id": item.derived_from_file_id,
+            "processing_code_commit": item.processing_code_commit,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/files/{file_id}/content")
+def download_muscle_experimental_data_file(entity_id: str, dataset_id: str, file_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="下载实验数据文件必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
+            MuscleExperimentalDatasetRecord.dataset_id == dataset_id,
+            MuscleExperimentalDatasetRecord.entity_id == entity_id,
+            MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+        ))
+        if dataset is None:
+            raise HTTPException(status_code=404, detail="实验数据集不存在或不属于当前 Life")
+        try:
+            record, content = read_active_experimental_data_file(
+                db, _muscle_experimental_data_file_store(),
+                dataset_id=dataset_id, file_id=file_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDataFileError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        _record_muscle_experimental_data_access(
+            db, entity_id=entity_id, dataset_id=dataset_id,
+            actor_user_id=owner_user_id, action="file_downloaded",
+            file_id=record.file_id, file_sha256=record.sha256,
+            byte_length=record.byte_length,
+        )
+        db.commit()
+        return Response(
+            content=content,
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="muscle-data-{record.file_id}.bin"',
+                "X-Content-Type-Options": "nosniff",
+                "ETag": f'"{record.sha256}"',
+            },
+        )
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/protocols",
+    status_code=201,
+)
+def create_muscle_experiment_protocol(
+    entity_id: str,
+    dataset_id: str,
+    payload: MuscleExperimentProtocolCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="实验协议登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            record = create_experiment_protocol(
+                db,
+                entity_id=entity_id,
+                dataset_id=dataset_id,
+                owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store(),
+                **payload.model_dump(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "protocol_id": record.protocol_id,
+                "entity_id": record.entity_id,
+                "dataset_id": record.dataset_id,
+                "pseudonymous_subject_code": record.pseudonymous_subject_code,
+                "target_muscle": record.target_muscle,
+                "task_type": record.task_type,
+                "measurement_kind": record.measurement_kind,
+                "device_name": record.device_name,
+                "device_configuration": record.device_configuration_json,
+                "calibration_file_id": record.calibration_file_id,
+                "sampling_rate_hz": record.sampling_rate_hz,
+                "posture_description": record.posture_description,
+                "joint_angles": record.joint_angles_json,
+                "external_load_value": record.external_load_value,
+                "external_load_unit": record.external_load_unit,
+                "mvc_percent": record.mvc_percent,
+                "time_sync_method": record.time_sync_method,
+                "units": record.units_json,
+                "processing_steps": record.processing_steps_json,
+                "missing_data": record.missing_data_json,
+                "exclusion_criteria": record.exclusion_criteria,
+                "measurement_uncertainty": record.measurement_uncertainty_json,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentProtocolError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验协议登记发生并发或引用冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets/{dataset_id}/protocols")
+def list_muscle_experiment_protocols(entity_id: str, dataset_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验协议必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=404, detail="Life 不存在或不属于当前用户")
+        try:
+            records = list_owned_experiment_protocols(
+                db, entity_id=entity_id, dataset_id=dataset_id,
+                owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentProtocolError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "protocol_id": item.protocol_id,
+            "dataset_id": item.dataset_id,
+            "pseudonymous_subject_code": item.pseudonymous_subject_code,
+            "target_muscle": item.target_muscle,
+            "task_type": item.task_type,
+            "measurement_kind": item.measurement_kind,
+            "device_name": item.device_name,
+            "sampling_rate_hz": item.sampling_rate_hz,
+            "joint_angles": item.joint_angles_json,
+            "external_load_value": item.external_load_value,
+            "external_load_unit": item.external_load_unit,
+            "mvc_percent": item.mvc_percent,
+            "units": item.units_json,
+            "processing_steps": item.processing_steps_json,
+            "missing_data": item.missing_data_json,
+            "measurement_uncertainty": item.measurement_uncertainty_json,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations", status_code=201)
+def create_muscle_parameter_validation_api(
+    entity_id: str,
+    payload: MuscleParameterValidationCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="参数验证登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            record = create_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                owner_user_id=owner_user_id,
+                **payload.model_dump(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "entity_id": record.entity_id,
+                "dataset_id": record.dataset_id,
+                "protocol_id": record.protocol_id,
+                "muscle_id": record.muscle_id,
+                "parameter_snapshot_sha256": record.parameter_snapshot_sha256,
+                "analysis_code_commit": record.analysis_code_commit,
+                "dependency_lock_sha256": record.dependency_lock_sha256,
+                "status": record.status,
+                "scope": record.scope_json,
+                "created_at": record.created_at,
+                "review_required": True,
+                "scientific_validation_confirmed": False,
+                "real_world_clearance": False,
+            }
+        except MuscleParameterValidationError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证证据登记发生并发或引用冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-parameter-validations")
+def list_muscle_parameter_validations_api(entity_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取参数验证记录必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            records = list_owned_muscle_parameter_validations(
+                db, entity_id=entity_id, owner_user_id=owner_user_id,
+            )
+        except MuscleParameterValidationError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "validation_id": item.validation_id,
+            "dataset_id": item.dataset_id,
+            "protocol_id": item.protocol_id,
+            "muscle_id": item.muscle_id,
+            "parameter_snapshot_sha256": item.parameter_snapshot_sha256,
+            "analysis_code_commit": item.analysis_code_commit,
+            "dependency_lock_sha256": item.dependency_lock_sha256,
+            "status": item.status,
+            "scope": item.scope_json,
+            "decision_reason": item.decision_reason,
+            "created_at": item.created_at,
+            "reviewed_at": item.reviewed_at,
+        } for item in records]
+
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/analysis-runs/{run_id}/queue")
+def queue_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str, run_id: str):
+    """由 Life 所有者复核固定输入后提交任务队列。"""
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="分析任务入队必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            event = queue_muscle_parameter_analysis_run(db, entity_id=entity_id,
+                validation_id=validation_id, run_id=run_id, owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store())
+            db.commit()
+            return {"run_id": run_id, "status": "queued", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"], "automatic_execution": False}
+        except MuscleParameterAnalysisRunError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析任务入队发生并发冲突") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/analysis-runs/prepare",
+    status_code=201,
+)
+def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="分析输入清单准备必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            run = prepare_muscle_parameter_analysis_run(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store(),
+            )
+            db.commit()
+            db.refresh(run)
+            return {
+                "run_id": run.run_id,
+                "validation_id": run.validation_id,
+                "status": run.status,
+                "manifest_schema_version": run.manifest_schema_version,
+                "input_manifest_sha256": run.input_manifest_sha256,
+                "analysis_code_commit": run.analysis_code_commit,
+                "dependency_lock_sha256": run.dependency_lock_sha256,
+                "execution_started": False,
+                "user_code_executed": False,
+                "scientific_validation_claim": False,
+            }
+        except MuscleParameterAnalysisRunError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
+
+
+class AnalysisWorkerLeaseExpiryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_size: int = Field(default=100, ge=1, le=500)
+
+
+class AnalysisWorkerCredentialProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    key_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    scopes: list[Literal["analysis_artifact:write", "analysis_task:claim", "analysis_input:read"]] = Field(min_length=1, max_length=3)
+    expires_at: datetime | None = None
+
+
+def _require_analysis_worker_admin(request: Request) -> str:
+    raw_keyring = os.getenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", "")
+    if not raw_keyring:
+        raise HTTPException(status_code=503, detail="分析 Worker 独立管理员认证未配置")
+    try:
+        keyring = parse_analysis_worker_admin_keyring_json(raw_keyring)
+    except AnalysisWorkerAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker 独立管理员认证配置无效") from exc
+    try:
+        return authenticate_analysis_worker_admin_authorization(
+            request.headers.get("x-analysis-worker-admin-authorization", ""), keyring
+        )
+    except AnalysisWorkerAdminAuthError as exc:
+        raise HTTPException(
+            status_code=401, detail="需要有效的分析 Worker 独立管理员令牌",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/leases/expire")
+def expire_analysis_worker_leases_api(
+    payload: AnalysisWorkerLeaseExpiryRequest, request: Request,
+):
+    """管理员手动触发过期租约终止；不自动重试任务。"""
+    _require_analysis_worker_admin(request)
+    with SessionLocal() as db:
+        try:
+            failed = fail_expired_analysis_worker_leases(db, batch_size=payload.batch_size)
+            db.commit()
+            return {
+                "failed_runs": failed,
+                "batch_size": payload.batch_size,
+                "automatic_retry": False,
+            }
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="过期 Worker 租约处理发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/credentials", status_code=201)
+def provision_analysis_worker_credential_api(
+    payload: AnalysisWorkerCredentialProvisionRequest, request: Request,
+):
+    """仅使用部署密钥环内的密钥登记 Worker；请求体不接受任何明文密钥。"""
+    operator_id = _require_analysis_worker_admin(request)
+    try:
+        deployment_keyring = parse_analysis_worker_keyring(
+            os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "")
+        )
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+    secret = deployment_keyring.get((payload.worker_id, payload.key_id))
+    if secret is None:
+        raise HTTPException(status_code=409, detail="部署密钥环中不存在指定 Worker 身份与 key_id")
+    with SessionLocal() as db:
+        try:
+            record = register_analysis_worker_credential(
+                db, worker_id=payload.worker_id, key_id=payload.key_id,
+                secret=secret, actor_id=operator_id, scopes=list(payload.scopes),
+                expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "credential_id": record.credential_id,
+                "worker_id": record.worker_id,
+                "key_id": record.key_id,
+                "secret_fingerprint": record.secret_fingerprint,
+                "scopes": record.scopes_json,
+                "status": record.status,
+                "created_by_actor_id": record.created_by_actor_id,
+                "expires_at": record.expires_at,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 凭证登记发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/credentials/{worker_id}/{key_id}/revoke")
+def revoke_analysis_worker_credential_api(worker_id: str, key_id: str, request: Request):
+    operator_id = _require_analysis_worker_admin(request)
+    with SessionLocal() as db:
+        try:
+            record = revoke_analysis_worker_credential(
+                db, worker_id=worker_id, key_id=key_id, actor_id=operator_id,
+            )
+            db.commit()
+            return {
+                "credential_id": record.credential_id,
+                "worker_id": record.worker_id,
+                "key_id": record.key_id,
+                "status": record.status,
+                "revoked_at": record.revoked_at,
+                "revoked_by_actor_id": record.revoked_by_actor_id,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 凭证撤销发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/tasks/claim")
+async def claim_muscle_analysis_worker_task_api(request: Request):
+    """Worker 通过 HMAC 领取一个 queued 任务；nonce、租约与事件同事务提交。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) - {"lease_duration_seconds"}:
+        raise HTTPException(status_code=422, detail="Worker 领取请求字段无效")
+    duration = payload.get("lease_duration_seconds", 120)
+    if isinstance(duration, bool) or not isinstance(duration, int):
+        raise HTTPException(status_code=422, detail="租约时长必须为整数")
+    keyring = _analysis_worker_keyring()
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, keyring, raw_body, "analysis_task:claim")
+            result = claim_analysis_worker_task(
+                db, worker_id=credential.worker_id, key_id=credential.key_id,
+                lease_duration_seconds=duration,
+            )
+            db.commit()
+            return {
+                "run_id": result["run_id"], "lease_id": result["lease_id"],
+                "lease_token": result["lease_token"],
+                "expires_at": result["expires_at"].isoformat(),
+                "attempt_count": result["attempt_count"],
+            }
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409 if isinstance(exc, AnalysisWorkerLeaseError) else 401, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 领取事务发生并发冲突") from exc
+
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/complete")
+async def complete_muscle_analysis_worker_task_api(run_id: str, request: Request):
+    """完成任务；服务端强制要求 metrics_json 和 validation_report_json。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 完成请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim")
+            event = complete_analysis_worker_task(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return {"run_id": run_id, "status": "completed", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"]}
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="Worker 身份验证或授权失败") from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 完成事务发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/fail")
+async def fail_muscle_analysis_worker_task_api(run_id: str, request: Request):
+    """由当前有效租约持有者显式标记失败；不会自动重试。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if (not isinstance(payload, dict) or set(payload) != {"lease_token", "reason"}
+        or not isinstance(payload.get("lease_token"), str) or not isinstance(payload.get("reason"), str)):
+        raise HTTPException(status_code=422, detail="Worker 失败请求必须包含 lease_token 与 reason")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim")
+            event = fail_analysis_worker_task(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"], reason=payload["reason"])
+            db.commit()
+            return {"run_id": run_id, "status": "failed", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"], "automatic_retry": False}
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="Worker 身份验证或授权失败") from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 失败状态登记发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/heartbeat")
+async def heartbeat_muscle_analysis_worker_lease_api(run_id: str, request: Request):
+    """Worker 使用原租约令牌续租；请求体与 HMAC 签名绑定。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"lease_token", "lease_duration_seconds"}
+        or not isinstance(payload.get("lease_token"), str)
+        or isinstance(payload.get("lease_duration_seconds"), bool)
+        or not isinstance(payload.get("lease_duration_seconds"), int)
+    ):
+        raise HTTPException(status_code=422, detail="Worker 心跳请求必须包含租约令牌和整数租约时长")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(
+                db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim"
+            )
+            lease = validate_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"],
+            )
+            lease = heartbeat_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                lease_token=payload["lease_token"],
+                lease_duration_seconds=payload["lease_duration_seconds"],
+            )
+            db.commit()
+            return {"run_id": run_id, "lease_id": lease.lease_id, "expires_at": lease.expires_at.isoformat()}
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409 if isinstance(exc, AnalysisWorkerLeaseError) else 401, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 心跳事务发生并发冲突") from exc
+
+
+def _analysis_worker_headers(request: Request) -> dict[str, str]:
+    names = {
+        "worker_id": "x-analysis-worker-id", "key_id": "x-analysis-worker-key-id",
+        "timestamp": "x-analysis-worker-timestamp", "nonce": "x-analysis-worker-nonce",
+        "signature": "x-analysis-worker-signature",
+    }
+    headers = {key: request.headers.get(name, "") for key, name in names.items()}
+    if any(not value for value in headers.values()):
+        raise HTTPException(status_code=401, detail="分析 Worker 身份签名头不完整")
+    return headers
+
+
+def _analysis_worker_keyring():
+    try:
+        return parse_analysis_worker_keyring(os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", ""))
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+
+
+def _parse_analysis_worker_json(raw_body: bytes):
+    if not raw_body or len(raw_body) > 17 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="分析 Worker 请求体为空或超过 17 MiB")
+    try:
+        return json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=lambda pairs: _reject_duplicate_json_keys(pairs),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"非法 JSON 常量：{value}")),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="分析 Worker 请求体必须是无重复键的有效 UTF-8 JSON") from exc
+
+
+def _authenticate_analysis_worker(db, request, headers, keyring, raw_body, required_scope):
+    return authenticate_analysis_worker_request(
+        db, keyring=keyring, worker_id=headers["worker_id"], key_id=headers["key_id"],
+        method=request.method, canonical_path=request.url.path, body=raw_body,
+        timestamp=headers["timestamp"], nonce=headers["nonce"],
+        signature=headers["signature"], required_scope=required_scope,
+    )
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/manifest")
+async def read_muscle_analysis_worker_manifest_api(run_id: str, request: Request):
+    """读取当前租约任务的固定输入清单；不接受客户端指定 storage_key。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 清单请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_input:read")
+            result = read_worker_run_manifest(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return result
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError, AnalysisWorkerInputError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=401 if isinstance(exc, AnalysisWorkerAuthError) else 403, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 输入清单读取发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/inputs/{file_id}")
+async def read_muscle_analysis_worker_input_api(run_id: str, file_id: str, request: Request):
+    """仅读取固定输入清单明确引用且归属当前运行所有者的文件。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 输入文件请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_input:read")
+            record, content = read_worker_run_input_file(db, _muscle_experimental_data_file_store(),
+                run_id=run_id, file_id=file_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return Response(content=content, media_type="application/octet-stream", headers={
+                "Content-Length": str(len(content)), "X-Input-SHA256": record.sha256,
+                "X-Input-File-Role": record.file_role, "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
+                "Referrer-Policy": "no-referrer"})
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError, AnalysisWorkerInputError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=401 if isinstance(exc, AnalysisWorkerAuthError) else 403, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 输入文件读取发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/artifacts", status_code=201)
+async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Request):
+    """仅接受独立 HMAC Worker 身份；nonce 与产物登记共用一个事务。"""
+    header_names = {
+        "worker_id": "x-analysis-worker-id",
+        "key_id": "x-analysis-worker-key-id",
+        "timestamp": "x-analysis-worker-timestamp",
+        "nonce": "x-analysis-worker-nonce",
+        "signature": "x-analysis-worker-signature",
+    }
+    headers = {key: request.headers.get(name, "") for key, name in header_names.items()}
+    if any(not value for value in headers.values()):
+        raise HTTPException(status_code=401, detail="分析 Worker 身份签名头不完整")
+    raw_body = await request.body()
+    if not raw_body or len(raw_body) > 17 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="分析 Worker 上传请求为空或超过 17 MiB")
+    try:
+        payload = json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=lambda pairs: _reject_duplicate_json_keys(pairs),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"非法 JSON 常量：{value}")),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="分析 Worker 请求体必须是无重复键的有效 UTF-8 JSON") from exc
+    allowed_fields = {"artifact_role", "content_base64", "schema_version", "media_type", "metadata", "lease_token"}
+    if not isinstance(payload, dict) or set(payload) - allowed_fields:
+        raise HTTPException(status_code=422, detail="分析 Worker 请求字段不符合规范")
+    if not {"artifact_role", "content_base64", "schema_version", "lease_token"}.issubset(payload):
+        raise HTTPException(status_code=422, detail="分析 Worker 请求缺少必要字段")
+    if (
+        not isinstance(payload["artifact_role"], str)
+        or not isinstance(payload["content_base64"], str)
+        or not isinstance(payload["schema_version"], str)
+        or not isinstance(payload["lease_token"], str)
+        or ("media_type" in payload and payload["media_type"] is not None and not isinstance(payload["media_type"], str))
+        or ("metadata" in payload and not isinstance(payload["metadata"], dict))
+    ):
+        raise HTTPException(status_code=422, detail="分析 Worker 产物字段类型无效")
+    try:
+        content = base64.b64decode(payload["content_base64"].encode("ascii"), validate=True)
+    except (UnicodeEncodeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="分析 Worker 产物内容必须使用标准 Base64") from exc
+    if not content or len(content) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="单个 Worker 产物必须为非空且不超过 12 MiB")
+    try:
+        keyring = parse_analysis_worker_keyring(
+            os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "")
+        )
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+
+    with SessionLocal() as db:
+        try:
+            credential = authenticate_analysis_worker_request(
+                db,
+                keyring=keyring,
+                worker_id=headers["worker_id"],
+                key_id=headers["key_id"],
+                method=request.method,
+                canonical_path=request.url.path,
+                body=raw_body,
+                timestamp=headers["timestamp"],
+                nonce=headers["nonce"],
+                signature=headers["signature"],
+                required_scope="analysis_artifact:write",
+            )
+            validate_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"],
+            )
+            artifact = register_analysis_run_artifact(
+                db,
+                _muscle_experimental_data_file_store(),
+                run_id=run_id,
+                actor_id=credential.worker_id,
+                artifact_role=payload["artifact_role"],
+                content=content,
+                schema_version=payload["schema_version"],
+                media_type=payload.get("media_type"),
+                metadata=payload.get("metadata"),
+            )
+            db.commit()
+            db.refresh(artifact)
+            return {
+                "artifact_id": artifact.artifact_id,
+                "run_id": artifact.run_id,
+                "artifact_role": artifact.artifact_role,
+                "sha256": artifact.sha256,
+                "byte_length": artifact.byte_length,
+                "worker_id": credential.worker_id,
+                "registered": True,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="分析 Worker 身份验证或授权失败") from exc
+        except AnalysisRunArtifactError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析 Worker 产物登记发生并发冲突") from exc
+
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("JSON 对象包含重复字段")
+        result[key] = value
+    return result
+
+
+@app.get("/api/v1/muscle-parameter-analysis-runs/{run_id}/artifacts")
+def list_muscle_parameter_analysis_run_artifacts_api(run_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取分析结果必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            records = list_owned_analysis_run_artifacts(
+                db, run_id=run_id, owner_user_id=owner_user_id,
+            )
+            return [{
+                "artifact_id": item.artifact_id,
+                "run_id": item.run_id,
+                "artifact_role": item.artifact_role,
+                "schema_version": item.schema_version,
+                "sha256": item.sha256,
+                "byte_length": item.byte_length,
+                "media_type": item.media_type,
+                "metadata": item.metadata_json,
+                "created_at": item.created_at,
+            } for item in records]
+        except AnalysisRunArtifactError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/muscle-parameter-analysis-artifacts/{artifact_id}/content")
+def read_muscle_parameter_analysis_run_artifact_api(artifact_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="下载分析结果必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            record, content = read_owned_analysis_run_artifact(
+                db, _muscle_experimental_data_file_store(),
+                artifact_id=artifact_id, owner_user_id=owner_user_id,
+            )
+            return Response(
+                content=content,
+                media_type=record.media_type or "application/octet-stream",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{record.artifact_id}"',
+                    "X-Content-SHA256": record.sha256,
+                    "X-Content-Length": str(record.byte_length),
+                    "X-Content-Type-Options": "nosniff",
+                    "Cache-Control": "private, no-store, max-age=0",
+                    "Pragma": "no-cache",
+                    "Referrer-Policy": "no-referrer",
+                },
+            )
+        except AnalysisRunArtifactError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/decision")
+def decide_muscle_parameter_validation_api(
+    entity_id: str,
+    validation_id: str,
+    payload: MuscleParameterValidationDecisionRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="独立审核必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record, event = decide_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                reviewer_user_id=reviewer_user_id,
+                decision=payload.decision,
+                reason=payload.reason,
+                reviewer_attestation=payload.reviewer_attestation,
+                store=_muscle_experimental_data_file_store(),
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "status": record.status,
+                "reviewer_user_id": record.reviewer_user_id,
+                "reviewed_at": record.reviewed_at,
+                "decision_reason": record.decision_reason,
+                "audit_event_id": event.event_id,
+                "evidence_manifest_sha256": event.evidence_manifest_sha256,
+                "review_scope": "independent_human_evidence_review_only",
+                "scientific_validation_claim": False,
+                "clinical_or_real_world_clearance": False,
+            }
+        except MuscleParameterValidationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证审核发生并发或审计写入冲突") from exc
+
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/revoke")
+def revoke_muscle_parameter_validation_api(
+    entity_id: str,
+    validation_id: str,
+    payload: MuscleParameterValidationRevokeRequest,
+):
+    reviewer_user_id = current_user_id.get()
+    if not reviewer_user_id:
+        raise HTTPException(status_code=401, detail="验证结果撤销必须使用审核员用户会话")
+    with SessionLocal() as db:
+        try:
+            record, event = revoke_muscle_parameter_validation(
+                db,
+                entity_id=entity_id,
+                validation_id=validation_id,
+                reviewer_user_id=reviewer_user_id,
+                reason=payload.reason,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "validation_id": record.validation_id,
+                "status": record.status,
+                "audit_event_id": event.event_id,
+                "evidence_manifest_sha256": event.evidence_manifest_sha256,
+                "review_scope": "independent_human_evidence_review_only",
+                "scientific_validation_claim": False,
+                "clinical_or_real_world_clearance": False,
+            }
+        except MuscleParameterValidationReviewError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="参数验证撤销发生并发或审计写入冲突") from exc
+
+
+@app.post(
+    "/api/v1/life/{entity_id}/muscle-experimental-datasets",
+    status_code=201,
+)
+def create_muscle_experimental_dataset(
+    entity_id: str,
+    payload: MuscleExperimentalDatasetCreateRequest,
+):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="实验数据集登记必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id, lock=True)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=403, detail="实验数据集登记仅允许 Life 所有者执行")
+        try:
+            record = register_experimental_dataset(
+                db,
+                entity_id=entity_id,
+                owner_user_id=owner_user_id,
+                source_title=payload.source_title,
+                source_authors=payload.source_authors,
+                source_doi=payload.source_doi,
+                source_url=payload.source_url,
+                source_version=payload.source_version,
+                published_at=payload.published_at,
+                license_identifier=payload.license_identifier,
+                license_url=payload.license_url,
+                ethics_statement=payload.ethics_statement,
+                consent_statement=payload.consent_statement,
+                dataset_scope=payload.dataset_scope,
+                target_muscles=payload.target_muscles,
+                measurement_modalities=payload.measurement_modalities,
+                source_manifest=payload.source_manifest,
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "dataset_id": record.dataset_id,
+                "entity_id": record.entity_id,
+                "source_title": record.source_title,
+                "source_authors": record.source_authors,
+                "source_doi": record.source_doi,
+                "source_url": record.source_url,
+                "source_version": record.source_version,
+                "published_at": record.published_at,
+                "retrieved_at": record.retrieved_at,
+                "license_identifier": record.license_identifier,
+                "license_url": record.license_url,
+                "license_review_status": record.license_review_status,
+                "privacy_review_status": record.privacy_review_status,
+                "dataset_scope": record.dataset_scope,
+                "target_muscles": record.target_muscles,
+                "measurement_modalities": record.measurement_modalities,
+                "manifest_sha256": record.manifest_sha256,
+                "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MuscleExperimentalDatasetError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="实验数据集登记发生并发冲突") from exc
+
+
+@app.get("/api/v1/life/{entity_id}/muscle-experimental-datasets")
+def list_muscle_experimental_datasets(entity_id: str):
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="读取实验数据集必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        life = _get_life(db, entity_id)
+        if life.owner_user_id != owner_user_id:
+            raise HTTPException(status_code=403, detail="实验数据集仅允许 Life 所有者读取")
+        try:
+            records = list_owned_experimental_datasets(
+                db, entity_id=entity_id, owner_user_id=owner_user_id,
+            )
+        except MuscleExperimentalDatasetError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return [{
+            "dataset_id": item.dataset_id,
+            "entity_id": item.entity_id,
+            "source_title": item.source_title,
+            "source_authors": item.source_authors,
+            "source_doi": item.source_doi,
+            "source_url": item.source_url,
+            "source_version": item.source_version,
+            "published_at": item.published_at,
+            "retrieved_at": item.retrieved_at,
+            "license_identifier": item.license_identifier,
+            "license_url": item.license_url,
+            "license_review_status": item.license_review_status,
+            "privacy_review_status": item.privacy_review_status,
+            "dataset_scope": item.dataset_scope,
+            "target_muscles": item.target_muscles,
+            "measurement_modalities": item.measurement_modalities,
+            "manifest_sha256": item.manifest_sha256,
+            "status": item.status,
+            "created_at": item.created_at,
+        } for item in records]
+
+
+def _mhr_trusted_asset_store() -> MhrTrustedAssetStore:
+    root = os.getenv("MHR_TRUSTED_ASSET_ROOT", "/var/lib/my-digital-life/mhr-trusted-assets")
+    return MhrTrustedAssetStore(root)
+
+
+@app.post("/api/v1/life/{entity_id}/mhr/trusted-assets", status_code=201)
+async def upload_mhr_trusted_asset(
+    entity_id: str,
+    asset_kind: Literal["source_model", "reference_pose", "target_rig", "metadata"] = Form(...),
+    file: UploadFile = File(...),
+):
+    uploader_user_id = current_user_id.get()
+    if not uploader_user_id:
+        await file.close()
+        raise HTTPException(status_code=401, detail="可信 MHR 资产上传必须使用 Life 所有者用户会话")
+    content = bytearray()
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            if len(content) + len(chunk) > 100 * 1024 * 1024:
+                raise HTTPException(status_code=413, detail="MHR 资产文件超过 100 MiB 限制")
+            content.extend(chunk)
+    finally:
+        await file.close()
+    if not content:
+        raise HTTPException(status_code=422, detail="MHR 资产文件不能为空")
+
+    with SessionLocal() as db:
+        _get_life(db, entity_id, lock=True)
+        try:
+            record = register_trusted_asset(
+                db, _mhr_trusted_asset_store(), entity_id=entity_id,
+                uploader_user_id=uploader_user_id, asset_kind=asset_kind,
+                content=bytes(content), media_type=file.content_type or "application/octet-stream",
+            )
+            db.commit()
+            db.refresh(record)
+            return {
+                "asset_id": record.asset_id, "entity_id": record.entity_id,
+                "asset_kind": record.asset_kind, "revision": record.revision,
+                "sha256": record.sha256, "byte_size": record.byte_size,
+                "media_type": record.media_type, "status": record.status,
+                "created_at": record.created_at,
+            }
+        except MhrTrustedAssetError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/life/{entity_id}/mhr/trusted-assets")
+def list_mhr_trusted_assets(entity_id: str):
+    if not current_user_id.get():
+        raise HTTPException(status_code=401, detail="读取可信 MHR 资产必须使用用户会话")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        records = (
+            db.query(MhrTrustedAssetRecord)
+            .filter(MhrTrustedAssetRecord.entity_id == entity_id)
+            .order_by(MhrTrustedAssetRecord.asset_kind, MhrTrustedAssetRecord.revision.desc())
+            .all()
+        )
+        return [{
+            "asset_id": item.asset_id, "asset_kind": item.asset_kind,
+            "revision": item.revision, "sha256": item.sha256,
+            "byte_size": item.byte_size, "media_type": item.media_type,
+            "status": item.status, "created_at": item.created_at,
+        } for item in records]
+
+
+@app.get("/api/v1/life/{entity_id}/mhr/trusted-assets/{asset_id}/content")
+def download_mhr_trusted_asset(entity_id: str, asset_id: str):
+    if not current_user_id.get():
+        raise HTTPException(status_code=401, detail="读取可信 MHR 资产必须使用用户会话")
+    with SessionLocal() as db:
+        _get_life(db, entity_id)
+        record = db.query(MhrTrustedAssetRecord).filter_by(
+            asset_id=asset_id, entity_id=entity_id
+        ).one_or_none()
+        if record is None:
+            raise HTTPException(status_code=404, detail="可信 MHR 资产不存在")
+        try:
+            active_record, content = read_active_trusted_asset(
+                db, _mhr_trusted_asset_store(), asset_id=asset_id,
+                entity_id=entity_id, asset_kind=record.asset_kind,
+            )
+        except MhrTrustedAssetError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return Response(
+            content=content, media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="mhr-asset-{active_record.asset_id}.bin"',
+                "X-Content-Type-Options": "nosniff",
+                "ETag": f'"{active_record.sha256}"',
+            },
+        )

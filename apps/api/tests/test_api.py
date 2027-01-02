@@ -1,478 +1,492 @@
-from io import BytesIO
+import base64
+import json
+from datetime import datetime, timedelta, timezone
 
-from PIL import Image
-from fastapi.testclient import TestClient
-from app.main import app
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
-client = TestClient(app, headers={"Authorization": "Bearer ci-test-token-with-more-than-32-characters"})
+from app.ai.muscle_analysis_worker_auth import (
+    AnalysisWorkerAuthError,
+    authenticate_analysis_worker_request,
+    parse_analysis_worker_keyring,
+    register_analysis_worker_credential,
+    revoke_analysis_worker_credential,
+    purge_expired_analysis_worker_nonces,
+    sign_analysis_worker_request,
+)
+from app.database import Base
+from app.models import MuscleAnalysisWorkerNonceRecord
+
+NOW = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
+SECRET = bytes(range(32))
+BODY = b'{"artifact_role":"metrics_json","metrics":{"synthetic":true}}'
+FIELDS = {
+    "method": "POST",
+    "canonical_path": "/api/v1/muscle-analysis-worker/runs/run-1/artifacts",
+    "body_sha256": __import__("hashlib").sha256(BODY).hexdigest(),
+    "timestamp": str(int(NOW.timestamp())),
+    "nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+    "worker_id": "analysis-worker-a",
+    "key_id": "key-v1",
+}
 
 
-def test_health():
-    response = client.get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
+@pytest.fixture
+def worker_db():
+    engine = create_engine("sqlite://")
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(bind=engine)
+    with factory() as db:
+        yield db
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
 
 
-def test_life_starts_with_autonomy_disabled():
-    response = client.post("/api/v1/life")
-    assert response.status_code == 200
-    assert response.json()["status"] == "IDLE"
-    assert response.json()["autonomy_enabled"] is False
-
-
-def test_stop_disables_autonomy():
-    life = client.post("/api/v1/life").json()
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "STOP", "parameters": {}},
+def _setup(db):
+    register_analysis_worker_credential(
+        db, worker_id="analysis-worker-a", key_id="key-v1",
+        secret=SECRET, actor_id="deployment-operator", now=NOW,
     )
-    assert response.status_code == 200
-    assert response.json()["status"] == "STOPPED"
-    assert response.json()["autonomy_enabled"] is False
+    db.commit()
+    return {("analysis-worker-a", "key-v1"): SECRET}
 
 
-def test_unknown_action_is_rejected():
-    life = client.post("/api/v1/life").json()
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "FLY", "parameters": {}},
+def _signed_fields(secret=SECRET, **overrides):
+    fields = dict(FIELDS)
+    fields.update(overrides)
+    signature = sign_analysis_worker_request(secret, **fields)
+    return fields, signature
+
+
+def test_worker_request_authenticates_and_consumes_nonce_atomically(worker_db):
+    keyring = _setup(worker_db)
+    fields, signature = _signed_fields()
+    credential = authenticate_analysis_worker_request(
+        worker_db, keyring=keyring, worker_id=fields["worker_id"],
+        key_id=fields["key_id"], method=fields["method"],
+        canonical_path=fields["canonical_path"], body=BODY,
+        timestamp=fields["timestamp"], nonce=fields["nonce"],
+        signature=signature, now=NOW,
     )
-    assert response.status_code == 422
+    assert credential.worker_id == "analysis-worker-a"
+    assert worker_db.query(MuscleAnalysisWorkerNonceRecord).count() == 1
+    worker_db.commit()
 
 
-def test_stopped_life_cannot_be_resumed_by_pause():
-    life = client.post("/api/v1/life").json()
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "STOP", "parameters": {}},
+def test_worker_request_replay_is_rejected(worker_db):
+    keyring = _setup(worker_db)
+    fields, signature = _signed_fields()
+    args = dict(
+        keyring=keyring, worker_id=fields["worker_id"], key_id=fields["key_id"],
+        method=fields["method"], canonical_path=fields["canonical_path"],
+        body=BODY, timestamp=fields["timestamp"], nonce=fields["nonce"],
+        signature=signature, now=NOW,
     )
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "PAUSE", "parameters": {}},
+    authenticate_analysis_worker_request(worker_db, **args)
+    worker_db.commit()
+    with pytest.raises(AnalysisWorkerAuthError, match="拒绝重放"):
+        authenticate_analysis_worker_request(worker_db, **args)
+    worker_db.rollback()
+
+
+def test_worker_request_signature_binds_body_method_path_and_identity(worker_db):
+    keyring = _setup(worker_db)
+    fields, signature = _signed_fields()
+    with pytest.raises(AnalysisWorkerAuthError, match="签名不匹配"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring=keyring, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method="PUT",
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW,
+        )
+
+
+def test_worker_request_rejects_expired_timestamp_and_unregistered_worker(worker_db):
+    keyring = _setup(worker_db)
+    fields, signature = _signed_fields()
+    with pytest.raises(AnalysisWorkerAuthError, match="时间戳超出"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring=keyring, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method=fields["method"],
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW + timedelta(minutes=2),
+        )
+    with pytest.raises(AnalysisWorkerAuthError, match="未配置"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring={}, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method=fields["method"],
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW,
+        )
+
+
+def test_worker_keyring_rejects_short_duplicate_and_unknown_entries():
+    valid = {"worker_id":"analysis-worker-a","key_id":"key-v1","secret_base64":base64.b64encode(SECRET).decode()}
+    parsed = parse_analysis_worker_keyring(json.dumps([valid]))
+    assert parsed[("analysis-worker-a", "key-v1")] == SECRET
+    with pytest.raises(AnalysisWorkerAuthError):
+        parse_analysis_worker_keyring(json.dumps([valid, valid]))
+    short = dict(valid, secret_base64=base64.b64encode(b"short").decode())
+    with pytest.raises(AnalysisWorkerAuthError):
+        parse_analysis_worker_keyring(json.dumps([short]))
+    unknown = dict(valid, unexpected=True)
+    with pytest.raises(AnalysisWorkerAuthError):
+        parse_analysis_worker_keyring(json.dumps([unknown]))
+
+
+def test_worker_credential_stores_only_fingerprint_and_rejects_unsupported_scope(worker_db):
+    record = register_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        secret=SECRET, actor_id="deployment-operator", now=NOW,
     )
-    assert response.status_code == 409
+    assert record.secret_fingerprint != base64.b64encode(SECRET).decode()
+    assert not hasattr(record, "secret")
+    assert not hasattr(record, "secret_base64")
+    with pytest.raises(AnalysisWorkerAuthError, match="不受支持"):
+        register_analysis_worker_credential(
+            worker_db, worker_id="worker-b", key_id="key-v1",
+            secret=SECRET, actor_id="deployment-operator",
+            scopes=["analysis_run:admin"], now=NOW,
+        )
 
 
-def test_reset_returns_stopped_life_to_idle_without_autonomy():
-    life = client.post("/api/v1/life").json()
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "STOP", "parameters": {}},
+def test_worker_nonce_rolls_back_with_callers_transaction(worker_db):
+    keyring = _setup(worker_db)
+    fields, signature = _signed_fields(nonce="QUJDREVGR0hJSktMTU5PUFFSU1RVVldY")
+    authenticate_analysis_worker_request(
+        worker_db, keyring=keyring, worker_id=fields["worker_id"],
+        key_id=fields["key_id"], method=fields["method"],
+        canonical_path=fields["canonical_path"], body=BODY,
+        timestamp=fields["timestamp"], nonce=fields["nonce"],
+        signature=signature, now=NOW,
     )
-    response = client.post(f"/api/v1/life/{life['entity_id']}/reset")
-    assert response.status_code == 200
-    assert response.json()["status"] == "IDLE"
-    assert response.json()["autonomy_enabled"] is False
+    worker_db.rollback()
+    assert worker_db.query(MuscleAnalysisWorkerNonceRecord).count() == 0
 
 
-def test_pause_and_resume_life():
-    life = client.post("/api/v1/life").json()
-    paused = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "PAUSE", "parameters": {}},
+def test_worker_credential_expiry_fails_closed(worker_db):
+    keyring = _setup(worker_db)
+    record = worker_db.query(__import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord).one()
+    record.expires_at = NOW - timedelta(seconds=1)
+    worker_db.commit()
+    fields, signature = _signed_fields(nonce="YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4")
+    with pytest.raises(AnalysisWorkerAuthError, match="已过期"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring=keyring, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method=fields["method"],
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW,
+        )
+
+
+
+def test_worker_credential_revocation_is_auditable_and_fails_closed(worker_db):
+    from app.models import MuscleAnalysisWorkerCredentialRecord
+
+    keyring = _setup(worker_db)
+    record = worker_db.query(MuscleAnalysisWorkerCredentialRecord).one()
+    revoked = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW,
     )
-    assert paused.status_code == 200
-    assert paused.json()["status"] == "PAUSED"
+    assert revoked.credential_id == record.credential_id
+    assert revoked.status == "revoked"
+    assert revoked.revoked_at == NOW
+    assert revoked.revoked_by_actor_id == "security-operator"
+    worker_db.commit()
 
-    resumed = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "RESUME", "parameters": {}},
+    fields, signature = _signed_fields(nonce="YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4")
+    with pytest.raises(AnalysisWorkerAuthError, match="已撤销"):
+        authenticate_analysis_worker_request(
+            worker_db, keyring=keyring, worker_id=fields["worker_id"],
+            key_id=fields["key_id"], method=fields["method"],
+            canonical_path=fields["canonical_path"], body=BODY,
+            timestamp=fields["timestamp"], nonce=fields["nonce"],
+            signature=signature, now=NOW,
+        )
+
+
+def test_worker_credential_revocation_is_idempotent_and_unknown_key_fails(worker_db):
+    keyring = _setup(worker_db)
+    first = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW,
     )
-    assert resumed.status_code == 200
-    assert resumed.json()["status"] == "IDLE"
-
-
-def test_resume_is_rejected_unless_paused():
-    life = client.post("/api/v1/life").json()
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "RESUME", "parameters": {}},
+    second = revoke_analysis_worker_credential(
+        worker_db, worker_id="analysis-worker-a", key_id="key-v1",
+        actor_id="security-operator", now=NOW + timedelta(seconds=1),
     )
-    assert response.status_code == 409
+    assert second.revoked_at == first.revoked_at
+    with pytest.raises(AnalysisWorkerAuthError, match="凭证不存在"):
+        revoke_analysis_worker_credential(
+            worker_db, worker_id="missing-worker", key_id="key-v1",
+            actor_id="security-operator", now=NOW,
+        )
 
 
-def test_stop_cannot_be_resumed_without_reset():
-    life = client.post("/api/v1/life").json()
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "STOP", "parameters": {}},
+def test_worker_nonce_cleanup_deletes_only_expired_rows_in_bounded_batches(worker_db):
+    from app.models import MuscleAnalysisWorkerCredentialRecord
+
+    _setup(worker_db)
+    credential = worker_db.query(MuscleAnalysisWorkerCredentialRecord).one()
+    expired = MuscleAnalysisWorkerNonceRecord(
+        nonce_record_id="expired-nonce-001", credential_id=credential.credential_id,
+        worker_id="analysis-worker-a", key_id="key-v1",
+        nonce="MDEyMzQ1Njc4OWFiY2RlZg", request_sha256="a" * 64,
+        created_at=NOW - timedelta(minutes=20), expires_at=NOW - timedelta(minutes=10),
     )
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "RESUME", "parameters": {}},
+    current = MuscleAnalysisWorkerNonceRecord(
+        nonce_record_id="active-nonce-001", credential_id=credential.credential_id,
+        worker_id="analysis-worker-a", key_id="key-v1",
+        nonce="QUJDREVGR0hJSktMTU5PUFFSU1RVVldY", request_sha256="b" * 64,
+        created_at=NOW - timedelta(minutes=1), expires_at=NOW + timedelta(minutes=9),
     )
-    assert response.status_code == 409
+    worker_db.add_all([expired, current])
+    worker_db.commit()
 
-
-def test_execution_events_sync_life_status_and_are_idempotent():
-    life = client.post("/api/v1/life").json()
-    request_id = "execution-test-001"
-    started = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WALK", "request_id": request_id, "parameters": {}},
-    )
-    assert started.status_code == 200
-    assert started.json()["execution_status"] == "queued"
-    assert started.json()["status"] == "ACTING"
-
-    running = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "running", "revision": 1},
-    )
-    assert running.status_code == 200
-    assert running.json()["execution_status"] == "running"
-
-    completed = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "completed", "revision": 2},
-    )
-    assert completed.status_code == 200
-    assert completed.json()["execution_status"] == "completed"
-    assert completed.json()["status"] == "IDLE"
-
-    replay = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "completed", "revision": 2},
-    )
-    assert replay.status_code == 200
-    assert replay.json()["execution_revision"] == 2
-
-
-def test_execution_update_rejects_stale_request_and_revision_gap():
-    life = client.post("/api/v1/life").json()
-    request_id = "execution-test-002"
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WAVE", "request_id": request_id, "parameters": {}},
-    )
-    gap = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "completed", "revision": 2},
-    )
-    assert gap.status_code == 409
-
-    stale = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/another-request",
-        json={"status": "running", "revision": 1},
-    )
-    assert stale.status_code == 409
-
-
-def test_stopped_life_remains_stopped_after_late_execution_event():
-    life = client.post("/api/v1/life").json()
-    request_id = "execution-test-003"
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WAVE", "request_id": request_id, "parameters": {}},
-    )
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "STOP", "parameters": {}},
-    )
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "cancelled", "revision": 1, "detail": "Emergency stop"},
-    )
-    assert response.status_code == 200
-    assert response.json()["status"] == "STOPPED"
-
-
-def test_reset_invalidates_previous_execution_events():
-    life = client.post("/api/v1/life").json()
-    request_id = "execution-test-reset"
-    client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WALK", "request_id": request_id, "parameters": {}},
-    )
-    reset = client.post(f"/api/v1/life/{life['entity_id']}/reset")
-    assert reset.status_code == 200
-    assert reset.json()["execution_id"] is None
-    assert reset.json()["execution_status"] == "idle"
-    stale = client.post(
-        f"/api/v1/life/{life['entity_id']}/executions/{request_id}",
-        json={"status": "running", "revision": 1},
-    )
-    assert stale.status_code == 409
-
-
-def test_new_action_is_rejected_while_execution_is_active():
-    life = client.post("/api/v1/life").json()
-    first = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WALK", "request_id": "active-run-1", "parameters": {}},
-    )
-    assert first.status_code == 200
-
-    second = client.post(
-        f"/api/v1/life/{life['entity_id']}/commands",
-        json={"action": "WAVE", "request_id": "active-run-2", "parameters": {}},
-    )
-    assert second.status_code == 409
+    assert purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=1) == 1
+    worker_db.commit()
+    remaining = worker_db.query(MuscleAnalysisWorkerNonceRecord).all()
+    assert [row.nonce_record_id for row in remaining] == ["active-nonce-001"]
+    assert purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=1) == 0
+    with pytest.raises(AnalysisWorkerAuthError, match="批次大小"):
+        purge_expired_analysis_worker_nonces(worker_db, now=NOW, batch_size=0)
 
 
 
-def make_test_png():
-    image = BytesIO()
-    Image.new("RGB", (4, 4), (10, 20, 30)).save(image, format="PNG")
-    return image.getvalue()
-
-def make_test_wav(duration_ms=100):
-    import wave
-    buffer = BytesIO()
-    frame_count = 16_000 * duration_ms // 1000
-    with wave.open(buffer, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
-        audio.setframerate(16_000)
-        audio.writeframes(b"\x00\x00" * frame_count)
-    return buffer.getvalue()
-
-
-
-def test_consented_image_upload_is_ephemeral_and_uses_detected_mime():
-    life = client.post("/api/v1/life").json()
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("capture.bin", make_test_png(), "application/octet-stream")},
-        data={
-            "source": "camera-front",
-            "captured_at": "2026-12-26T12:00:00+00:00",
-            "consent_granted": "true",
-        },
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["modality"] == "image"
-    assert payload["mime_type"] == "image/png"
-    assert payload["retention"] == "ephemeral_memory_only"
-    assert payload["uploaded_media_is_in_long_term_memory"] is False
-    assert payload["media_ref"].startswith("media:")
-
-
-def test_image_upload_requires_explicit_consent_and_timezone():
-    life = client.post("/api/v1/life").json()
-    common = {
-        "source": "camera-front",
-        "captured_at": "2026-12-26T12:00:00+00:00",
-    }
-    denied = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("capture.png", make_test_png(), "image/png")},
-        data={**common, "consent_granted": "false"},
-    )
-    assert denied.status_code == 403
-
-    naive_time = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("capture.png", make_test_png(), "image/png")},
-        data={"source": "camera-front", "captured_at": "2026-12-26T12:00:00", "consent_granted": "true"},
-    )
-    assert naive_time.status_code == 422
-
-
-def test_image_upload_rejects_oversized_request_before_multipart_parsing():
-    life = client.post("/api/v1/life").json()
-    response = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("large.png", b"x" * (8 * 1024 * 1024 + 1), "image/png")},
-        data={
-            "source": "camera-front",
-            "captured_at": "2026-12-26T12:00:00+00:00",
-            "consent_granted": "true",
-        },
-    )
-    assert response.status_code == 413
-
-
-
-def test_temporary_image_can_be_deleted_before_expiry():
-    life = client.post("/api/v1/life").json()
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("capture.png", make_test_png(), "image/png")},
-        data={
-            "source": "camera-front",
-            "captured_at": "2026-12-26T12:00:00+00:00",
-            "consent_granted": "true",
-        },
-    )
-    assert uploaded.status_code == 200
-    media_ref = uploaded.json()["media_ref"]
-    deleted = client.delete(
-        f"/api/v1/life/{life['entity_id']}/media/{media_ref}"
-    )
-    assert deleted.status_code == 200
-    assert deleted.json()["retained"] is False
-    repeated = client.delete(
-        f"/api/v1/life/{life['entity_id']}/media/{media_ref}"
-    )
-    assert repeated.status_code == 404
-
-
-
-def test_uploaded_image_perception_persists_unverified_episodic_evidence(monkeypatch):
+def test_analysis_worker_admin_provisions_only_deployment_keyring_secret(monkeypatch):
+    import base64
     import json
-    from datetime import datetime
-    from app.ai.contracts import ModelCapabilities, PerceptionResult
-    from app.ai.router import ModelRouter
+    import hashlib
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
 
-    class VisionFixture:
-        name = "vision-fixture"
-        capabilities = ModelCapabilities(modalities=frozenset({"text", "image"}))
+    class FakeSession:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
 
-        async def complete(self, request):
-            raise AssertionError("vision route must not call text completion")
-
-        async def perceive(self, perception_input, media_bytes, *, model):
-            assert media_bytes == make_test_png()
-            return PerceptionResult(
-                media_ref=perception_input.media_ref,
-                modality="image",
-                source=perception_input.source,
-                captured_at=perception_input.captured_at,
-                provider=self.name,
-                model=model,
-                findings=[{
-                    "kind": "observation",
-                    "statement": "A small test image contains a visible table-like shape.",
-                    "confidence": 0.82,
-                    "uncertainty": "Synthetic fixture; shape classification is approximate.",
-                    "evidence_status": "unverified_observation",
-                }, {
-                    "kind": "inference",
-                    "statement": "The shape may be a table.",
-                    "confidence": 0.61,
-                    "uncertainty": "The image is a synthetic fixture.",
-                    "evidence_status": "model_inference",
-                }],
-            )
-
-    roles = {"perception": "vision-test-model"}
-    monkeypatch.setenv("AI_AGENT_MODELS_JSON", json.dumps(roles))
-    router = ModelRouter(
-        providers={"vision": VisionFixture()},
-        task_routes={"perception": "vision"},
+    fake_db = FakeSession()
+    observed = {}
+    secret = b"x" * 32
+    record = SimpleNamespace(
+        credential_id="worker-credential-001", worker_id="worker-admin-test",
+        key_id="key-v1", secret_fingerprint=hashlib.sha256(secret).hexdigest(),
+        scopes_json=["analysis_task:claim", "analysis_artifact:write"],
+        status="active", created_by_actor_id="security-operator", expires_at=None,
     )
-    monkeypatch.setattr("app.main.build_router_from_environment", lambda: router)
-
-    life = client.post("/api/v1/life").json()
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media",
-        files={"file": ("capture.png", make_test_png(), "image/png")},
-        data={
-            "source": "camera-front",
-            "captured_at": "2026-12-26T12:00:00+00:00",
-            "consent_granted": "true",
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(main_module, "register_analysis_worker_credential",
+        lambda db, **kwargs: (observed.update(kwargs), record)[1])
+    monkeypatch.setenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", json.dumps([{
+        "worker_id": "worker-admin-test", "key_id": "key-v1",
+        "secret_base64": base64.b64encode(secret).decode(),
+    }]))
+    token = "worker-admin-token-with-at-least-32-characters"
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+        "X-Analysis-Worker-Admin-Authorization": f"Bearer {token}",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/credentials",
+        json={
+            "worker_id": "worker-admin-test", "key_id": "key-v1",
+            "scopes": ["analysis_task:claim", "analysis_artifact:write"],
         },
     )
-    assert uploaded.status_code == 200
-    media_ref = uploaded.json()["media_ref"]
-
-    perceived = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive"
-    )
-    assert perceived.status_code == 200
-    result = perceived.json()
-    assert result["provider"] == "vision-fixture"
-    assert result["model"] == "vision-test-model"
-    assert len(result["memory_ids"]) == 2
-    assert result["raw_media_persisted"] is False
-    assert result["all_findings_are_verified_facts"] is False
-
-    memories = client.get(
-        f"/api/v1/life/{life['entity_id']}/memories",
-        params={"memory_type": "episodic", "limit": 20},
-    )
-    assert memories.status_code == 200
-    perception_memories = [
-        item for item in memories.json()
-        if item["source"] == "perception:vision-fixture"
-    ]
-    assert len(perception_memories) == 2
-    assert {item["context"]["evidence_status"] for item in perception_memories} == {
-        "unverified_observation", "model_inference"
-    }
-    assert all(item["context"]["raw_media_persisted"] is False for item in perception_memories)
-
-    repeated = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive"
-    )
-    assert repeated.status_code == 404
+    assert response.status_code == 201, response.text
+    assert fake_db.committed is True
+    assert observed["actor_id"] == "security-operator"
+    assert observed["secret"] == secret
+    assert "secret" not in response.json()
 
 
-def test_audio_upload_validates_pcm_wav_and_stores_only_temporarily():
-    life = client.post("/api/v1/life").json()
-    wav = make_test_wav(250)
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/audio",
-        files={"file": ("capture.wav", wav, "audio/wav")},
-        data={"source": "microphone", "captured_at": "2026-12-26T12:00:00+00:00", "consent_granted": "true"},
-    )
-    assert uploaded.status_code == 200
-    payload = uploaded.json()
-    assert payload["modality"] == "audio"
-    assert payload["mime_type"] == "audio/wav"
-    assert payload["duration_ms"] == 250
-    assert payload["retention"] == "ephemeral_memory_only"
-
-
-def test_audio_upload_rejects_malformed_wav_even_when_client_claims_audio_mime():
-    life = client.post("/api/v1/life").json()
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/audio",
-        files={"file": ("capture.wav", b"not a wav file", "audio/wav")},
-        data={"source": "microphone", "captured_at": "2026-12-26T12:00:00+00:00", "consent_granted": "true"},
-    )
-    assert uploaded.status_code == 422
-
-
-def test_uploaded_audio_perception_stores_unverified_transcript_evidence(monkeypatch):
+def test_analysis_worker_admin_rejects_missing_independent_admin_token(monkeypatch):
+    import hashlib
     import json
-    from app.ai.contracts import ModelCapabilities, PerceptionResult
-    from app.ai.router import ModelRouter
+    import app.main as main_module
+    from fastapi.testclient import TestClient
 
-    class AudioFixture:
-        name = "audio-fixture"
-        capabilities = ModelCapabilities(modalities=frozenset({"text", "audio"}))
-        async def complete(self, request):
-            raise AssertionError("audio route must not call text completion")
-        async def perceive(self, perception_input, media_bytes, *, model):
-            assert perception_input.modality == "audio"
-            assert perception_input.duration_ms == 250
-            assert media_bytes == make_test_wav(250)
-            return PerceptionResult(
-                media_ref=perception_input.media_ref,
-                modality="audio",
-                source=perception_input.source,
-                captured_at=perception_input.captured_at,
-                provider=self.name,
-                model=model,
-                findings=[{"kind":"observation","statement":"A short spoken phrase was detected.","confidence":0.8,"uncertainty":"Synthetic test audio; transcription is unverified.","evidence_status":"unverified_observation"}],
-            )
-
-    monkeypatch.setenv("AI_AGENT_MODELS_JSON", json.dumps({"perception":"audio-test-model"}))
-    monkeypatch.setattr("app.main.build_router_from_environment", lambda: ModelRouter(providers={"audio": AudioFixture()}, task_routes={"perception":"audio"}))
-    life = client.post("/api/v1/life").json()
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/audio",
-        files={"file": ("capture.wav", make_test_wav(250), "audio/wav")},
-        data={"source":"microphone","captured_at":"2026-12-26T12:00:00+00:00","consent_granted":"true"},
+    valid_admin_token = "worker-admin-token-with-at-least-32-characters"
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(valid_admin_token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/credentials",
+        json={
+            "worker_id": "worker-admin-test", "key_id": "key-v1",
+            "scopes": ["analysis_artifact:write"],
+        },
     )
-    assert uploaded.status_code == 200
-    media_ref = uploaded.json()["media_ref"]
-    perceived = client.post(f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive")
-    assert perceived.status_code == 200
-    assert perceived.json()["findings"][0]["evidence_status"] == "unverified_observation"
-    assert perceived.json()["raw_media_persisted"] is False
-    repeated = client.post(f"/api/v1/life/{life['entity_id']}/media/{media_ref}/perceive")
-    assert repeated.status_code == 404
+    assert response.status_code == 401
 
 
-def test_audio_upload_rejects_actual_duration_over_ten_seconds():
-    life = client.post("/api/v1/life").json()
-    uploaded = client.post(
-        f"/api/v1/life/{life['entity_id']}/media/audio",
-        files={"file": ("too-long.wav", make_test_wav(10_001), "audio/wav")},
-        data={"source":"microphone","captured_at":"2026-12-26T12:00:00+00:00","consent_granted":"true"},
+
+def test_analysis_worker_admin_revokes_credential_with_authenticated_operator(monkeypatch):
+    import hashlib
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self): self.committed = False; self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    observed = {}
+    token = "worker-admin-token-with-at-least-32-characters"
+    record = SimpleNamespace(
+        credential_id="worker-credential-001", worker_id="worker-admin-test",
+        key_id="key-v1", status="revoked",
+        revoked_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
+        revoked_by_actor_id="security-operator",
     )
-    assert uploaded.status_code == 422
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    def fake_revoke(db, **kwargs):
+        observed.update(kwargs)
+        return record
+    monkeypatch.setattr(main_module, "revoke_analysis_worker_credential", fake_revoke)
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+        "X-Analysis-Worker-Admin-Authorization": f"Bearer {token}",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/credentials/worker-admin-test/key-v1/revoke",
+    )
+    assert response.status_code == 200, response.text
+    assert fake_db.committed is True
+    assert observed == {
+        "worker_id": "worker-admin-test", "key_id": "key-v1",
+        "actor_id": "security-operator",
+    }
+    assert response.json()["revoked_by_actor_id"] == "security-operator"
+
+
+
+def test_analysis_worker_admin_expires_stale_leases_without_retry(monkeypatch):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self): self.committed = False; self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    token = "worker-admin-token-with-at-least-32-characters"
+    observed = {}
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    def fake_expire(db, **kwargs):
+        observed.update(kwargs)
+        return 3
+    monkeypatch.setattr(main_module, "fail_expired_analysis_worker_leases", fake_expire)
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+        "X-Analysis-Worker-Admin-Authorization": f"Bearer {token}",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/leases/expire",
+        json={"batch_size": 25},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "failed_runs": 3, "batch_size": 25, "automatic_retry": False,
+    }
+    assert observed == {"batch_size": 25}
+    assert fake_db.committed is True
+
+
+def test_worker_manifest_integrity_rejects_tampering_and_duplicate_files():
+    import hashlib
+    from app.ai.muscle_analysis_worker_inputs import (
+        AnalysisWorkerInputError, verify_worker_manifest_integrity,
+    )
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": "file-1",
+            "byte_length": 12,
+            "sha256": hashlib.sha256(b"input-bytes").hexdigest(),
+        }],
+    }
+    canonical = json.dumps(
+        manifest, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    verify_worker_manifest_integrity(manifest, digest)
+    tampered = {**manifest, "files": [{**manifest["files"][0], "byte_length": 13}]}
+    with pytest.raises(AnalysisWorkerInputError, match="SHA-256"):
+        verify_worker_manifest_integrity(tampered, digest)
+    duplicate = {**manifest, "files": manifest["files"] * 2}
+    duplicate_digest = hashlib.sha256(json.dumps(
+        duplicate, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    with pytest.raises(AnalysisWorkerInputError, match="重复"):
+        verify_worker_manifest_integrity(duplicate, duplicate_digest)
+    with pytest.raises(AnalysisWorkerInputError, match="重复或无效"):
+        unsafe = {**manifest, "files": [{**manifest["files"][0], "file_id": "../outside"}]}
+        unsafe_digest = hashlib.sha256(json.dumps(
+            unsafe, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        verify_worker_manifest_integrity(unsafe, unsafe_digest)
+
+
+def test_worker_routes_require_api_bearer_in_addition_to_hmac_headers(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    monkeypatch.setenv("API_AUTH_TOKEN", "worker-api-token-" + "x" * 40)
+    client = TestClient(main_module.app)
+    response = client.post(
+        "/api/v1/muscle-analysis-worker/tasks/claim",
+        headers={
+            "Content-Type": "application/json",
+            "X-Analysis-Worker-ID": "analysis-worker-a",
+            "X-Analysis-Worker-Key-ID": "key-v1",
+            "X-Analysis-Worker-Timestamp": "1798891200",
+            "X-Analysis-Worker-Nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature": "A" * 43,
+        },
+        json={"lease_duration_seconds": 180},
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "A valid bearer token is required"

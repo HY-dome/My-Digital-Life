@@ -637,7 +637,7 @@ export default function App() {
     try {
       const response = await apiFetch(`/api/v1/life/${life.entity_id}/reset`, { method: "POST" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Reset failed");
+      if (!response.ok) throw new Error(data.detail ?? "重置失败");
       setLife(data as LifeState);
       if (mhrSyncContextRef.current) mhrSyncContextRef.current.enabled = true;
       setActionRequest({ requestId: crypto.randomUUID(), action: "RESET" });
@@ -660,7 +660,7 @@ export default function App() {
         body: JSON.stringify({ action, request_id: requestId, parameters: {} })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Command failed");
+      if (!response.ok) throw new Error(data.detail ?? "指令执行失败");
       setLife(data as LifeState);
       if (mhrSyncContextRef.current && (action === "STOP" || action === "PAUSE")) {
         mhrSyncContextRef.current.enabled = false;
@@ -741,7 +741,7 @@ export default function App() {
             body: JSON.stringify({
               status: execution.status,
               revision: planContext.revision,
-              detail: execution.detail ?? "MHR client reported the step result."
+              detail: execution.detail ?? "MHR 客户端已报告该步骤结果。"
             })
           }
         );
@@ -871,11 +871,11 @@ export default function App() {
 
       <section className="dashboard">
         <div className="viewport panel">
-          <div className="panel-head"><span><Activity size={15}/> 01 / 人体三维视口</span><span className="live-tag">模拟运行</span></div>
+          <div className="panel-head"><span><Activity size={15}/> 01 / 人体三维视口</span><span className="live-tag">服务状态见视口检查</span></div>
           <Suspense fallback={<div className="human-viewport viewport-loading"><span className="pulse" />正在加载 3D 渲染模块…</div>}>
             <MhrNativeViewport actionRequest={actionRequest} onActionExecution={handleActionExecution} storageNamespace={username} registrySync={{ load: loadMhrActionRegistry, save: saveMhrActionRegistry }} skeletonSyncKey={skeletonSyncKey} onSkeletonFrame={handleMhrSkeletonFrame} onPoseParameters={setMhrPoseParameters} simulationPoseRequest={simulationPoseRequest} onSimulationPoseResult={handleSimulationPoseResult} />
           </Suspense>
-          <div className="viewport-foot"><span>模型：MHR 参数化人体 · LOD 1</span><span>渲染：MHR 原生表面</span></div>
+          <div className="viewport-foot"><span>目标模型：MHR 参数化人体 · LOD 1</span><span>目标渲染：MHR 原生表面</span></div>
           <div className="skeleton-audit-foot"><span>骨架结构：{skeletonAudit ? `${skeletonAudit.jointCount} 关节 · 根 ${skeletonAudit.rootName} · 深度 ${skeletonAudit.maxDepth} · 叶节点 ${skeletonAudit.leafCount} · 分支 ${skeletonAudit.branchCount}` : "等待有效 MHR 骨架帧"}</span><span>{skeletonAudit ? (skeletonAudit.jointCount === 127 ? "数量符合预期" : "关节数量待核验") : "结构未验证"}</span></div>
           <div className="skeleton-audit-foot"><span>{simulationPoseStatus}</span><button className="secondary" onClick={requestMhrPoseRoundTrip} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || busy || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>验证当前姿态回读</button></div>
           <div className="skeleton-audit-foot"><span>服务端身体姿态 → MHR 原生网格</span><button className="secondary" onClick={applyPersistedServerBodyPoseToMhr} disabled={!skeletonAudit || skeletonAudit.jointCount !== 127 || !life || busy || serverPoseBusy || !!simulationPoseRequest || trajectoryPlaybackState === "playing" || trajectoryPlaybackState === "paused"}>{serverPoseBusy ? "正在读取…" : "读取服务端姿态并应用"}</button></div>

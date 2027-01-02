@@ -227,7 +227,7 @@ export default function MhrNativeViewport({
   const [motionInferenceBusy, setMotionInferenceBusy] = useState(false);
   const [motionClipRevision, setMotionClipRevision] = useState(0);
   const [actionBindings, setActionBindings] = useState<Partial<Record<MhrClipAction, MhrActionBinding>>>({});
-  const [registryStorageStatus, setRegistryStorageStatus] = useState("REGISTRY NOT LOADED");
+  const [registryStorageStatus, setRegistryStorageStatus] = useState("动作注册表尚未加载");
   const registrySyncRef = useRef(registrySync);
   registrySyncRef.current = registrySync;
   const [bindingAction, setBindingAction] = useState<MhrClipAction>("WALK");
@@ -465,7 +465,7 @@ export default function MhrNativeViewport({
           headers: { Accept: "application/json" }
         });
         if (!healthResponse.ok) {
-          throw new Error(`MHR health request failed with HTTP ${healthResponse.status}`);
+          throw new Error(`MHR 健康检查请求失败，HTTP 状态码：${healthResponse.status}`);
         }
         const health = await healthResponse.json() as {
           status?: unknown;
@@ -478,7 +478,7 @@ export default function MhrNativeViewport({
           fetch(`${MHR_API_BASE}/api/v1/metadata`, { signal: abort.signal, headers: { Accept: "application/json" } }),
           surface.deform(NEUTRAL_REQUEST, { signal: abort.signal })
         ]);
-        if (!metadataResponse.ok) throw new Error(`MHR metadata request failed with HTTP ${metadataResponse.status}`);
+        if (!metadataResponse.ok) throw new Error(`MHR 元数据请求失败，HTTP 状态码：${metadataResponse.status}`);
         const metadata = await metadataResponse.json() as {
           model_family?: unknown;
           rig_skeleton_available?: unknown;
@@ -493,14 +493,14 @@ export default function MhrNativeViewport({
         const rigMetadata = validateMhrRigMetadata(metadata);
         if (!Array.isArray(metadata.face_expression_names) || metadata.face_expression_names.length !== 72 ||
             !metadata.face_expression_names.every((name) => typeof name === "string")) {
-          throw new Error("MHR runtime returned invalid facial expression metadata");
+          throw new Error("MHR 运行服务返回的面部表情元数据无效");
         }
         const identityRange = metadata.identity_coefficient_range as { min?: unknown; max?: unknown } | undefined;
         if (metadata.identity_coefficient_count !== 45 || !identityRange ||
             typeof identityRange.min !== "number" || typeof identityRange.max !== "number" ||
             !Number.isFinite(identityRange.min) || !Number.isFinite(identityRange.max) ||
             identityRange.min >= identityRange.max) {
-          throw new Error("MHR runtime returned invalid identity coefficient metadata");
+          throw new Error("MHR 运行服务返回的身份系数元数据无效");
         }
         const poses = metadata.pose_metadata_available === true
           ? validateMhrPoseInfluenceMetadata(metadata.pose_parameters, rigMetadata)
@@ -508,7 +508,7 @@ export default function MhrNativeViewport({
 
         if (disposed || !response) return;
         if (typeof metadata.model_family !== "string" || !metadata.model_family.trim()) {
-          throw new Error("MHR runtime returned invalid model family metadata");
+          throw new Error("MHR 运行服务返回的模型系列标识无效");
         }
         setModelFamily(metadata.model_family);
         setRigJointCount(rigMetadata.rig_joint_count);
@@ -780,7 +780,7 @@ export default function MhrNativeViewport({
             model_parameters: sample.model_parameters,
             face_expr_coeffs: sample.face_expr_coeffs
           }, { signal });
-          if (!result && !signal.aborted) throw new Error("MHR surface did not accept the motion frame");
+          if (!result && !signal.aborted) throw new Error("MHR 表面未接受该动作帧");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
           setIdentityCoefficients(sample.identity_coeffs);
@@ -937,7 +937,7 @@ export default function MhrNativeViewport({
     }
     setImportingMotionClip(true);
     try {
-      if (!modelFamily || poseLimits.length !== 204) throw new Error("Complete MHR model metadata is required before registry import");
+      if (!modelFamily || poseLimits.length !== 204) throw new Error("导入动作注册表前必须先加载完整的 MHR 模型元数据");
       const source = await file.text();
       const bindings = parseMhrActionRegistry(source, {
         modelFamily,
@@ -998,7 +998,7 @@ export default function MhrNativeViewport({
     }
     setImportingMotionClip(true);
     try {
-      if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72) throw new Error("Complete MHR model metadata is required before import");
+      if (!modelFamily || poseLimits.length !== 204 || poseParameters.length !== 204 || expressions.length !== 72) throw new Error("导入动作片段前必须先加载完整的 MHR 模型元数据");
       const source = await file.text();
       const clip = parseMhrMotionDocument(source, modelFamily, {
         identityMin: identityRange.min,
@@ -1048,7 +1048,7 @@ export default function MhrNativeViewport({
         setPlaybackState("paused");
       }
       if (activeExecution?.status === "running") {
-        publish(transitionMhrActionExecution(activeExecution, "paused", "Paused by user safety command."));
+        publish(transitionMhrActionExecution(activeExecution, "paused", "用户通过安全控制命令暂停。"));
       }
       setStatus("MHR 表面已暂停 · 已阻止所有形变输入");
       return;
@@ -1061,7 +1061,7 @@ export default function MhrNativeViewport({
         controller.play();
         setPlaybackState("playing");
         if (activeExecution?.status === "paused") {
-          publish(transitionMhrActionExecution(activeExecution, "running", "Resumed by user command."));
+          publish(transitionMhrActionExecution(activeExecution, "running", "用户通过控制命令恢复。"));
         }
       } else {
         setPlaybackState("stopped");
@@ -1077,7 +1077,7 @@ export default function MhrNativeViewport({
       setPlaybackState("stopped");
       if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
         try {
-          publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
+          publish(transitionMhrActionExecution(activeExecution, "cancelled", "用户通过安全控制命令停止。"));
         } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
       }
       setStatus("紧急停止 · MHR 形变已锁定");
@@ -1109,7 +1109,7 @@ export default function MhrNativeViewport({
     const surface = surfaceRef.current;
     if (!surface || surface.state !== "ready" || safetyState !== "ready" || !surfaceReady || motionInferenceBusy) {
       const queued = createMhrActionExecution(actionRequest.requestId, action, resolution.binding.clipId);
-      publish(transitionMhrActionExecution(queued, "failed", "MHR surface is unavailable, safety-locked, or busy."));
+      publish(transitionMhrActionExecution(queued, "failed", "MHR 表面不可用、安全锁已启用或当前正忙，无法执行动作。"));
       return;
     }
     if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
@@ -1137,7 +1137,7 @@ export default function MhrNativeViewport({
             model_parameters: sample.model_parameters,
             face_expr_coeffs: sample.face_expr_coeffs
           }, { signal });
-          if (!result && !signal.aborted) throw new Error("MHR surface did not accept the action frame");
+          if (!result && !signal.aborted) throw new Error("MHR 表面未接受该动作帧");
           if (signal.aborted || !result) return;
           publishSkeletonFrame(result.skeleton);
           const observedSamples = actionSkeletonSamplesRef.current;
@@ -1238,20 +1238,20 @@ export default function MhrNativeViewport({
         identityMax: identityRange.max,
         poseLimits
       });
-      let localStatus = "LOCAL SAVE FAILED";
+      let localStatus = "本地保存失败";
       try {
         await saveMhrActionRegistryLocally(storageNamespace, modelFamily, json, window.indexedDB);
-        localStatus = "LOCAL SAVED";
+        localStatus = "本地已保存";
       } catch {
         // Cloud persistence remains independent of browser storage availability.
       }
-      let cloudStatus = "CLOUD SYNC NOT CONFIGURED";
+      let cloudStatus = "未配置云端同步";
       if (registrySyncRef.current) {
         try {
           const revision = await registrySyncRef.current.save(modelFamily, json);
-          cloudStatus = `CLOUD REVISION ${revision}`;
+          cloudStatus = `云端版本 ${revision}`;
         } catch {
-          cloudStatus = "CLOUD SYNC FAILED";
+          cloudStatus = "云端同步失败";
         }
       }
       setRegistryStorageStatus(`${localStatus} · ${cloudStatus} · ${Object.keys(nextBindings).length} 个动作绑定`);

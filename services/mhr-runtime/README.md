@@ -61,6 +61,26 @@ docker compose --profile mhr up --build mhr-runtime
 
 健康检查地址：`http://127.0.0.1:8892/health`。资产加载完成前服务不会就绪。容器以非特权用户运行，并以只读方式挂载模型文件。
 
+Windows 11 / PowerShell 7 推荐直接使用一键启动与验收脚本：
+
+```powershell
+pwsh -File .\tools\start_and_verify_mhr_runtime.ps1 `
+  -ReadyTimeoutSeconds 300 `
+  -ReportPath "$env:TEMP\My-Digital-Life-MHR-http-acceptance.json"
+```
+
+该脚本先检查 Docker Engine、Compose 配置和本机真实资产目录 `runtime-assets/mhr/assets` 中非空的 `rig.npz`、`lod1.npz`、`LICENSE.txt`，再构建并启动 MHR Runtime，最后调用下方 HTTP 验收脚本。默认保留 Runtime 运行，方便随后启动 Web 页面进行浏览器检查；添加 `-StopAfter` 可在验收结束后停止本次由脚本启动的 Runtime，不会停止脚本运行前已存在的容器。若缺少真实资产或 Docker 配置，脚本会明确失败，不会下载或生成模拟权重。
+
+也可以在 Runtime 已经启动时单独执行 HTTP 验收：
+
+```powershell
+pwsh -File .\tools\verify_mhr_runtime_http.ps1 `
+  -BaseUrl http://127.0.0.1:8892 `
+  -ReportPath "$env:TEMP\My-Digital-Life-MHR-http-acceptance.json"
+```
+
+HTTP 验收脚本会检查资产派生元数据、原生网格拓扑和索引范围，执行一次 45/204/72 全零参数的真实中性姿态推理，并从资产声明的有效范围中选择一个具有关节影响的姿态参数，调用 `/api/v1/pose-sensitivity` 验证该参数确实改变了模型输出的关节变换和网格顶点。成功报告包含拓扑、顶点数据 SHA-256，以及参数扰动和网格位移指标。姿态敏感性结果仅表示模型响应，不代表解剖或生物力学验证；脚本仍不验证浏览器显示、动作语义或生物力学有效性。
+
 健康检查同时提供机器可读的就绪字段：
 - 模型加载成功：返回 `status=ready`、`ready=true`，并包含关节、顶点和三角面数量。
 - 模型加载失败：返回 `status=unavailable`、`ready=false`，并在 `error.code` / `error.message` 中给出诊断。

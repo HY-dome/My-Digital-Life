@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, JSON, String, Text, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -206,6 +206,103 @@ class MhrActionRegistryRecord(Base):
     updated_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class MhrReviewerGrantRecord(Base):
+    """受控授予的 MHR 映射审核权限；普通账户默认没有审核权限。"""
+    __tablename__ = "mhr_reviewer_grants"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_reviewer_grant_status"),
+        Index("ix_mhr_reviewer_grants_user_scope_status", "user_id", "model_family", "status"),
+    )
+
+    grant_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    model_family: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    granted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    grant_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MhrMappingReviewRecord(Base):
+    """不可覆盖的映射审核版本；每次修订必须创建新记录。"""
+    __tablename__ = "mhr_mapping_reviews"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "model_family", "document_revision", name="uq_mhr_mapping_review_revision"),
+        CheckConstraint("document_revision >= 1", name="ck_mhr_mapping_review_revision"),
+        CheckConstraint("decision IN ('pending', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_decision"),
+        CheckConstraint("length(mapping_document_sha256) = 64", name="ck_mhr_mapping_review_document_sha"),
+        CheckConstraint("length(source_model_sha256) = 64", name="ck_mhr_mapping_review_source_sha"),
+        CheckConstraint("length(source_reference_pose_sha256) = 64", name="ck_mhr_mapping_review_reference_sha"),
+        CheckConstraint("length(target_rig_sha256) = 64", name="ck_mhr_mapping_review_target_sha"),
+        Index("ix_mhr_mapping_reviews_entity_model_created", "entity_id", "model_family", "created_at"),
+        Index("ix_mhr_mapping_reviews_decision_created", "decision", "created_at"),
+    )
+
+    review_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    model_family: Mapped[str] = mapped_column(String(256), nullable=False)
+    document_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    mapping_document_json: Mapped[str] = mapped_column(Text, nullable=False)
+    mapping_document_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_model_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_reference_pose_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_rig_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_revision: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_model_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    reference_pose_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    metadata_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    submitted_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MhrMappingReviewEventRecord(Base):
+    """追加式审核事件；提交、批准、拒绝和撤销分别记录，不覆盖历史决定。"""
+    __tablename__ = "mhr_mapping_review_events"
+    __table_args__ = (
+        UniqueConstraint("review_id", "event_sequence", name="uq_mhr_mapping_review_event_sequence"),
+        CheckConstraint("event_sequence >= 1", name="ck_mhr_mapping_review_event_sequence"),
+        CheckConstraint("event_type IN ('submitted', 'approved', 'rejected', 'revoked')", name="ck_mhr_mapping_review_event_type"),
+        Index("ix_mhr_mapping_review_events_review_created", "review_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    review_id: Mapped[str] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=False)
+    event_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MhrReviewCredentialRecord(Base):
+    """由服务端签名的映射审核凭证；签名载荷不可覆盖，只允许撤销状态变化。"""
+    __tablename__ = "mhr_review_credentials"
+    __table_args__ = (
+        Index("ix_mhr_review_credentials_review_status", "review_id", "status"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_review_credential_status"),
+        CheckConstraint("length(signature) = 43", name="ck_mhr_review_credential_signature"),
+        Index("ix_mhr_review_credentials_entity_status", "entity_id", "status"),
+    )
+    credential_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    review_id: Mapped[str] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    signature: Mapped[str] = mapped_column(String(43), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class PlanExecutionRecord(Base):
@@ -466,6 +563,7 @@ class BodyRigRecord(Base):
     __table_args__ = (
         UniqueConstraint("simulation_id", "object_id", name="uq_body_rig_simulation_object"),
         CheckConstraint("joint_count >= 1 AND joint_count <= 512", name="ck_body_rig_joint_count"),
+        CheckConstraint("(mapping_review_id IS NULL AND mapping_credential_id IS NULL AND target_rig_asset_id IS NULL AND target_rig_asset_sha256 IS NULL AND mapping_document_sha256 IS NULL AND rig_definition_sha256 IS NULL) OR (mapping_review_id IS NOT NULL AND mapping_credential_id IS NOT NULL AND target_rig_asset_id IS NOT NULL AND length(target_rig_asset_sha256) = 64 AND length(mapping_document_sha256) = 64 AND length(rig_definition_sha256) = 64)", name="ck_body_rig_mhr_review_binding_all_or_none"),
         Index("ix_body_rigs_entity_created", "entity_id", "created_at"),
     )
 
@@ -478,6 +576,40 @@ class BodyRigRecord(Base):
     hierarchy: Mapped[list] = mapped_column(JSON, nullable=False)
     rest_pose: Mapped[list] = mapped_column(JSON, nullable=False)
     joint_limits: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    mapping_review_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_mapping_reviews.review_id", ondelete="RESTRICT"), nullable=True)
+    mapping_credential_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_review_credentials.credential_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_id: Mapped[str | None] = mapped_column(ForeignKey("mhr_trusted_assets.asset_id", ondelete="RESTRICT"), nullable=True)
+    target_rig_asset_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mapping_document_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    rig_definition_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MhrTrustedAssetRecord(Base):
+    """MHR 可信资产不可变内容版本的登记元数据；文件字节存放在内容寻址存储中。"""
+    __tablename__ = "mhr_trusted_assets"
+    __table_args__ = (
+        UniqueConstraint("entity_id", "asset_kind", "revision", name="uq_mhr_trusted_asset_revision"),
+        UniqueConstraint("entity_id", "asset_kind", "sha256", name="uq_mhr_trusted_asset_digest"),
+        CheckConstraint("asset_kind IN ('source_model', 'reference_pose', 'target_rig', 'metadata')", name="ck_mhr_trusted_asset_kind"),
+        CheckConstraint("status IN ('active', 'superseded', 'revoked')", name="ck_mhr_trusted_asset_status"),
+        CheckConstraint("revision >= 1", name="ck_mhr_trusted_asset_revision"),
+        CheckConstraint("byte_size > 0 AND byte_size <= 104857600", name="ck_mhr_trusted_asset_size"),
+        CheckConstraint("length(sha256) = 64", name="ck_mhr_trusted_asset_sha256"),
+        Index("ix_mhr_trusted_assets_entity_kind_status", "entity_id", "asset_kind", "status"),
+    )
+
+    asset_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    asset_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
@@ -739,6 +871,52 @@ class MuscleParameterReviewRecord(Base):
     review_scope: Mapped[str] = mapped_column(String(32), nullable=False, default="owner_screening_only")
     note: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleParameterCalibrationRecord(Base):
+    """独立审核肌肉参数来源的追加记录；来源审阅不等同生物力学验证。"""
+    __tablename__ = "muscle_parameter_calibration_reviews"
+    __table_args__ = (
+        UniqueConstraint("muscle_id", "idempotency_key", name="uq_muscle_calibration_idempotency"),
+        CheckConstraint("decision IN ('approved', 'rejected')", name="ck_muscle_calibration_decision"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_muscle_calibration_status"),
+        CheckConstraint("validation_level = 'source_review_only'", name="ck_muscle_calibration_validation_level"),
+        CheckConstraint("review_scope = 'independent_source_review_only'", name="ck_muscle_calibration_review_scope"),
+        CheckConstraint(
+            "(status = 'active' AND revoked_at IS NULL AND revoked_by IS NULL AND revocation_reason IS NULL) "
+            "OR (status = 'revoked' AND revoked_at IS NOT NULL AND revoked_by IS NOT NULL "
+            "AND revocation_reason IS NOT NULL AND length(trim(revocation_reason)) >= 8)",
+            name="ck_muscle_calibration_revocation_shape",
+        ),
+        Index("ix_muscle_calibration_entity_muscle_status", "entity_id", "muscle_id", "status"),
+        Index(
+            "uq_muscle_calibration_active_approved_snapshot",
+            "entity_id", "muscle_id", "parameter_snapshot_sha256",
+            unique=True,
+            sqlite_where=text("status = 'active' AND decision = 'approved'"),
+            postgresql_where=text("status = 'active' AND decision = 'approved'"),
+        ),
+    )
+
+    calibration_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    muscle_id: Mapped[str] = mapped_column(ForeignKey("muscle_profiles.muscle_id", ondelete="CASCADE"), nullable=False)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="CASCADE"), nullable=False)
+    reviewer_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(96), nullable=False)
+    parameter_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
+    parameter_snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_manifest: Mapped[dict] = mapped_column(JSON, nullable=False)
+    evidence_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    reviewer_attestation: Mapped[str] = mapped_column(Text, nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    validation_level: Mapped[str] = mapped_column(String(32), nullable=False, default="source_review_only")
+    review_scope: Mapped[str] = mapped_column(String(40), nullable=False, default="independent_source_review_only")
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class MuscleActivationFrameRecord(Base):
@@ -1003,3 +1181,435 @@ class BodyActionExperienceCandidateRecord(Base):
         ForeignKey("memory_records.memory_id", ondelete="SET NULL", name="fk_body_action_experience_candidate_promoted_memory"), nullable=True, unique=True,
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MhrRuntimeAuditEventRecord(Base):
+    """Runtime 生命周期审计事件；服务层只追加，不提供编辑/删除操作。"""
+
+    __tablename__ = "mhr_runtime_audit_events"
+    __table_args__ = (
+        CheckConstraint(
+            "actor_type IN ('admin_operator', 'system_provisioner')",
+            name="ck_mhr_runtime_audit_actor_type",
+        ),
+        CheckConstraint(
+            "action IN ('principal_registered', 'principal_revoked', 'key_registered', 'key_revoked')",
+            name="ck_mhr_runtime_audit_action",
+        ),
+        Index("ix_mhr_runtime_audit_runtime_created", "runtime_id", "created_at"),
+        Index("ix_mhr_runtime_audit_actor_created", "actor_type", "actor_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(
+        ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    key_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MhrRuntimePrincipalRecord(Base):
+    """绑定到单一 Life / Simulation / Rig 的 Runtime 服务主体。"""
+
+    __tablename__ = "mhr_runtime_principals"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_runtime_principal_status"),
+        Index("ix_mhr_runtime_principals_scope_status", "entity_id", "simulation_id", "rig_id", "status"),
+    )
+
+    runtime_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    simulation_id: Mapped[str] = mapped_column(ForeignKey("simulation_sessions.simulation_id", ondelete="RESTRICT"), nullable=False)
+    rig_id: Mapped[str] = mapped_column(ForeignKey("body_rigs.rig_id", ondelete="RESTRICT"), nullable=False)
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MhrRuntimeKeyRecord(Base):
+    """Runtime 密钥版本元数据；不保存可用于签名的明文密钥。"""
+
+    __tablename__ = "mhr_runtime_keys"
+    __table_args__ = (
+        UniqueConstraint("runtime_id", "key_id", name="uq_mhr_runtime_key_version"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_mhr_runtime_key_status"),
+        CheckConstraint("length(secret_fingerprint) = 64", name="ck_mhr_runtime_key_fingerprint"),
+        Index("ix_mhr_runtime_keys_runtime_status", "runtime_id", "status"),
+    )
+
+    key_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    secret_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MhrRuntimeNonceRecord(Base):
+    """已消费 Runtime nonce；唯一约束承担多 worker / 并发请求防重放。"""
+
+    __tablename__ = "mhr_runtime_nonces"
+    __table_args__ = (
+        UniqueConstraint("runtime_id", "nonce", name="uq_mhr_runtime_nonce_once"),
+        CheckConstraint("length(nonce) >= 22", name="ck_mhr_runtime_nonce_length"),
+        CheckConstraint("expires_at > created_at", name="ck_mhr_runtime_nonce_expiry"),
+        Index("ix_mhr_runtime_nonces_expiry", "expires_at"),
+        Index("ix_mhr_runtime_nonces_runtime_created", "runtime_id", "created_at"),
+    )
+
+    nonce_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    runtime_id: Mapped[str] = mapped_column(ForeignKey("mhr_runtime_principals.runtime_id", ondelete="RESTRICT"), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MuscleExperimentalDatasetRecord(Base):
+    """实验数据来源登记；来源审阅与生物力学验证分离。"""
+    __tablename__ = "muscle_experimental_datasets"
+    __table_args__ = (
+        CheckConstraint("license_review_status IN ('pending', 'approved', 'restricted', 'rejected')", name="ck_muscle_dataset_license_review_status"),
+        CheckConstraint("privacy_review_status IN ('pending', 'approved', 'restricted', 'rejected')", name="ck_muscle_dataset_privacy_review_status"),
+        CheckConstraint("status IN ('draft', 'source_reviewed', 'available', 'restricted', 'withdrawn')", name="ck_muscle_dataset_status"),
+        CheckConstraint("length(manifest_sha256) = 64", name="ck_muscle_dataset_manifest_sha256"),
+        Index("ix_muscle_dataset_entity_status", "entity_id", "status"),
+        Index("ix_muscle_dataset_doi", "source_doi"),
+    )
+
+    dataset_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    source_title: Mapped[str] = mapped_column(String(512), nullable=False)
+    source_authors: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    source_doi: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    source_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    license_identifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    license_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    license_review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    ethics_statement: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_statement: Mapped[str | None] = mapped_column(Text, nullable=True)
+    privacy_review_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    dataset_scope: Mapped[str] = mapped_column(Text, nullable=False)
+    target_muscles: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    measurement_modalities: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    source_manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+
+
+class MuscleExperimentalDataFileRecord(Base):
+    """实验数据文件目录；对象不可覆盖，状态变化不改写文件身份。"""
+    __tablename__ = "muscle_experimental_data_files"
+    __table_args__ = (
+        CheckConstraint("file_role IN ('raw_measurement', 'protocol', 'calibration', 'metadata', 'processed_derivative', 'analysis_code')", name="ck_muscle_data_file_role"),
+        CheckConstraint("status IN ('active', 'superseded', 'restricted', 'revoked')", name="ck_muscle_data_file_status"),
+        CheckConstraint("byte_length > 0", name="ck_muscle_data_file_byte_length"),
+        CheckConstraint("length(sha256) = 64", name="ck_muscle_data_file_sha256"),
+        Index("ix_muscle_data_file_dataset_status", "dataset_id", "status"),
+        Index("ix_muscle_data_file_sha256", "sha256"),
+    )
+
+    file_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    ingested_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    content_encoding: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    derived_from_file_id: Mapped[str | None] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), nullable=True)
+    processing_code_commit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    processing_parameters_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleExperimentalDataAccessEventRecord(Base):
+    """实验数据访问审计事件；记录成功操作，不保存文件内容或凭据。"""
+    __tablename__ = "muscle_experimental_data_access_events"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('file_uploaded', 'file_listed', 'file_downloaded')",
+            name="ck_muscle_data_access_action",
+        ),
+        Index("ix_muscle_data_access_dataset_created", "dataset_id", "created_at"),
+        Index("ix_muscle_data_access_actor_created", "actor_user_id", "created_at"),
+        Index("ix_muscle_data_access_file_created", "file_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    file_id: Mapped[str | None] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), nullable=True)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    action: Mapped[str] = mapped_column(String(24), nullable=False)
+    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    byte_length: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleExperimentProtocolRecord(Base):
+    """不可变实验条件记录；只保存匿名化研究编号，不保存直接身份信息。"""
+    __tablename__ = "muscle_experiment_protocols"
+    __table_args__ = (
+        CheckConstraint("measurement_kind IN ('direct_measurement', 'researcher_estimate', 'model_derived')", name="ck_muscle_protocol_measurement_kind"),
+        CheckConstraint("status IN ('draft', 'reviewed', 'restricted', 'withdrawn')", name="ck_muscle_protocol_status"),
+        CheckConstraint("sampling_rate_hz IS NULL OR sampling_rate_hz > 0", name="ck_muscle_protocol_sampling_rate"),
+        CheckConstraint("mvc_percent IS NULL OR (mvc_percent >= 0 AND mvc_percent <= 100)", name="ck_muscle_protocol_mvc_percent"),
+        Index("ix_muscle_protocol_dataset_muscle", "dataset_id", "target_muscle"),
+        Index("ix_muscle_protocol_entity_status", "entity_id", "status"),
+    )
+
+    protocol_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    pseudonymous_subject_code: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_muscle: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    measurement_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    device_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    device_configuration_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    calibration_file_id: Mapped[str | None] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), nullable=True)
+    sampling_rate_hz: Mapped[float | None] = mapped_column(Float, nullable=True)
+    posture_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    joint_angles_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    external_load_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    external_load_unit: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mvc_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    time_sync_method: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    units_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    processing_steps_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    missing_data_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    exclusion_criteria: Mapped[str | None] = mapped_column(Text, nullable=True)
+    measurement_uncertainty_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleParameterValidationRecord(Base):
+    """绑定固定参数快照、实验协议、分析环境和适用范围的验证记录。"""
+    __tablename__ = "muscle_parameter_validations"
+    __table_args__ = (
+        CheckConstraint("length(parameter_snapshot_sha256) = 64", name="ck_muscle_validation_parameter_sha256"),
+        CheckConstraint("length(dependency_lock_sha256) = 64", name="ck_muscle_validation_dependency_sha256"),
+        CheckConstraint("status IN ('not_evaluated', 'insufficient_data', 'passed_for_scope', 'failed', 'superseded', 'revoked')", name="ck_muscle_validation_status"),
+        CheckConstraint("reviewer_user_id IS NULL OR reviewer_user_id <> validator_user_id", name="ck_muscle_validation_independent_reviewer"),
+        Index("ix_muscle_validation_entity_status", "entity_id", "status"),
+        Index("ix_muscle_validation_muscle_snapshot", "muscle_id", "parameter_snapshot_sha256"),
+        Index("ix_muscle_validation_dataset_protocol", "dataset_id", "protocol_id"),
+    )
+
+    validation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    dataset_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_datasets.dataset_id", ondelete="RESTRICT"), nullable=False)
+    protocol_id: Mapped[str] = mapped_column(ForeignKey("muscle_experiment_protocols.protocol_id", ondelete="RESTRICT"), nullable=False)
+    muscle_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    parameter_snapshot_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    analysis_code_commit: Mapped[str] = mapped_column(String(64), nullable=False)
+    dependency_lock_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    split_rule_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    target_metrics_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    statistics_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    uncertainty_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    acceptance_thresholds_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    scope_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    validator_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    reviewer_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="not_evaluated")
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class MuscleParameterValidationFileRecord(Base):
+    """验证记录与不可变实验文件之间的证据关联。"""
+    __tablename__ = "muscle_parameter_validation_files"
+    __table_args__ = (
+        CheckConstraint("evidence_role IN ('raw_input', 'processed_input', 'protocol', 'calibration', 'analysis_code', 'dependency_lock')", name="ck_muscle_validation_file_role"),
+        Index("ix_muscle_validation_files_file", "file_id"),
+    )
+
+    validation_id: Mapped[str] = mapped_column(ForeignKey("muscle_parameter_validations.validation_id", ondelete="RESTRICT"), primary_key=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("muscle_experimental_data_files.file_id", ondelete="RESTRICT"), primary_key=True)
+    evidence_role: Mapped[str] = mapped_column(String(24), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MuscleParameterValidationAuditEventRecord(Base):
+    """肌肉参数验证审核与撤销事件；只追加，不允许修改或删除。"""
+    __tablename__ = "muscle_parameter_validation_audit_events"
+    __table_args__ = (
+        CheckConstraint("event_type IN ('decision', 'revoked')", name="ck_muscle_validation_audit_event_type"),
+        CheckConstraint("length(evidence_manifest_sha256) = 64", name="ck_muscle_validation_audit_evidence_sha256"),
+        Index("ix_muscle_validation_audit_validation_created", "validation_id", "created_at"),
+    )
+
+    event_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    validation_id: Mapped[str] = mapped_column(ForeignKey("muscle_parameter_validations.validation_id", ondelete="RESTRICT"), nullable=False)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    from_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    details_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+
+class MuscleParameterAnalysisRunRecord(Base):
+    """固定输入清单的分析运行准备记录；当前状态仅允许 prepared。"""
+    __tablename__ = "muscle_parameter_analysis_runs"
+    __table_args__ = (
+        CheckConstraint("status = 'prepared'", name="ck_muscle_analysis_run_status"),
+        CheckConstraint("length(input_manifest_sha256) = 64", name="ck_muscle_analysis_run_manifest_sha256"),
+        CheckConstraint("length(dependency_lock_sha256) = 64", name="ck_muscle_analysis_run_lock_sha256"),
+        CheckConstraint("length(analysis_code_commit) IN (40, 64)", name="ck_muscle_analysis_run_commit_length"),
+        Index("ix_muscle_analysis_runs_validation_created", "validation_id", "created_at"),
+        Index("ix_muscle_analysis_runs_owner_created", "owner_user_id", "created_at"),
+    )
+
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("lives.entity_id", ondelete="RESTRICT"), nullable=False)
+    validation_id: Mapped[str] = mapped_column(ForeignKey("muscle_parameter_validations.validation_id", ondelete="RESTRICT"), nullable=False)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="prepared")
+    manifest_schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    input_manifest_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+    input_manifest_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    analysis_code_commit: Mapped[str] = mapped_column(String(64), nullable=False)
+    dependency_lock_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleParameterAnalysisRunArtifactRecord(Base):
+    """分析运行的不可变结果产物目录；文件字节存放在内容寻址对象存储。"""
+    __tablename__ = "muscle_parameter_analysis_run_artifacts"
+    __table_args__ = (
+        CheckConstraint("length(sha256) = 64", name="ck_muscle_analysis_artifact_sha256"),
+        CheckConstraint("byte_length > 0", name="ck_muscle_analysis_artifact_byte_length"),
+        UniqueConstraint(
+            "run_id", "artifact_role", "sha256",
+            name="uq_muscle_analysis_artifact_run_role_sha256",
+        ),
+        Index(
+            "ix_muscle_analysis_artifacts_run_role_created",
+            "run_id", "artifact_role", "created_at",
+        ),
+    )
+
+    artifact_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_parameter_analysis_runs.run_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    artifact_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    schema_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    media_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+class MuscleAnalysisWorkerCredentialRecord(Base):
+    """独立分析 Worker 凭证登记；数据库仅保存密钥指纹。"""
+    __tablename__ = "muscle_analysis_worker_credentials"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "key_id", name="uq_muscle_analysis_worker_key"),
+        CheckConstraint("status IN ('active', 'revoked')", name="ck_muscle_analysis_worker_credential_status"),
+        CheckConstraint("length(secret_fingerprint) = 64", name="ck_muscle_analysis_worker_fingerprint"),
+        Index("ix_muscle_analysis_worker_credentials_status", "status"),
+    )
+
+    credential_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    secret_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    scopes_json: Mapped[list] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    created_by_actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_by_actor_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+
+class MuscleAnalysisWorkerTaskLeaseRecord(Base):
+    """每个分析运行唯一租约；只保存一次性租约令牌的 SHA-256 摘要。"""
+    __tablename__ = "muscle_analysis_worker_task_leases"
+    __table_args__ = (
+        UniqueConstraint("run_id", name="uq_muscle_analysis_worker_lease_run"),
+        CheckConstraint("length(lease_token_sha256) = 64", name="ck_muscle_analysis_worker_lease_token_sha256"),
+        CheckConstraint("attempt_count >= 1", name="ck_muscle_analysis_worker_lease_attempt"),
+        Index("ix_muscle_analysis_worker_leases_expiry", "expires_at"),
+        Index("ix_muscle_analysis_worker_leases_resolution", "resolved_at", "expires_at"),
+    )
+
+    lease_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_parameter_analysis_runs.run_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    credential_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_analysis_worker_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    lease_token_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class MuscleAnalysisWorkerNonceRecord(Base):
+    """分析 Worker 已消费请求 nonce；唯一约束跨进程阻止请求重放。"""
+    __tablename__ = "muscle_analysis_worker_nonces"
+    __table_args__ = (
+        UniqueConstraint("worker_id", "nonce", name="uq_muscle_analysis_worker_nonce_once"),
+        CheckConstraint("length(nonce) >= 22", name="ck_muscle_analysis_worker_nonce_length"),
+        CheckConstraint("expires_at > created_at", name="ck_muscle_analysis_worker_nonce_expiry"),
+        Index("ix_muscle_analysis_worker_nonces_expiry", "expires_at"),
+        Index("ix_muscle_analysis_worker_nonces_worker_created", "worker_id", "created_at"),
+    )
+
+    nonce_record_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    credential_id: Mapped[str] = mapped_column(
+        ForeignKey("muscle_analysis_worker_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    worker_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
