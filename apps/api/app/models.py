@@ -1568,6 +1568,7 @@ class MuscleAnalysisWorkerTaskLeaseRecord(Base):
         CheckConstraint("length(lease_token_sha256) = 64", name="ck_muscle_analysis_worker_lease_token_sha256"),
         CheckConstraint("attempt_count >= 1", name="ck_muscle_analysis_worker_lease_attempt"),
         Index("ix_muscle_analysis_worker_leases_expiry", "expires_at"),
+        Index("ix_muscle_analysis_worker_leases_resolution", "resolved_at", "expires_at"),
     )
 
     lease_id: Mapped[str] = mapped_column(String(36), primary_key=True)
