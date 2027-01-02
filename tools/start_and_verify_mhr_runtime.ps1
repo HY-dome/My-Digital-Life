@@ -39,10 +39,14 @@ try {
         throw "Docker Compose 配置验证失败。请检查项目根目录 .env 中的必需配置项。"
     }
 
+    $existingRuntime = & docker compose --profile mhr ps --status running --quiet mhr-runtime
+    if ($LASTEXITCODE -ne 0) { throw "无法查询现有 MHR Runtime 容器状态。" }
+    $runtimeWasRunning = -not [string]::IsNullOrWhiteSpace(($existingRuntime -join ""))
+
     Write-Host "[3/4] Building and starting the real MHR Runtime"
     & docker compose --profile mhr up --build -d mhr-runtime
     if ($LASTEXITCODE -ne 0) { throw "MHR Runtime 容器构建或启动失败。" }
-    $startedByScript = $true
+    $startedByScript = -not $runtimeWasRunning
 
     Write-Host "[4/4] Running real HTTP inference and pose-sensitivity acceptance"
     $acceptanceScript = Join-Path $PSScriptRoot "verify_mhr_runtime_http.ps1"
