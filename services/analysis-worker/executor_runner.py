@@ -36,13 +36,13 @@ def main():
             decoded = json.loads(content.decode("utf-8"), parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)))
             if not isinstance(decoded, dict):
                 raise SystemExit("必需 JSON 产物顶层必须为对象")
-        meta = item.get("metadata", {})
-        if not isinstance(meta, dict):
+        metadata_value = item.get("metadata", {})
+        if not isinstance(metadata_value, dict):
             raise SystemExit("执行器产物 metadata 必须是对象")
         filename = f"artifact-{index}.bin"
         (output / filename).write_bytes(content)
         metadata.append({"artifact_role": role, "filename": filename, "schema_version": schema,
-            "media_type": item.get("media_type"), "metadata": meta})
+            "media_type": item.get("media_type"), "metadata": metadata_value})
         seen.add(role)
     (output / "artifacts.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
 

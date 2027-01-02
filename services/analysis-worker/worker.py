@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""隔离分析 Worker 协议客户端；只调用镜像内受信任的执行器插件。"""
+"""Worker API 客户端；分析插件运行在无 API 凭据的独立容器。"""
 from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
-import re
 import secrets
-import subprocess
-import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -18,14 +17,15 @@ import urllib.request
 from pathlib import Path
 
 API_BASE = os.environ.get("ANALYSIS_WORKER_API_BASE", "http://api:8000").rstrip("/")
+EXECUTOR_HOST = os.environ.get("ANALYSIS_EXECUTOR_HOST", "analysis-executor")
+EXECUTOR_PORT = int(os.environ.get("ANALYSIS_EXECUTOR_PORT", "8090"))
 API_TOKEN = os.environ.get("API_AUTH_TOKEN", "")
 WORKER_ID = os.environ.get("ANALYSIS_WORKER_ID", "")
 KEY_ID = os.environ.get("ANALYSIS_WORKER_KEY_ID", "")
 SECRET_B64 = os.environ.get("ANALYSIS_WORKER_HMAC_SECRET_BASE64", "")
-EXECUTOR = os.environ.get("ANALYSIS_WORKER_EXECUTOR_MODULE", "")
+EXECUTOR_SHARED_TOKEN = os.environ.get("ANALYSIS_EXECUTOR_SHARED_TOKEN", "")
 LEASE_SECONDS = int(os.environ.get("ANALYSIS_WORKER_LEASE_SECONDS", "180"))
 POLL_SECONDS = int(os.environ.get("ANALYSIS_WORKER_POLL_SECONDS", "5"))
-EXECUTION_TIMEOUT = int(os.environ.get("ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS", "900"))
 PROTOCOL = "MDL-MUSCLE-ANALYSIS-WORKER-V1"
 
 def b64url(raw: bytes) -> str:
@@ -40,12 +40,9 @@ def request_api(path: str, payload: dict, binary: bool = False):
     secret = base64.b64decode(SECRET_B64, validate=True)
     signature = b64url(hmac.new(secret, canonical, hashlib.sha256).digest())
     headers = {
-        "Authorization": "Bearer " + API_TOKEN,
-        "Content-Type": "application/json",
-        "X-Analysis-Worker-ID": WORKER_ID,
-        "X-Analysis-Worker-Key-ID": KEY_ID,
-        "X-Analysis-Worker-Timestamp": timestamp,
-        "X-Analysis-Worker-Nonce": nonce,
+        "Authorization": "Bearer " + API_TOKEN, "Content-Type": "application/json",
+        "X-Analysis-Worker-ID": WORKER_ID, "X-Analysis-Worker-Key-ID": KEY_ID,
+        "X-Analysis-Worker-Timestamp": timestamp, "X-Analysis-Worker-Nonce": nonce,
         "X-Analysis-Worker-Signature": signature,
     }
     req = urllib.request.Request(API_BASE + path, data=body, headers=headers, method="POST")
@@ -57,10 +54,65 @@ def request_api(path: str, payload: dict, binary: bool = False):
         detail = exc.read(4096).decode("utf-8", "replace")
         raise RuntimeError(f"API {exc.code}: {detail}") from exc
 
-def validate_executor_name(value: str) -> str:
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*", value) or "__" in value:
-        raise RuntimeError("执行器模块名称无效；Worker 已停止领取任务")
-    return value
+def call_executor(root: Path, manifest: dict, inputs_dir: Path, outputs_dir: Path):
+    archive_path = root / "worker-input.tar"
+    with tarfile.open(archive_path, "w") as archive:
+        manifest_path = root / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        archive.add(manifest_path, arcname="manifest.json", recursive=False)
+        for item in manifest["files"]:
+            archive.add(inputs_dir / item["file_id"], arcname="inputs/" + item["file_id"], recursive=False)
+    size = archive_path.stat().st_size
+    if size > 520 * 1024 * 1024:
+        raise RuntimeError("Worker 输入归档超过 520 MiB 限制")
+    connection = http.client.HTTPConnection(EXECUTOR_HOST, EXECUTOR_PORT, timeout=120)
+    try:
+        connection.putrequest("POST", "/execute")
+        connection.putheader("Authorization", "Bearer " + EXECUTOR_SHARED_TOKEN)
+        connection.putheader("Content-Type", "application/x-tar")
+        connection.putheader("Content-Length", str(size))
+        connection.endheaders()
+        with archive_path.open("rb") as source:
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                connection.send(chunk)
+        response = connection.getresponse()
+        if response.status != 200:
+            detail = response.read(4096).decode("utf-8", "replace")
+            raise RuntimeError(f"独立执行器返回 {response.status}: {detail}")
+        output_tar = root / "worker-output.tar"
+        received = 0
+        with output_tar.open("wb") as target:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                received += len(chunk)
+                if received > 100 * 1024 * 1024:
+                    raise RuntimeError("执行器结果归档超过 100 MiB 限制")
+                target.write(chunk)
+        outputs_dir.mkdir(exist_ok=True)
+        with tarfile.open(output_tar, "r:") as archive:
+            for member in archive.getmembers():
+                if not member.isfile() or not (
+                    member.name == "artifacts.json" or
+                    (member.name.startswith("artifact-") and member.name.endswith(".bin") and member.name[9:-4].isdigit())
+                ):
+                    raise RuntimeError("执行器结果归档包含不允许的文件路径或类型")
+                target = outputs_dir / member.name
+                source = archive.extractfile(member)
+                if source is None:
+                    raise RuntimeError("执行器结果归档文件不可读取")
+                with target.open("wb") as output:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        output.write(chunk)
+    finally:
+        connection.close()
 
 def heartbeat_loop(run_id: str, lease_token: str, stop: threading.Event, errors: list[str]):
     while not stop.wait(max(10, LEASE_SECONDS // 3)):
@@ -83,7 +135,6 @@ def process_task(task: dict):
             root = Path(temp)
             inputs_dir, outputs_dir = root / "inputs", root / "outputs"
             inputs_dir.mkdir()
-            outputs_dir.mkdir()
             for item in manifest["files"]:
                 file_id = item["file_id"]
                 content, headers = request_api(
@@ -94,24 +145,9 @@ def process_task(task: dict):
                 if headers.get("X-Input-SHA256") != item["sha256"]:
                     raise RuntimeError("API 输入文件摘要响应头不匹配")
                 (inputs_dir / file_id).write_bytes(content)
-            for item in inputs_dir.iterdir():
-                item.chmod(0o444)
-            manifest_path = root / "manifest.json"
-            manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-            executor_name = validate_executor_name(EXECUTOR)
-            # 执行器在独立子进程运行，不继承 API Bearer 或 HMAC 密钥。
-            child_env = {
-                "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-                "PYTHONPATH": "/opt/worker",
-                "LANG": "C.UTF-8",
-                "PYTHONDONTWRITEBYTECODE": "1",
-            }
-            command = [sys.executable, "/opt/worker/executor_runner.py",
-                str(manifest_path), str(inputs_dir), str(outputs_dir), executor_name]
-            completed = subprocess.run(command, env=child_env, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=EXECUTION_TIMEOUT, check=False)
-            if completed.returncode != 0:
-                raise RuntimeError("受信任执行器失败：" + completed.stderr[-1200:].decode("utf-8", "replace"))
+            call_executor(root, manifest, inputs_dir, outputs_dir)
+            if heartbeat_errors:
+                raise RuntimeError("Worker 心跳失效：" + heartbeat_errors[-1])
             artifacts = json.loads((outputs_dir / "artifacts.json").read_text(encoding="utf-8"))
             roles = {item["artifact_role"] for item in artifacts}
             if not {"metrics_json", "validation_report_json"}.issubset(roles):
@@ -119,11 +155,9 @@ def process_task(task: dict):
             for item in artifacts:
                 content = (outputs_dir / item["filename"]).read_bytes()
                 request_api(f"/api/v1/muscle-analysis-worker/runs/{run_id}/artifacts", {
-                    "lease_token": lease_token,
-                    "artifact_role": item["artifact_role"],
+                    "lease_token": lease_token, "artifact_role": item["artifact_role"],
                     "content_base64": base64.b64encode(content).decode("ascii"),
-                    "schema_version": item["schema_version"],
-                    "media_type": item.get("media_type"),
+                    "schema_version": item["schema_version"], "media_type": item.get("media_type"),
                     "metadata": item.get("metadata", {}),
                 })
         if heartbeat_errors:
@@ -146,11 +180,11 @@ def main():
         raise SystemExit("Worker 必须配置 API_AUTH_TOKEN 与至少 32 字节 HMAC 密钥")
     if not WORKER_ID or not KEY_ID:
         raise SystemExit("Worker 身份与 key_id 未配置")
-    validate_executor_name(EXECUTOR)  # 未配置受信任执行器时 fail closed。
+    if len(EXECUTOR_SHARED_TOKEN) < 32:
+        raise SystemExit("必须配置独立执行器共享认证令牌")
     while True:
         try:
-            task = request_api("/api/v1/muscle-analysis-worker/tasks/claim",
-                {"lease_duration_seconds": LEASE_SECONDS})
+            task = request_api("/api/v1/muscle-analysis-worker/tasks/claim", {"lease_duration_seconds": LEASE_SECONDS})
             process_task(task)
         except RuntimeError as exc:
             if "当前没有可领取的 queued 分析任务" not in str(exc):

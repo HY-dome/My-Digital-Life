@@ -35,38 +35,78 @@ services:
       retries: 5
     restart: unless-stopped
 
+
   analysis-worker:
     profiles: ["analysis-worker"]
     build:
       context: ./services/analysis-worker
+      dockerfile: Dockerfile
     environment:
       ANALYSIS_WORKER_API_BASE: http://api:8000
+      ANALYSIS_EXECUTOR_HOST: analysis-executor
+      ANALYSIS_EXECUTOR_PORT: "8090"
       API_AUTH_TOKEN: ${API_AUTH_TOKEN:?请设置 API_AUTH_TOKEN}
       ANALYSIS_WORKER_ID: ${ANALYSIS_WORKER_ID:-}
       ANALYSIS_WORKER_KEY_ID: ${ANALYSIS_WORKER_KEY_ID:-}
       ANALYSIS_WORKER_HMAC_SECRET_BASE64: ${ANALYSIS_WORKER_HMAC_SECRET_BASE64:-}
-      ANALYSIS_WORKER_EXECUTOR_MODULE: ${ANALYSIS_WORKER_EXECUTOR_MODULE:-}
+      ANALYSIS_EXECUTOR_SHARED_TOKEN: ${ANALYSIS_EXECUTOR_SHARED_TOKEN:-}
       ANALYSIS_WORKER_LEASE_SECONDS: ${ANALYSIS_WORKER_LEASE_SECONDS:-180}
       ANALYSIS_WORKER_POLL_SECONDS: ${ANALYSIS_WORKER_POLL_SECONDS:-5}
-      ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS: ${ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS:-900}
-    volumes:
-      - ./services/analysis-worker/executors:/opt/worker/executors:ro
     networks:
       - analysis_worker_internal
+      - analysis_executor_internal
     depends_on:
       api:
         condition: service_healthy
+      analysis-executor:
+        condition: service_healthy
     read_only: true
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=768m
+      - /tmp:rw,noexec,nosuid,size=1536m
       - /run:rw,noexec,nosuid,size=16m
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     pids_limit: 64
-    mem_limit: 1g
+    mem_limit: 2g
     cpus: 1.5
+    init: true
+    restart: "no"
+
+  analysis-executor:
+    profiles: ["analysis-worker"]
+    build:
+      context: ./services/analysis-worker
+      dockerfile: Dockerfile.executor
+    environment:
+      ANALYSIS_EXECUTOR_SHARED_TOKEN: ${ANALYSIS_EXECUTOR_SHARED_TOKEN:-}
+      ANALYSIS_WORKER_EXECUTOR_MODULE: ${ANALYSIS_WORKER_EXECUTOR_MODULE:-}
+      ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS: ${ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS:-900}
+    volumes:
+      - ./services/analysis-worker/executors:/opt/worker/executors:ro
+    networks:
+      - analysis_executor_internal
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json,urllib.request; data=json.load(urllib.request.urlopen('http://127.0.0.1:8090/health',timeout=3)); assert data['status']=='ready'"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=1536m
+      - /run:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 2g
+    cpus: 2
     init: true
     restart: "no"
 
@@ -144,4 +184,6 @@ volumes:
 
 networks:
   analysis_worker_internal:
+    internal: true
+  analysis_executor_internal:
     internal: true

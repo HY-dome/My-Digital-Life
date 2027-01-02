@@ -182,7 +182,9 @@ jobs:
       - name: Build isolated MHR runtime image
         run: docker build -t my-digital-life-mhr-runtime:ci services/mhr-runtime
       - name: Build isolated analysis Worker image
-        run: docker build -t my-digital-life-analysis-worker:ci services/analysis-worker
+        run: docker build -t my-digital-life-analysis-worker:ci -f services/analysis-worker/Dockerfile services/analysis-worker
+      - name: Build isolated analysis executor image
+        run: docker build -t my-digital-life-analysis-executor:ci -f services/analysis-worker/Dockerfile.executor services/analysis-worker
       - name: Validate Compose configuration
         run: |
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml config --quiet
