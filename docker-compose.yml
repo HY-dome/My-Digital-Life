@@ -16,6 +16,9 @@ services:
     volumes:
       - mhr_trusted_assets:/var/lib/my-digital-life/mhr-trusted-assets
       - muscle_experimental_data:/var/lib/my-digital-life/muscle-experimental-data
+    networks:
+      - default
+      - analysis_worker_internal
     depends_on:
       db:
         condition: service_healthy
@@ -31,6 +34,41 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+
+  analysis-worker:
+    profiles: ["analysis-worker"]
+    build:
+      context: ./services/analysis-worker
+    environment:
+      ANALYSIS_WORKER_API_BASE: http://api:8000
+      API_AUTH_TOKEN: ${API_AUTH_TOKEN:?请设置 API_AUTH_TOKEN}
+      ANALYSIS_WORKER_ID: ${ANALYSIS_WORKER_ID:-}
+      ANALYSIS_WORKER_KEY_ID: ${ANALYSIS_WORKER_KEY_ID:-}
+      ANALYSIS_WORKER_HMAC_SECRET_BASE64: ${ANALYSIS_WORKER_HMAC_SECRET_BASE64:-}
+      ANALYSIS_WORKER_EXECUTOR_MODULE: ${ANALYSIS_WORKER_EXECUTOR_MODULE:-}
+      ANALYSIS_WORKER_LEASE_SECONDS: ${ANALYSIS_WORKER_LEASE_SECONDS:-180}
+      ANALYSIS_WORKER_POLL_SECONDS: ${ANALYSIS_WORKER_POLL_SECONDS:-5}
+      ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS: ${ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS:-900}
+    volumes:
+      - ./services/analysis-worker/executors:/opt/worker/executors:ro
+    networks:
+      - analysis_worker_internal
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=768m
+      - /run:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 1g
+    cpus: 1.5
+    init: true
+    restart: on-failure
 
   web:
     build:
@@ -103,3 +141,7 @@ volumes:
   redis_data:
   mhr_trusted_assets:
   muscle_experimental_data:
+
+networks:
+  analysis_worker_internal:
+    internal: true
