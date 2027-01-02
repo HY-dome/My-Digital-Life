@@ -21,11 +21,20 @@ class AnalysisWorkerAdminKeyring:
     fingerprints: tuple[tuple[str, str], ...]
 
 
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("管理员密钥配置包含重复字段")
+        result[key] = value
+    return result
+
+
 def parse_analysis_worker_admin_keyring_json(raw: str) -> AnalysisWorkerAdminKeyring:
     if not isinstance(raw, str) or not raw or len(raw) > 16_384:
         raise AnalysisWorkerAdminAuthError("分析 Worker 管理员密钥配置为空或超出长度限制")
     try:
-        parsed = json.loads(raw)
+        parsed = json.loads(raw, object_pairs_hook=_reject_duplicate_json_keys)
     except (TypeError, ValueError) as exc:
         raise AnalysisWorkerAdminAuthError("分析 Worker 管理员密钥配置不是有效 JSON") from exc
     if not isinstance(parsed, list) or not 1 <= len(parsed) <= 32:
@@ -51,9 +60,15 @@ def parse_analysis_worker_admin_keyring_json(raw: str) -> AnalysisWorkerAdminKey
 
 
 def authenticate_analysis_worker_admin_token(token: str, keyring: AnalysisWorkerAdminKeyring) -> str:
-    if not isinstance(token, str) or not 32 <= len(token.encode("utf-8")) <= 4096:
+    if not isinstance(token, str):
         raise AnalysisWorkerAdminAuthError("分析 Worker 管理员令牌无效")
-    supplied = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    try:
+        token_bytes = token.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AnalysisWorkerAdminAuthError("分析 Worker 管理员令牌无效") from exc
+    if not 32 <= len(token_bytes) <= 4096:
+        raise AnalysisWorkerAdminAuthError("分析 Worker 管理员令牌无效")
+    supplied = hashlib.sha256(token_bytes).hexdigest()
     matched_operator: str | None = None
     for operator_id, expected in keyring.fingerprints:
         if secrets.compare_digest(supplied, expected):

@@ -45,3 +45,22 @@ def test_worker_admin_auth_rejects_invalid_or_unknown_token():
         authenticate_analysis_worker_admin_authorization("Bearer wrong-token", keyring)
     with pytest.raises(AnalysisWorkerAdminAuthError):
         authenticate_analysis_worker_admin_authorization(TOKEN, keyring)
+
+
+
+def test_worker_admin_keyring_rejects_duplicate_json_fields():
+    raw = (
+        '[{"operator_id":"first","operator_id":"second",'
+        '"token_sha256":"' + "a" * 64 + '"}]'
+    )
+    with pytest.raises(AnalysisWorkerAdminAuthError, match="重复字段"):
+        parse_analysis_worker_admin_keyring_json(raw)
+
+
+def test_worker_admin_auth_rejects_invalid_unicode_token():
+    keyring = parse_analysis_worker_admin_keyring_json(json.dumps([{
+        "operator_id": "worker-security-admin",
+        "token_sha256": hashlib.sha256(TOKEN.encode()).hexdigest(),
+    }]))
+    with pytest.raises(AnalysisWorkerAdminAuthError):
+        authenticate_analysis_worker_admin_authorization("Bearer " + "\ud800" * 32, keyring)
