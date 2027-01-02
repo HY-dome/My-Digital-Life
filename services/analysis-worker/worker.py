@@ -63,6 +63,93 @@ def request_api(path: str, payload: dict, binary: bool = False):
         detail = exc.read(4096).decode("utf-8", "replace")
         raise RuntimeError(f"API {exc.code}: {detail}") from exc
 
+
+def extract_executor_output_archive(output_tar: Path, outputs_dir: Path) -> list[dict]:
+    """严格校验隔离执行器返回的 tar；拒绝重复项、未声明文件和元数据错配。"""
+    allowed_roles = {
+        "metrics_json", "validation_report_json", "predictions_csv",
+        "trajectory_npz", "stdout_log", "stderr_log",
+    }
+    seen_members: set[str] = set()
+    outputs_dir.mkdir(exist_ok=True)
+    with tarfile.open(output_tar, "r:") as archive:
+        members = archive.getmembers()
+        if not members or len(members) > 65:
+            raise RuntimeError("执行器结果归档文件数量无效")
+        for member in members:
+            if not member.isfile() or member.name in seen_members:
+                raise RuntimeError("执行器结果归档包含非普通文件或重复路径")
+            if member.name == "artifacts.json":
+                if member.size < 1 or member.size > 1024 * 1024:
+                    raise RuntimeError("执行器产物清单大小无效")
+            elif re.fullmatch(r"artifact-[0-9]{1,3}\.bin", member.name):
+                if member.size < 1 or member.size > 12 * 1024 * 1024:
+                    raise RuntimeError("执行器产物文件大小无效")
+            else:
+                raise RuntimeError("执行器结果归档包含不允许的文件路径或类型")
+            seen_members.add(member.name)
+            source = archive.extractfile(member)
+            if source is None:
+                raise RuntimeError("执行器结果归档文件不可读取")
+            target = outputs_dir / member.name
+            with target.open("xb") as output:
+                remaining = member.size
+                while remaining:
+                    chunk = source.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise RuntimeError("执行器结果归档文件被截断")
+                    output.write(chunk)
+                    remaining -= len(chunk)
+                if source.read(1):
+                    raise RuntimeError("执行器结果归档文件长度与 tar 头不一致")
+
+    if "artifacts.json" not in seen_members:
+        raise RuntimeError("执行器结果归档缺少 artifacts.json")
+    try:
+        metadata = json.loads(
+            (outputs_dir / "artifacts.json").read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)),
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("执行器产物清单不是有效的有限 JSON") from exc
+    if not isinstance(metadata, list) or not metadata or len(metadata) > 64:
+        raise RuntimeError("执行器产物清单必须包含 1–64 项")
+    roles: set[str] = set()
+    expected_members = {"artifacts.json"}
+    for index, item in enumerate(metadata):
+        if not isinstance(item, dict) or set(item) - {
+            "artifact_role", "filename", "schema_version", "media_type", "metadata"
+        }:
+            raise RuntimeError("执行器产物清单条目结构无效")
+        role = item.get("artifact_role")
+        filename = item.get("filename")
+        schema = item.get("schema_version")
+        if role not in allowed_roles or role in roles:
+            raise RuntimeError("执行器产物角色无效或重复")
+        if filename != f"artifact-{index}.bin" or filename not in seen_members:
+            raise RuntimeError("执行器产物清单与归档文件不匹配")
+        if not isinstance(schema, str) or not schema.strip():
+            raise RuntimeError("执行器产物 schema_version 无效")
+        if item.get("media_type") is not None and not isinstance(item.get("media_type"), str):
+            raise RuntimeError("执行器产物 media_type 无效")
+        if not isinstance(item.get("metadata", {}), dict):
+            raise RuntimeError("执行器产物 metadata 必须是对象")
+        expected_members.add(filename)
+        roles.add(role)
+        if role in {"metrics_json", "validation_report_json"}:
+            try:
+                payload = json.loads(
+                    (outputs_dir / filename).read_text(encoding="utf-8"),
+                    parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)),
+                )
+            except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+                raise RuntimeError("执行器必需 JSON 产物无效") from exc
+            if not isinstance(payload, dict):
+                raise RuntimeError("执行器必需 JSON 产物顶层必须为对象")
+    if expected_members != seen_members:
+        raise RuntimeError("执行器归档包含未在产物清单中声明的文件")
+    return metadata
+
 def call_executor(root: Path, manifest: dict, inputs_dir: Path, outputs_dir: Path):
     archive_path = root / "worker-input.tar"
     with tarfile.open(archive_path, "w") as archive:
@@ -103,24 +190,7 @@ def call_executor(root: Path, manifest: dict, inputs_dir: Path, outputs_dir: Pat
                 if received > 100 * 1024 * 1024:
                     raise RuntimeError("执行器结果归档超过 100 MiB 限制")
                 target.write(chunk)
-        outputs_dir.mkdir(exist_ok=True)
-        with tarfile.open(output_tar, "r:") as archive:
-            for member in archive.getmembers():
-                if not member.isfile() or not (
-                    member.name == "artifacts.json" or
-                    (member.name.startswith("artifact-") and member.name.endswith(".bin") and member.name[9:-4].isdigit())
-                ):
-                    raise RuntimeError("执行器结果归档包含不允许的文件路径或类型")
-                target = outputs_dir / member.name
-                source = archive.extractfile(member)
-                if source is None:
-                    raise RuntimeError("执行器结果归档文件不可读取")
-                with target.open("wb") as output:
-                    while True:
-                        chunk = source.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        output.write(chunk)
+        extract_executor_output_archive(output_tar, outputs_dir)
     finally:
         connection.close()
 

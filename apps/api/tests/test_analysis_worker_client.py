@@ -8,6 +8,7 @@ import io
 import json
 import os
 import subprocess
+import tarfile
 import sys
 from pathlib import Path
 from urllib.error import HTTPError
@@ -246,3 +247,60 @@ def test_real_evidence_integrity_plugin_rejects_manifest_digest_mismatch():
     }
     with pytest.raises(module.EvidenceIntegrityError, match="摘要或字节长度"):
         module.execute(manifest, {"raw-1": raw})
+
+
+def _write_executor_test_tar(path, entries):
+    with tarfile.open(path, "w:") as archive:
+        for name, content in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+
+
+def test_worker_executor_output_archive_accepts_exact_declared_artifacts(tmp_path):
+    metadata = [
+        {"artifact_role": "metrics_json", "filename": "artifact-0.bin", "schema_version": "1", "media_type": "application/json", "metadata": {}},
+        {"artifact_role": "validation_report_json", "filename": "artifact-1.bin", "schema_version": "1", "media_type": "application/json", "metadata": {}},
+    ]
+    entries = [
+        ("artifacts.json", json.dumps(metadata).encode()),
+        ("artifact-0.bin", b'{"ok":true}'),
+        ("artifact-1.bin", b'{"validation_status":"evidence_integrity_only"}'),
+    ]
+    archive_path = tmp_path / "valid.tar"
+    _write_executor_test_tar(archive_path, entries)
+    outputs = tmp_path / "outputs"
+    result = worker.extract_executor_output_archive(archive_path, outputs)
+    assert len(result) == 2
+    assert json.loads((outputs / "artifact-0.bin").read_text()) == {"ok": True}
+
+
+def test_worker_executor_output_archive_rejects_duplicate_members(tmp_path):
+    metadata = b"[]"
+    archive_path = tmp_path / "duplicate.tar"
+    _write_executor_test_tar(archive_path, [("artifacts.json", metadata), ("artifacts.json", metadata)])
+    with pytest.raises(RuntimeError, match="重复路径"):
+        worker.extract_executor_output_archive(archive_path, tmp_path / "outputs")
+
+
+def test_worker_executor_output_archive_rejects_unlisted_members(tmp_path):
+    metadata = [{"artifact_role": "metrics_json", "filename": "artifact-0.bin", "schema_version": "1", "metadata": {}}]
+    archive_path = tmp_path / "extra.tar"
+    _write_executor_test_tar(archive_path, [
+        ("artifacts.json", json.dumps(metadata).encode()),
+        ("artifact-0.bin", b"{}"),
+        ("artifact-1.bin", b"not-declared"),
+    ])
+    with pytest.raises(RuntimeError, match="不允许的文件路径"):
+        worker.extract_executor_output_archive(archive_path, tmp_path / "outputs")
+
+
+def test_worker_executor_output_archive_rejects_metadata_member_mismatch(tmp_path):
+    metadata = [{"artifact_role": "metrics_json", "filename": "artifact-1.bin", "schema_version": "1", "metadata": {}}]
+    archive_path = tmp_path / "mismatch.tar"
+    _write_executor_test_tar(archive_path, [
+        ("artifacts.json", json.dumps(metadata).encode()),
+        ("artifact-1.bin", b"{}"),
+    ])
+    with pytest.raises(RuntimeError, match="产物清单与归档文件不匹配"):
+        worker.extract_executor_output_archive(archive_path, tmp_path / "outputs")
