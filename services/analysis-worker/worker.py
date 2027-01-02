@@ -7,6 +7,7 @@ import hmac
 import http.client
 import json
 import os
+import re
 import secrets
 import sys
 import tarfile
@@ -28,6 +29,13 @@ EXECUTOR_SHARED_TOKEN = os.environ.get("ANALYSIS_EXECUTOR_SHARED_TOKEN", "")
 LEASE_SECONDS = int(os.environ.get("ANALYSIS_WORKER_LEASE_SECONDS", "180"))
 POLL_SECONDS = int(os.environ.get("ANALYSIS_WORKER_POLL_SECONDS", "5"))
 PROTOCOL = "MDL-MUSCLE-ANALYSIS-WORKER-V1"
+_FILE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+
+
+def _safe_file_id(value: str) -> str:
+    if not isinstance(value, str) or not _FILE_ID_PATTERN.fullmatch(value):
+        raise RuntimeError("输入清单包含不安全的 file_id")
+    return value
 
 def b64url(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -62,7 +70,8 @@ def call_executor(root: Path, manifest: dict, inputs_dir: Path, outputs_dir: Pat
         manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         archive.add(manifest_path, arcname="manifest.json", recursive=False)
         for item in manifest["files"]:
-            archive.add(inputs_dir / item["file_id"], arcname="inputs/" + item["file_id"], recursive=False)
+            file_id = _safe_file_id(item["file_id"])
+            archive.add(inputs_dir / file_id, arcname="inputs/" + file_id, recursive=False)
     size = archive_path.stat().st_size
     if size > 520 * 1024 * 1024:
         raise RuntimeError("Worker 输入归档超过 520 MiB 限制")
@@ -137,7 +146,7 @@ def process_task(task: dict):
             inputs_dir, outputs_dir = root / "inputs", root / "outputs"
             inputs_dir.mkdir()
             for item in manifest["files"]:
-                file_id = item["file_id"]
+                file_id = _safe_file_id(item["file_id"])
                 content, headers = request_api(
                     f"/api/v1/muscle-analysis-worker/runs/{run_id}/inputs/{file_id}",
                     {"lease_token": lease_token}, binary=True)

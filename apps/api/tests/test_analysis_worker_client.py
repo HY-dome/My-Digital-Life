@@ -59,9 +59,9 @@ def test_worker_api_request_signs_exact_post_path_and_body(monkeypatch):
 
     request = captured["request"]
     body = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    timestamp = request.get_header("X-analysis-worker-timestamp")
-    nonce = request.get_header("X-analysis-worker-nonce")
-    signature = request.get_header("X-analysis-worker-signature")
+    timestamp = request.get_header("X-Analysis-Worker-Timestamp")
+    nonce = request.get_header("X-Analysis-Worker-Nonce")
+    signature = request.get_header("X-Analysis-Worker-Signature")
     canonical = "\n".join((
         "MDL-MUSCLE-ANALYSIS-WORKER-V1", "POST",
         "/api/v1/muscle-analysis-worker/runs/run-1/manifest",
@@ -107,3 +107,11 @@ def test_worker_api_error_preserves_server_detail(monkeypatch):
 
 def test_worker_module_has_stderr_for_polling_errors():
     assert worker.sys.stderr is not None
+
+
+def test_worker_rejects_path_traversal_file_identifier():
+    with pytest.raises(RuntimeError, match="不安全的 file_id"):
+        worker._safe_file_id("../outside")
+    with pytest.raises(RuntimeError, match="不安全的 file_id"):
+        worker._safe_file_id("folder/file")
+    assert worker._safe_file_id("file-01_ab.cd") == "file-01_ab.cd"

@@ -98,9 +98,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("manifest schema invalid")
                 expected = set()
                 for item in manifest["files"]:
+                    if not isinstance(item, dict):
+                        raise ValueError("manifest file entry must be an object")
                     file_id = item.get("file_id")
                     if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
                         raise ValueError("manifest file identifier invalid")
+                    if file_id in expected:
+                        raise ValueError("manifest contains duplicate file identifiers")
                     expected.add(file_id)
                     file_path = input_dir / file_id
                     if not file_path.is_file():

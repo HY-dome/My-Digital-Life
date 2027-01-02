@@ -43,7 +43,7 @@ def verify_worker_manifest_integrity(manifest: dict, expected_sha256: str) -> No
         if not isinstance(item, dict):
             raise AnalysisWorkerInputError("分析输入清单文件条目格式无效")
         file_id, size, digest = item.get("file_id"), item.get("byte_length"), item.get("sha256")
-        if (not isinstance(file_id, str) or not file_id or file_id in seen
+        if (not isinstance(file_id, str) or not re.fullmatch(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", file_id) or file_id in seen
             or isinstance(size, bool) or not isinstance(size, int) or size <= 0
             or size > MAX_WORKER_INPUT_FILE_BYTES or not isinstance(digest, str)
             or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)):
