@@ -180,3 +180,63 @@ def test_executor_runner_rejects_nonfinite_artifact_metadata(tmp_path):
         env=env, capture_output=True, text=True, timeout=15,
     )
     assert result.returncode != 0
+
+
+def test_real_evidence_integrity_plugin_audits_csv_without_claiming_scientific_validation(tmp_path):
+    plugin_root = Path(__file__).resolve().parents[3] / "services" / "analysis-worker"
+    raw = b"time_s,force_N,comment\n0.0,10.0,baseline\n0.1,12.0,loaded\n0.2,,missing\n"
+    file_id = "raw-measurement-01"
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": file_id, "evidence_role": "raw_input", "file_role": "raw_measurement",
+            "byte_length": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+        }],
+    }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    input_dir = tmp_path / "inputs"
+    input_dir.mkdir()
+    (input_dir / file_id).write_bytes(raw)
+    output_dir = tmp_path / "outputs"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(plugin_root)
+    result = subprocess.run(
+        [sys.executable, str(_RUNNER_PATH), str(manifest_path), str(input_dir), str(output_dir), "executors.evidence_integrity"],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+
+    assert result.returncode == 0, result.stderr
+    metadata = json.loads((output_dir / "artifacts.json").read_text(encoding="utf-8"))
+    outputs = {
+        item["artifact_role"]: json.loads((output_dir / item["filename"]).read_text(encoding="utf-8"))
+        for item in metadata
+    }
+    metrics = outputs["metrics_json"]
+    report = outputs["validation_report_json"]
+    assert metrics["analysis_kind"] == "experimental_input_evidence_integrity"
+    assert metrics["files_audited"] == 1
+    assert metrics["csv_data_rows"] == 3
+    assert report["validation_status"] == "evidence_integrity_only"
+    assert report["scientific_validation_status"] == "not_performed"
+    assert report["acceptance_thresholds_evaluated"] is False
+    assert report["parameter_estimates_produced"] is False
+    force_column = report["files"][0]["format_audit"]["numeric_column_summaries"][1]
+    assert force_column["finite_numeric_cells"] == 2
+    assert force_column["missing_cells"] == 1
+    assert force_column["unit_status"] == "unknown_not_inferred"
+
+
+def test_real_evidence_integrity_plugin_rejects_manifest_digest_mismatch():
+    from executors.evidence_integrity import EvidenceIntegrityError, execute
+
+    raw = b"sample,measurement\n1,2\n"
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": "raw-1", "evidence_role": "raw_input",
+            "sha256": "0" * 64, "byte_length": len(raw),
+        }],
+    }
+    with pytest.raises(EvidenceIntegrityError, match="摘要或字节长度"):
+        execute(manifest, {"raw-1": raw})
