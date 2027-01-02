@@ -603,7 +603,7 @@ def test_analysis_worker_upload_rolls_back_when_artifact_registration_fails(monk
     fake_db = FakeSession()
     monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
     monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
-    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda *args, **kwargs: SimpleNamespace(worker_id="analysis-worker-a"))
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", lambda *args, **kwargs: SimpleNamespace(worker_id="analysis-worker-a", key_id="key-v1", credential_id="credential-worker-a"))
     monkeypatch.setattr(main_module, "validate_analysis_worker_lease", lambda *args, **kwargs: SimpleNamespace(lease_id="lease-1"))
     monkeypatch.setattr(main_module, "register_analysis_run_artifact", lambda *args, **kwargs: (_ for _ in ()).throw(main_module.AnalysisRunArtifactError("synthetic registration failure")))
     monkeypatch.setattr(main_module, "_muscle_experimental_data_file_store", lambda: object())

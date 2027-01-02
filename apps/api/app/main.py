@@ -6677,6 +6677,9 @@ async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Reque
         except AnalysisRunArtifactError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="分析 Worker 产物登记发生并发冲突") from exc
