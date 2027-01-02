@@ -157,8 +157,8 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = int(raw_length) if raw_length is not None else -1
         except ValueError:
             request_length = -1
-        if request_length < 1 or request_length > 16 * 1024 * 1024:
-            return JSONResponse(status_code=413, content={"detail": "分析 Worker 请求必须提供有效长度且不得超过 16 MiB"})
+        if request_length < 1 or request_length > 17 * 1024 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "分析 Worker 请求必须提供有效长度且不得超过 17 MiB"})
         if request.url.query:
             return JSONResponse(status_code=400, content={"detail": "分析 Worker 签名请求不得包含 query 参数"})
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
@@ -6786,7 +6786,7 @@ def _analysis_worker_keyring():
 
 
 def _parse_analysis_worker_json(raw_body: bytes):
-    if not raw_body or len(raw_body) > 16 * 1024 * 1024:
+    if not raw_body or len(raw_body) > 17 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="分析 Worker 请求体为空或超过 16 MiB")
     try:
         return json.loads(

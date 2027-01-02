@@ -18,7 +18,7 @@ from app.ai.muscle_analysis_worker_leases import (
 )
 from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, read_analysis_run_event_chain
 from app.database import Base
-from app.models import LifeRecord, MuscleAnalysisWorkerCredentialRecord, MuscleParameterAnalysisRunRecord, UserRecord
+from app.models import LifeRecord, MuscleAnalysisWorkerCredentialRecord, MuscleAnalysisWorkerTaskLeaseRecord, MuscleParameterAnalysisRunArtifactRecord, MuscleParameterAnalysisRunRecord, UserRecord
 
 NOW = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
 SECRET = bytes(range(32))
@@ -302,7 +302,6 @@ def test_expired_lease_sweep_fails_closed_on_corrupt_event_chain(lease_db):
     )).scalar_one() is None
 
 def test_complete_worker_task_requires_required_artifacts_and_closes_lease(lease_db):
-    from app.models import MuscleParameterAnalysisRunArtifactRecord
     from app.ai.muscle_analysis_worker_leases import complete_analysis_worker_task
     result = claim_analysis_worker_task(lease_db, worker_id="worker-1", key_id="key-1", now=NOW)
     lease_db.commit()
@@ -326,7 +325,7 @@ def test_complete_worker_task_requires_required_artifacts_and_closes_lease(lease
         credential_id=credential_id, lease_token=result["lease_token"], now=NOW + timedelta(seconds=2))
     lease_db.commit()
     assert event["to_status"] == "completed"
-    lease = lease_db.query(__import__("app.models", fromlist=["MuscleAnalysisWorkerTaskLeaseRecord"]).MuscleAnalysisWorkerTaskLeaseRecord).one()
+    lease = lease_db.query(MuscleAnalysisWorkerTaskLeaseRecord).one()
     assert lease.resolved_at == NOW + timedelta(seconds=2)
 
 
