@@ -261,6 +261,8 @@ def test_worker_nonce_cleanup_deletes_only_expired_rows_in_bounded_batches(worke
 
 def test_analysis_worker_admin_provisions_only_deployment_keyring_secret(monkeypatch):
     import base64
+    import json
+    import hashlib
     from types import SimpleNamespace
     from fastapi.testclient import TestClient
     import app.main as main_module
@@ -279,7 +281,7 @@ def test_analysis_worker_admin_provisions_only_deployment_keyring_secret(monkeyp
     secret = b"x" * 32
     record = SimpleNamespace(
         credential_id="worker-credential-001", worker_id="worker-admin-test",
-        key_id="key-v1", secret_fingerprint=__import__("hashlib").sha256(secret).hexdigest(),
+        key_id="key-v1", secret_fingerprint=hashlib.sha256(secret).hexdigest(),
         scopes_json=["analysis_task:claim", "analysis_artifact:write"],
         status="active", created_by_actor_id="security-operator", expires_at=None,
     )
@@ -293,7 +295,7 @@ def test_analysis_worker_admin_provisions_only_deployment_keyring_secret(monkeyp
     token = "worker-admin-token-with-at-least-32-characters"
     monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
         "operator_id": "security-operator",
-        "token_sha256": __import__("hashlib").sha256(token.encode()).hexdigest(),
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
     }]))
     client = TestClient(main_module.app, headers={
         "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
@@ -329,3 +331,53 @@ def test_analysis_worker_admin_rejects_missing_independent_admin_token(monkeypat
         },
     )
     assert response.status_code == 401
+
+
+
+def test_analysis_worker_admin_revokes_credential_with_authenticated_operator(monkeypatch):
+    import hashlib
+    import json
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self): self.committed = False; self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    observed = {}
+    token = "worker-admin-token-with-at-least-32-characters"
+    record = SimpleNamespace(
+        credential_id="worker-credential-001", worker_id="worker-admin-test",
+        key_id="key-v1", status="revoked",
+        revoked_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
+        revoked_by_actor_id="security-operator",
+    )
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    def fake_revoke(db, **kwargs):
+        observed.update(kwargs)
+        return record
+    monkeypatch.setattr(main_module, "revoke_analysis_worker_credential", fake_revoke)
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+        "X-Analysis-Worker-Admin-Authorization": f"Bearer {token}",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/credentials/worker-admin-test/key-v1/revoke",
+    )
+    assert response.status_code == 200, response.text
+    assert fake_db.committed is True
+    assert observed == {
+        "worker_id": "worker-admin-test", "key_id": "key-v1",
+        "actor_id": "security-operator",
+    }
+    assert response.json()["revoked_by_actor_id"] == "security-operator"
