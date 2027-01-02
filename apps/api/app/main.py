@@ -51,7 +51,12 @@ from .ai.muscle_parameter_analysis_runs import (
 )
 from .ai.muscle_analysis_worker_auth import (
     AnalysisWorkerAuthError, authenticate_analysis_worker_request,
-    parse_analysis_worker_keyring,
+    parse_analysis_worker_keyring, register_analysis_worker_credential,
+    revoke_analysis_worker_credential,
+)
+from .ai.muscle_analysis_worker_admin_auth import (
+    AnalysisWorkerAdminAuthError, authenticate_analysis_worker_admin_authorization,
+    parse_analysis_worker_admin_keyring_json,
 )
 from .ai.muscle_analysis_worker_leases import (
     AnalysisWorkerLeaseError, claim_analysis_worker_task,
@@ -239,6 +244,16 @@ async def require_api_bearer_token(request: Request, call_next):
             request_length = -1
         if request_length < 0 or request_length > 8 * 1024:
             return JSONResponse(status_code=413, content={"detail": "MHR 凭证撤销请求缺少有效长度或超过 8 KiB"})
+    if request.url.path.startswith("/api/v1/muscle-analysis-worker-admin/"):
+        raw_length = request.headers.get("content-length")
+        try:
+            request_length = int(raw_length) if raw_length is not None else (
+                0 if request.url.path.endswith("/revoke") else -1
+            )
+        except ValueError:
+            request_length = -1
+        if request_length < 0 or request_length > 8 * 1024:
+            return JSONResponse(status_code=413, content={"detail": "Worker 管理请求缺少有效长度或超过 8 KiB 限制"})
     if request.url.path.startswith("/api/v1/mhr-runtime-admin/"):
         raw_length = request.headers.get("content-length")
         try:
@@ -6464,6 +6479,99 @@ def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
+
+
+class AnalysisWorkerCredentialProvisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    worker_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    key_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    scopes: list[Literal["analysis_artifact:write", "analysis_task:claim"]] = Field(min_length=1, max_length=2)
+    expires_at: datetime | None = None
+
+
+def _require_analysis_worker_admin(request: Request) -> str:
+    raw_keyring = os.getenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", "")
+    if not raw_keyring:
+        raise HTTPException(status_code=503, detail="分析 Worker 独立管理员认证未配置")
+    try:
+        keyring = parse_analysis_worker_admin_keyring_json(raw_keyring)
+    except AnalysisWorkerAdminAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker 独立管理员认证配置无效") from exc
+    try:
+        return authenticate_analysis_worker_admin_authorization(
+            request.headers.get("x-analysis-worker-admin-authorization", ""), keyring
+        )
+    except AnalysisWorkerAdminAuthError as exc:
+        raise HTTPException(
+            status_code=401, detail="需要有效的分析 Worker 独立管理员令牌",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/credentials", status_code=201)
+def provision_analysis_worker_credential_api(
+    payload: AnalysisWorkerCredentialProvisionRequest, request: Request,
+):
+    """仅使用部署密钥环内的密钥登记 Worker；请求体不接受任何明文密钥。"""
+    operator_id = _require_analysis_worker_admin(request)
+    try:
+        deployment_keyring = parse_analysis_worker_keyring(
+            os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "")
+        )
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+    secret = deployment_keyring.get((payload.worker_id, payload.key_id))
+    if secret is None:
+        raise HTTPException(status_code=409, detail="部署密钥环中不存在指定 Worker 身份与 key_id")
+    with SessionLocal() as db:
+        try:
+            record = register_analysis_worker_credential(
+                db, worker_id=payload.worker_id, key_id=payload.key_id,
+                secret=secret, actor_id=operator_id, scopes=list(payload.scopes),
+                expires_at=payload.expires_at,
+            )
+            db.commit()
+            return {
+                "credential_id": record.credential_id,
+                "worker_id": record.worker_id,
+                "key_id": record.key_id,
+                "secret_fingerprint": record.secret_fingerprint,
+                "scopes": record.scopes_json,
+                "status": record.status,
+                "created_by_actor_id": record.created_by_actor_id,
+                "expires_at": record.expires_at,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 凭证登记发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/credentials/{worker_id}/{key_id}/revoke")
+def revoke_analysis_worker_credential_api(worker_id: str, key_id: str, request: Request):
+    operator_id = _require_analysis_worker_admin(request)
+    with SessionLocal() as db:
+        try:
+            record = revoke_analysis_worker_credential(
+                db, worker_id=worker_id, key_id=key_id, actor_id=operator_id,
+            )
+            db.commit()
+            return {
+                "credential_id": record.credential_id,
+                "worker_id": record.worker_id,
+                "key_id": record.key_id,
+                "status": record.status,
+                "revoked_at": record.revoked_at,
+                "revoked_by_actor_id": record.revoked_by_actor_id,
+            }
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 凭证撤销发生并发冲突") from exc
 
 
 @app.post("/api/v1/muscle-analysis-worker/tasks/claim")
