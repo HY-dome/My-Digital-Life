@@ -316,10 +316,16 @@ def test_analysis_worker_admin_provisions_only_deployment_keyring_secret(monkeyp
 
 
 def test_analysis_worker_admin_rejects_missing_independent_admin_token(monkeypatch):
+    import hashlib
+    import json
     import app.main as main_module
     from fastapi.testclient import TestClient
 
-    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", "[]")
+    valid_admin_token = "worker-admin-token-with-at-least-32-characters"
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(valid_admin_token.encode()).hexdigest(),
+    }]))
     client = TestClient(main_module.app, headers={
         "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
     })
