@@ -289,7 +289,7 @@ def test_worker_executor_output_archive_rejects_unlisted_members(tmp_path):
     _write_executor_test_tar(archive_path, [
         ("artifacts.json", json.dumps(metadata).encode()),
         ("artifact-0.bin", b"{}"),
-        ("artifact-1.bin", b"not-declared"),
+        ("unexpected.txt", b"not-declared"),
     ])
     with pytest.raises(RuntimeError, match="不允许的文件路径"):
         worker.extract_executor_output_archive(archive_path, tmp_path / "outputs")
