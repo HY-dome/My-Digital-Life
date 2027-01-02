@@ -114,6 +114,46 @@ def claim_analysis_worker_task(
     }
 
 
+def validate_analysis_worker_lease(
+    db: Session, *, run_id: str, worker_id: str, credential_id: str,
+    lease_token: str, now: datetime | None = None,
+) -> MuscleAnalysisWorkerTaskLeaseRecord:
+    """验证当前租约持有者、凭证与期限，不延长租约。"""
+    if not isinstance(lease_token, str) or len(lease_token) < 32:
+        raise AnalysisWorkerLeaseError("租约令牌无效")
+    current = _utc(now or datetime.now(timezone.utc))
+    lease = db.scalar(
+        select(MuscleAnalysisWorkerTaskLeaseRecord)
+        .where(MuscleAnalysisWorkerTaskLeaseRecord.run_id == run_id)
+        .with_for_update()
+    )
+    if (
+        lease is None or lease.worker_id != worker_id
+        or lease.credential_id != credential_id
+    ):
+        raise AnalysisWorkerLeaseError("任务租约不存在或不属于当前 Worker 凭证")
+    supplied_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
+    if not hmac.compare_digest(supplied_hash, lease.lease_token_sha256):
+        raise AnalysisWorkerLeaseError("租约令牌不匹配")
+    credential = db.scalar(
+        select(MuscleAnalysisWorkerCredentialRecord)
+        .where(
+            MuscleAnalysisWorkerCredentialRecord.credential_id == credential_id,
+            MuscleAnalysisWorkerCredentialRecord.worker_id == worker_id,
+        )
+        .with_for_update()
+    )
+    if (
+        credential is None or credential.status != "active"
+        or (credential.expires_at is not None and _utc(credential.expires_at) <= current)
+        or WORKER_SCOPE_TASK_CLAIM not in (credential.scopes_json or [])
+    ):
+        raise AnalysisWorkerLeaseError("Worker 凭证已撤销、过期或不再具备任务租约权限")
+    if _utc(lease.expires_at) <= current:
+        raise AnalysisWorkerLeaseError("任务租约已过期")
+    return lease
+
+
 def heartbeat_analysis_worker_lease(
     db: Session, *, run_id: str, worker_id: str, lease_token: str,
     lease_duration_seconds: int = 120,

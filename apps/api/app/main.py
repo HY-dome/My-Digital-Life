@@ -53,6 +53,10 @@ from .ai.muscle_analysis_worker_auth import (
     AnalysisWorkerAuthError, authenticate_analysis_worker_request,
     parse_analysis_worker_keyring,
 )
+from .ai.muscle_analysis_worker_leases import (
+    AnalysisWorkerLeaseError, claim_analysis_worker_task,
+    heartbeat_analysis_worker_lease, validate_analysis_worker_lease,
+)
 from .ai.muscle_parameter_analysis_run_artifacts import (
     AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
     read_owned_analysis_run_artifact,
@@ -116,15 +120,20 @@ async def require_api_bearer_token(request: Request, call_next):
     if request.url.path == "/health" or not request.url.path.startswith("/api/v1/"):
         return await call_next(request)
     worker_parts = request.url.path.split("/")
-    is_analysis_worker_artifact_route = (
+    is_analysis_worker_route = (
         request.method == "POST"
-        and len(worker_parts) == 7
         and worker_parts[1:4] == ["api", "v1", "muscle-analysis-worker"]
-        and worker_parts[4] == "runs"
-        and worker_parts[6] == "artifacts"
-        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+        and (
+            worker_parts[4:] == ["tasks", "claim"]
+            or (
+                len(worker_parts) == 7
+                and worker_parts[4] == "runs"
+                and worker_parts[6] in {"artifacts", "heartbeat"}
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+            )
+        )
     )
-    if is_analysis_worker_artifact_route:
+    if is_analysis_worker_route:
         raw_length = request.headers.get("content-length")
         try:
             request_length = int(raw_length) if raw_length is not None else -1
@@ -135,7 +144,7 @@ async def require_api_bearer_token(request: Request, call_next):
         if request.url.query:
             return JSONResponse(status_code=400, content={"detail": "分析 Worker 签名请求不得包含 query 参数"})
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
-            return JSONResponse(status_code=415, content={"detail": "分析 Worker 上传仅接受 application/json"})
+            return JSONResponse(status_code=415, content={"detail": "分析 Worker 请求仅接受 application/json"})
         return await call_next(request)
     runtime_parts = request.url.path.split("/")
     is_runtime_frame_route = (
@@ -6457,6 +6466,119 @@ def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str
             raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
 
 
+@app.post("/api/v1/muscle-analysis-worker/tasks/claim")
+async def claim_muscle_analysis_worker_task_api(request: Request):
+    """Worker 通过 HMAC 领取一个 queued 任务；nonce、租约与事件同事务提交。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) - {"lease_duration_seconds"}:
+        raise HTTPException(status_code=422, detail="Worker 领取请求字段无效")
+    duration = payload.get("lease_duration_seconds", 120)
+    if isinstance(duration, bool) or not isinstance(duration, int):
+        raise HTTPException(status_code=422, detail="租约时长必须为整数")
+    keyring = _analysis_worker_keyring()
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, keyring, raw_body, "analysis_task:claim")
+            result = claim_analysis_worker_task(
+                db, worker_id=credential.worker_id, key_id=credential.key_id,
+                lease_duration_seconds=duration,
+            )
+            db.commit()
+            return {
+                "run_id": result["run_id"], "lease_id": result["lease_id"],
+                "lease_token": result["lease_token"],
+                "expires_at": result["expires_at"].isoformat(),
+                "attempt_count": result["attempt_count"],
+            }
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409 if isinstance(exc, AnalysisWorkerLeaseError) else 401, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 领取事务发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/heartbeat")
+async def heartbeat_muscle_analysis_worker_lease_api(run_id: str, request: Request):
+    """Worker 使用原租约令牌续租；请求体与 HMAC 签名绑定。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"lease_token", "lease_duration_seconds"}
+        or not isinstance(payload.get("lease_token"), str)
+        or isinstance(payload.get("lease_duration_seconds"), bool)
+        or not isinstance(payload.get("lease_duration_seconds"), int)
+    ):
+        raise HTTPException(status_code=422, detail="Worker 心跳请求必须包含租约令牌和整数租约时长")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(
+                db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim"
+            )
+            lease = validate_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"],
+            )
+            lease = heartbeat_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                lease_token=payload["lease_token"],
+                lease_duration_seconds=payload["lease_duration_seconds"],
+            )
+            db.commit()
+            return {"run_id": run_id, "lease_id": lease.lease_id, "expires_at": lease.expires_at.isoformat()}
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=409 if isinstance(exc, AnalysisWorkerLeaseError) else 401, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 心跳事务发生并发冲突") from exc
+
+
+def _analysis_worker_headers(request: Request) -> dict[str, str]:
+    names = {
+        "worker_id": "x-analysis-worker-id", "key_id": "x-analysis-worker-key-id",
+        "timestamp": "x-analysis-worker-timestamp", "nonce": "x-analysis-worker-nonce",
+        "signature": "x-analysis-worker-signature",
+    }
+    headers = {key: request.headers.get(name, "") for key, name in names.items()}
+    if any(not value for value in headers.values()):
+        raise HTTPException(status_code=401, detail="分析 Worker 身份签名头不完整")
+    return headers
+
+
+def _analysis_worker_keyring():
+    try:
+        return parse_analysis_worker_keyring(os.getenv("ANALYSIS_WORKER_HMAC_KEYRING_JSON", ""))
+    except AnalysisWorkerAuthError as exc:
+        raise HTTPException(status_code=503, detail="分析 Worker HMAC keyring 未正确配置") from exc
+
+
+def _parse_analysis_worker_json(raw_body: bytes):
+    if not raw_body or len(raw_body) > 16 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="分析 Worker 请求体为空或超过 16 MiB")
+    try:
+        return json.loads(
+            raw_body.decode("utf-8"),
+            object_pairs_hook=lambda pairs: _reject_duplicate_json_keys(pairs),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"非法 JSON 常量：{value}")),
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="分析 Worker 请求体必须是无重复键的有效 UTF-8 JSON") from exc
+
+
+def _authenticate_analysis_worker(db, request, headers, keyring, raw_body, required_scope):
+    return authenticate_analysis_worker_request(
+        db, keyring=keyring, worker_id=headers["worker_id"], key_id=headers["key_id"],
+        method=request.method, canonical_path=request.url.path, body=raw_body,
+        timestamp=headers["timestamp"], nonce=headers["nonce"],
+        signature=headers["signature"], required_scope=required_scope,
+    )
+
+
 @app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/artifacts", status_code=201)
 async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Request):
     """仅接受独立 HMAC Worker 身份；nonce 与产物登记共用一个事务。"""
@@ -6481,15 +6603,16 @@ async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Reque
         )
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="分析 Worker 请求体必须是无重复键的有效 UTF-8 JSON") from exc
-    allowed_fields = {"artifact_role", "content_base64", "schema_version", "media_type", "metadata"}
+    allowed_fields = {"artifact_role", "content_base64", "schema_version", "media_type", "metadata", "lease_token"}
     if not isinstance(payload, dict) or set(payload) - allowed_fields:
         raise HTTPException(status_code=422, detail="分析 Worker 请求字段不符合规范")
-    if not {"artifact_role", "content_base64", "schema_version"}.issubset(payload):
+    if not {"artifact_role", "content_base64", "schema_version", "lease_token"}.issubset(payload):
         raise HTTPException(status_code=422, detail="分析 Worker 请求缺少必要字段")
     if (
         not isinstance(payload["artifact_role"], str)
         or not isinstance(payload["content_base64"], str)
         or not isinstance(payload["schema_version"], str)
+        or not isinstance(payload["lease_token"], str)
         or ("media_type" in payload and payload["media_type"] is not None and not isinstance(payload["media_type"], str))
         or ("metadata" in payload and not isinstance(payload["metadata"], dict))
     ):
@@ -6520,6 +6643,11 @@ async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Reque
                 timestamp=headers["timestamp"],
                 nonce=headers["nonce"],
                 signature=headers["signature"],
+                required_scope="analysis_artifact:write",
+            )
+            validate_analysis_worker_lease(
+                db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"],
             )
             artifact = register_analysis_run_artifact(
                 db,
