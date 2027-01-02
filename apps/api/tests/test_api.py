@@ -381,3 +381,46 @@ def test_analysis_worker_admin_revokes_credential_with_authenticated_operator(mo
         "actor_id": "security-operator",
     }
     assert response.json()["revoked_by_actor_id"] == "security-operator"
+
+
+
+def test_analysis_worker_admin_expires_stale_leases_without_retry(monkeypatch):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self): self.committed = False; self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    token = "worker-admin-token-with-at-least-32-characters"
+    observed = {}
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    def fake_expire(db, **kwargs):
+        observed.update(kwargs)
+        return 3
+    monkeypatch.setattr(main_module, "fail_expired_analysis_worker_leases", fake_expire)
+    monkeypatch.setenv("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", json.dumps([{
+        "operator_id": "security-operator",
+        "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+    }]))
+    client = TestClient(main_module.app, headers={
+        "Authorization": "Bearer ci-test-token-with-more-than-32-characters",
+        "X-Analysis-Worker-Admin-Authorization": f"Bearer {token}",
+    })
+    response = client.post(
+        "/api/v1/muscle-analysis-worker-admin/leases/expire",
+        json={"batch_size": 25},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "failed_runs": 3, "batch_size": 25, "automatic_retry": False,
+    }
+    assert observed == {"batch_size": 25}
+    assert fake_db.committed is True
