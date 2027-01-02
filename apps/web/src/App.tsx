@@ -637,7 +637,7 @@ export default function App() {
     try {
       const response = await apiFetch(`/api/v1/life/${life.entity_id}/reset`, { method: "POST" });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Reset failed");
+      if (!response.ok) throw new Error(data.detail ?? "重置失败");
       setLife(data as LifeState);
       if (mhrSyncContextRef.current) mhrSyncContextRef.current.enabled = true;
       setActionRequest({ requestId: crypto.randomUUID(), action: "RESET" });
@@ -660,7 +660,7 @@ export default function App() {
         body: JSON.stringify({ action, request_id: requestId, parameters: {} })
       });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Command failed");
+      if (!response.ok) throw new Error(data.detail ?? "指令执行失败");
       setLife(data as LifeState);
       if (mhrSyncContextRef.current && (action === "STOP" || action === "PAUSE")) {
         mhrSyncContextRef.current.enabled = false;
@@ -741,7 +741,7 @@ export default function App() {
             body: JSON.stringify({
               status: execution.status,
               revision: planContext.revision,
-              detail: execution.detail ?? "MHR client reported the step result."
+              detail: execution.detail ?? "MHR 客户端已报告该步骤结果。"
             })
           }
         );
