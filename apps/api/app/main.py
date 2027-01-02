@@ -1820,16 +1820,22 @@ def update_execution(entity_id: str, request_id: str, update: ExecutionUpdate):
                 entity_id=entity_id,
                 memory_type="episodic",
                 memory_tier="short_term",
-                content=f"Action {state.last_action} {update.status}.",
+                content=(
+                    f"客户端报告动作 {state.last_action} 状态为 {update.status}，"
+                    "尚未经过独立验证。"
+                ),
                 importance=memory_importance,
-                confidence=1.0,
-                source="action_execution",
+                confidence=0.35,
+                source="client_reported_action_execution",
                 occurred_at=event_time,
                 expires_at=event_time + timedelta(days=30),
                 context={
                     "action": state.last_action,
                     "execution_id": request_id,
                     "status": update.status,
+                    "reported_status": update.status,
+                    "verification_status": "not_verified",
+                    "reporter": "authenticated_client",
                     "revision": update.revision,
                     "detail": update.detail,
                 },
