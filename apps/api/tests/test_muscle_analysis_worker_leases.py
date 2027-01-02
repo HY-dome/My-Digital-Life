@@ -266,6 +266,9 @@ def test_expired_worker_lease_is_failed_without_automatic_requeue(lease_db):
     chain = read_analysis_run_event_chain(lease_db, run_id=result["run_id"])
     assert chain[-1]["to_status"] == "failed"
     assert chain[-1]["actor_id"] == "analysis-worker-lease-sweeper"
+    assert lease_db.execute(text(
+        "SELECT resolved_at FROM muscle_analysis_worker_task_leases WHERE run_id='run-1'"
+    )).scalar_one() is not None
     assert fail_expired_analysis_worker_leases(
         lease_db, now=NOW + timedelta(seconds=60), batch_size=10,
     ) == 0

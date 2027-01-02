@@ -209,7 +209,10 @@ def fail_expired_analysis_worker_leases(
     current = _utc(now or datetime.now(timezone.utc))
     leases = db.scalars(
         select(MuscleAnalysisWorkerTaskLeaseRecord)
-        .where(MuscleAnalysisWorkerTaskLeaseRecord.expires_at <= current)
+         .where(
+            MuscleAnalysisWorkerTaskLeaseRecord.expires_at <= current,
+            MuscleAnalysisWorkerTaskLeaseRecord.resolved_at.is_(None),
+        )
         .order_by(
             MuscleAnalysisWorkerTaskLeaseRecord.expires_at.asc(),
             MuscleAnalysisWorkerTaskLeaseRecord.lease_id.asc(),
@@ -221,6 +224,7 @@ def fail_expired_analysis_worker_leases(
     for lease in leases:
         chain = read_analysis_run_event_chain(db, run_id=lease.run_id)
         if not chain or chain[-1]["to_status"] != "running":
+            lease.resolved_at = current
             continue
         try:
             append_analysis_run_event(
@@ -232,6 +236,7 @@ def fail_expired_analysis_worker_leases(
             )
         except AnalysisRunLifecycleError as exc:
             raise AnalysisWorkerLeaseError("过期 Worker 运行状态迁移失败，已停止本批处理") from exc
+        lease.resolved_at = current
         failed += 1
     db.flush()
     return failed
