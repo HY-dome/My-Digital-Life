@@ -228,7 +228,13 @@ def test_real_evidence_integrity_plugin_audits_csv_without_claiming_scientific_v
 
 
 def test_real_evidence_integrity_plugin_rejects_manifest_digest_mismatch():
-    from executors.evidence_integrity import EvidenceIntegrityError, execute
+    import importlib.util
+
+    plugin_path = Path(__file__).resolve().parents[3] / "services" / "analysis-worker" / "executors" / "evidence_integrity.py"
+    spec = importlib.util.spec_from_file_location("mdl_evidence_integrity_test", plugin_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
 
     raw = b"sample,measurement\n1,2\n"
     manifest = {
@@ -238,5 +244,5 @@ def test_real_evidence_integrity_plugin_rejects_manifest_digest_mismatch():
             "sha256": "0" * 64, "byte_length": len(raw),
         }],
     }
-    with pytest.raises(EvidenceIntegrityError, match="摘要或字节长度"):
-        execute(manifest, {"raw-1": raw})
+    with pytest.raises(module.EvidenceIntegrityError, match="摘要或字节长度"):
+        module.execute(manifest, {"raw-1": raw})
