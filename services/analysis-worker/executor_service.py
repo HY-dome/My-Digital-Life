@@ -131,10 +131,11 @@ class Handler(BaseHTTPRequestHandler):
                 seen = set()
                 extracted_total = 0
                 with tarfile.open(archive_path, "r:") as archive:
-                    members = archive.getmembers()
-                    if not members or len(members) > MAX_ARCHIVE_MEMBERS:
-                        raise ValueError("archive member count invalid")
-                    for member in members:
+                    member_count = 0
+                    for member in archive:
+                        member_count += 1
+                        if member_count > MAX_ARCHIVE_MEMBERS:
+                            raise ValueError("archive member count invalid")
                         if not member.isfile() or member.issym() or member.islnk():
                             raise ValueError("archive contains unsupported entry type")
                         if member.name == "manifest.json":
