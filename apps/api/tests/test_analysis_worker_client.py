@@ -22,6 +22,12 @@ assert _SPEC is not None and _SPEC.loader is not None
 worker = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(worker)
 
+_EXECUTOR_SERVICE_PATH = Path(__file__).resolve().parents[3] / "services" / "analysis-worker" / "executor_service.py"
+_EXECUTOR_SPEC = importlib.util.spec_from_file_location("mdl_analysis_executor_service", _EXECUTOR_SERVICE_PATH)
+assert _EXECUTOR_SPEC is not None and _EXECUTOR_SPEC.loader is not None
+executor_service = importlib.util.module_from_spec(_EXECUTOR_SPEC)
+_EXECUTOR_SPEC.loader.exec_module(executor_service)
+
 
 class _FakeResponse:
     def __init__(self, body: bytes, headers=None):
@@ -304,3 +310,49 @@ def test_worker_executor_output_archive_rejects_metadata_member_mismatch(tmp_pat
     ])
     with pytest.raises(RuntimeError, match="产物清单与归档文件不匹配"):
         worker.extract_executor_output_archive(archive_path, tmp_path / "outputs")
+
+
+def test_executor_manifest_parser_accepts_valid_bounded_manifest():
+    raw_file = b"measured evidence"
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": "raw-01",
+            "evidence_role": "raw_input",
+            "sha256": hashlib.sha256(raw_file).hexdigest(),
+            "byte_length": len(raw_file),
+        }],
+    }
+    parsed = executor_service._parse_manifest(json.dumps(manifest).encode("utf-8"))
+    assert parsed == manifest
+
+
+def test_executor_manifest_parser_rejects_duplicate_json_keys():
+    raw = b'{"schema_version":"muscle-analysis-input-manifest-v1","schema_version":"evil","files":[]}'
+    with pytest.raises(ValueError, match="duplicate JSON keys"):
+        executor_service._parse_manifest(raw)
+
+
+def test_executor_manifest_parser_rejects_oversized_file_before_reading_archive():
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": "raw-01",
+            "sha256": "a" * 64,
+            "byte_length": executor_service.MAX_INPUT_FILE_BYTES + 1,
+        }],
+    }
+    with pytest.raises(ValueError, match="invalid file metadata"):
+        executor_service._parse_manifest(json.dumps(manifest).encode("utf-8"))
+
+
+def test_executor_manifest_parser_rejects_total_input_limit():
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [
+            {"file_id": f"raw-{index}", "sha256": "a" * 64, "byte_length": 100 * 1024 * 1024}
+            for index in range(6)
+        ],
+    }
+    with pytest.raises(ValueError, match="exceed 512 MiB"):
+        executor_service._parse_manifest(json.dumps(manifest).encode("utf-8"))
