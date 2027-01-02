@@ -468,3 +468,25 @@ def test_worker_manifest_integrity_rejects_tampering_and_duplicate_files():
             separators=(",", ":"), allow_nan=False,
         ).encode("utf-8")).hexdigest()
         verify_worker_manifest_integrity(unsafe, unsafe_digest)
+
+
+def test_worker_routes_require_api_bearer_in_addition_to_hmac_headers(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main as main_module
+
+    monkeypatch.setenv("API_AUTH_TOKEN", "worker-api-token-" + "x" * 40)
+    client = TestClient(main_module.app)
+    response = client.post(
+        "/api/v1/muscle-analysis-worker/tasks/claim",
+        headers={
+            "Content-Type": "application/json",
+            "X-Analysis-Worker-ID": "analysis-worker-a",
+            "X-Analysis-Worker-Key-ID": "key-v1",
+            "X-Analysis-Worker-Timestamp": "1798891200",
+            "X-Analysis-Worker-Nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature": "A" * 43,
+        },
+        json={"lease_duration_seconds": 180},
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "A valid bearer token is required"

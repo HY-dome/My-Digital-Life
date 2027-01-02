@@ -163,7 +163,7 @@ async def require_api_bearer_token(request: Request, call_next):
             return JSONResponse(status_code=400, content={"detail": "分析 Worker 签名请求不得包含 query 参数"})
         if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
             return JSONResponse(status_code=415, content={"detail": "分析 Worker 请求仅接受 application/json"})
-        return await call_next(request)
+        # Worker 路由只豁免通用请求体限制；仍必须通过下面的全局 API Bearer 校验。
     runtime_parts = request.url.path.split("/")
     is_runtime_frame_route = (
         request.method == "POST"
