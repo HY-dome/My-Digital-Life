@@ -61,6 +61,16 @@ docker compose --profile mhr up --build mhr-runtime
 
 健康检查地址：`http://127.0.0.1:8892/health`。资产加载完成前服务不会就绪。容器以非特权用户运行，并以只读方式挂载模型文件。
 
+Windows 11 / PowerShell 7 在另一个终端中执行真实 HTTP 验收：
+
+```powershell
+pwsh -File .\tools\verify_mhr_runtime_http.ps1 `
+  -BaseUrl http://127.0.0.1:8892 `
+  -ReportPath "$env:TEMP\My-Digital-Life-MHR-http-acceptance.json"
+```
+
+脚本会等待 Runtime 就绪，再检查资产派生元数据、原生网格拓扑、索引范围，并执行一次 45/204/72 全零参数的真实中性姿态推理。成功报告包含拓扑和顶点缓冲区 SHA-256。该脚本只验证一次中性姿态和数据契约；它不验证浏览器显示、动作语义、解剖有效性或生物力学有效性。若容器没有真实模型资产，验收会超时或失败，不会使用模拟数据替代。
+
 健康检查同时提供机器可读的就绪字段：
 - 模型加载成功：返回 `status=ready`、`ready=true`，并包含关节、顶点和三角面数量。
 - 模型加载失败：返回 `status=unavailable`、`ready=false`，并在 `error.code` / `error.message` 中给出诊断。
