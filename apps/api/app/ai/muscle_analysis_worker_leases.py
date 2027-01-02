@@ -132,6 +132,8 @@ def validate_analysis_worker_lease(
         or lease.credential_id != credential_id
     ):
         raise AnalysisWorkerLeaseError("任务租约不存在或不属于当前 Worker 凭证")
+    if lease.resolved_at is not None:
+        raise AnalysisWorkerLeaseError("任务租约已解决，不能继续使用")
     supplied_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
     if not hmac.compare_digest(supplied_hash, lease.lease_token_sha256):
         raise AnalysisWorkerLeaseError("租约令牌不匹配")
@@ -172,6 +174,8 @@ def heartbeat_analysis_worker_lease(
     )
     if lease is None or lease.worker_id != worker_id:
         raise AnalysisWorkerLeaseError("任务租约不存在或不属于当前 Worker")
+    if lease.resolved_at is not None:
+        raise AnalysisWorkerLeaseError("任务租约已解决，不能继续续租")
     supplied_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
     if not hmac.compare_digest(supplied_hash, lease.lease_token_sha256):
         raise AnalysisWorkerLeaseError("租约令牌不匹配")

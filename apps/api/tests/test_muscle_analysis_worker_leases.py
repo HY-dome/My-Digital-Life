@@ -327,6 +327,9 @@ def test_complete_worker_task_requires_required_artifacts_and_closes_lease(lease
     assert event["to_status"] == "completed"
     lease = lease_db.query(MuscleAnalysisWorkerTaskLeaseRecord).one()
     assert lease.resolved_at == NOW + timedelta(seconds=2)
+    with pytest.raises(AnalysisWorkerLeaseError, match="已解决"):
+        heartbeat_analysis_worker_lease(lease_db, run_id="run-1", worker_id="worker-1",
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=3))
 
 
 def test_worker_failure_is_terminal_and_does_not_retry(lease_db):
