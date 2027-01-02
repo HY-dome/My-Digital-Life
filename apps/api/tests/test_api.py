@@ -461,3 +461,10 @@ def test_worker_manifest_integrity_rejects_tampering_and_duplicate_files():
     ).encode("utf-8")).hexdigest()
     with pytest.raises(AnalysisWorkerInputError, match="重复"):
         verify_worker_manifest_integrity(duplicate, duplicate_digest)
+    with pytest.raises(AnalysisWorkerInputError, match="重复或无效"):
+        unsafe = {**manifest, "files": [{**manifest["files"][0], "file_id": "../outside"}]}
+        unsafe_digest = hashlib.sha256(json.dumps(
+            unsafe, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        verify_worker_manifest_integrity(unsafe, unsafe_digest)
