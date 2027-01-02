@@ -189,6 +189,91 @@ jobs:
         run: |
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml config --quiet
           docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile analysis-worker config --quiet
+      - name: Start isolated trusted analysis executor
+        env:
+          ANALYSIS_EXECUTOR_SHARED_TOKEN: ci-executor-shared-token-with-more-than-32-characters
+          ANALYSIS_WORKER_EXECUTOR_MODULE: executors.evidence_integrity
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile analysis-worker up -d --build analysis-executor
+          executor_id="$(docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml ps -q analysis-executor)"
+          test -n "${executor_id}"
+          for attempt in {1..30}; do
+            health="$(docker inspect "${executor_id}" --format '{{.State.Health.Status}}')"
+            if [ "${health}" = "healthy" ]; then
+              break
+            fi
+            if [ "${health}" = "unhealthy" ]; then
+              docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml logs --no-color analysis-executor
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$(docker inspect "${executor_id}" --format '{{.State.Health.Status}}')" = "healthy"
+      - name: Exercise trusted executor over its authenticated HTTP interface
+        env:
+          ANALYSIS_EXECUTOR_SHARED_TOKEN: ci-executor-shared-token-with-more-than-32-characters
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml exec -T analysis-executor python - <<'PY'
+          import hashlib
+          import io
+          import json
+          import os
+          import tarfile
+          import urllib.request
+
+          content = b"time,signal\n0.0,0.1\n0.1,0.2\n"
+          manifest = {
+              "schema_version": "muscle-analysis-input-manifest-v1",
+              "files": [{
+                  "file_id": "ci-raw-001",
+                  "evidence_role": "raw_input",
+                  "file_role": "raw_experimental_data",
+                  "sha256": hashlib.sha256(content).hexdigest(),
+                  "byte_length": len(content),
+              }],
+          }
+          manifest_bytes = json.dumps(
+              manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+          ).encode("utf-8")
+          archive_buffer = io.BytesIO()
+          with tarfile.open(fileobj=archive_buffer, mode="w") as archive:
+              for name, payload in (
+                  ("manifest.json", manifest_bytes),
+                  ("inputs/ci-raw-001", content),
+              ):
+                  info = tarfile.TarInfo(name)
+                  info.size = len(payload)
+                  archive.addfile(info, io.BytesIO(payload))
+          request = urllib.request.Request(
+              "http://127.0.0.1:8090/execute",
+              data=archive_buffer.getvalue(),
+              headers={
+                  "Authorization": "Bearer " + os.environ["ANALYSIS_EXECUTOR_SHARED_TOKEN"],
+                  "Content-Type": "application/x-tar",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              assert response.status == 200
+              output_archive = response.read()
+          with tarfile.open(fileobj=io.BytesIO(output_archive), mode="r:") as archive:
+              artifacts = json.load(archive.extractfile("artifacts.json"))
+              payloads = {
+                  item["artifact_role"]: json.load(archive.extractfile(item["filename"]))
+                  for item in artifacts
+              }
+          assert set(payloads) == {"metrics_json", "validation_report_json"}
+          assert payloads["metrics_json"]["files_audited"] == 1
+          assert payloads["metrics_json"]["csv_data_rows"] == 2
+          report = payloads["validation_report_json"]
+          assert report["validation_status"] == "evidence_integrity_only"
+          assert report["scientific_validation_status"] == "not_performed"
+          assert report["parameter_estimates_produced"] is False
+          print("Authenticated Executor HTTP integration passed; scientific validation was not performed.")
+          PY
+      - name: Stop isolated trusted analysis executor
+        if: always()
+        run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml --profile analysis-worker stop analysis-executor
       - name: Build and start services
         run: docker compose --env-file .env.example -f docker-compose.yml -f docker-compose.ci.yml up -d --build
       - name: Smoke test web and API routes
