@@ -19,7 +19,7 @@ function Get-Sha256Hex {
     finally { $sha.Dispose() }
 }
 
-Write-Host "[1/4] Waiting for real MHR Runtime readiness: $BaseUrl/health"
+Write-Host "[1/5] Waiting for real MHR Runtime readiness: $BaseUrl/health"
 $deadline = [DateTimeOffset]::UtcNow.AddSeconds($ReadyTimeoutSeconds)
 $health = $null
 do {
@@ -35,7 +35,7 @@ Assert-Condition ([int]$health.joint_count -eq 127) "Runtime health did not repo
 Assert-Condition ([int]$health.vertex_count -gt 0) "Runtime health reported no mesh vertices."
 Assert-Condition ([int]$health.triangle_count -gt 0) "Runtime health reported no mesh triangles."
 
-Write-Host "[2/4] Checking asset-derived metadata"
+Write-Host "[2/5] Checking asset-derived metadata"
 $metadata = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/v1/metadata" -TimeoutSec 30
 Assert-Condition ($metadata.model_family -eq "MHR v1.2.2") "Unexpected MHR model family."
 Assert-Condition ([int]$metadata.identity_coefficient_count -eq 45) "Expected 45 identity coefficients."
@@ -45,7 +45,7 @@ Assert-Condition ($metadata.pose_metadata_available -eq $true -and $metadata.pos
 Assert-Condition ($metadata.rig_skeleton_available -eq $true -and $metadata.rig_joint_count -eq 127 -and $metadata.rig_joints.Count -eq 127) "Asset-derived 127-joint hierarchy is unavailable or incomplete."
 Assert-Condition ($metadata.face_expression_names.Count -eq 72) "Facial expression names are incomplete."
 
-Write-Host "[3/4] Checking native topology"
+Write-Host "[3/5] Checking native topology"
 $topology = Invoke-RestMethod -Method Get -Uri "$BaseUrl/api/v1/topology" -TimeoutSec 60
 Assert-Condition ([int]$topology.vertex_count -eq [int]$health.vertex_count) "Topology vertex count differs from health metadata."
 Assert-Condition ([int]$topology.triangle_count -eq [int]$health.triangle_count) "Topology triangle count differs from health metadata."
@@ -59,7 +59,7 @@ for ($offset = 0; $offset -lt $topologyBytes.Length; $offset += 4) {
     Assert-Condition ($vertexIndex -lt [uint32]$topology.vertex_count) "Topology contains an out-of-range vertex index at byte offset $offset."
 }
 
-Write-Host "[4/4] Running a real neutral-pose inference request"
+Write-Host "[4/5] Running a real neutral-pose inference request"
 $requestBody = @{
     identity_coeffs = @(for ($i = 0; $i -lt 45; $i++) { 0.0 })
     model_parameters = @(for ($i = 0; $i -lt 204; $i++) { 0.0 })
@@ -137,5 +137,6 @@ Write-Host "MHR Runtime HTTP acceptance PASSED."
 Write-Host "Model: $($metadata.model_family)"
 Write-Host "Mesh: $($topology.vertex_count) vertices / $($topology.triangle_count) triangles"
 Write-Host "Rig: $($deform.skeleton.joint_count) joints"
+Write-Host "Pose parameter: $($poseCandidate.name), changed joints: $($poseSensitivity.response.changed_joint_count)"
 Write-Host "Evidence report: $ReportPath"
 Write-Host "Note: browser visual and biomechanical acceptance remain separate."
