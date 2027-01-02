@@ -61,6 +61,7 @@ from .ai.muscle_analysis_worker_admin_auth import (
 from .ai.muscle_analysis_worker_leases import (
     AnalysisWorkerLeaseError, claim_analysis_worker_task,
     heartbeat_analysis_worker_lease, validate_analysis_worker_lease,
+    fail_expired_analysis_worker_leases,
 )
 from .ai.muscle_parameter_analysis_run_artifacts import (
     AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
@@ -6481,6 +6482,11 @@ def prepare_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str
             raise HTTPException(status_code=409, detail="分析输入清单登记发生并发冲突") from exc
 
 
+class AnalysisWorkerLeaseExpiryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_size: int = Field(default=100, ge=1, le=500)
+
+
 class AnalysisWorkerCredentialProvisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     worker_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -6506,6 +6512,29 @@ def _require_analysis_worker_admin(request: Request) -> str:
             status_code=401, detail="需要有效的分析 Worker 独立管理员令牌",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker-admin/leases/expire")
+def expire_analysis_worker_leases_api(
+    payload: AnalysisWorkerLeaseExpiryRequest, request: Request,
+):
+    """管理员手动触发过期租约终止；不自动重试任务。"""
+    _require_analysis_worker_admin(request)
+    with SessionLocal() as db:
+        try:
+            failed = fail_expired_analysis_worker_leases(db, batch_size=payload.batch_size)
+            db.commit()
+            return {
+                "failed_runs": failed,
+                "batch_size": payload.batch_size,
+                "automatic_retry": False,
+            }
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="过期 Worker 租约处理发生并发冲突") from exc
 
 
 @app.post("/api/v1/muscle-analysis-worker-admin/credentials", status_code=201)

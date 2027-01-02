@@ -14,6 +14,7 @@ from app.ai.muscle_analysis_worker_leases import (
     claim_analysis_worker_task,
     heartbeat_analysis_worker_lease,
     validate_analysis_worker_lease,
+    fail_expired_analysis_worker_leases,
 )
 from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, read_analysis_run_event_chain
 from app.database import Base
@@ -248,3 +249,30 @@ def test_validate_lease_rejects_expired_lease(lease_db):
             credential_id=lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id,
             lease_token=result["lease_token"], now=NOW + timedelta(seconds=30),
         )
+
+
+
+def test_expired_worker_lease_is_failed_without_automatic_requeue(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        lease_duration_seconds=30, now=NOW,
+    )
+    lease_db.commit()
+
+    assert fail_expired_analysis_worker_leases(
+        lease_db, now=NOW + timedelta(seconds=30), batch_size=10,
+    ) == 1
+    lease_db.commit()
+    chain = read_analysis_run_event_chain(lease_db, run_id=result["run_id"])
+    assert chain[-1]["to_status"] == "failed"
+    assert chain[-1]["actor_id"] == "analysis-worker-lease-sweeper"
+    assert fail_expired_analysis_worker_leases(
+        lease_db, now=NOW + timedelta(seconds=60), batch_size=10,
+    ) == 0
+
+
+def test_expired_worker_lease_sweep_rejects_invalid_batch_size(lease_db):
+    with pytest.raises(AnalysisWorkerLeaseError, match="批次大小"):
+        fail_expired_analysis_worker_leases(lease_db, now=NOW, batch_size=0)
+    with pytest.raises(AnalysisWorkerLeaseError, match="批次大小"):
+        fail_expired_analysis_worker_leases(lease_db, now=NOW, batch_size=501)

@@ -197,3 +197,41 @@ def heartbeat_analysis_worker_lease(
     lease.updated_at = current
     db.flush()
     return lease
+
+
+
+def fail_expired_analysis_worker_leases(
+    db: Session, *, now: datetime | None = None, batch_size: int = 100,
+) -> int:
+    """将已过期且仍处于 running 的运行安全终止；不自动重试或重新排队。"""
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 500:
+        raise AnalysisWorkerLeaseError("过期租约清理批次大小必须在 1 至 500 之间")
+    current = _utc(now or datetime.now(timezone.utc))
+    leases = db.scalars(
+        select(MuscleAnalysisWorkerTaskLeaseRecord)
+        .where(MuscleAnalysisWorkerTaskLeaseRecord.expires_at <= current)
+        .order_by(
+            MuscleAnalysisWorkerTaskLeaseRecord.expires_at.asc(),
+            MuscleAnalysisWorkerTaskLeaseRecord.lease_id.asc(),
+        )
+        .limit(batch_size)
+        .with_for_update()
+    ).all()
+    failed = 0
+    for lease in leases:
+        chain = read_analysis_run_event_chain(db, run_id=lease.run_id)
+        if not chain or chain[-1]["to_status"] != "running":
+            continue
+        try:
+            append_analysis_run_event(
+                db, run_id=lease.run_id,
+                actor_id="analysis-worker-lease-sweeper",
+                to_status="failed",
+                reason="Worker 租约过期，运行已安全终止；系统不会自动重试",
+                now=current,
+            )
+        except AnalysisRunLifecycleError as exc:
+            raise AnalysisWorkerLeaseError("过期 Worker 运行状态迁移失败，已停止本批处理") from exc
+        failed += 1
+    db.flush()
+    return failed
