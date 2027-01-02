@@ -20,6 +20,8 @@ def test_public_env_template_leaves_credentials_unset() -> None:
     assert values.get("API_AUTH_TOKEN") == ""
     assert values.get("POSTGRES_PASSWORD") == ""
     assert values.get("DATABASE_URL") == ""
+    assert values.get("ANALYSIS_WORKER_HMAC_KEYRING_JSON", "") == ""
+    assert values.get("ANALYSIS_WORKER_ADMIN_KEYRING_JSON", "") == ""
 
 
 def test_compose_allows_explicit_environment_selection() -> None:
