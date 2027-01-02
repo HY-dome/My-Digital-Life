@@ -1048,7 +1048,7 @@ export default function MhrNativeViewport({
         setPlaybackState("paused");
       }
       if (activeExecution?.status === "running") {
-        publish(transitionMhrActionExecution(activeExecution, "paused", "Paused by user safety command."));
+        publish(transitionMhrActionExecution(activeExecution, "paused", "用户通过安全控制命令暂停。"));
       }
       setStatus("MHR 表面已暂停 · 已阻止所有形变输入");
       return;
@@ -1061,7 +1061,7 @@ export default function MhrNativeViewport({
         controller.play();
         setPlaybackState("playing");
         if (activeExecution?.status === "paused") {
-          publish(transitionMhrActionExecution(activeExecution, "running", "Resumed by user command."));
+          publish(transitionMhrActionExecution(activeExecution, "running", "用户通过控制命令恢复。"));
         }
       } else {
         setPlaybackState("stopped");
@@ -1077,7 +1077,7 @@ export default function MhrNativeViewport({
       setPlaybackState("stopped");
       if (activeExecution && ["queued", "running", "paused"].includes(activeExecution.status)) {
         try {
-          publish(transitionMhrActionExecution(activeExecution, "cancelled", "Stopped by user safety command."));
+          publish(transitionMhrActionExecution(activeExecution, "cancelled", "用户通过安全控制命令停止。"));
         } catch { /* A stale execution cannot be reopened or transitioned twice. */ }
       }
       setStatus("紧急停止 · MHR 形变已锁定");
