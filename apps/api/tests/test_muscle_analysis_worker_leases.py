@@ -17,7 +17,7 @@ from app.ai.muscle_analysis_worker_leases import (
 )
 from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, read_analysis_run_event_chain
 from app.database import Base
-from app.models import LifeRecord, MuscleParameterAnalysisRunRecord, UserRecord
+from app.models import LifeRecord, MuscleAnalysisWorkerCredentialRecord, MuscleParameterAnalysisRunRecord, UserRecord
 
 NOW = datetime(2027, 1, 2, 12, 0, tzinfo=timezone.utc)
 SECRET = bytes(range(32))
@@ -196,9 +196,7 @@ def test_validate_lease_accepts_only_matching_worker_credential_and_token(lease_
 
     lease = validate_analysis_worker_lease(
         lease_db, run_id="run-1", worker_id="worker-1",
-        credential_id=lease_db.query(
-            __import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord
-        ).one().credential_id,
+        credential_id=lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id,
         lease_token=result["lease_token"], now=NOW + timedelta(seconds=1),
     )
     assert lease.run_id == "run-1"
@@ -247,8 +245,6 @@ def test_validate_lease_rejects_expired_lease(lease_db):
     with pytest.raises(AnalysisWorkerLeaseError, match="已过期"):
         validate_analysis_worker_lease(
             lease_db, run_id="run-1", worker_id="worker-1",
-            credential_id=lease_db.query(
-                __import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord
-            ).one().credential_id,
+            credential_id=lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id,
             lease_token=result["lease_token"], now=NOW + timedelta(seconds=30),
         )
