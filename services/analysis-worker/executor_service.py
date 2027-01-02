@@ -1,5 +1,6 @@
 """隔离执行器服务；不连接数据库、不持有 API/Worker 凭据。"""
 from __future__ import annotations
+import ast
 import hashlib
 import hmac
 import json
@@ -24,11 +25,21 @@ MAX_ARCHIVE_MEMBERS = 4097
 MAX_OUTPUT_ARCHIVE = 100 * 1024 * 1024
 FILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
-def _module_valid():
+def _module_valid(module_root: Path = Path("/opt/worker")):
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*", MODULE) or "__" in MODULE:
         return False
-    module_path = Path("/opt/worker").joinpath(*MODULE.split("."))
-    return module_path.with_suffix(".py").is_file() or (module_path / "__init__.py").is_file()
+    module_path = module_root.joinpath(*MODULE.split("."))
+    source_path = module_path.with_suffix(".py") if module_path.with_suffix(".py").is_file() else module_path / "__init__.py"
+    if not source_path.is_file():
+        return False
+    try:
+        tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
+    except (OSError, UnicodeError, SyntaxError):
+        return False
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "execute"
+        for node in tree.body
+    )
 
 def _reject_duplicate_json_keys(pairs):
     result = {}
