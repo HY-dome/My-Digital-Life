@@ -279,3 +279,24 @@ def test_expired_worker_lease_sweep_rejects_invalid_batch_size(lease_db):
         fail_expired_analysis_worker_leases(lease_db, now=NOW, batch_size=0)
     with pytest.raises(AnalysisWorkerLeaseError, match="批次大小"):
         fail_expired_analysis_worker_leases(lease_db, now=NOW, batch_size=501)
+
+
+
+def test_expired_lease_sweep_fails_closed_on_corrupt_event_chain(lease_db):
+    claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        lease_duration_seconds=30, now=NOW,
+    )
+    lease_db.commit()
+    lease_db.execute(text(
+        "UPDATE muscle_parameter_analysis_run_events SET reason='tampered' WHERE run_id='run-1' AND sequence=1"
+    ))
+    lease_db.commit()
+
+    with pytest.raises(AnalysisWorkerLeaseError, match="事件链校验失败"):
+        fail_expired_analysis_worker_leases(
+            lease_db, now=NOW + timedelta(seconds=30), batch_size=10,
+        )
+    assert lease_db.execute(text(
+        "SELECT resolved_at FROM muscle_analysis_worker_task_leases WHERE run_id='run-1'"
+    )).scalar_one() is None

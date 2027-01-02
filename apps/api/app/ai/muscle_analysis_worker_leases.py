@@ -222,7 +222,10 @@ def fail_expired_analysis_worker_leases(
     ).all()
     failed = 0
     for lease in leases:
-        chain = read_analysis_run_event_chain(db, run_id=lease.run_id)
+        try:
+            chain = read_analysis_run_event_chain(db, run_id=lease.run_id)
+        except AnalysisRunLifecycleError as exc:
+            raise AnalysisWorkerLeaseError("过期租约对应的生命周期事件链校验失败，已停止本批处理") from exc
         if not chain or chain[-1]["to_status"] != "running":
             lease.resolved_at = current
             continue
