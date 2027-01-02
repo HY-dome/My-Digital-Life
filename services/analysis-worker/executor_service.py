@@ -17,6 +17,10 @@ TOKEN = os.environ.get("ANALYSIS_EXECUTOR_SHARED_TOKEN", "")
 MODULE = os.environ.get("ANALYSIS_WORKER_EXECUTOR_MODULE", "")
 TIMEOUT = int(os.environ.get("ANALYSIS_WORKER_EXECUTION_TIMEOUT_SECONDS", "900"))
 MAX_INPUT_ARCHIVE = 520 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_INPUT_FILE_BYTES = 100 * 1024 * 1024
+MAX_INPUT_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 4097
 MAX_OUTPUT_ARCHIVE = 100 * 1024 * 1024
 FILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
@@ -25,6 +29,58 @@ def _module_valid():
         return False
     module_path = Path("/opt/worker").joinpath(*MODULE.split("."))
     return module_path.with_suffix(".py").is_file() or (module_path / "__init__.py").is_file()
+
+def _reject_duplicate_json_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("manifest contains duplicate JSON keys")
+        result[key] = value
+    return result
+
+
+def _parse_manifest(raw: bytes) -> dict:
+    if not isinstance(raw, bytes) or not raw or len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("manifest size invalid or exceeds 4 MiB")
+    try:
+        manifest = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_reject_duplicate_json_keys,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value)),
+        )
+    except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("manifest is not strict UTF-8 JSON") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != "muscle-analysis-input-manifest-v1":
+        raise ValueError("manifest schema invalid")
+    files = manifest.get("files")
+    if not isinstance(files, list) or not files or len(files) > MAX_ARCHIVE_MEMBERS - 1:
+        raise ValueError("manifest file list invalid")
+    seen, total = set(), 0
+    for item in files:
+        if not isinstance(item, dict):
+            raise ValueError("manifest file entry must be an object")
+        file_id, size, digest = item.get("file_id"), item.get("byte_length"), item.get("sha256")
+        if (not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id) or file_id in seen
+                or isinstance(size, bool) or not isinstance(size, int) or size < 1 or size > MAX_INPUT_FILE_BYTES
+                or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("manifest contains duplicate or invalid file metadata")
+        seen.add(file_id)
+        total += size
+        if total > MAX_INPUT_TOTAL_BYTES:
+            raise ValueError("manifest input files exceed 512 MiB")
+    return manifest
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while True:
+            chunk = source.read(1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 def _json(handler, status, payload):
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -73,13 +129,24 @@ class Handler(BaseHTTPRequestHandler):
                 input_dir.mkdir()
                 manifest_path = root / "manifest.json"
                 seen = set()
+                extracted_total = 0
                 with tarfile.open(archive_path, "r:") as archive:
-                    for member in archive.getmembers():
+                    members = archive.getmembers()
+                    if not members or len(members) > MAX_ARCHIVE_MEMBERS:
+                        raise ValueError("archive member count invalid")
+                    for member in members:
                         if not member.isfile() or member.issym() or member.islnk():
                             raise ValueError("archive contains unsupported entry type")
                         if member.name == "manifest.json":
+                            if member.size < 1 or member.size > MAX_MANIFEST_BYTES:
+                                raise ValueError("manifest archive member size invalid")
                             target = manifest_path
                         elif member.name.startswith("inputs/") and FILE_ID.fullmatch(member.name[7:]):
+                            if member.size < 1 or member.size > MAX_INPUT_FILE_BYTES:
+                                raise ValueError("input archive member size invalid")
+                            extracted_total += member.size
+                            if extracted_total > MAX_INPUT_TOTAL_BYTES:
+                                raise ValueError("archive input files exceed 512 MiB")
                             target = input_dir / member.name[7:]
                         else:
                             raise ValueError("archive contains an unapproved path")
@@ -89,31 +156,29 @@ class Handler(BaseHTTPRequestHandler):
                         source = archive.extractfile(member)
                         if source is None:
                             raise ValueError("archive member cannot be read")
-                        with target.open("wb") as output:
-                            shutil.copyfileobj(source, output, length=1024 * 1024)
+                        with target.open("xb") as output:
+                            remaining = member.size
+                            while remaining:
+                                chunk = source.read(min(1024 * 1024, remaining))
+                                if not chunk:
+                                    raise ValueError("archive member is truncated")
+                                output.write(chunk)
+                                remaining -= len(chunk)
+                            if source.read(1):
+                                raise ValueError("archive member size mismatch")
                 if "manifest.json" not in seen:
                     raise ValueError("manifest missing")
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-                if manifest.get("schema_version") != "muscle-analysis-input-manifest-v1" or not isinstance(manifest.get("files"), list):
-                    raise ValueError("manifest schema invalid")
-                expected = set()
-                for item in manifest["files"]:
-                    if not isinstance(item, dict):
-                        raise ValueError("manifest file entry must be an object")
-                    file_id = item.get("file_id")
-                    if not isinstance(file_id, str) or not FILE_ID.fullmatch(file_id):
-                        raise ValueError("manifest file identifier invalid")
-                    if file_id in expected:
-                        raise ValueError("manifest contains duplicate file identifiers")
-                    expected.add(file_id)
-                    file_path = input_dir / file_id
-                    if not file_path.is_file():
-                        raise ValueError("manifest input file missing")
-                    content_hash = hashlib.sha256(file_path.read_bytes()).hexdigest()
-                    if content_hash != item.get("sha256") or file_path.stat().st_size != item.get("byte_length"):
-                        raise ValueError("manifest input file digest mismatch")
+                manifest = _parse_manifest(manifest_path.read_bytes())
+                expected = {item["file_id"] for item in manifest["files"]}
                 if {path.name for path in input_dir.iterdir()} != expected:
                     raise ValueError("archive input files do not match manifest")
+                for item in manifest["files"]:
+                    file_path = input_dir / item["file_id"]
+                    if not file_path.is_file():
+                        raise ValueError("manifest input file missing")
+                    content_hash = _sha256_file(file_path)
+                    if content_hash != item["sha256"] or file_path.stat().st_size != item["byte_length"]:
+                        raise ValueError("manifest input file digest mismatch")
                 output_dir = root / "outputs"
                 output_dir.mkdir()
                 env = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
