@@ -59,9 +59,9 @@ def test_worker_api_request_signs_exact_post_path_and_body(monkeypatch):
 
     request = captured["request"]
     body = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    timestamp = request.get_header("X-Analysis-Worker-Timestamp")
-    nonce = request.get_header("X-Analysis-Worker-Nonce")
-    signature = request.get_header("X-Analysis-Worker-Signature")
+    timestamp = request.get_header("X-analysis-worker-timestamp")
+    nonce = request.get_header("X-analysis-worker-nonce")
+    signature = request.get_header("X-analysis-worker-signature")
     canonical = "\n".join((
         "MDL-MUSCLE-ANALYSIS-WORKER-V1", "POST",
         "/api/v1/muscle-analysis-worker/runs/run-1/manifest",
