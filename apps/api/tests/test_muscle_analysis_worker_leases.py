@@ -13,6 +13,7 @@ from app.ai.muscle_analysis_worker_leases import (
     AnalysisWorkerLeaseError,
     claim_analysis_worker_task,
     heartbeat_analysis_worker_lease,
+    validate_analysis_worker_lease,
 )
 from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, read_analysis_run_event_chain
 from app.database import Base
@@ -183,4 +184,71 @@ def test_claim_rejects_invalid_lease_duration(lease_db):
         claim_analysis_worker_task(
             lease_db, worker_id="worker-1", key_id="key-1",
             lease_duration_seconds=1, now=NOW,
+        )
+
+
+
+def test_validate_lease_accepts_only_matching_worker_credential_and_token(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.commit()
+
+    lease = validate_analysis_worker_lease(
+        lease_db, run_id="run-1", worker_id="worker-1",
+        credential_id=lease_db.query(
+            __import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord
+        ).one().credential_id,
+        lease_token=result["lease_token"], now=NOW + timedelta(seconds=1),
+    )
+    assert lease.run_id == "run-1"
+
+    with pytest.raises(AnalysisWorkerLeaseError, match="不属于"):
+        validate_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            credential_id="different-credential",
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=1),
+        )
+
+    with pytest.raises(AnalysisWorkerLeaseError, match="不匹配"):
+        validate_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            credential_id=lease.credential_id,
+            lease_token="Z" * 48, now=NOW + timedelta(seconds=1),
+        )
+
+
+def test_validate_lease_rejects_revoked_credential(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.commit()
+    credential = revoke_analysis_worker_credential(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        actor_id="security-operator", now=NOW + timedelta(seconds=5),
+    )
+    lease_db.commit()
+
+    with pytest.raises(AnalysisWorkerLeaseError, match="已撤销"):
+        validate_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            credential_id=credential.credential_id,
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=10),
+        )
+
+
+def test_validate_lease_rejects_expired_lease(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        lease_duration_seconds=30, now=NOW,
+    )
+    lease_db.commit()
+
+    with pytest.raises(AnalysisWorkerLeaseError, match="已过期"):
+        validate_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            credential_id=lease_db.query(
+                __import__("app.models", fromlist=["MuscleAnalysisWorkerCredentialRecord"]).MuscleAnalysisWorkerCredentialRecord
+            ).one().credential_id,
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=30),
         )
