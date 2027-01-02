@@ -387,7 +387,8 @@ jobs:
           $scriptPaths = @(
             (Join-Path $env:GITHUB_WORKSPACE "tools/准备MHR人体资产.ps1"),
             (Join-Path $env:GITHUB_WORKSPACE "tools/生成MHR映射审核材料.ps1"),
-            (Join-Path $env:GITHUB_WORKSPACE "tools/verify_mhr_runtime_http.ps1")
+            (Join-Path $env:GITHUB_WORKSPACE "tools/verify_mhr_runtime_http.ps1"),
+            (Join-Path $env:GITHUB_WORKSPACE "tools/start_and_verify_mhr_runtime.ps1")
           )
           foreach ($scriptPath in $scriptPaths) {
             $tokens = $null
