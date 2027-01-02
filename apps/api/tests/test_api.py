@@ -632,3 +632,120 @@ def test_analysis_worker_upload_rejects_missing_hmac_headers_without_bearer():
     )
     assert response.status_code == 401
 
+
+
+
+def test_analysis_worker_claim_route_commits_authenticated_lease(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    observed = {}
+    credential = SimpleNamespace(worker_id="analysis-worker-a", key_id="key-v1")
+    expires_at = datetime(2027, 1, 2, 12, 2, tzinfo=timezone.utc)
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
+    def fake_authenticate(db, **kwargs):
+        observed["auth"] = kwargs
+        return credential
+    def fake_claim(db, **kwargs):
+        observed["claim"] = kwargs
+        return {
+            "run_id": "run-claim-001", "lease_id": "lease-claim-001",
+            "lease_token": "T" * 48, "expires_at": expires_at,
+            "attempt_count": 1,
+        }
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", fake_authenticate)
+    monkeypatch.setattr(main_module, "claim_analysis_worker_task", fake_claim)
+    response = TestClient(main_module.app).post(
+        "/api/v1/muscle-analysis-worker/tasks/claim",
+        json={"lease_duration_seconds": 120},
+        headers={
+            "X-Analysis-Worker-ID": "analysis-worker-a",
+            "X-Analysis-Worker-Key-ID": "key-v1",
+            "X-Analysis-Worker-Timestamp": "1798891200",
+            "X-Analysis-Worker-Nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature": "A" * 43,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["run_id"] == "run-claim-001"
+    assert response.json()["lease_token"] == "T" * 48
+    assert fake_db.committed is True
+    assert fake_db.rolled_back is False
+    assert observed["auth"]["required_scope"] == "analysis_task:claim"
+    assert observed["claim"] == {
+        "worker_id": "analysis-worker-a", "key_id": "key-v1",
+        "lease_duration_seconds": 120,
+    }
+
+
+def test_analysis_worker_heartbeat_route_validates_and_renews_lease(monkeypatch):
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_module
+
+    class FakeSession:
+        def __init__(self):
+            self.committed = False
+            self.rolled_back = False
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def commit(self): self.committed = True
+        def rollback(self): self.rolled_back = True
+
+    fake_db = FakeSession()
+    observed = {}
+    credential = SimpleNamespace(
+        worker_id="analysis-worker-a", key_id="key-v1",
+        credential_id="credential-worker-a",
+    )
+    renewed = SimpleNamespace(
+        lease_id="lease-heartbeat-001",
+        expires_at=datetime(2027, 1, 2, 12, 5, tzinfo=timezone.utc),
+    )
+    monkeypatch.setattr(main_module, "SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(main_module, "parse_analysis_worker_keyring", lambda raw: {("analysis-worker-a", "key-v1"): b"x" * 32})
+    def fake_authenticate(db, **kwargs):
+        observed["auth"] = kwargs
+        return credential
+    def fake_validate(db, **kwargs):
+        observed["validate"] = kwargs
+        return SimpleNamespace(lease_id="lease-heartbeat-001")
+    def fake_heartbeat(db, **kwargs):
+        observed["heartbeat"] = kwargs
+        return renewed
+    monkeypatch.setattr(main_module, "authenticate_analysis_worker_request", fake_authenticate)
+    monkeypatch.setattr(main_module, "validate_analysis_worker_lease", fake_validate)
+    monkeypatch.setattr(main_module, "heartbeat_analysis_worker_lease", fake_heartbeat)
+    response = TestClient(main_module.app).post(
+        "/api/v1/muscle-analysis-worker/runs/run-heartbeat-001/heartbeat",
+        json={"lease_token": "T" * 48, "lease_duration_seconds": 180},
+        headers={
+            "X-Analysis-Worker-ID": "analysis-worker-a",
+            "X-Analysis-Worker-Key-ID": "key-v1",
+            "X-Analysis-Worker-Timestamp": "1798891200",
+            "X-Analysis-Worker-Nonce": "MDEyMzQ1Njc4OWFiY2RlZg",
+            "X-Analysis-Worker-Signature": "A" * 43,
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["lease_id"] == "lease-heartbeat-001"
+    assert fake_db.committed is True
+    assert fake_db.rolled_back is False
+    assert observed["auth"]["required_scope"] == "analysis_task:claim"
+    assert observed["validate"]["credential_id"] == "credential-worker-a"
+    assert observed["heartbeat"]["lease_token"] == "T" * 48
+    assert observed["heartbeat"]["lease_duration_seconds"] == 180
