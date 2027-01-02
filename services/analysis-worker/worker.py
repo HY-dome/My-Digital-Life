@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import secrets
+import sys
 import tarfile
 import tempfile
 import threading

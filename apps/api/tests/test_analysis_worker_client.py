@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import importlib.util
+import io
+import json
+from pathlib import Path
+from urllib.error import HTTPError
+
+import pytest
+
+
+_WORKER_PATH = Path(__file__).resolve().parents[3] / "services" / "analysis-worker" / "worker.py"
+_SPEC = importlib.util.spec_from_file_location("mdl_analysis_worker_client", _WORKER_PATH)
+assert _SPEC is not None and _SPEC.loader is not None
+worker = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(worker)
+
+
+class _FakeResponse:
+    def __init__(self, body: bytes, headers=None):
+        self._body = body
+        self.headers = headers or {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def read(self):
+        return self._body
+
+
+def _configure(monkeypatch):
+    secret = bytes(range(32))
+    monkeypatch.setattr(worker, "API_BASE", "http://api:8000")
+    monkeypatch.setattr(worker, "API_TOKEN", "api-token-" + "x" * 40)
+    monkeypatch.setattr(worker, "WORKER_ID", "worker-test")
+    monkeypatch.setattr(worker, "KEY_ID", "key-v1")
+    monkeypatch.setattr(worker, "SECRET_B64", base64.b64encode(secret).decode("ascii"))
+    return secret
+
+
+def test_worker_api_request_signs_exact_post_path_and_body(monkeypatch):
+    secret = _configure(monkeypatch)
+    captured = {}
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return _FakeResponse(b'{"accepted":true}')
+
+    monkeypatch.setattr(worker.urllib.request, "urlopen", fake_urlopen)
+    payload = {"lease_token": "lease-token-value"}
+    result = worker.request_api("/api/v1/muscle-analysis-worker/runs/run-1/manifest", payload)
+
+    request = captured["request"]
+    body = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    timestamp = request.get_header("X-analysis-worker-timestamp")
+    nonce = request.get_header("X-analysis-worker-nonce")
+    signature = request.get_header("X-analysis-worker-signature")
+    canonical = "\n".join((
+        "MDL-MUSCLE-ANALYSIS-WORKER-V1", "POST",
+        "/api/v1/muscle-analysis-worker/runs/run-1/manifest",
+        hashlib.sha256(body).hexdigest(), timestamp, nonce, "worker-test", "key-v1",
+    )).encode("utf-8")
+    expected = base64.urlsafe_b64encode(hmac.new(secret, canonical, hashlib.sha256).digest()).decode("ascii").rstrip("=")
+
+    assert result == {"accepted": True}
+    assert request.get_method() == "POST"
+    assert request.data == body
+    assert signature == expected
+    assert captured["timeout"] == 60
+    assert request.get_header("Authorization") == "Bearer " + worker.API_TOKEN
+
+
+def test_worker_api_binary_response_preserves_integrity_headers(monkeypatch):
+    _configure(monkeypatch)
+    expected_headers = {"X-Input-SHA256": "a" * 64, "Content-Type": "application/octet-stream"}
+    monkeypatch.setattr(worker.urllib.request, "urlopen",
+        lambda _request, timeout: _FakeResponse(b"\x00input-data", expected_headers))
+
+    body, headers = worker.request_api(
+        "/api/v1/muscle-analysis-worker/runs/run-1/inputs/file-1",
+        {"lease_token": "lease-token-value"}, binary=True,
+    )
+
+    assert body == b"\x00input-data"
+    assert headers["X-Input-SHA256"] == "a" * 64
+
+
+def test_worker_api_error_preserves_server_detail(monkeypatch):
+    _configure(monkeypatch)
+
+    def fail(_request, timeout):
+        raise HTTPError("http://api:8000/claim", 409, "Conflict", {}, io.BytesIO(
+            '{"detail":"当前没有可领取的 queued 分析任务"}'.encode("utf-8")
+        ))
+
+    monkeypatch.setattr(worker.urllib.request, "urlopen", fail)
+    with pytest.raises(RuntimeError, match="当前没有可领取的 queued 分析任务"):
+        worker.request_api("/api/v1/muscle-analysis-worker/tasks/claim", {"lease_duration_seconds": 180})
+
+
+def test_worker_module_has_stderr_for_polling_errors():
+    assert worker.sys.stderr is not None

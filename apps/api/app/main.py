@@ -6787,7 +6787,7 @@ def _analysis_worker_keyring():
 
 def _parse_analysis_worker_json(raw_body: bytes):
     if not raw_body or len(raw_body) > 17 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="分析 Worker 请求体为空或超过 16 MiB")
+        raise HTTPException(status_code=413, detail="分析 Worker 请求体为空或超过 17 MiB")
     try:
         return json.loads(
             raw_body.decode("utf-8"),
@@ -6872,8 +6872,8 @@ async def upload_muscle_analysis_worker_artifact_api(run_id: str, request: Reque
     if any(not value for value in headers.values()):
         raise HTTPException(status_code=401, detail="分析 Worker 身份签名头不完整")
     raw_body = await request.body()
-    if not raw_body or len(raw_body) > 16 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="分析 Worker 上传请求为空或超过 16 MiB")
+    if not raw_body or len(raw_body) > 17 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="分析 Worker 上传请求为空或超过 17 MiB")
     try:
         payload = json.loads(
             raw_body.decode("utf-8"),
