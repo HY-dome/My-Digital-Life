@@ -21,7 +21,10 @@ MAX_OUTPUT_ARCHIVE = 100 * 1024 * 1024
 FILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 def _module_valid():
-    return bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*", MODULE)) and "__" not in MODULE
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*", MODULE) or "__" in MODULE:
+        return False
+    module_path = Path("/opt/worker").joinpath(*MODULE.split("."))
+    return module_path.with_suffix(".py").is_file() or (module_path / "__init__.py").is_file()
 
 def _json(handler, status, payload):
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
