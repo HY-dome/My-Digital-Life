@@ -243,3 +243,38 @@ def fail_expired_analysis_worker_leases(
         failed += 1
     db.flush()
     return failed
+
+def complete_analysis_worker_task(db: Session, *, run_id: str, worker_id: str,
+    credential_id: str, lease_token: str, now: datetime | None = None) -> dict:
+    """完成运行；生命周期层强制要求指标与验证报告两类产物。"""
+    current = _utc(now or datetime.now(timezone.utc))
+    lease = validate_analysis_worker_lease(db, run_id=run_id, worker_id=worker_id,
+        credential_id=credential_id, lease_token=lease_token, now=current)
+    try:
+        event = append_analysis_run_event(db, run_id=run_id, actor_id=worker_id,
+            to_status="completed", reason="Worker 已上传必需产物并请求完成", now=current)
+    except AnalysisRunLifecycleError as exc:
+        raise AnalysisWorkerLeaseError("运行缺少必需产物或生命周期不允许完成") from exc
+    lease.resolved_at = current
+    lease.updated_at = current
+    db.flush()
+    return event
+
+
+def fail_analysis_worker_task(db: Session, *, run_id: str, worker_id: str,
+    credential_id: str, lease_token: str, reason: str, now: datetime | None = None) -> dict:
+    """由当前有效租约持有者显式终止失败任务，不自动重试。"""
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 512:
+        raise AnalysisWorkerLeaseError("任务失败原因必须为 1 至 512 个字符")
+    current = _utc(now or datetime.now(timezone.utc))
+    lease = validate_analysis_worker_lease(db, run_id=run_id, worker_id=worker_id,
+        credential_id=credential_id, lease_token=lease_token, now=current)
+    try:
+        event = append_analysis_run_event(db, run_id=run_id, actor_id=worker_id,
+            to_status="failed", reason=reason.strip(), now=current)
+    except AnalysisRunLifecycleError as exc:
+        raise AnalysisWorkerLeaseError("运行生命周期不允许标记失败") from exc
+    lease.resolved_at = current
+    lease.updated_at = current
+    db.flush()
+    return event

@@ -300,3 +300,44 @@ def test_expired_lease_sweep_fails_closed_on_corrupt_event_chain(lease_db):
     assert lease_db.execute(text(
         "SELECT resolved_at FROM muscle_analysis_worker_task_leases WHERE run_id='run-1'"
     )).scalar_one() is None
+
+def test_complete_worker_task_requires_required_artifacts_and_closes_lease(lease_db):
+    from app.models import MuscleParameterAnalysisRunArtifactRecord
+    from app.ai.muscle_analysis_worker_leases import complete_analysis_worker_task
+    result = claim_analysis_worker_task(lease_db, worker_id="worker-1", key_id="key-1", now=NOW)
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="必需产物"):
+        complete_analysis_worker_task(lease_db, run_id="run-1", worker_id="worker-1",
+            credential_id=lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id,
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=1))
+    lease_db.rollback()
+    credential_id = lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id
+    for role, artifact_id, digest in (
+        ("metrics_json", "metrics-artifact", "a" * 64),
+        ("validation_report_json", "report-artifact", "b" * 64),
+    ):
+        lease_db.add(MuscleParameterAnalysisRunArtifactRecord(
+            artifact_id=artifact_id, run_id="run-1", artifact_role=role,
+            schema_version="test-v1", storage_key="aa/" + digest,
+            sha256=digest, byte_length=1, media_type="application/json",
+            metadata_json={}, created_by_actor_id="worker-1", created_at=NOW))
+    lease_db.commit()
+    event = complete_analysis_worker_task(lease_db, run_id="run-1", worker_id="worker-1",
+        credential_id=credential_id, lease_token=result["lease_token"], now=NOW + timedelta(seconds=2))
+    lease_db.commit()
+    assert event["to_status"] == "completed"
+    lease = lease_db.query(__import__("app.models", fromlist=["MuscleAnalysisWorkerTaskLeaseRecord"]).MuscleAnalysisWorkerTaskLeaseRecord).one()
+    assert lease.resolved_at == NOW + timedelta(seconds=2)
+
+
+def test_worker_failure_is_terminal_and_does_not_retry(lease_db):
+    from app.ai.muscle_analysis_worker_leases import fail_analysis_worker_task
+    result = claim_analysis_worker_task(lease_db, worker_id="worker-1", key_id="key-1", now=NOW)
+    lease_db.commit()
+    credential_id = lease_db.query(MuscleAnalysisWorkerCredentialRecord).one().credential_id
+    event = fail_analysis_worker_task(lease_db, run_id="run-1", worker_id="worker-1",
+        credential_id=credential_id, lease_token=result["lease_token"],
+        reason="worker_execution_error", now=NOW + timedelta(seconds=1))
+    lease_db.commit()
+    assert event["to_status"] == "failed"
+    assert read_analysis_run_event_chain(lease_db, run_id="run-1")[-1]["to_status"] == "failed"

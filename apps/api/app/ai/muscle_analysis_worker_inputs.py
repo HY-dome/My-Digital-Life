@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..models import (
     MuscleAnalysisWorkerCredentialRecord, MuscleExperimentalDataFileRecord,
-    MuscleExperimentalDatasetRecord, MuscleParameterAnalysisRunRecord,
+    MuscleExperimentalDatasetRecord, MuscleExperimentProtocolRecord, MuscleParameterAnalysisRunRecord,
     MuscleParameterValidationFileRecord, MuscleParameterValidationRecord,
 )
 from .muscle_analysis_worker_auth import WORKER_SCOPE_INPUT_READ
@@ -79,6 +79,7 @@ def _authorize_owner_dataset(db: Session, run, manifest: dict):
     validation = db.scalar(select(MuscleParameterValidationRecord).where(
         MuscleParameterValidationRecord.validation_id == run.validation_id,
         MuscleParameterValidationRecord.entity_id == run.entity_id,
+        MuscleParameterValidationRecord.dataset_id == manifest.get("dataset_id"),
         MuscleParameterValidationRecord.validator_user_id == run.owner_user_id,
     ))
     if validation is None or validation.status in {"revoked", "superseded"}:
@@ -89,8 +90,16 @@ def _authorize_owner_dataset(db: Session, run, manifest: dict):
         MuscleExperimentalDatasetRecord.owner_user_id == run.owner_user_id,
         MuscleExperimentalDatasetRecord.status.in_({"draft", "source_reviewed", "available"}),
     ))
-    if dataset is None:
+    if dataset is None or dataset.status in {"restricted", "withdrawn"}:
         raise AnalysisWorkerInputError("数据集不存在、已受限或不属于运行所有者")
+    protocol = db.scalar(select(MuscleExperimentProtocolRecord).where(
+        MuscleExperimentProtocolRecord.protocol_id == manifest.get("protocol_id"),
+        MuscleExperimentProtocolRecord.dataset_id == dataset.dataset_id,
+        MuscleExperimentProtocolRecord.entity_id == run.entity_id,
+        MuscleExperimentProtocolRecord.created_by_user_id == run.owner_user_id,
+    ))
+    if protocol is None or protocol.status in {"restricted", "withdrawn"}:
+        raise AnalysisWorkerInputError("实验协议不存在、已受限或不属于运行所有者")
     return dataset
 
 def read_worker_run_manifest(db: Session, *, run_id: str, worker_id: str, credential_id: str, lease_token: str) -> dict:

@@ -23,6 +23,7 @@ from .muscle_experimental_data_files import (
     MuscleExperimentalDataFileError,
     MuscleExperimentalDataFileStore,
 )
+from .muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, AnalysisRunLifecycleError
 from .muscle_parameter_review import (
     muscle_parameter_evidence_sha256,
     muscle_parameter_evidence_snapshot,
@@ -189,3 +190,100 @@ def prepare_muscle_parameter_analysis_run(
     db.add(run)
     db.flush()
     return run
+
+
+
+def queue_muscle_parameter_analysis_run(db: Session, *, entity_id: str, validation_id: str,
+    run_id: str, owner_user_id: str, store: MuscleExperimentalDataFileStore,
+    now: datetime | None = None) -> dict:
+    """重新核验固定输入后，将所有者准备的运行原子入队。"""
+    run = db.scalar(select(MuscleParameterAnalysisRunRecord).where(
+        MuscleParameterAnalysisRunRecord.run_id == run_id,
+        MuscleParameterAnalysisRunRecord.entity_id == entity_id,
+        MuscleParameterAnalysisRunRecord.validation_id == validation_id,
+        MuscleParameterAnalysisRunRecord.owner_user_id == owner_user_id,
+    ).with_for_update())
+    if run is None or run.status != "prepared":
+        raise MuscleParameterAnalysisRunError("分析运行不存在、不属于当前所有者或不是 prepared 状态")
+    manifest = run.input_manifest_json
+    if (run.manifest_schema_version != "muscle-analysis-input-manifest-v1"
+        or not isinstance(manifest, dict)
+        or hashlib.sha256(_canonical_json(manifest)).hexdigest() != run.input_manifest_sha256
+        or manifest.get("schema_version") != run.manifest_schema_version
+        or manifest.get("entity_id") != entity_id
+        or manifest.get("validation_id") != validation_id):
+        raise MuscleParameterAnalysisRunError("分析输入清单摘要、版本或身份校验失败")
+    validation = db.scalar(select(MuscleParameterValidationRecord).where(
+        MuscleParameterValidationRecord.validation_id == validation_id,
+        MuscleParameterValidationRecord.entity_id == entity_id,
+        MuscleParameterValidationRecord.validator_user_id == owner_user_id,
+    ).with_for_update())
+    if validation is None or validation.status in {"revoked", "superseded"}:
+        raise MuscleParameterAnalysisRunError("验证记录不存在、已撤销或已被替代")
+    dataset = db.scalar(select(MuscleExperimentalDatasetRecord).where(
+        MuscleExperimentalDatasetRecord.dataset_id == validation.dataset_id,
+        MuscleExperimentalDatasetRecord.entity_id == entity_id,
+        MuscleExperimentalDatasetRecord.owner_user_id == owner_user_id,
+    ).with_for_update())
+    if dataset is None or dataset.status in {"restricted", "withdrawn"} or manifest.get("dataset_id") != validation.dataset_id:
+        raise MuscleParameterAnalysisRunError("数据集不存在、所有者不匹配或已受限/撤回")
+    protocol = db.scalar(select(MuscleExperimentProtocolRecord).where(
+        MuscleExperimentProtocolRecord.protocol_id == validation.protocol_id,
+        MuscleExperimentProtocolRecord.dataset_id == validation.dataset_id,
+        MuscleExperimentProtocolRecord.entity_id == entity_id,
+        MuscleExperimentProtocolRecord.created_by_user_id == owner_user_id,
+    ).with_for_update())
+    if protocol is None or protocol.status in {"restricted", "withdrawn"} or manifest.get("protocol_id") != protocol.protocol_id:
+        raise MuscleParameterAnalysisRunError("实验协议不存在、已受限或不属于当前所有者")
+    entries = manifest.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise MuscleParameterAnalysisRunError("分析输入清单没有文件条目")
+    seen, roles, total_bytes = set(), set(), 0
+    for item in entries:
+        if not isinstance(item, dict):
+            raise MuscleParameterAnalysisRunError("分析输入清单文件条目无效")
+        file_id, evidence_role = item.get("file_id"), item.get("evidence_role")
+        if not isinstance(file_id, str) or not file_id or file_id in seen or not isinstance(evidence_role, str):
+            raise MuscleParameterAnalysisRunError("分析输入清单包含重复或无效文件标识")
+        seen.add(file_id)
+        record = db.scalar(select(MuscleExperimentalDataFileRecord).where(
+            MuscleExperimentalDataFileRecord.file_id == file_id,
+            MuscleExperimentalDataFileRecord.dataset_id == dataset.dataset_id,
+            MuscleExperimentalDataFileRecord.status == "active",
+        ).with_for_update())
+        if record is None or _FILE_ROLE_MAP.get(evidence_role) != record.file_role:
+            raise MuscleParameterAnalysisRunError("输入证据文件不存在、已失效或角色不匹配")
+        link = db.scalar(select(MuscleParameterValidationFileRecord).where(
+            MuscleParameterValidationFileRecord.validation_id == validation_id,
+            MuscleParameterValidationFileRecord.file_id == file_id,
+            MuscleParameterValidationFileRecord.evidence_role == evidence_role,
+        ))
+        if link is None:
+            raise MuscleParameterAnalysisRunError("输入文件不属于验证记录的证据集合")
+        if (item.get("file_role") != record.file_role or item.get("sha256") != record.sha256
+            or item.get("byte_length") != record.byte_length
+            or item.get("processing_code_commit") != record.processing_code_commit):
+            raise MuscleParameterAnalysisRunError("输入文件元数据与固定清单不一致")
+        if not 0 < record.byte_length <= 100 * 1024 * 1024:
+            raise MuscleParameterAnalysisRunError("输入文件超过单文件 100 MiB 限制")
+        total_bytes += record.byte_length
+        if total_bytes > 512 * 1024 * 1024:
+            raise MuscleParameterAnalysisRunError("分析输入文件总量超过 512 MiB 限制")
+        if evidence_role == "analysis_code" and record.processing_code_commit != validation.analysis_code_commit:
+            raise MuscleParameterAnalysisRunError("分析代码文件 commit 与验证记录不一致")
+        if evidence_role == "dependency_lock" and record.sha256 != validation.dependency_lock_sha256:
+            raise MuscleParameterAnalysisRunError("依赖锁文件摘要与验证记录不一致")
+        try:
+            store.read_verified(record.storage_key, record.sha256, record.byte_length)
+        except MuscleExperimentalDataFileError as exc:
+            raise MuscleParameterAnalysisRunError("输入文件回读或 SHA-256 校验失败") from exc
+        roles.add(evidence_role)
+    if not _REQUIRED_ROLES.issubset(roles):
+        raise MuscleParameterAnalysisRunError("输入清单缺少原始输入、分析代码或依赖锁文件")
+    try:
+        event = append_analysis_run_event(db, run_id=run_id, actor_id=owner_user_id,
+            to_status="queued", reason="所有者提交任务；固定输入、证据归属与文件摘要已重新核验", now=now)
+        db.flush()
+    except AnalysisRunLifecycleError as exc:
+        raise MuscleParameterAnalysisRunError("分析运行生命周期不允许入队") from exc
+    return event

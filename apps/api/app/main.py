@@ -48,6 +48,7 @@ from .ai.muscle_parameter_validation_review import (
 )
 from .ai.muscle_parameter_analysis_runs import (
     MuscleParameterAnalysisRunError, prepare_muscle_parameter_analysis_run,
+    queue_muscle_parameter_analysis_run,
 )
 from .ai.muscle_analysis_worker_auth import (
     AnalysisWorkerAuthError, authenticate_analysis_worker_request,
@@ -64,11 +65,12 @@ from .ai.muscle_analysis_worker_admin_auth import (
 from .ai.muscle_analysis_worker_leases import (
     AnalysisWorkerLeaseError, claim_analysis_worker_task,
     heartbeat_analysis_worker_lease, validate_analysis_worker_lease,
-    fail_expired_analysis_worker_leases,
+    fail_expired_analysis_worker_leases, complete_analysis_worker_task,
+    fail_analysis_worker_task,
 )
 from .ai.muscle_parameter_analysis_run_artifacts import (
     AnalysisRunArtifactError, list_owned_analysis_run_artifacts,
-    read_owned_analysis_run_artifact,
+    read_owned_analysis_run_artifact, register_analysis_run_artifact,
 )
 from .ai.body_kinematics import BodyKinematicsError, apply_mhr_skeleton_pose, register_mhr_body_rig
 from .ai.body_action_planner import BodyActionPlanError, build_body_action_plan, verify_body_action_approval
@@ -137,7 +139,7 @@ async def require_api_bearer_token(request: Request, call_next):
             or (
                 len(worker_parts) == 7
                 and worker_parts[4] == "runs"
-                and worker_parts[6] in {"artifacts", "heartbeat", "manifest"}
+                and worker_parts[6] in {"artifacts", "heartbeat", "manifest", "complete", "fail"}
                 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
             )
             or (
@@ -6453,6 +6455,29 @@ def list_muscle_parameter_validations_api(entity_id: str):
         } for item in records]
 
 
+
+@app.post("/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/analysis-runs/{run_id}/queue")
+def queue_muscle_parameter_analysis_run_api(entity_id: str, validation_id: str, run_id: str):
+    """由 Life 所有者复核固定输入后提交任务队列。"""
+    owner_user_id = current_user_id.get()
+    if not owner_user_id:
+        raise HTTPException(status_code=401, detail="分析任务入队必须使用 Life 所有者用户会话")
+    with SessionLocal() as db:
+        try:
+            event = queue_muscle_parameter_analysis_run(db, entity_id=entity_id,
+                validation_id=validation_id, run_id=run_id, owner_user_id=owner_user_id,
+                store=_muscle_experimental_data_file_store())
+            db.commit()
+            return {"run_id": run_id, "status": "queued", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"], "automatic_execution": False}
+        except MuscleParameterAnalysisRunError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="分析任务入队发生并发冲突") from exc
+
+
 @app.post(
     "/api/v1/life/{entity_id}/muscle-parameter-validations/{validation_id}/analysis-runs/prepare",
     status_code=201,
@@ -6645,6 +6670,62 @@ async def claim_muscle_analysis_worker_task_api(request: Request):
         except IntegrityError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail="Worker 领取事务发生并发冲突") from exc
+
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/complete")
+async def complete_muscle_analysis_worker_task_api(run_id: str, request: Request):
+    """完成任务；服务端强制要求 metrics_json 和 validation_report_json。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 完成请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim")
+            event = complete_analysis_worker_task(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return {"run_id": run_id, "status": "completed", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"]}
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="Worker 身份验证或授权失败") from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 完成事务发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/fail")
+async def fail_muscle_analysis_worker_task_api(run_id: str, request: Request):
+    """由当前有效租约持有者显式标记失败；不会自动重试。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if (not isinstance(payload, dict) or set(payload) != {"lease_token", "reason"}
+        or not isinstance(payload.get("lease_token"), str) or not isinstance(payload.get("reason"), str)):
+        raise HTTPException(status_code=422, detail="Worker 失败请求必须包含 lease_token 与 reason")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_task:claim")
+            event = fail_analysis_worker_task(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"], reason=payload["reason"])
+            db.commit()
+            return {"run_id": run_id, "status": "failed", "event_sequence": event["sequence"],
+                    "event_sha256": event["event_sha256"], "automatic_retry": False}
+        except AnalysisWorkerAuthError as exc:
+            db.rollback()
+            raise HTTPException(status_code=401, detail="Worker 身份验证或授权失败") from exc
+        except AnalysisWorkerLeaseError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 失败状态登记发生并发冲突") from exc
 
 
 @app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/heartbeat")
