@@ -82,6 +82,37 @@ Assert-Condition ($deform.skeleton.space -eq "global" -and $deform.skeleton.coor
 Assert-Condition ($deform.skeleton.quaternion_order -eq "xyzw") "Deformation skeleton quaternion order is invalid."
 Assert-Condition ([int]$deform.skeleton.joint_count -eq 127 -and $deform.skeleton.joints.Count -eq 127) "Deformation response does not contain 127 joints."
 
+Write-Host "[5/5] Verifying a bounded pose parameter changes the real MHR output"
+$poseCandidate = $metadata.pose_parameters | Where-Object {
+    $_.bounded -eq $true -and
+    $null -ne $_.min -and
+    $null -ne $_.max -and
+    [double]$_.min -le 0.0 -and
+    [double]$_.max -ge 0.0 -and
+    $_.joint_influences.Count -gt 0 -and
+    ([double]$_.min -lt 0.0 -or [double]$_.max -gt 0.0)
+} | Select-Object -First 1
+Assert-Condition ($null -ne $poseCandidate) "No asset-bounded pose parameter with joint influence supports a zero-baseline sensitivity probe."
+if ([double]$poseCandidate.max -gt 0.0) {
+    $poseDelta = [Math]::Min(0.05, [double]$poseCandidate.max)
+} else {
+    $poseDelta = [Math]::Max(-0.05, [double]$poseCandidate.min)
+}
+Assert-Condition ([Math]::Abs($poseDelta) -ge 1e-8 -and [Math]::Abs($poseDelta) -lt 1.0) "Selected pose parameter does not permit a numerically valid sensitivity delta."
+$poseSensitivityBody = @{
+    baseline = $requestBody
+    parameter_index = [int]$poseCandidate.index
+    delta = [double]$poseDelta
+}
+$poseSensitivityJson = $poseSensitivityBody | ConvertTo-Json -Depth 8 -Compress
+$poseSensitivity = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/v1/pose-sensitivity" -ContentType "application/json" -Body $poseSensitivityJson -TimeoutSec 300
+Assert-Condition ($poseSensitivity.verification -eq "model_response_only_not_anatomical_validation") "Pose sensitivity response has an unexpected verification classification."
+Assert-Condition ($poseSensitivity.experiment -eq "single_parameter_finite_difference") "Pose sensitivity response does not describe a single-parameter experiment."
+Assert-Condition ([int]$poseSensitivity.response.vertex_count -eq [int]$topology.vertex_count) "Pose sensitivity response vertex count differs from native topology."
+Assert-Condition ([int]$poseSensitivity.response.changed_joint_count -gt 0) "The selected pose parameter did not change any reported joint transform."
+Assert-Condition ([double]::IsFinite([double]$poseSensitivity.response.vertex_displacement_max_m) -and [double]$poseSensitivity.response.vertex_displacement_max_m -gt 0.0) "The selected pose parameter did not produce a finite non-zero mesh displacement."
+Assert-Condition ([double]::IsFinite([double]$poseSensitivity.response.vertex_displacement_rms_m)) "Pose sensitivity RMS displacement is non-finite."
+
 $report = [ordered]@{
     schema_version = "mhr-runtime-http-acceptance-v1"
     generated_at_utc = [DateTimeOffset]::UtcNow.ToString("o")
@@ -92,8 +123,9 @@ $report = [ordered]@{
     metadata = @{ identity_coefficients = [int]$metadata.identity_coefficient_count; pose_parameters = [int]$metadata.model_parameter_count; face_expression_coefficients = [int]$metadata.face_expression_count; rig_joints = [int]$metadata.rig_joint_count }
     topology = @{ vertex_count = [int]$topology.vertex_count; triangle_count = [int]$topology.triangle_count; sha256 = Get-Sha256Hex -Bytes $topologyBytes }
     neutral_pose_inference = @{ vertex_count = [int]$deform.vertex_count; joint_count = [int]$deform.skeleton.joint_count; vertex_payload_bytes = $vertexBytes.Length; vertex_payload_sha256 = Get-Sha256Hex -Bytes $vertexBytes }
+    pose_parameter_sensitivity = @{ parameter_index = [int]$poseCandidate.index; parameter_name = [string]$poseCandidate.name; delta = [double]$poseDelta; changed_joint_count = [int]$poseSensitivity.response.changed_joint_count; vertex_displacement_rms_m = [double]$poseSensitivity.response.vertex_displacement_rms_m; vertex_displacement_max_m = [double]$poseSensitivity.response.vertex_displacement_max_m; verification = [string]$poseSensitivity.verification }
     limitations = @(
-        "This report proves HTTP readiness, metadata, topology and one neutral-pose inference request only.",
+        "This report proves HTTP readiness, metadata, topology, neutral-pose inference and one asset-bounded pose-parameter response.",
         "It does not prove browser rendering quality, action semantics, anatomical validity or biomechanical validity."
     )
 }
