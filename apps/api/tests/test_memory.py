@@ -28,6 +28,11 @@ def test_memory_create_search_recall_and_archive():
     assert created.status_code == 200
     memory = created.json()
     assert memory["recall_count"] == 0
+    assert memory["source"] == "user_submitted"
+    assert memory["confidence"] == 0.5
+    assert memory["context"]["claimed_source"] == "simulation_event"
+    assert memory["context"]["evidence_status"] == "user_asserted_unverified"
+    assert memory["context"]["reporter"] == "authenticated_api_client"
     memory_id = memory["memory_id"]
 
     found = client.get(
