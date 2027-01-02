@@ -17,7 +17,6 @@ from ..models import (
     MuscleParameterAnalysisRunRecord,
 )
 from .muscle_analysis_worker_auth import (
-    AnalysisWorkerAuthError,
     WORKER_SCOPE_TASK_CLAIM,
 )
 from .muscle_parameter_analysis_run_lifecycle import (
@@ -66,25 +65,19 @@ def claim_analysis_worker_task(
 
     # PostgreSQL 行锁阻止多个 Worker 同时读取并领取同一运行。
     # SQLite 不提供等价 FOR UPDATE 语义；并发冲突由唯一约束/事务失败关闭。
-    run = db.scalar(
+    candidates = db.scalars(
         select(MuscleParameterAnalysisRunRecord)
         .order_by(MuscleParameterAnalysisRunRecord.created_at.asc(), MuscleParameterAnalysisRunRecord.run_id.asc())
         .with_for_update()
-    )
+    ).all()
     selected = None
-    if run is not None:
-        # 逐条验证事件链，不能信任 runs.status（该列固定为 prepared）。
-        # 当前首版只领取最早一条 queued 运行，避免跳过损坏或异常记录。
-        candidates = db.scalars(
-            select(MuscleParameterAnalysisRunRecord)
-            .order_by(MuscleParameterAnalysisRunRecord.created_at.asc(), MuscleParameterAnalysisRunRecord.run_id.asc())
-            .with_for_update()
-        ).all()
-        for candidate in candidates:
-            chain = read_analysis_run_event_chain(db, run_id=candidate.run_id)
-            if chain and chain[-1]["to_status"] == "queued":
-                selected = candidate
-                break
+    # 逐条验证事件链；损坏链由 read_analysis_run_event_chain 失败关闭，
+    # 不能跳过异常任务继续领取后续任务。
+    for candidate in candidates:
+        chain = read_analysis_run_event_chain(db, run_id=candidate.run_id)
+        if chain and chain[-1]["to_status"] == "queued":
+            selected = candidate
+            break
     if selected is None:
         raise AnalysisWorkerLeaseError("当前没有可领取的 queued 分析任务")
 
@@ -110,6 +103,7 @@ def claim_analysis_worker_task(
         )
         db.flush()
     except (IntegrityError, AnalysisRunLifecycleError) as exc:
+        # 不在服务层吞掉/提交事务；HTTP 调用方必须 rollback 整个事务。
         raise AnalysisWorkerLeaseError("任务领取发生并发冲突或生命周期状态不允许") from exc
     return {
         "run_id": selected.run_id,
@@ -125,7 +119,7 @@ def heartbeat_analysis_worker_lease(
     lease_duration_seconds: int = 120,
     now: datetime | None = None,
 ) -> MuscleAnalysisWorkerTaskLeaseRecord:
-    """仅当前租约持有者可续租；过期租约不可复活。"""
+    """仅当前租约持有者可续租；每次续租均重新核验原凭证状态。"""
     if isinstance(lease_duration_seconds, bool) or not isinstance(lease_duration_seconds, int) or not 30 <= lease_duration_seconds <= 3600:
         raise AnalysisWorkerLeaseError("租约时长必须在 30 至 3600 秒之间")
     if not isinstance(lease_token, str) or len(lease_token) < 32:
@@ -141,6 +135,21 @@ def heartbeat_analysis_worker_lease(
     supplied_hash = hashlib.sha256(lease_token.encode("utf-8")).hexdigest()
     if not hmac.compare_digest(supplied_hash, lease.lease_token_sha256):
         raise AnalysisWorkerLeaseError("租约令牌不匹配")
+
+    credential = db.scalar(
+        select(MuscleAnalysisWorkerCredentialRecord)
+        .where(
+            MuscleAnalysisWorkerCredentialRecord.credential_id == lease.credential_id,
+            MuscleAnalysisWorkerCredentialRecord.worker_id == worker_id,
+        )
+        .with_for_update()
+    )
+    if (
+        credential is None or credential.status != "active"
+        or (credential.expires_at is not None and _utc(credential.expires_at) <= current)
+        or WORKER_SCOPE_TASK_CLAIM not in (credential.scopes_json or [])
+    ):
+        raise AnalysisWorkerLeaseError("Worker 凭证已撤销、过期或不再具备任务租约权限")
     if _utc(lease.expires_at) <= current:
         raise AnalysisWorkerLeaseError("任务租约已过期，不能续租")
     lease.heartbeat_at = current

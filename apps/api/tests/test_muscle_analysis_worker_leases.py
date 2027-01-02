@@ -7,13 +7,14 @@ from sqlalchemy.orm import sessionmaker
 from app.ai.muscle_analysis_worker_auth import (
     WORKER_SCOPE_TASK_CLAIM,
     register_analysis_worker_credential,
+    revoke_analysis_worker_credential,
 )
 from app.ai.muscle_analysis_worker_leases import (
     AnalysisWorkerLeaseError,
     claim_analysis_worker_task,
     heartbeat_analysis_worker_lease,
 )
-from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event
+from app.ai.muscle_parameter_analysis_run_lifecycle import append_analysis_run_event, read_analysis_run_event_chain
 from app.database import Base
 from app.models import LifeRecord, MuscleParameterAnalysisRunRecord, UserRecord
 
@@ -89,8 +90,17 @@ def test_claim_creates_one_lease_and_transitions_event_ledger(lease_db):
     """)).scalar_one() == "running"
 
 
-def test_claim_rejects_second_worker_and_rolled_back_claim_is_atomic(lease_db):
-    result = claim_analysis_worker_task(
+def test_claim_transaction_rollback_is_atomic_and_second_claim_is_rejected(lease_db):
+    claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.rollback()
+    assert lease_db.execute(text(
+        "SELECT COUNT(*) FROM muscle_analysis_worker_task_leases WHERE run_id='run-1'"
+    )).scalar_one() == 0
+    assert read_analysis_run_event_chain(lease_db, run_id="run-1")[-1]["to_status"] == "queued"
+
+    claim_analysis_worker_task(
         lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
     )
     lease_db.commit()
@@ -125,6 +135,23 @@ def test_heartbeat_requires_owner_token_and_unexpired_lease(lease_db):
     lease_db.commit()
 
 
+def test_revoked_credential_cannot_renew_existing_lease(lease_db):
+    result = claim_analysis_worker_task(
+        lease_db, worker_id="worker-1", key_id="key-1", now=NOW,
+    )
+    lease_db.commit()
+    revoke_analysis_worker_credential(
+        lease_db, worker_id="worker-1", key_id="key-1",
+        actor_id="security-operator", now=NOW + timedelta(seconds=5),
+    )
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="已撤销"):
+        heartbeat_analysis_worker_lease(
+            lease_db, run_id="run-1", worker_id="worker-1",
+            lease_token=result["lease_token"], now=NOW + timedelta(seconds=10),
+        )
+
+
 def test_expired_lease_cannot_be_revived(lease_db):
     result = claim_analysis_worker_task(
         lease_db, worker_id="worker-1", key_id="key-1",
@@ -138,7 +165,20 @@ def test_expired_lease_cannot_be_revived(lease_db):
         )
 
 
-def test_claim_requires_explicit_scope_and_valid_duration(lease_db):
+def test_claim_rejects_credential_without_claim_scope(lease_db):
+    register_analysis_worker_credential(
+        lease_db, worker_id="worker-1", key_id="artifact-only",
+        secret=bytes(reversed(range(32))), actor_id="deployment-admin",
+        scopes=["analysis_artifact:write"], now=NOW,
+    )
+    lease_db.commit()
+    with pytest.raises(AnalysisWorkerLeaseError, match="缺少任务领取权限"):
+        claim_analysis_worker_task(
+            lease_db, worker_id="worker-1", key_id="artifact-only", now=NOW,
+        )
+
+
+def test_claim_rejects_invalid_lease_duration(lease_db):
     with pytest.raises(AnalysisWorkerLeaseError, match="租约时长"):
         claim_analysis_worker_task(
             lease_db, worker_id="worker-1", key_id="key-1",
