@@ -54,6 +54,9 @@ from .ai.muscle_analysis_worker_auth import (
     parse_analysis_worker_keyring, register_analysis_worker_credential,
     revoke_analysis_worker_credential,
 )
+from .ai.muscle_analysis_worker_inputs import (
+    AnalysisWorkerInputError, read_worker_run_manifest, read_worker_run_input_file,
+)
 from .ai.muscle_analysis_worker_admin_auth import (
     AnalysisWorkerAdminAuthError, authenticate_analysis_worker_admin_authorization,
     parse_analysis_worker_admin_keyring_json,
@@ -134,8 +137,15 @@ async def require_api_bearer_token(request: Request, call_next):
             or (
                 len(worker_parts) == 7
                 and worker_parts[4] == "runs"
-                and worker_parts[6] in {"artifacts", "heartbeat"}
+                and worker_parts[6] in {"artifacts", "heartbeat", "manifest"}
                 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+            )
+            or (
+                len(worker_parts) == 8
+                and worker_parts[4] == "runs"
+                and worker_parts[6] == "inputs"
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[5]) is not None
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", worker_parts[7]) is not None
             )
         )
     )
@@ -6491,7 +6501,7 @@ class AnalysisWorkerCredentialProvisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     worker_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
     key_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-    scopes: list[Literal["analysis_artifact:write", "analysis_task:claim"]] = Field(min_length=1, max_length=2)
+    scopes: list[Literal["analysis_artifact:write", "analysis_task:claim", "analysis_input:read"]] = Field(min_length=1, max_length=3)
     expires_at: datetime | None = None
 
 
@@ -6714,6 +6724,57 @@ def _authenticate_analysis_worker(db, request, headers, keyring, raw_body, requi
         timestamp=headers["timestamp"], nonce=headers["nonce"],
         signature=headers["signature"], required_scope=required_scope,
     )
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/manifest")
+async def read_muscle_analysis_worker_manifest_api(run_id: str, request: Request):
+    """读取当前租约任务的固定输入清单；不接受客户端指定 storage_key。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 清单请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_input:read")
+            result = read_worker_run_manifest(db, run_id=run_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return result
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError, AnalysisWorkerInputError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=401 if isinstance(exc, AnalysisWorkerAuthError) else 403, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 输入清单读取发生并发冲突") from exc
+
+
+@app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/inputs/{file_id}")
+async def read_muscle_analysis_worker_input_api(run_id: str, file_id: str, request: Request):
+    """仅读取固定输入清单明确引用且归属当前运行所有者的文件。"""
+    headers = _analysis_worker_headers(request)
+    raw_body = await request.body()
+    payload = _parse_analysis_worker_json(raw_body)
+    if not isinstance(payload, dict) or set(payload) != {"lease_token"} or not isinstance(payload.get("lease_token"), str):
+        raise HTTPException(status_code=422, detail="Worker 输入文件请求必须且只能包含 lease_token")
+    with SessionLocal() as db:
+        try:
+            credential = _authenticate_analysis_worker(db, request, headers, _analysis_worker_keyring(), raw_body, "analysis_input:read")
+            record, content = read_worker_run_input_file(db, _muscle_experimental_data_file_store(),
+                run_id=run_id, file_id=file_id, worker_id=credential.worker_id,
+                credential_id=credential.credential_id, lease_token=payload["lease_token"])
+            db.commit()
+            return Response(content=content, media_type="application/octet-stream", headers={
+                "Content-Length": str(len(content)), "X-Input-SHA256": record.sha256,
+                "X-Input-File-Role": record.file_role, "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache",
+                "Referrer-Policy": "no-referrer"})
+        except (AnalysisWorkerAuthError, AnalysisWorkerLeaseError, AnalysisWorkerInputError) as exc:
+            db.rollback()
+            raise HTTPException(status_code=401 if isinstance(exc, AnalysisWorkerAuthError) else 403, detail=str(exc)) from exc
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Worker 输入文件读取发生并发冲突") from exc
 
 
 @app.post("/api/v1/muscle-analysis-worker/runs/{run_id}/artifacts", status_code=201)

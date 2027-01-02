@@ -18,7 +18,8 @@ from ..models import MuscleAnalysisWorkerCredentialRecord, MuscleAnalysisWorkerN
 
 WORKER_SCOPE_ARTIFACT_WRITE = "analysis_artifact:write"
 WORKER_SCOPE_TASK_CLAIM = "analysis_task:claim"
-_ALLOWED_SCOPES = frozenset({WORKER_SCOPE_ARTIFACT_WRITE, WORKER_SCOPE_TASK_CLAIM})
+WORKER_SCOPE_INPUT_READ = "analysis_input:read"
+_ALLOWED_SCOPES = frozenset({WORKER_SCOPE_ARTIFACT_WRITE, WORKER_SCOPE_TASK_CLAIM, WORKER_SCOPE_INPUT_READ})
 _ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
 _SIGNATURE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")

@@ -430,3 +430,34 @@ def test_analysis_worker_admin_expires_stale_leases_without_retry(monkeypatch):
     }
     assert observed == {"batch_size": 25}
     assert fake_db.committed is True
+
+
+def test_worker_manifest_integrity_rejects_tampering_and_duplicate_files():
+    import hashlib
+    from app.ai.muscle_analysis_worker_inputs import (
+        AnalysisWorkerInputError, verify_worker_manifest_integrity,
+    )
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{
+            "file_id": "file-1",
+            "byte_length": 12,
+            "sha256": hashlib.sha256(b"input-bytes").hexdigest(),
+        }],
+    }
+    canonical = json.dumps(
+        manifest, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    verify_worker_manifest_integrity(manifest, digest)
+    tampered = {**manifest, "files": [{**manifest["files"][0], "byte_length": 13}]}
+    with pytest.raises(AnalysisWorkerInputError, match="SHA-256"):
+        verify_worker_manifest_integrity(tampered, digest)
+    duplicate = {**manifest, "files": manifest["files"] * 2}
+    duplicate_digest = hashlib.sha256(json.dumps(
+        duplicate, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+    with pytest.raises(AnalysisWorkerInputError, match="重复"):
+        verify_worker_manifest_integrity(duplicate, duplicate_digest)
