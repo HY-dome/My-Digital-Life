@@ -356,3 +356,27 @@ def test_executor_manifest_parser_rejects_total_input_limit():
     }
     with pytest.raises(ValueError, match="exceed 512 MiB"):
         executor_service._parse_manifest(json.dumps(manifest).encode("utf-8"))
+
+
+def test_executor_healthcheck_requires_module_with_execute_entrypoint(tmp_path, monkeypatch):
+    package = tmp_path / "executors"
+    package.mkdir()
+    (package / "__init__.py").write_text("def execute(manifest, inputs):\n    return []\n", encoding="utf-8")
+    monkeypatch.setattr(executor_service, "MODULE", "executors")
+    assert executor_service._module_valid(tmp_path)
+
+
+def test_executor_healthcheck_rejects_existing_module_without_execute(tmp_path, monkeypatch):
+    package = tmp_path / "executors"
+    package.mkdir()
+    (package / "__init__.py").write_text("def helper():\n    return None\n", encoding="utf-8")
+    monkeypatch.setattr(executor_service, "MODULE", "executors")
+    assert executor_service._module_valid(tmp_path) is False
+
+
+def test_executor_healthcheck_rejects_syntax_invalid_trusted_plugin(tmp_path, monkeypatch):
+    package = tmp_path / "executors"
+    package.mkdir()
+    (package / "broken.py").write_text("def execute(:\n", encoding="utf-8")
+    monkeypatch.setattr(executor_service, "MODULE", "executors.broken")
+    assert executor_service._module_valid(tmp_path) is False
