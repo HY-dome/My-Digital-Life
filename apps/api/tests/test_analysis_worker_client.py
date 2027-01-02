@@ -6,6 +6,9 @@ import hmac
 import importlib.util
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -115,3 +118,64 @@ def test_worker_rejects_path_traversal_file_identifier():
     with pytest.raises(RuntimeError, match="不安全的 file_id"):
         worker._safe_file_id("folder/file")
     assert worker._safe_file_id("file-01_ab.cd") == "file-01_ab.cd"
+
+
+_RUNNER_PATH = Path(__file__).resolve().parents[3] / "services" / "analysis-worker" / "executor_runner.py"
+
+
+def test_executor_runner_executes_only_configured_trusted_module(tmp_path):
+    plugin_root = tmp_path / "plugins"
+    plugin_root.mkdir()
+    (plugin_root / "fixture_engine.py").write_text(
+        "def execute(manifest, inputs):\n"
+        "    assert manifest['schema_version'] == 'muscle-analysis-input-manifest-v1'\n"
+        "    assert inputs['input-1'] == b'fixture-input'\n"
+        "    return [\n"
+        "        {'artifact_role': 'metrics_json', 'content': b'{\\\"result\\\": \\\"fixture-only\\\"}', 'schema_version': '1'},\n"
+        "        {'artifact_role': 'validation_report_json', 'content': b'{\\\"validation_status\\\": \\\"not_validated\\\"}', 'schema_version': '1'},\n"
+        "    ]\n",
+        encoding="utf-8",
+    )
+    manifest = {
+        "schema_version": "muscle-analysis-input-manifest-v1",
+        "files": [{"file_id": "input-1", "byte_length": 13, "sha256": hashlib.sha256(b"fixture-input").hexdigest()}],
+    }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    input_dir = tmp_path / "inputs"
+    input_dir.mkdir()
+    (input_dir / "input-1").write_bytes(b"fixture-input")
+    output_dir = tmp_path / "outputs"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(plugin_root)
+    result = subprocess.run(
+        [sys.executable, str(_RUNNER_PATH), str(manifest_path), str(input_dir), str(output_dir), "fixture_engine"],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+
+    assert result.returncode == 0, result.stderr
+    artifacts = json.loads((output_dir / "artifacts.json").read_text(encoding="utf-8"))
+    assert {item["artifact_role"] for item in artifacts} == {"metrics_json", "validation_report_json"}
+    assert (output_dir / artifacts[0]["filename"]).is_file()
+
+
+def test_executor_runner_rejects_nonfinite_artifact_metadata(tmp_path):
+    plugin_root = tmp_path / "plugins"
+    plugin_root.mkdir()
+    (plugin_root / "bad_engine.py").write_text(
+        "def execute(manifest, inputs):\n"
+        "    return [{'artifact_role': 'metrics_json', 'content': b'{}', 'schema_version': '1', 'metadata': {'value': float('nan')}}]\n",
+        encoding="utf-8",
+    )
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps({"schema_version": "muscle-analysis-input-manifest-v1", "files": []}), encoding="utf-8")
+    input_dir = tmp_path / "inputs"
+    input_dir.mkdir()
+    output_dir = tmp_path / "outputs"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(plugin_root)
+    result = subprocess.run(
+        [sys.executable, str(_RUNNER_PATH), str(manifest_path), str(input_dir), str(output_dir), "bad_engine"],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0

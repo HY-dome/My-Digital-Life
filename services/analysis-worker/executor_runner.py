@@ -44,7 +44,7 @@ def main():
         metadata.append({"artifact_role": role, "filename": filename, "schema_version": schema,
             "media_type": item.get("media_type"), "metadata": metadata_value})
         seen.add(role)
-    (output / "artifacts.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+    (output / "artifacts.json").write_text(json.dumps(metadata, ensure_ascii=False, allow_nan=False), encoding="utf-8")
 
 if __name__ == "__main__":
     main()
